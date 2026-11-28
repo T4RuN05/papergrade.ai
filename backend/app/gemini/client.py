@@ -55,6 +55,20 @@ def is_rate_or_quota_error(e: Exception) -> bool:
     return False
 
 
+def is_deadline_or_timeout_error(e: Exception) -> bool:
+    """Identify transient provider/transport deadlines that should fail over."""
+    code = getattr(e, "code", None)
+    err_str = str(e).lower()
+    return (
+        code == 504
+        or "504" in err_str
+        or "deadline_exceeded" in err_str
+        or "deadline expired" in err_str
+        or "timed out" in err_str
+        or "timeout" in err_str
+    )
+
+
 def is_auth_or_revoked_key_error(e: Exception) -> bool:
     code = getattr(e, "code", None)
     err_str = str(e).lower()
@@ -85,7 +99,7 @@ class GeminiGradingClient:
         self._key_lock = threading.Lock()
         self._key_offsets: Dict[int, int] = {}
         self._clients: Dict[str, genai.Client] = {}
-        self._http_options = types.HttpOptions(timeout=120_000)
+        self._http_options = types.HttpOptions(timeout=settings.GEMINI_REQUEST_TIMEOUT_MS)
         for k in self._keys:
             try:
                 self._clients[k] = genai.Client(api_key=k, http_options=self._http_options)
@@ -487,6 +501,7 @@ class GeminiGradingClient:
                         request_purpose=request_purpose,
                         duration_ms=duration_ms,
                         success=True,
+                        http_status=200,
                         input_tokens=in_tok,
                         output_tokens=out_tok,
                         total_tokens=tot_tok,
@@ -535,6 +550,14 @@ class GeminiGradingClient:
                             break
                         self.rotate_to_next_key(worker_id=worker_id, reason="Quarantined revoked/leaked API key")
                         continue
+
+                    if is_deadline_or_timeout_error(e):
+                        # A deadline is a provider/model latency failure, not a
+                        # key quota failure. Move through the cascade instead
+                        # of spending every retry window on the same model.
+                        self.mark_model_cooldown(model_to_use, cooldown_seconds=60.0)
+                        free_exhausted = True
+                        break
 
                     if is_rate_or_quota_error(e):
                         exhausted_keys.add(active_key)
@@ -600,6 +623,7 @@ class GeminiGradingClient:
                         request_purpose=request_purpose,
                         duration_ms=duration_ms,
                         success=True,
+                        http_status=200,
                         input_tokens=in_tok,
                         output_tokens=out_tok,
                         total_tokens=tot_tok,
@@ -735,7 +759,7 @@ class GeminiGradingClient:
             )
             event_id = self._record_usage_event(
                 exam_id=exam_id, batch_id=None, submission_id=None,
-                request_purpose="EXAM_SETUP", duration_ms=450, success=True,
+                request_purpose="EXAM_SETUP", duration_ms=450, success=True, http_status=200,
                 input_tokens=1820, output_tokens=420, total_tokens=2240,
                 file_size_bytes=file_size, is_mock=True
             )
@@ -887,7 +911,7 @@ class GeminiGradingClient:
             )
             event_id = self._record_usage_event(
                 exam_id=exam_id, batch_id=batch_id, submission_id=submission_id,
-                request_purpose="STUDENT_GRADING", duration_ms=850, success=True,
+                request_purpose="STUDENT_GRADING", duration_ms=850, success=True, http_status=200,
                 input_tokens=2450, output_tokens=680, total_tokens=3130,
                 page_count=page_count, file_size_bytes=file_size, is_mock=True
             )
@@ -975,7 +999,7 @@ class GeminiGradingClient:
             )
             event_id = self._record_usage_event(
                 exam_id=exam_id, batch_id=None, submission_id=submission_id,
-                request_purpose="SECONDARY_REEVALUATION", duration_ms=250, success=True,
+                request_purpose="SECONDARY_REEVALUATION", duration_ms=250, success=True, http_status=200,
                 input_tokens=450, output_tokens=180, total_tokens=630,
                 page_count=1, file_size_bytes=file_size, is_mock=True
             )

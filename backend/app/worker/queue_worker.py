@@ -287,7 +287,10 @@ class PersistentQueueWorker:
             if self.state not in (WorkerState.ACTIVE, WorkerState.DRAINING):
                 break
             try:
-                self.recover_stalled_jobs(stale_only=True, max_stale_minutes=15)
+                self.recover_stalled_jobs(
+                    stale_only=True,
+                    max_stale_minutes=getattr(settings, "EVALUATION_STALE_MINUTES", 30),
+                )
             except Exception as e:
                 print(f"[QueueWorker-Watchdog] Error in watchdog loop: {e}")
 

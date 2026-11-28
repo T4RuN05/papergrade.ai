@@ -25,6 +25,9 @@ class Settings:
     GEMINI_REEVAL_MODEL: str = os.getenv("GEMINI_REEVAL_MODEL", "gemini-3.5-flash-lite").strip()
     GEMINI_REEVAL_FALLBACK: str = os.getenv("GEMINI_REEVAL_FALLBACK", "gemini-3.5-flash").strip()
     GEMINI_THINKING_BUDGET: int = int(os.getenv("GEMINI_THINKING_BUDGET", "2048"))
+    # Transport timeout for one multimodal provider request; this is not the job deadline.
+    GEMINI_REQUEST_TIMEOUT_MS: int = int(os.getenv("GEMINI_REQUEST_TIMEOUT_MS", "360000"))
+    EVALUATION_STALE_MINUTES: int = int(os.getenv("EVALUATION_STALE_MINUTES", "30"))
     ENABLE_TWO_STAGE_PIPELINE: bool = False
     GRADING_BATCH_SIZE: int = 1
     MAX_EVALUATION_WORKERS: int = int(os.getenv("MAX_EVALUATION_WORKERS", "1"))
