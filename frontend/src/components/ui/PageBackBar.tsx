@@ -62,7 +62,7 @@ export function PageBackBar({
       )}
 
       {actions && (
-        <div className="flex flex-wrap items-center gap-2 ml-auto sm:ml-0">
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:ml-0">
           {actions}
         </div>
       )}
