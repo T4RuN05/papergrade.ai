@@ -399,7 +399,7 @@ export function ModalCard({
       onClose();
       setIsRendered(false);
       setIsExiting(false);
-    }, 280);
+    }, 340);
   }, [disableClose, isExiting, onClose]);
 
   const { sheetRef, backdropRef, handleProps, resetStyles } = useDrawerDrag({
@@ -423,7 +423,7 @@ export function ModalCard({
       const timer = setTimeout(() => {
         setIsRendered(false);
         setIsExiting(false);
-      }, 280);
+      }, 340);
       prevIsOpenRef.current = isOpen;
       return () => clearTimeout(timer);
     }
@@ -560,7 +560,7 @@ export function ConfirmModal({
       const timer = setTimeout(() => {
         setIsRendered(false);
         setIsExiting(false);
-      }, 200);
+      }, 340);
       return () => clearTimeout(timer);
     }
   }, [isOpen, isRendered]);
@@ -572,7 +572,7 @@ export function ConfirmModal({
       onClose();
       setIsRendered(false);
       setIsExiting(false);
-    }, 200);
+    }, 340);
   }, [isExiting, onClose]);
 
   const handleRequestConfirm = useCallback(() => {
@@ -582,7 +582,7 @@ export function ConfirmModal({
       onConfirm();
       setIsRendered(false);
       setIsExiting(false);
-    }, 200);
+    }, 340);
   }, [isExiting, onConfirm]);
 
   useEffect(() => {

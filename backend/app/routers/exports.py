@@ -6,7 +6,7 @@ from fastapi.responses import FileResponse, Response
 from sqlalchemy import select
 
 from backend.app.db.session import get_session
-from backend.app.db.models import Submission, Exam, Batch, Branch
+from backend.app.db.models import Submission, Exam, Batch, Branch, Student
 from backend.app.services.export_service import export_service
 from backend.app.services.grading_service import grading_service
 from backend.app.services.storage import (
@@ -61,7 +61,24 @@ def _resolve_pdf_response(
 
         is_student = bool(current_user and current_user.get("role") == "STUDENT")
         if is_student:
-            if not student_owns_submission(current_user, sub.student_id, sub.roll_number):
+            # Older Google sign-in JWTs did not include roster identity claims. Resolve
+            # the authenticated user's linked roster record so those valid sessions
+            # can still pass the same ownership check without trusting request input.
+            owns_submission = student_owns_submission(current_user, sub.student_id, sub.roll_number)
+            if not owns_submission:
+                linked_students = db.scalars(
+                    select(Student).where(Student.user_id == current_user.get("sub"))
+                ).all()
+                owns_submission = any(
+                    student_owns_submission(
+                        current_user,
+                        sub.student_id,
+                        sub.roll_number,
+                        db_student_id=student.id,
+                    )
+                    for student in linked_students
+                )
+            if not owns_submission:
                 raise HTTPException(status_code=403, detail="Forbidden: You cannot download another student's graded PDF.")
             if not (sub.publication_status == "PUBLISHED" or is_exam_published(exam)):
                 raise HTTPException(

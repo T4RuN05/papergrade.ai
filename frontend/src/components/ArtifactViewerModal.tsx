@@ -620,7 +620,7 @@ export function ArtifactViewerModal({
       const timer = setTimeout(() => {
         setIsRendered(false);
         setIsExiting(false);
-      }, 200);
+      }, 340);
       return () => clearTimeout(timer);
     }
   }, [isOpen, isRendered]);
@@ -632,7 +632,7 @@ export function ArtifactViewerModal({
       onClose();
       setIsRendered(false);
       setIsExiting(false);
-    }, 200);
+    }, 340);
   }, [isExiting, onClose]);
 
   useEffect(() => {

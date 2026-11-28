@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState, useMemo } from "react";
+import React, { useEffect, useState, useMemo, useRef } from "react";
 import { AlignLeft, ChevronDown } from "lucide-react";
 import { DocStep } from "@/lib/helpDocsData";
 
@@ -8,6 +8,39 @@ export interface HelpTableOfContentsProps {
   steps: DocStep[];
   hasFaq?: boolean;
   variant?: "sidebar" | "inline";
+}
+
+function RollingPillText({ value, className = "" }: { value: string; className?: string }) {
+  const shownRef = useRef(value);
+  const [shown, setShown] = useState(value);
+  const [previous, setPrevious] = useState<string | null>(null);
+  const [rolling, setRolling] = useState(false);
+
+  useEffect(() => {
+    if (value === shownRef.current) return;
+    setPrevious(shownRef.current);
+    shownRef.current = value;
+    setShown(value);
+    setRolling(true);
+    const timer = window.setTimeout(() => {
+      setPrevious(null);
+      setRolling(false);
+    }, 240);
+    return () => window.clearTimeout(timer);
+  }, [value]);
+
+  return (
+    <span aria-live="polite" className={`relative block h-4 overflow-hidden [perspective:400px] ${className}`}>
+      {previous !== null && rolling && (
+        <span aria-hidden="true" className="absolute inset-x-0 top-0 block truncate toc-active-label-exit">
+          {previous}
+        </span>
+      )}
+      <span className={`block truncate ${rolling ? "toc-active-label-enter" : ""}`}>
+        {shown}
+      </span>
+    </span>
+  );
 }
 
 export function HelpTableOfContents({
@@ -124,21 +157,10 @@ export function HelpTableOfContents({
             <AlignLeft className="h-3.5 w-3.5 text-primary shrink-0" />
             <span className="text-xs font-semibold text-ink shrink-0">On this page</span>
             <span className="text-ink-faint text-xs shrink-0">·</span>
-            <span
-              aria-live="polite"
-              className="relative block h-4 min-w-0 flex-1 overflow-hidden"
-            >
-              <span key={activeId} className="block truncate toc-active-label-roll">
-                {activeLabel}
-              </span>
-            </span>
+            <RollingPillText value={activeLabel} className="min-w-0 flex-1" />
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
-            <span className="relative block h-4 overflow-hidden text-[11px] font-mono text-ink-muted tabular-nums">
-              <span key={activeId} className="block toc-active-label-roll">
-                {safeIdx + 1}/{totalSections}
-              </span>
-            </span>
+            <RollingPillText value={`${safeIdx + 1}/${totalSections}`} className="text-[11px] font-mono text-ink-muted tabular-nums" />
             <ChevronDown
               className={`h-4 w-4 text-ink-muted shrink-0 transition-transform duration-200 ${
                 inlineOpen ? "rotate-180" : "rotate-0"

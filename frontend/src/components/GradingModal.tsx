@@ -85,7 +85,7 @@ export function GradingModal({
       const timer = setTimeout(() => {
         setIsRendered(false);
         setIsExiting(false);
-      }, 200);
+      }, 340);
       return () => clearTimeout(timer);
     }
   }, [isOpen, isRendered]);
@@ -124,7 +124,7 @@ export function GradingModal({
       setIsRendered(false);
       setIsExiting(false);
       resetModalTransientState();
-    }, 250);
+    }, 340);
   }, [isExiting, onClose]);
 
   const { sheetRef, backdropRef, handleProps, resetStyles } = useDrawerDrag({

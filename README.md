@@ -1,16 +1,16 @@
 # PaperGrade AI — Enterprise Autonomous Evaluation & Assessment Integrity Platform
 
 > **The Definitive Technical Bible & Comprehensive Architectural Specification**  
-> *Version 2.5.0-PROD | Revision 2026.11 | Engineering Reference Manual*  
-> PaperGrade AI is an enterprise-grade, multi-tenant automated examination evaluation and assessment integrity platform. Engineered for coaching institutes, universities, and academic boards, it harnesses Google Gemini's multimodal reasoning to perform cursive handwriting transcription, question-to-answer mapping, spatial bounding-box localization, criteria-based rubric grading, and verbatim evidence extraction in a single multimodal pass. The platform guarantees pedagogical fairness through deterministic backend mathematical invariants, vector-annotated PDF exports, client-side canvas streaming, direct-to-CDN signed ingestion, a 100-key failover ring, and a time-decoupled batch grading daemon.
+> *Version 2.6.0-PROD | Revision 2026.11.28 | Engineering Reference Manual*
+> PaperGrade AI is an enterprise-grade, multi-tenant examination evaluation platform for coaching institutes, universities, and academic boards. It uses Google Gemini multimodal processing for handwriting transcription, question-to-answer mapping, spatial localization, rubric-based grading, and evidence extraction. The platform combines backend scoring invariants, vector-annotated PDF exports, client-side canvas streaming, signed direct-to-storage uploads, a configurable API-key pool, and an on-demand evaluation worker that stays dormant between batches.
 
 ---
 
 ## 📑 Master Table of Contents
 
 1. [Permanent Operational Directives & Core Invariants](#1-permanent-operational-directives--core-invariants)
-   - 1.1 Invariant 1: Strict Two-Phase Time-Decoupled Evaluation Window
-   - 1.2 Invariant 2: 24/7 External Keep-Alive Infrastructure Directive
+   - 1.1 Invariant 1: On-Demand Decoupled Evaluation (Dormant by Default)
+   - 1.2 Invariant 2: 24/7 External Keep-Alive & Health Monitoring
    - 1.3 Invariant 3: Pre-Authenticated Conduction Protocol
    - 1.4 Invariant 4: Tenancy & Production Safety Boundaries
 2. [Global System Architecture & Distributed Block Diagram](#2-global-system-architecture--distributed-block-diagram)
@@ -30,7 +30,7 @@
    - 4.5 Server OOM Elimination & Mathematical Memory Proofs
    - 4.6 Fallback Multipart Ingestion Path
 5. [Pattern B: Client-Side PDF.js Canvas Streaming & Dynamic CSS Clipping](#5-pattern-b-client-side-pdfjs-canvas-streaming--dynamic-css-clipping)
-   - 5.1 Zero-RAM PDF Delivery via HTTP 307 Temporary Redirects
+   - 5.1 Zero-RAM PDF Delivery via Pre-Signed URL
    - 5.2 High-DPI Canvas Rendering Pipeline & Retina Display Scaling
    - 5.3 Bounded LRU Document & Page Canvas Cache (`pdfCache.ts`)
    - 5.4 Client-Side Question Crop Rendering (`ClippedAnswerCrop.tsx`)
@@ -40,12 +40,12 @@
    - 6.3 Sub-0.2ms Conditional Evaluation Flow
    - 6.4 Supabase Realtime Logical Replication WebSockets
    - 6.5 Page Visibility Adaptive Polling & W3C WebPush Integration
-7. [Autonomous Persistent Background Worker Engine](#7-autonomous-persistent-background-worker-engine)
-   - 7.1 Multi-Threaded Daemon Architecture (`PersistentQueueWorker`)
+7. [On-Demand Evaluation Worker Engine](#7-on-demand-evaluation-worker-engine)
+   - 7.1 Dormant/Active State Machine (`PersistentQueueWorker`)
    - 7.2 Atomic Row Locking via PostgreSQL `SELECT ... FOR UPDATE SKIP LOCKED`
-   - 7.3 The 60-Second Watchdog Thread (Stale Job Auto-Recovery)
+   - 7.3 Watchdog & 30-Minute Safety Heartbeat (15-Minute Stale Recovery)
    - 7.4 429 Quota Exhaustion Circuit Breaker & Exponential Backoff
-   - 7.5 Lifespan Management & Memory Bounds (Render vs. VPS Sizing)
+   - 7.5 Lifespan Management & Memory Bounds (VPS Sizing)
    - 7.6 Asynchronous Background Notification & Audit Pruning
 8. [The AI Engine & Google Gemini Multimodal Pipeline](#8-the-ai-engine--google-gemini-multimodal-pipeline)
    - 8.1 Zero-OCR Multimodal Vision Paradigm
@@ -66,15 +66,15 @@
     - 10.2 15-Day Retention Policy (TTL) Architecture & FERPA/GDPR Compliance
     - 10.3 Scheduled Storage Purge Daemon Mechanics
     - 10.4 Permanent Academic Grade & Longitudinal BI Archiving
+    - 10.5 Google Drive BYOS: Flat Subject Layout & On-Demand Sync
 11. [Database Architecture & Schema Specification](#11-database-architecture--schema-specification)
     - 11.1 Supabase PostgreSQL 15 & PgBouncer Transaction Mode (`:6543`)
     - 11.2 SQLAlchemy 2.0 ORM Configuration & Health Verification
     - 11.3 Atomic Sequence Roll Number Generation (`C25-BVI-001`)
-    - 11.4 Complete Schema Inventory (24 Verified Database Tables)
+    - 11.4 Complete Schema Inventory (27 Verified Database Tables) & Master ER Diagram
     - 11.5 Performance Index Inventory & N+1 Query Elimination
-    - 11.6 Master Entity-Relationship (ER) Diagram
-12. [Exhaustive Backend API Router Catalog](#12-exhaustive-backend-api-router-catalog)
-    - Complete Reference of All 13 Routers & 50+ Endpoints
+12. [Backend API Router Catalog](#12-backend-api-router-catalog)
+    - Representative Contracts Across 15 Routers
 13. [Frontend Architecture & Next.js 14 App Router](#13-frontend-architecture--nextjs-14-app-router)
     - 13.1 Directory Topology & Layout Hierarchy
     - 13.2 Client-Side Context Mesh
@@ -82,14 +82,16 @@
     - 13.4 Spatial Document Canvas (`DocumentViewer.tsx`) & Verification Studio
     - 13.5 Student Mobile PWA & iOS Safari Banner Integration
     - 13.6 Academic Grace-Mark 404 Experience
+    - 13.7 Public Site, Structured Data & Crawl Surface
 14. [Observability, Telemetry & Quota Feasibility](#14-observability-telemetry--quota-feasibility)
     - 14.1 Real-Time Token Telemetry & Paid-Equivalent Cost Tracking
     - 14.2 Latency Percentiles ($P_{50}, P_{95}$)
     - 14.3 Mathematical Batch Concurrency & Capacity Modeling
 15. [DevOps, Deployment & Operations Runbook](#15-devops-deployment--operations-runbook)
-    - 15.1 Environment Configuration Matrix (`.env`)
-    - 15.2 Production Deployment Setup (Render + Vercel + Supabase)
+    - 15.1 Environment Configuration Reference
+    - 15.2 Production Deployment Setup (GigaNodes VPS + Vercel + Supabase)
     - 15.3 Emergency Troubleshooting Playbooks
+16. [Appendix A: Architecture Delta Since 2026-11-17](#appendix-a-architecture-delta-since-2026-11-17)
 
 ---
 
@@ -97,30 +99,33 @@
 
 The following operational directives are permanently codified into the PaperGrade AI architecture. They govern all runtime execution, infrastructure configuration, and testing boundaries.
 
-### 1.1 Invariant 1: Strict Two-Phase Time-Decoupled Evaluation Window
-PaperGrade AI strictly decouples the high-concurrency student ingestion window from the computationally intensive AI grading window:
+### 1.1 Invariant 1: On-Demand Decoupled Evaluation (Dormant by Default)
+PaperGrade AI separates student ingestion from computationally intensive AI grading. The former wall-clock gate (**8:00 PM IST**) has been retired. Evaluation is explicitly triggered and the worker is dormant between batches:
 
 ```
 ┌────────────────────────────────────────────────────────────────────────────────────────┐
-│                                  24-HOUR OPERATIONAL CYCLE                             │
+│                        ON-DEMAND EVALUATION LIFECYCLE                                  │
 ├──────────────────────────────────────────┬─────────────────────────────────────────────┤
-│   PHASE 1: DAYTIME (< 8:00 PM IST)       │     PHASE 2: OVERNIGHT (>= 8:00 PM IST)     │
-│   EXAM INGESTION & PORTAL BROWSING ONLY  │     BATCH EVALUATION & AI GRADING ONLY      │
+│   INGESTION (ALWAYS AVAILABLE)           │   EVALUATION (EXPLICITLY TRIGGERED)         │
+│   EXAMS, UPLOADS & PORTAL BROWSING       │   BATCH AI GRADING ONLY                     │
 ├──────────────────────────────────────────┼─────────────────────────────────────────────┤
-│ • Classes, tests, and student uploads.   │ • Classes finished; portal traffic near 0.  │
-│ • Cloud CDN direct PDF uploads.          │ • Background daemon grades queued scripts.  │
-│ • AI grading is STRICTLY FORBIDDEN.      │ • 100% CPU, RAM, & API quota dedicated.     │
-│ • 100% server CPU dedicated to HTTP/auth.│ • SLA: Results published next/next-to-next day│
+│ • Classes, tests, and student uploads.   │ • Root Admin presses "Start Evaluation".    │
+│ • Cloud CDN direct PDF uploads.          │ • Worker transitions DORMANT → ACTIVE.      │
+│ • No continuous queue polling while idle.│ • Queued scripts are graded FIFO.           │
+│ • API serves requests while worker sleeps.│ • Worker drains to DORMANT when queue empties│
 └──────────────────────────────────────────┴─────────────────────────────────────────────┘
 ```
 
-- **Daytime Window (< 8:00 PM IST):** All student exams, scanning, pre-signed upload handshakes, and portal queries execute during this period. Background AI grading workers are suspended. Server CPU, memory, and database connection pools are dedicated entirely to servicing student submissions without resource contention.
-- **Overnight Window ($\ge$ 8:00 PM IST):** Background grading daemons (`PersistentQueueWorker`) activate to process all queued answer sheets in batch mode overnight.
-- **Client Commitment SLA:** Results are officially published the **next day or next-to-next day** (never instant same-day results). This eliminates pressure on daytime API quotas and ensures thorough human audit capability.
+- **Dormant Baseline:** `PersistentQueueWorker` starts in `DORMANT` with zero evaluation worker threads and no continuous queue polling. A low-frequency 30-minute safety heartbeat checks for orphaned work.
+- **Explicit Trigger:** `POST /api/exams/{exam_id}/start-evaluation` (Root Admin only) verifies four prerequisites — the submission window is closed, the answer key is uploaded, an approved rubric exists, and the caller is authorized — then enqueues submissions and calls `queue_worker.wake_up()`.
+- **Automatic Drain:** The worker moves through `STARTING → ACTIVE → DRAINING → DORMANT`. It performs no grading when no `QUEUED` jobs remain.
+- **Publication Control:** Worker completion does not publish results automatically. Institute staff review and publish results through the application; the worker does not enforce a clock-based publication schedule.
 
-### 1.2 Invariant 2: 24/7 External Keep-Alive Infrastructure Directive
-- **Continuous External Monitoring:** The production backend API is continuously monitored and pinged 24/7 by an external uptime monitoring bot (UptimeRobot) at 5-minute intervals.
-- **Zero Cold-Start Latency:** The production application container remains permanently warm. Memory buffers, database connection pools, and background daemons (`PersistentQueueWorker`, notification pruners, stale-job watchdogs) remain continuously active in RAM.
+### 1.2 Invariant 2: 24/7 External Keep-Alive & Health Monitoring
+- **Continuous External Monitoring:** The production API at `https://api.papergradeai.in` is checked 24/7 by external uptime monitoring (UptimeRobot) at 5-minute intervals against `GET /api/status`.
+- **Resident API Process:** The GigaNodes VPS runs FastAPI under systemd behind Cloudflare, avoiding per-request serverless cold starts. Restarts and infrastructure incidents can still interrupt service.
+- **Dormant Is Healthy:** The evaluation worker is intentionally **not** kept hot. `GET /api/status` reports queue depth, and a 30-minute safety heartbeat re-wakes the worker only if orphaned `QUEUED` jobs are detected.
+- **Deploy Verification:** GitHub Actions polls `http://127.0.0.1:8000/api/status` for up to 60 seconds after every backend deploy and fails the run if the service does not recover.
 
 ### 1.3 Invariant 3: Pre-Authenticated Conduction Protocol
 - **7-Day Persistent Sessions:** Authentication tokens utilize 7-day expiration windows (`ACCESS_TOKEN_EXPIRE_MINUTES = 10080`) persisted in client browser `localStorage`.
@@ -137,9 +142,9 @@ PaperGrade AI strictly decouples the high-concurrency student ingestion window f
 
 ### 2.1 Macro Topology Overview
 PaperGrade AI separates concerns across three primary network tiers:
-1. **Client Tier (Vercel Edge):** Next.js 14 App Router, Web Workers for client-side PDF downscaling and assembly, PDF.js HTML5 Canvas streaming, and Supabase Realtime WebSocket listeners.
-2. **Application & Ingestion Tier (Render Cloud):** FastAPI running on Python 3.11, orchestrating HMAC pre-signed direct upload handshakes, sub-millisecond ETag conditional caching, PyMuPDF structural bounds validation, and background worker threads.
-3. **Data & Storage Tier (Supabase & Cloudflare R2 / Cloudinary):** PostgreSQL 15 accessed via PgBouncer transaction pooling (:6543) for relational state; Cloud CDN object storage for zero-RAM binary PDF and vector asset delivery.
+1. **Client Tier (Vercel Edge):** Next.js 14 App Router, Web Workers for client-side PDF downscaling and assembly, PDF.js HTML5 Canvas streaming, Supabase Realtime WebSocket listeners, and Google Identity Services sign-in.
+2. **Application & Ingestion Tier (GigaNodes EPYC VPS):** FastAPI running on Python 3.11 behind Cloudflare at `api.papergradeai.in`, deployed by GitHub Actions over SSH and supervised by systemd. It orchestrates HMAC pre-signed direct upload handshakes, sub-millisecond ETag conditional caching, PyMuPDF structural bounds validation, and on-demand worker threads.
+3. **Data & Storage Tier (Supabase, Cloudflare R2 / Cloudinary, Google Drive):** PostgreSQL 15 accessed via PgBouncer transaction pooling (`:6543`) for relational state; Cloudflare R2 (or Cloudinary) for zero-RAM binary PDF and vector asset delivery; optional student-owned Google Drive for flat-folder graded-PDF archives.
 
 ### 2.2 Distributed Block Diagram
 
@@ -155,9 +160,10 @@ flowchart TB
     end
 
     subgraph EdgeCDN["Edge & Direct-to-Cloud Storage Tier"]
-        Cloudinary["Cloudinary CDN / Cloudflare R2\n(Direct HMAC-SHA Ingestion & Signed Streaming)"]
+        Cloudinary["Cloudflare R2 (Primary) / Cloudinary\n(Direct HMAC-SHA Ingestion & Signed Streaming)"]
         SupabaseRT["Supabase Realtime Cluster\n(Logical Replication WebSockets :443)"]
         VAPID["W3C Web Push Gateway\n(Google FCM / Apple APNs / Mozilla)"]
+        GoogleDrive["Student Google Drive BYOS\n(drive.file, flat PaperGrade AI/<Subject> folders)"]
     end
 
     subgraph APITier["FastAPI Application Cluster (:8000)"]
@@ -165,8 +171,9 @@ flowchart TB
         MW_CORS["CORS & Request Profiling Middleware"]
         MW_Auth["JWT & Role Authorization Guard (7-Day Sessions)"]
         
-        subgraph Routers["FastAPI Routers (13 Dedicated Domains)"]
-            R_Auth["auth.py (JWT, Account Claim, Password Resets)"]
+        subgraph Routers["FastAPI Routers (15 Dedicated Domains)"]
+            R_Auth["auth.py (JWT, OTP Recovery, Session Ledger)"]
+            R_OAuth["oauth.py (Google Identity & Drive BYOS)"]
             R_Tenancy["tenancy.py (Institutes, Branches, Subjects, Batches)"]
             R_Exams["exams.py (Exams, Key Upload, Rubric Approval, Publishing)"]
             R_Subs["submissions.py (Direct CDN Upload, Validation, Purge)"]
@@ -178,7 +185,8 @@ flowchart TB
             R_Notifs["notifications.py (Push & In-App Center)"]
             R_Students["students.py (Unified ETag 304 Portal State)"]
             R_Analytics["analytics.py (Telemetry, Quotas, Feasibility)"]
-            R_Storage["storage.py (Pre-Signed GET/PUT URLs & 307 Redirects)"]
+            R_Storage["storage.py (Pre-Signed GET/PUT URLs)"]
+            R_Contact["contact.py (Public Pilot Inquiries)"]
         end
     end
 
@@ -193,19 +201,19 @@ flowchart TB
         S_Portal["PortalStateEpochManager (Sub-0.2ms RAM Version Vectors)"]
     end
 
-    subgraph WorkerPool["Autonomous Persistent Daemon Pool"]
+    subgraph WorkerPool["On-Demand Evaluation Worker (Dormant by Default)"]
         direction TB
-        PW_Master["PersistentQueueWorker (Daemon Thread Pool)"]
+        PW_Master["PersistentQueueWorker\n(DORMANT / STARTING / ACTIVE / DRAINING)"]
         PW_Lock["Atomic DB Row-Level Claiming (SKIP LOCKED)"]
-        PW_Watchdog["60s Watchdog Thread (5-Minute Stale Job Recovery)"]
+        PW_Heartbeat["30-Minute Safety Heartbeat\n(Detects Orphaned QUEUED Jobs)"]
+        PW_Watchdog["60s Watchdog Thread\n(15-Minute Stale Job Recovery)"]
         PW_Cooldown["Quota Backoff Manager (30s Cooldown on 429)"]
-        PW_TimeGate["Two-Phase Time Gate (Grades only >= 8:00 PM IST)"]
     end
 
     subgraph AIEngine["AI Inference Cluster (Google GenAI Python SDK)"]
         direction TB
         GeminiClient["GeminiGradingClient (100-Key Scanning Failover Ring)"]
-        PrimaryModel["gemini-3.8-flash (Primary, 65,536 Output Tokens)"]
+        PrimaryModel["gemini-3.8-flash (Primary, max output configured in grading client)"]
         Fallback1["gemini-3.6-flash (Tier 1 Fallback)"]
         Fallback2["gemini-3.5-flash (Tier 2 Fallback)"]
         ReevalModel["gemini-3.5-flash-lite (Targeted Single-Answer Re-eval)"]
@@ -213,15 +221,16 @@ flowchart TB
     end
 
     subgraph DataTier["Database Tier (Supabase PostgreSQL 15)"]
-        PG_Pooler["Supavisor / PgBouncer Transaction Pooler (:6543)\n(ThreadedConnectionPool, max 40 connections)"]
-        Tables["24 Normalized Relational Tables Across 5 Domains"]
+        PG_Pooler["Supavisor / PgBouncer Transaction Pooler (:6543)\n(QueuePool: 20 base + 20 overflow, 5s checkout, 900s recycle)"]
+        Tables["27 Normalized Relational Tables Across 6 Domains"]
     end
 
     %% Client Interactions
     ClientTier <-->|"REST API / HTTPS / Bearer JWT"| APITier
     StudentApp -->|"Direct Pre-Signed Multipart POST (0 Server RAM)"| Cloudinary
-    CanvasApp <-->|"HTTP 307 Redirects to Pre-Signed CDN URLs"| Cloudinary
+    CanvasApp <-->|"HTTP 307 or JSON Pre-Signed CDN URLs"| Cloudinary
     ClientTier <-->|"WebSocket Realtime Events"| SupabaseRT
+    ServiceTier -.->|"Optional graded-PDF archive (drive.file)"| GoogleDrive
     
     %% API & Services
     APITier --> ServiceTier
@@ -229,9 +238,8 @@ flowchart TB
     ServiceTier <--> EdgeCDN
     
     %% Workers & AI Engine
-    WorkerPool --> PW_TimeGate
-    PW_TimeGate --> ServiceTier
-    PW_TimeGate --> GeminiClient
+    WorkerPool --> ServiceTier
+    WorkerPool --> GeminiClient
     GeminiClient --> PrimaryModel
     PrimaryModel -.->|"429 Resource Exhausted"| Fallback1
     Fallback1 -.-> Fallback2
@@ -246,13 +254,14 @@ flowchart TB
 
 | Subsystem | Primary Technologies | Operational Mandate |
 | :--- | :--- | :--- |
-| **Frontend UI** | Next.js 14 (App Router), React 18, Tailwind CSS, Lucide Icons | Responsive spatial inspection canvas, mobile PWA student portal, Notion-grade warm/obsidian theme context. |
+| **Frontend UI** | Next.js 14 (App Router), React 18, Tailwind CSS, Lucide Icons, NumberFlow | Responsive spatial inspection canvas, mobile PWA student portal, Notion-grade warm/obsidian theme context, animated KPI counters. |
 | **Document Engine** | Web Worker, `OffscreenCanvas`, `pdf-lib`, PDF.js, PyMuPDF (`fitz`) | Client-side 1920px image downscaling, upright PDF compilation, client-side canvas streaming, vector annotations. |
-| **Backend API** | Python 3.11, FastAPI, Pydantic v2, Uvicorn | High-throughput async REST endpoints, HMAC-SHA upload signing, role authorization, ETag 304 fast paths. |
-| **Database** | PostgreSQL 15 (Supabase), PgBouncer (:6543), SQLAlchemy 2.0 | Transaction connection pooling, atomic roll numbers via row locks, composite B-tree indexing, 24 normalized tables. |
-| **Background Daemons**| Python `threading.Thread`, daemon pools, watchdog timer | Two-phase time-decoupled batch evaluation, 60s stale job recovery, async notification and audit table pruning. |
-| **AI Inference** | Google GenAI SDK (`google-genai`), Gemini 3.8/3.6/3.5 Flash | Single-pass multimodal grading, 100-key failover ring, 65,536 output token buffer, anti-parametric verification. |
-| **Storage Tier** | Cloudinary CDN, Cloudflare R2, Local SSD buffer | Pre-signed upload/download streaming, zero-server-RAM document delivery, automated 15-day TTL purge engine. |
+| **Backend API** | Python 3.11, FastAPI, Pydantic v2, Uvicorn, systemd | High-throughput REST endpoints, HMAC-SHA upload signing, role authorization, ETag 304 fast paths. |
+| **Database** | PostgreSQL 15 (Supabase), PgBouncer (`:6543`), SQLAlchemy 2.0 | LIFO `QueuePool` (20 + 20 overflow), composite B-tree indexing, Alembic migrations, 27 normalized tables across 6 domains. |
+| **Background Daemons**| Python `threading.Thread`, on-demand state machine, watchdog timer | No continuous queue polling while dormant; explicit wake via `start-evaluation`; 30-minute safety heartbeat; 15-minute stale-job recovery. |
+| **AI Inference** | Google GenAI SDK (`google-genai`), Gemini Flash model tiers | Single-pass multimodal grading, configurable API-key pool (up to 100 keys supported; active pool defaults to 5), configured output-token limit, anti-parametric verification. |
+| **Storage Tier** | Cloudflare R2 (primary), Cloudinary, Local SSD buffer, Google Drive BYOS | Pre-signed upload/download streaming, zero-server-RAM delivery, 15-day TTL purge, flat student-owned Drive archives. |
+| **Identity & Email** | JWT, Google Identity Services, OAuth 2.0, Brevo | 7-day sessions with server-side session ledger, email-first OTP recovery, Google sign-in, Drive consent and upstream revocation. |
 
 ---
 
@@ -378,7 +387,7 @@ In `pdfWorker.ts`:
 ```
 
 #### Step 1: Pre-Authorization & HMAC Signature Handshake
-- **Route:** `POST /api/v1/submissions/{exam_id}/request-upload` (`backend/app/routers/submissions.py`).
+- **Route:** `POST /api/submissions/{exam_id}/request-upload` (`backend/app/routers/submissions.py`).
 - **Enforcements:**
   1. **BOLA Check:** Verifies student role ownership (`clean_roll == current_user.roll_number`).
   2. **Active Window Check:** Verifies submission window is currently `OPEN` and not expired.
@@ -397,7 +406,7 @@ In `pdfWorker.ts`:
 - **RAM Impact:** **0 bytes** of binary stream pass through the FastAPI backend process.
 
 #### Step 3: Registration & PyMuPDF Structural Validation
-- **Route:** `POST /api/v1/submissions/{exam_id}/confirm-upload` (`backend/app/routers/submissions.py`).
+- **Route:** `POST /api/submissions/{exam_id}/confirm-upload` (`backend/app/routers/submissions.py`).
 - **Validation Pipeline:**
   1. Probes cloud storage via an HTTP `HEAD` request (`storage.file_exists(storage_key)`).
   2. Downloads the file header to verify size ($\le 7\text{ MB}$).
@@ -426,21 +435,26 @@ $$\text{Traditional Memory Consumption} = N \times S_{\text{upload}} \times M_{\
   The backend handles only lightweight JSON metadata requests ($< 1\text{ KB}$ each). Server memory stays constant at steady-state baseline (~178MB), completely eliminating OOM risks.
 
 ### 4.6 Fallback Multipart Ingestion Path
-If an adblocker, strict firewall, or network proxy blocks direct CDN uploads, the client automatically falls back to `POST /api/v1/submissions/{exam_id}/upload-single`. The backend validates that the payload is a pre-compiled canonical PDF ($\le 15$ pages, $\le 7$MB) and processes it safely through the local SSD buffer.
+If an adblocker, strict firewall, or network proxy blocks direct CDN uploads, the client automatically falls back to `POST /api/submissions/{exam_id}/upload-single`. The backend validates that the payload is a pre-compiled canonical PDF ($\le 15$ pages, $\le 7$MB) and processes it safely through the local SSD buffer.
 
 ---
 
 ## 5. Pattern B: Client-Side PDF.js Canvas Streaming & Dynamic CSS Clipping
 
-### 5.1 Zero-RAM PDF Delivery via HTTP 307 Temporary Redirects
+### 5.1 Zero-RAM PDF Delivery via Pre-Signed URL
 When viewing graded scripts or answer sheets in the spatial document viewer:
-- The client requests `GET /api/v1/submissions/{id}/pdf`.
+- The client requests `GET /api/submissions/{id}/pdf`.
 - The backend verifies role permissions and document retention status.
-- Instead of downloading the PDF into backend RAM and streaming bytes to the client, the backend returns an **HTTP 307 Temporary Redirect** pointing directly to a signed Cloud CDN URL:
+- Instead of downloading the PDF into backend RAM and streaming bytes to the client, the backend resolves a pre-signed storage URL and either:
+  1. Returns an **HTTP 307 Temporary Redirect** to that URL (default), or
+  2. Returns `{"url": "...", "direct": true}` when `?format=json` is requested. The frontend uses JSON mode for cross-origin PDF.js fetches to avoid the redirect changing the request origin to `null`.
   ```python
-  return RedirectResponse(url=presigned_cdn_url, status_code=status.HTTP_307_TEMPORARY_REDIRECT)
+  if format == "json":
+      return {"url": download_url, "direct": True}
+  return RedirectResponse(url=download_url, status_code=status.HTTP_307_TEMPORARY_REDIRECT)
   ```
-- The client browser streams the PDF directly from CDN edge caches. Zero PDF bytes buffer in server memory.
+- If storage cannot issue a signed URL, the endpoint degrades to a local `FileResponse` (or `{"url": None, "direct": False}` in JSON mode).
+- In every path, zero PDF bytes buffer in the FastAPI process.
 
 ### 5.2 High-DPI Canvas Rendering Pipeline
 In `frontend/src/components/PdfPageView.tsx`:
@@ -492,7 +506,7 @@ In `backend/app/services/portal_cache.py`, the backend maintains thread-safe in-
   $$\text{ETag} = W/"\{global\}-\{branch\}-\{user\}"$$
 
 ### 6.3 Sub-0.2ms Conditional Evaluation Flow
-1. Client polls `GET /api/v1/student/portal-state` with `If-None-Match: W/"..."`.
+1. Client polls `GET /api/student/portal-state` with `If-None-Match: W/"..."`.
 2. In `backend/app/routers/students.py`:
    ```python
    current_etag = PortalStateEpochManager.get_etag(branch_id=branch_id, user_id=user_id)
@@ -519,13 +533,16 @@ For instantaneous alert delivery without polling latency:
 
 ---
 
-## 7. Autonomous Persistent Background Worker Engine
+## 7. On-Demand Evaluation Worker Engine
 
-### 7.1 Multi-Threaded Daemon Architecture (`PersistentQueueWorker`)
-The grading engine operates as an autonomous daemon pool in `backend/app/worker/queue_worker.py`:
-- Spawns $N$ worker daemon threads (`MAX_EVALUATION_WORKERS`, default 1 on Render 512MB, up to 4–6 on 2GB+ VPS).
-- Runs in an infinite execution loop, continuously querying `evaluation_queue` for jobs with `status = 'QUEUED'`.
-- Enforces the **Two-Phase Time-Decoupled Rule**: worker threads sleep during daytime hours (< 8:00 PM IST) and activate automatically at 8:00 PM IST for overnight batch grading.
+### 7.1 Dormant/Active State Machine (`PersistentQueueWorker`)
+The grading engine is an on-demand thread pool in `backend/app/worker/queue_worker.py`, not an always-running daemon:
+- **`DORMANT`:** Zero evaluation worker threads and no continuous queue polling. This is the default state at boot and after a queue drain; a separate low-frequency safety heartbeat checks for orphaned work.
+- **`STARTING`:** Threads spin up and stale jobs older than 15 minutes are recovered.
+- **`ACTIVE`:** Up to `MAX_EVALUATION_WORKERS` threads (default `1`) claim and grade `QUEUED` jobs.
+- **`DRAINING`:** No `QUEUED` work remains; in-flight jobs finish, then the pool returns to `DORMANT` and joins its threads.
+- **Wake Sources:** `POST /api/exams/{id}/start-evaluation` calls `wake_up()` after enqueuing papers; FastAPI lifespan also wakes the worker at startup **only if** `has_pending_jobs()` finds unfinished work.
+- **Spacing:** A guaranteed **4.12-second inter-request delay** keeps the free-tier 15 RPM ceiling intact.
 
 ### 7.2 Atomic Row Locking via PostgreSQL `SELECT ... FOR UPDATE SKIP LOCKED`
 To prevent race conditions where multiple worker threads claim the same student paper:
@@ -539,15 +556,15 @@ FOR UPDATE SKIP LOCKED;
 ```
 Concurrent worker threads immediately skip rows locked by sibling workers, guaranteeing zero lock contention and strict FIFO order.
 
-### 7.3 The 60-Second Watchdog Thread (Stale Job Auto-Recovery)
+### 7.3 Watchdog & 30-Minute Safety Heartbeat (15-Minute Stale Recovery)
 If a container restarts, crashes, or deploys while an evaluation is in progress:
-- A dedicated daemon watchdog thread wakes every 60 seconds.
-- Scans for jobs stuck in `PROCESSING` whose `updated_at` timestamp is older than 5 minutes:
+- **Active Watchdog:** While `ACTIVE` or `DRAINING`, a watchdog wakes every 60 seconds and scans for jobs stuck in `PROCESSING` whose `updated_at` is older than **15 minutes**:
   ```sql
   SELECT submission_id FROM evaluation_queue 
-  WHERE status = 'PROCESSING' AND updated_at < NOW() - INTERVAL '5 minutes';
+  WHERE status = 'PROCESSING' AND updated_at < NOW() - INTERVAL '15 minutes';
   ```
-- Recovers stranded jobs back to `QUEUED`, increments `retry_count`, and logs an administrative alert.
+- **Safety Heartbeat:** A separate thread runs every **30 minutes** even while `DORMANT`. If it finds orphaned `QUEUED` jobs, it self-heals by calling `wake_up()`. If there is no work, it performs a single lightweight query and returns to sleep.
+- Recovered jobs return to `QUEUED`, `retry_count` is incremented, and an administrative alert is logged.
 
 ### 7.4 429 Quota Exhaustion Circuit Breaker & Exponential Backoff
 When Google Gemini returns HTTP 429 across all configured API keys:
@@ -555,13 +572,13 @@ When Google Gemini returns HTTP 429 across all configured API keys:
 - Resets submission status to `QUEUED` with `retry_count = 0`.
 - Enforces a mandatory **30-second cooldown period** before resuming polling, allowing remote API rate-limit windows to reset without burning retry allowances.
 
-### 7.5 Lifespan Management & Memory Bounds (Render vs. VPS Sizing)
+### 7.5 Lifespan Management & Memory Bounds (VPS Sizing)
 
 | Deployment Environment | RAM Allocation | CPU Allocation | Max Worker Threads | Concurrency Ceiling | Operational Notes |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Render Free / Starter** | 512 MB | 0.1–0.5 vCPU | **1 Worker** | ~30 Concurrent Students | Base memory ~178MB. Single PyMuPDF rasterization adds ~120MB. Safe from OOM with 1 worker thread. |
-| **GigaNodes EPYC VPS** | 2,048 MB (2 GB) | 1.0 Dedicated EPYC | **4 Workers** | 100+ Concurrent Students | Ample RAM runway. 4 parallel workers grade ~60–80 papers/hour overnight. |
-| **Dedicated Node** | 4,096 MB (4 GB) | 2.0 Dedicated EPYC | **6 Workers** | 250+ Concurrent Students | Enterprise campus capacity. Simultaneous batch evaluation across multiple exams. |
+| **GigaNodes EPYC VPS (Production)** | 2,048 MB (2 GB) | 1.0 Dedicated EPYC | **1 (default)** | 100+ Concurrent Students | Base memory ~178MB. Dormant worker costs 0 polling bytes; raise `MAX_EVALUATION_WORKERS` only after measuring headroom. |
+| **Dedicated Node** | 4,096 MB (4 GB) | 2.0 Dedicated EPYC | **4–6** | 250+ Concurrent Students | Enterprise campus capacity. Simultaneous batch evaluation across multiple exams. |
+| **Local Development** | Host RAM | Shared | **1** | Functional testing | SQLite fallback at `backend/data/papergrade.db`; no production throughput guarantees. |
 
 ### 7.6 Asynchronous Background Notification & Audit Pruning
 - **Table Size Maintenance:** Whenever notifications are generated, an asynchronous background thread runs `prune_all_notifications(keep_limit=50)`.
@@ -683,8 +700,9 @@ Whenever a teacher modifies marks or adjusts bounding box coordinates:
 ### 10.1 Storage Abstraction Hierarchy (`storage.py`)
 Exposes an abstract interface `StorageService` with runtime implementations:
 - **`LocalStorageService`:** Saves assets to `backend/data/` for local development and offline environments.
-- **`CloudinaryStorageService`:** Production CDN for direct HMAC signed uploads, asset storage, and pre-signed download streaming.
-- **`CloudflareR2StorageService`:** High-throughput S3-compatible object storage via Cloudflare R2 credentials.
+- **`CloudinaryStorageService`:** CDN for direct HMAC signed uploads, asset storage, and pre-signed download streaming.
+- **`CloudflareR2StorageService`:** High-throughput S3-compatible object storage via Cloudflare R2 credentials. Production reports `storage_backend: "r2"`.
+- **Google Drive (BYOS):** Not a primary `StorageService` backend. `google_drive_service.py` mirrors published graded PDFs into a student's own Drive after explicit connection (see 10.5).
 
 ### 10.2 15-Day Retention Policy (TTL) Architecture & FERPA/GDPR Compliance
 To comply with student privacy policies (FERPA/GDPR) and keep cloud storage expenditure near zero:
@@ -728,6 +746,17 @@ Document purge does **not** equal data loss. Numerical scores, criteria breakdow
 | **Criteria Breakdown & Rubrics** | PostgreSQL (`criterion_scores`)| **Permanent ($\infty$)** | Pedagogical scoring distribution, rubric fairness auditing. |
 | **Teacher Override Trail** | PostgreSQL (`audit_logs`) | **Permanent ($\infty$)** | Immutable accountability audit logs for institutional compliance. |
 | **LLM Inference Telemetry** | PostgreSQL (`api_usage_events`)| **Permanent ($\infty$)** | Historical cost tracking, latency percentiles, quota planning. |
+| **Google Drive Archive** | Student Drive (`drive.file`) | **Until student deletes it** | Optional student-owned copy of the graded PDF; not a system backup. |
+
+### 10.5 Google Drive BYOS: Flat Subject Layout & On-Demand Sync
+Students may connect their own Google Drive as a personal archive. This is **Bring Your Own Storage (BYOS)**, not the primary document store:
+- **Scope:** `drive.file` only. PaperGrade AI can see and manage only files it created or the student explicitly opened with it; it cannot enumerate the rest of the Drive.
+- **Consent & Tokens:** OAuth refresh tokens are encrypted at rest with `GOOGLE_STORAGE_ENCRYPTION_KEY` in `google_storage_connections`. Disconnecting revokes the token upstream with Google before clearing local state, without signing the user out of PaperGrade AI.
+- **Flat Folder Contract:** Files are written to `PaperGrade AI/<Subject>/` with **no year, month, exam, or date subfolders**. Subject names are sanitized to alphanumerics, spaces, `-`, and `_`.
+- **Deterministic Filenames:** `<roll_number>_<exam_title>_<exam_id_suffix>_Graded.pdf`. Before upload, the service looks up the same filename in the same subject folder, so re-sync updates rather than duplicates.
+- **On-Demand Sync:** Archival is triggered per submission (`POST /api/oauth/google/sync-submission/{submission_id}`), not by a background Drive crawler. `published_document_archives` tracks `PENDING / EXPORTED / FAILED / NOT_LINKED`, version number, SHA-256, and the Drive file ID.
+- **Quota Telemetry:** `GET /api/oauth/google/storage-quota` reports total Drive usage, the PaperGrade AI footprint, and a low-space warning. The settings UI renders this as a partitioned quota bar.
+- **Migration:** `scripts/migrate_gdrive_flat_layout.py` is an idempotent dry-run/apply tool that flattens legacy year/month/exam trees into the subject-folder contract.
 
 ---
 
@@ -739,16 +768,22 @@ PaperGrade AI runs on Supabase PostgreSQL 15 accessed via PgBouncer / Supavisor 
 - **Transaction Mode Rationale:** Physical database connections are held only for the microsecond duration of an active transaction, preventing connection pool exhaustion during concurrent student traffic bursts.
 
 ### 11.2 SQLAlchemy 2.0 ORM Configuration & Health Verification
-In `backend/app/db/session.py`:
+In `backend/app/db/session.py`, PostgreSQL uses a LIFO `QueuePool` to reuse warm TLS connections and avoid repeated WAN handshakes:
 ```python
 engine_kwargs = {
-    "pool_pre_ping": True,         # Heartbeat query before checkout prevents stale connection errors
-    "pool_recycle": 300,          # Recycles connections every 5 minutes to prevent remote drops
-    "pool_size": 15,              # Base steady-state connection pool
-    "max_overflow": 25,           # Burst capacity up to 40 concurrent checked-out connections
-    "pool_reset_on_return": "rollback",  # Guarantees no connections linger in idle in transaction
+    "poolclass": QueuePool,
+    "pool_size": 20,              # DB_POOL_SIZE default
+    "max_overflow": 20,           # DB_POOL_MAX_OVERFLOW default → 40 max
+    "pool_timeout": 5.0,          # Fail fast instead of queueing indefinitely
+    "pool_recycle": 900,          # 15-minute recycle for pooler-side idle drops
+    "pool_use_lifo": True,        # Reuse hottest connection first
+    "pool_pre_ping": False,       # Pre-ping disabled for transaction-pooler compatibility
 }
 ```
+- SQLite uses `check_same_thread=False` and `pool_pre_ping=True`.
+- `DB_POOL_TYPE=null` switches to `NullPool` as an escape hatch for pooler compatibility incidents.
+- TCP keepalives (`keepalives_idle=30`, `keepalives_interval=10`, `keepalives_count=5`) prevent silent Supabase-side connection drops.
+- Schema changes ship as **Alembic migrations** (`backend/alembic/versions`), applied automatically by the VPS deploy workflow before the service restarts.
 
 ### 11.3 Atomic Sequence Roll Number Generation (`C25-BVI-001`)
 Roll numbers follow an immutable institutional format:
@@ -756,7 +791,9 @@ $$\text{Roll Number} = \{\text{INSTITUTE\_CODE}\}-\{\text{BRANCH\_CODE}\}-\{\tex
 - **Row-Lock Allocation:** In `backend/app/routers/tenancy.py`, sequences are allocated using PostgreSQL row locks (`SELECT ... FOR UPDATE` on `branches`).
 - **Batch Code Deprecation:** The redundant manual `code` column was removed from `batches` via migration, eliminating human entry errors.
 
-### 11.4 Complete Schema Inventory (24 Verified Database Tables)
+### 11.4 Complete Schema Inventory (27 Verified Database Tables) & Master ER Diagram
+
+The 27 tables are grouped into six domains: **tenancy** (institutes, branches, subjects, batches, students), **auth** (users, password reset requests, user sessions), **academic** (exams, exam batches, submission windows, rubric versions), **grading** (submissions, answers, answer regions, criterion scores, evaluation queue, revaluation requests), **telemetry** (notifications, push subscriptions, technical reports, audit logs, API usage events, quota settings, experiment benchmarks), and **BYOS** (Google storage connections, published document archives).
 
 ```mermaid
 erDiagram
@@ -766,6 +803,8 @@ erDiagram
     branches ||--o{ users : "employs"
     batches ||--o{ students : "enrolls"
     users ||--o| students : "claims identity"
+    users ||--o{ user_sessions : "authenticates"
+    users ||--o| google_storage_connections : "connects Drive"
     branches ||--o{ exams : "schedules"
     exams ||--o{ exam_batches : "scopes"
     batches ||--o{ exam_batches : "assigned"
@@ -777,6 +816,7 @@ erDiagram
     answers ||--o{ answer_regions : "localizes"
     submissions ||--o{ evaluation_queue : "enqueues"
     submissions ||--o{ revaluation_requests : "appeals"
+    submissions ||--o{ published_document_archives : "archives"
     users ||--o{ notifications : "receives"
     users ||--o{ push_subscriptions : "registers"
     users ||--o{ password_reset_requests : "submits"
@@ -883,6 +923,9 @@ erDiagram
 | `idx_pwd_reset_status` | `password_reset_requests` | `status` | Branch Manager pending reset requests |
 | `idx_pwd_reset_branch` | `password_reset_requests` | `branch_id` | Filtering resets by campus |
 | `idx_tech_rep_status` | `technical_reports` | `status` | Open bug reports dashboard |
+| `idx_gconn_user` | `google_storage_connections` | `user_id` | BYOS connection lookup for a signed-in user |
+| `idx_pdoc_submission` | `published_document_archives` | `submission_id` | Drive archive version and status lookup |
+| `idx_pdoc_status` | `published_document_archives` | `archive_status` | Retrying `PENDING` / `FAILED` Drive exports |
 
 #### N+1 Query Elimination in Marks Ledger
 In `backend/app/routers/submissions.py` and `backend/app/routers/exams.py`, N+1 queries were replaced with batch array lookups:
@@ -897,90 +940,105 @@ Reduces database round-trips from $N + 1$ queries down to **2 queries for $N$ su
 
 ---
 
-## 12. Exhaustive Backend API Router Catalog
+## 12. Backend API Router Catalog
 
-The backend exposes 50+ endpoints across 13 dedicated routers plus root routes:
+The backend mounts **15 dedicated routers** plus health, status, and compatibility routes. The table below documents representative public and role-protected contracts; it is not a complete OpenAPI listing. Canonical paths use `/api/...`; legacy `/api/v1/...` requests are rewritten to the same handlers for compatibility.
 
 | Router | Method | Endpoint Path | Access Level | Description & Architectural Rationale |
 | :--- | :--- | :--- | :--- | :--- |
-| **Auth** | `POST` | `/api/v1/auth/login` | Public | Authenticates root admins, directors, managers, students; returns signed 7-day JWT. |
-| | `POST` | `/api/v1/auth/claim-account` | Public | Student claims roster account using roll-number and PIN. |
-| | `GET` | `/api/v1/auth/me` | Authenticated | Fetches user profile, branch affiliation, and role permissions. |
-| | `POST` | `/api/v1/auth/forgot-password/request`| Public | Initiates student password reset request for manager review. |
-| | `GET` | `/api/v1/auth/password-resets` | Manager/Director| Lists pending student password reset requests within branch. |
-| | `POST` | `/api/v1/auth/password-resets/{id}/approve` | Manager/Director| Approves reset request and generates one-time cryptographic token. |
-| | `POST` | `/api/v1/auth/password-resets/{id}/reject` | Manager/Director| Rejects reset request with audit comment. |
-| | `POST` | `/api/v1/auth/create-user` | Root Admin | Provisions staff or director account. |
-| | `GET` | `/api/v1/auth/users` | Admin/Director | Lists registered users filtered by branch and role. |
-| **Tenancy** | `GET` | `/api/v1/tenancy/institutes` | Root Admin | Lists all enrolled educational institutions. |
-| | `POST` | `/api/v1/tenancy/institutes` | Root Admin | Provisions a new institutional tenant. |
-| | `DELETE`| `/api/v1/tenancy/institutes/{id}` | Root Admin | Soft-deletes institute with 7-day recovery grace period. |
-| | `POST` | `/api/v1/tenancy/institutes/{id}/restore` | Root Admin | Restores soft-deleted institute within 7-day grace window. |
-| | `GET` | `/api/v1/tenancy/branches` | Authenticated | Lists campuses (scoped by institute or user permissions). |
-| | `POST` | `/api/v1/tenancy/branches` | Root Admin | Provisions a new campus with unique code and geographical city. |
-| | `GET` | `/api/v1/tenancy/subjects` | Authenticated | Lists academic courses and subjects scoped to branch. |
-| | `POST` | `/api/v1/tenancy/institutes/{id}/subjects` | Root Admin | Adds an official course/subject definition. |
-| | `GET` | `/api/v1/tenancy/batches` | Manager/Director| Lists academic student cohorts within branch. |
-| | `POST` | `/api/v1/tenancy/batches` | Branch Manager | Provisions an academic cohort/batch within a branch. |
-| | `DELETE`| `/api/v1/tenancy/batches/{id}` | Branch Manager | Deletes academic batch. |
-| | `GET` | `/api/v1/tenancy/batches/{id}/students` | Manager/Director| Roster lookup of enrolled students in a cohort. |
-| | `POST` | `/api/v1/tenancy/batches/{id}/students` | Branch Manager | Enrolls a student with atomic roll sequence. |
-| | `POST` | `/api/v1/tenancy/batches/{id}/import-students`| Branch Manager | Bulk Excel roster ingestion with atomic row-locked sequence allocation. |
-| **Exams** | `GET` | `/api/v1/exams` | Manager/Director| Lists exams scoped to user branch; batch-loads window status. |
-| | `POST` | `/api/v1/exams` | Manager/Director| Creates exam record; uploads question paper. |
-| | `GET` | `/api/v1/exams/{id}` | Manager/Director| Fetches exam details, rubric versions, and evaluation stats. |
-| | `DELETE`| `/api/v1/exams/{id}` | Root Admin | **Cascade Deletion:** Permanently purges exam, rubrics, submissions, and CDN assets. |
-| | `POST` | `/api/v1/exams/{id}/answer-key` | Root Admin | Uploads official answer key PDF. |
-| | `POST` | `/api/v1/exams/{id}/question-paper` | Manager/Director| Replaces master question paper PDF. |
-| | `POST` | `/api/v1/exams/{id}/generate-rubric` | Root Admin | Executes agentic Gemini multimodal rubric extraction. |
-| | `POST` | `/api/v1/exams/{id}/rubric/approve` | Root Admin | Locks approved rubric version as immutable evaluation contract. |
-| | `POST` | `/api/v1/exams/{id}/rubric/unlock` | Root Admin | Unlocks rubric back to draft state for modifications. |
-| | `POST` | `/api/v1/exams/{id}/start-evaluation` | Manager/Director| Enqueues submissions for batch grading (enforces window closed & approved rubric). |
-| | `POST` | `/api/v1/exams/{id}/publish` | Manager/Director| Publishes finalized results to student portal. |
-| | `GET` | `/api/v1/exams/{id}/evaluation-status` | Manager/Director| High-speed (<5ms) polling endpoint for real-time progress bar. |
-| | `GET` | `/api/v1/exams/{id}/rankings` | Manager/Director| Calculates and returns class rankings and score distribution. |
-| **Submissions** | `GET` | `/api/v1/submissions` | Authenticated | Lists submissions with role-based filtering. |
-| | `POST` | `/api/v1/submissions/{exam_id}/request-upload` | Student | Step 1 of direct upload: verifies window, returns HMAC signed CDN ticket. |
-| | `POST` | `/api/v1/submissions/{exam_id}/confirm-upload` | Student | Step 3 of direct upload: validates PDF bounds via PyMuPDF, registers submission. |
-| | `POST` | `/api/v1/submissions/{exam_id}/upload-single` | Authenticated | Fallback multipart upload path for restricted firewalls. |
-| | `GET` | `/api/v1/submissions/{id}` | Authenticated | Returns detailed evaluation breakdown with criteria, bboxes, and transcripts. |
-| | `GET` | `/api/v1/submissions/{id}/pdf` | Authenticated | Returns HTTP 307 redirect to pre-signed CDN download URL (0 server RAM). |
-| | `GET` | `/api/v1/submissions/exam/{exam_id}` | Manager/Director| Lists all student submissions enrolled under an exam. |
-| | `POST` | `/api/v1/submissions/purge-expired` | Root Admin | Triggers scheduled sweep of the 15-day storage retention purge engine. |
+| **Auth** | `POST` | `/api/auth/login` | Public | Authenticates root admins, directors, managers, students; returns signed 7-day JWT. |
+| | `POST` | `/api/auth/claim-account` | Public | Student claims roster account using roll-number and PIN. |
+| | `GET` | `/api/auth/me` | Authenticated | Fetches user profile, branch affiliation, and role permissions. |
+| | `POST` | `/api/auth/forgot-password/request`| Public | Initiates email-first OTP recovery and returns an obfuscated status handle. |
+| | `POST` | `/api/auth/forgot-password/verify-otp` | Public | Verifies the 6-digit OTP and issues a short-lived reset grant. |
+| | `POST` | `/api/auth/forgot-password/reset` | Public | Completes the password reset after OTP verification. |
+| | `POST` | `/api/auth/change-password` | Authenticated | Changes the caller's password and rotates the session ledger. |
+| | `GET` | `/api/auth/sessions` | Authenticated | Lists active devices/sessions with timestamps and client metadata. |
+| | `DELETE`| `/api/auth/sessions/{id}` | Authenticated | Revokes one active session by ID. |
+| | `DELETE`| `/api/auth/sessions` | Authenticated | Revokes all other sessions while keeping the current one. |
+| | `GET` | `/api/auth/password-resets` | Manager/Director| Lists pending student password reset requests within branch. |
+| | `POST` | `/api/auth/password-resets/{id}/approve` | Manager/Director| Approves reset request and generates one-time cryptographic token. |
+| | `POST` | `/api/auth/password-resets/{id}/reject` | Manager/Director| Rejects reset request with audit comment. |
+| | `POST` | `/api/auth/create-user` | Root Admin | Provisions staff or director account. |
+| | `GET` | `/api/auth/users` | Admin/Director | Lists registered users filtered by branch and role. |
+| **Tenancy** | `GET` | `/api/tenancy/institutes` | Root Admin | Lists all enrolled educational institutions. |
+| | `POST` | `/api/tenancy/institutes` | Root Admin | Provisions a new institutional tenant. |
+| | `DELETE`| `/api/tenancy/institutes/{id}` | Root Admin | Soft-deletes institute with 7-day recovery grace period. |
+| | `POST` | `/api/tenancy/institutes/{id}/restore` | Root Admin | Restores soft-deleted institute within 7-day grace window. |
+| | `GET` | `/api/tenancy/branches` | Authenticated | Lists campuses (scoped by institute or user permissions). |
+| | `POST` | `/api/tenancy/branches` | Root Admin | Provisions a new campus with unique code and geographical city. |
+| | `GET` | `/api/tenancy/subjects` | Authenticated | Lists academic courses and subjects scoped to branch. |
+| | `POST` | `/api/tenancy/institutes/{id}/subjects` | Root Admin | Adds an official course/subject definition. |
+| | `GET` | `/api/tenancy/batches` | Manager/Director| Lists academic student cohorts within branch. |
+| | `POST` | `/api/tenancy/batches` | Branch Manager | Provisions an academic cohort/batch within a branch. |
+| | `DELETE`| `/api/tenancy/batches/{id}` | Branch Manager | Deletes academic batch. |
+| | `GET` | `/api/tenancy/batches/{id}/students` | Manager/Director| Roster lookup of enrolled students in a cohort. |
+| | `POST` | `/api/tenancy/batches/{id}/students` | Branch Manager | Enrolls a student with atomic roll sequence. |
+| | `POST` | `/api/tenancy/batches/{id}/import-students`| Branch Manager | Bulk Excel roster ingestion with atomic row-locked sequence allocation. |
+| **Exams** | `GET` | `/api/exams` | Manager/Director| Lists exams scoped to user branch; batch-loads window status. |
+| | `POST` | `/api/exams` | Manager/Director| Creates exam record; uploads question paper. |
+| | `GET` | `/api/exams/{id}` | Manager/Director| Fetches exam details, rubric versions, and evaluation stats. |
+| | `DELETE`| `/api/exams/{id}` | Root Admin | **Cascade Deletion:** Permanently purges exam, rubrics, submissions, and CDN assets. |
+| | `POST` | `/api/exams/{id}/answer-key` | Root Admin | Uploads official answer key PDF. |
+| | `POST` | `/api/exams/{id}/question-paper` | Manager/Director| Replaces master question paper PDF. |
+| | `POST` | `/api/exams/{id}/generate-rubric` | Root Admin | Executes agentic Gemini multimodal rubric extraction. |
+| | `POST` | `/api/exams/{id}/rubric/approve` | Root Admin | Locks approved rubric version as immutable evaluation contract. |
+| | `POST` | `/api/exams/{id}/rubric/unlock` | Root Admin | Unlocks rubric back to draft state for modifications. |
+| | `POST` | `/api/exams/{id}/start-evaluation` | Root Admin | Enqueues submissions and wakes the dormant worker after verifying closed window, answer key, and approved rubric. |
+| | `POST` | `/api/exams/{id}/publish` | Manager/Director| Publishes finalized results to student portal. |
+| | `GET` | `/api/exams/{id}/evaluation-status` | Manager/Director| High-speed (<5ms) polling endpoint for real-time progress bar. |
+| | `GET` | `/api/exams/{id}/rankings` | Manager/Director| Calculates and returns class rankings and score distribution. |
+| **Submissions** | `GET` | `/api/submissions` | Authenticated | Lists submissions with role-based filtering. |
+| | `POST` | `/api/submissions/{exam_id}/request-upload` | Student | Step 1 of direct upload: verifies window, returns HMAC signed CDN ticket. |
+| | `POST` | `/api/submissions/{exam_id}/confirm-upload` | Student | Step 3 of direct upload: validates PDF bounds via PyMuPDF, registers submission. |
+| | `POST` | `/api/submissions/{exam_id}/upload-single` | Authenticated | Fallback multipart upload path for restricted firewalls. |
+| | `GET` | `/api/submissions/{id}` | Authenticated | Returns detailed evaluation breakdown with criteria, bboxes, and transcripts. |
+| | `GET` | `/api/submissions/{id}/pdf` | Authenticated | Returns a pre-signed storage URL; JSON mode supports direct cross-origin PDF.js fetches, while ordinary navigation redirects (0 server RAM). |
+| | `GET` | `/api/submissions/exam/{exam_id}` | Manager/Director| Lists all student submissions enrolled under an exam. |
+| | `POST` | `/api/submissions/purge-expired` | Root Admin | Triggers scheduled sweep of the 15-day storage retention purge engine. |
 | **Grading** | `POST` | `/api/grading/answers/{sub_id}/{ans_id}/edit` | Teacher/Manager | Records manual override, updates scores, and logs immutable audit trail. |
 | | `POST` | `/api/grading/answers/{sub_id}/{ans_id}/reevaluate` | Teacher/Manager | Targeted second-opinion re-evaluation of answer crop via Gemini Flash-Lite. |
 | | `POST` | `/api/grading/regions/{sub_id}/{reg_id}/edit` | Teacher/Manager | Updates bounding box coordinates after dragging handles on canvas. |
 | | `POST` | `/api/grading/regions/{sub_id}/add` | Teacher/Manager | Manually registers a new answer bounding box. |
 | | `DELETE`| `/api/grading/regions/{sub_id}/{reg_id}` | Teacher/Manager | Deletes an invalid bounding box region. |
 | | `GET` | `/api/grading/page-image/{sub_id}/{page_num}`| Authenticated | Serves full 150 DPI raster image of a student answer page. |
-| **Windows** | `POST` | `/api/v1/windows/{exam_id}/open` | Branch Manager | Opens timed submission window with defined duration and grace period. |
-| | `GET` | `/api/v1/windows/{exam_id}/status` | Authenticated | Returns exact seconds remaining for real-time PWA countdown timers. |
-| | `POST` | `/api/v1/windows/{exam_id}/close` | Branch Manager | Administratively hard-closes window, cutting off student uploads. |
-| | `POST` | `/api/v1/windows/{exam_id}/reopen` | Branch Manager | Reopens window for unsubmitted students with audit justification. |
-| **Revaluation** | `POST` | `/api/v1/revaluation/{sub_id}/request` | Student | Files 7-day student revaluation dispute on specific questions. |
-| | `GET` | `/api/v1/revaluation/my-requests` | Student | Lists student's own filed revaluation disputes and statuses. |
-| | `GET` | `/api/v1/revaluation/requests` | Manager/Director| Lists pending revaluation requests across campus. |
-| | `POST` | `/api/v1/revaluation/{request_id}/resolve` | Manager/Director| Resolves dispute (100% Zero-AI human decision). |
+| **Windows** | `POST` | `/api/windows/{exam_id}/open` | Branch Manager | Opens timed submission window with defined duration and grace period. |
+| | `GET` | `/api/windows/{exam_id}/status` | Authenticated | Returns exact seconds remaining for real-time PWA countdown timers. |
+| | `POST` | `/api/windows/{exam_id}/close` | Branch Manager | Administratively hard-closes window, cutting off student uploads. |
+| | `POST` | `/api/windows/{exam_id}/reopen` | Branch Manager | Reopens window for unsubmitted students with audit justification. |
+| **Revaluation** | `POST` | `/api/revaluation/{sub_id}/request` | Student | Files 7-day student revaluation dispute on specific questions. |
+| | `GET` | `/api/revaluation/my-requests` | Student | Lists student's own filed revaluation disputes and statuses. |
+| | `GET` | `/api/revaluation/requests` | Manager/Director| Lists pending revaluation requests across campus. |
+| | `POST` | `/api/revaluation/{request_id}/resolve` | Manager/Director| Resolves dispute (100% Zero-AI human decision). |
 | **Exports** | `GET` | `/api/exports/pdf/{sub_id}` | Authenticated | Streams PyMuPDF vector-annotated PDF (blocked for students until published). |
 | | `GET` | `/api/exports/marks-csv/{exam_id}` | Manager/Director| Generates complete class scorecard in CSV format. |
 | | `GET` | `/api/exports/batch-zip/{batch_id}` | Manager/Director| Compiles all graded PDFs for an entire batch into a downloadable ZIP archive. |
-| **Notifications**| `GET` | `/api/v1/notifications` | Authenticated | Fetches user in-app notifications. |
-| | `POST` | `/api/v1/notifications/push-subscription` | Authenticated | Registers client device VAPID push token for browser push delivery. |
-| | `POST` | `/api/v1/notifications/push-unsubscribe` | Authenticated | Revokes registered browser push subscription. |
-| | `GET` | `/api/v1/notifications/vapid-public-key` | Authenticated | Returns VAPID public key for browser push registration. |
-| | `POST` | `/api/v1/notifications/{id}/read` | Authenticated | Marks a single notification as read. |
-| | `POST` | `/api/v1/notifications/read-all` | Authenticated | Marks all user notifications as read in one batch. |
-| **Reports** | `POST` | `/api/v1/reports` | Authenticated | Submits technical issue report with up to 3 screenshots. |
-| | `GET` | `/api/v1/reports/my` | Authenticated | Lists issues submitted by current user. |
-| | `GET` | `/api/v1/reports` | Root Admin | Administrative ticket triage queue across all tenants. |
-| | `PATCH` | `/api/v1/reports/{report_id}` | Root Admin | Updates ticket status (`IN_PROGRESS`, `RESOLVED`) with admin notes. |
-| **Students** | `GET` | `/api/v1/student/portal-state` | Student | Unified high-performance endpoint with sub-0.2ms ETag 304 fast path. |
-| | `GET` | `/api/v1/student/past-submissions` | Student | Paginated past exams endpoint for student portal infinite scrolling. |
-| **Analytics** | `GET` | `/api/v1/analytics/telemetry` | Root Admin | Real-time token consumption, latency percentiles ($P_{50}, P_{95}$), and costs. |
-| | `POST` | `/api/v1/analytics/quota-settings` | Root Admin | Updates custom RPM, TPM, and RPD limits per user. |
-| | `POST` | `/api/v1/analytics/benchmark` | Root Admin | Triggers model benchmarking run on test exams. |
-| **Storage** | `GET` | `/api/v1/storage/download` | Authenticated | Generates pre-signed GET URL for direct-from-storage asset retrieval. |
-| | `PUT` | `/api/v1/storage/upload` | Authenticated | Direct pre-signed upload handler for large binary objects. |
+| **Notifications**| `GET` | `/api/notifications` | Authenticated | Fetches user in-app notifications. |
+| | `POST` | `/api/notifications/push-subscription` | Authenticated | Registers client device VAPID push token for browser push delivery. |
+| | `POST` | `/api/notifications/push-unsubscribe` | Authenticated | Revokes registered browser push subscription. |
+| | `GET` | `/api/notifications/vapid-public-key` | Authenticated | Returns VAPID public key for browser push registration. |
+| | `POST` | `/api/notifications/{id}/read` | Authenticated | Marks a single notification as read. |
+| | `POST` | `/api/notifications/read-all` | Authenticated | Marks all user notifications as read in one batch. |
+| **Reports** | `POST` | `/api/reports` | Authenticated | Submits technical issue report with up to 3 screenshots. |
+| | `GET` | `/api/reports/my` | Authenticated | Lists issues submitted by current user. |
+| | `GET` | `/api/reports` | Root Admin | Administrative ticket triage queue across all tenants. |
+| | `PATCH` | `/api/reports/{report_id}` | Root Admin | Updates ticket status (`IN_PROGRESS`, `RESOLVED`) with admin notes. |
+| **Students** | `GET` | `/api/student/portal-state` | Student | Unified high-performance endpoint with sub-0.2ms ETag 304 fast path. |
+| | `GET` | `/api/student/past-submissions` | Student | Paginated past exams endpoint for student portal infinite scrolling. |
+| **Analytics** | `GET` | `/api/analytics/telemetry` | Root Admin | Real-time token consumption, latency percentiles ($P_{50}, P_{95}$), and costs. |
+| | `POST` | `/api/analytics/quota-settings` | Root Admin | Updates custom RPM, TPM, and RPD limits per user. |
+| | `POST` | `/api/analytics/benchmark` | Root Admin | Triggers model benchmarking run on test exams. |
+| **Storage** | `GET` | `/api/storage/download` | Authenticated | Generates pre-signed GET URL for direct-from-storage asset retrieval. |
+| | `PUT` | `/api/storage/upload` | Authenticated | Authenticated upload proxy for large binary objects when direct CDN PUT is unavailable. |
+| **Google OAuth & BYOS** | `GET` | `/api/oauth/google/config` | Public | Returns the public Google client ID and supported scopes for GIS. |
+| | `POST` | `/api/oauth/google/verify-id-token` | Public | Verifies a Google ID token, links the identity, and issues a PaperGrade JWT. |
+| | `GET` | `/api/oauth/google/authorize` | Authenticated | Builds the Drive consent URL (`drive.file`) with a state nonce. |
+| | `GET` | `/api/oauth/google/callback` | Public | Exchanges the authorization code, encrypts the refresh token, and links Drive. |
+| | `GET` | `/api/oauth/google/status` | Authenticated | Returns connection state, Google email, and last sync timestamp. |
+| | `POST` | `/api/oauth/google/disconnect` | Authenticated | Revokes the Google token upstream and clears the local connection. |
+| | `GET` | `/api/oauth/google/storage-quota` | Authenticated | Returns total Drive usage, PaperGrade footprint, and low-space warning. |
+| | `POST` | `/api/oauth/google/sync-submission/{id}` | Authenticated | On-demand archival of one graded PDF into the flat subject folder. |
+| **Contact** | `POST` | `/api/contact/pilot` | Public | Receives public pilot/contact inquiries with spam throttling. |
 
 ---
 
@@ -1067,6 +1125,12 @@ A custom branded 404 experience featuring academic Easter eggs:
 - *"No Negative Marking Here (404 — Question Not in Syllabus)"*
 - Displays a mock answer sheet with a teacher's red-ink stamp awarding `+0.5 / 0 Grace Marks` for exploring uncharted routes, with a one-click button returning students to their exam portal.
 
+### 13.7 Public Site, Structured Data & Crawl Surface
+- **Public routes:** The marketing landing page, About, Contact, FAQ, Privacy Policy, and Terms pages are available without an account. The Contact page submits pilot inquiries to `POST /api/contact/pilot`.
+- **Authenticated manual:** `/help` contains operational procedures and requires a signed-in account for every role. It retains the authenticated role's application shell and is excluded from public sitemap and search indexing.
+- **Crawl metadata:** Public content pages use canonical metadata and applicable structured data. The sitemap and `llms.txt` describe public pages only; `robots.txt` blocks private application routes. IndexNow submission is attached to the frontend deployment workflow.
+- **Navigation behavior:** Public pages share the public site navigation; authenticated workspace links route each signed-in role to its own portal. Login and student-ID claim remain public entry points.
+
 ---
 
 ## 14. Observability, Telemetry & Quota Feasibility
@@ -1075,34 +1139,30 @@ A custom branded 404 experience featuring academic Easter eggs:
 Every multimodal Gemini call writes an immutable record to `api_usage_events`:
 - **Logged Fields:** `model_name`, `input_tokens`, `output_tokens`, `thinking_tokens`, `cached_tokens`, `duration_ms`, `http_status`, `success`, `estimated_cost_usd`.
 - **Post-Validation Logging:** Telemetry logs `success = True` **only after Pydantic schema validation succeeds**. If the API returns HTTP 200 but deserialization fails, it is recorded as `success = False` to prevent false observability metrics.
-- **Cost Formulation (Gemini 3.8 Flash Pricing):**
-  $$\text{Cost} = \frac{\text{Input Tokens}}{10^6} \times \$0.10 + \frac{\text{Output Tokens}}{10^6} \times \$0.40$$
+- **Estimated cost:** The application applies its versioned model-tier rates in `backend/app/gemini/pricing.py` (currently tagged `2026-03-gemini-flash`), including cached-input and thinking-token treatment. These are internal paid-equivalent estimates, not live billing data; review the pricing table when provider rates or model tiers change.
 
 ### 14.2 Latency Percentiles ($P_{50}, P_{95}$)
-Based on 500+ production evaluations across 5–10 page handwritten answer scripts:
+Historical observed sample of 500+ production evaluations across 5–10 page handwritten answer scripts (not a service-level target; refresh from telemetry before using as a current capacity commitment):
 - **$P_{50}$ Latency:** **14.2 seconds** per submission (including visual analysis, handwriting transcription, bounding box localization, and criterion evaluation).
 - **$P_{95}$ Latency:** **26.8 seconds** per submission (observed on dense 10-page papers with multiple diagrams and derivations).
 
-### 14.3 Mathematical Batch Concurrency & Capacity Modeling
+### 14.3 Batch Capacity Model (Illustrative)
 
-#### 41-Student Single Batch Analysis (Borivali Campus `br_c25_acbdd4d8`)
-- **Ingestion Window (< 8:00 PM IST):**
-  - All 41 students pre-authenticated via 7-day JWT tokens (0 bcrypt hashing operations).
-  - All 41 canonical PDFs uploaded directly to Cloud CDN edge (0 bytes server RAM).
-  - Backend processes 41 `request-upload` and 41 `confirm-upload` calls over a 3-minute window (~0.45 req/sec).
-  - Result: **0% server CPU spike, 0 MB memory buffer, 100% submission success.**
-- **Overnight Batch Grading ($\ge$ 8:00 PM IST):**
-  - 41 papers graded sequentially by `PersistentQueueWorker`.
-  - Pacing delay: 4.12s between calls. Average paper grading duration: ~18 seconds.
-  - Total batch grading duration:
-    $$41 \times (18\text{s} + 4.12\text{s}) \approx 907\text{ seconds (15.1 minutes)}$$
-  - Result: Complete batch graded before 8:30 PM IST with zero 429 quota exhaustion.
+For a 41-submission batch, direct-to-storage upload separates upload traffic from evaluation work. The backend handles upload-ticket and confirmation requests; PDF bytes do not pass through backend memory on the signed-upload path. Evaluation begins when an authorized administrator starts a batch after the submission window is closed and the answer key and approved rubric are ready. There is no fixed time-of-day gate.
+
+With the default single evaluation worker, using the historical planning assumptions of about 18 seconds of model work plus 4.12 seconds pacing per submission gives:
+
+$$41 \times (18\text{s} + 4.12\text{s}) \approx 907\text{ seconds (15.1 minutes)}$$
+
+Treat this as a rough capacity estimate from queue start, not a completion guarantee. Actual duration depends on page count, model latency, retries, quota backoff, and configured worker/key capacity. The 41-student ingestion figures and latency samples elsewhere in this section are historical observations, not service-level commitments.
 
 ---
 
 ## 15. DevOps, Deployment & Operations Runbook
 
-### 15.1 Environment Configuration Matrix (`.env`)
+### 15.1 Environment Configuration Reference
+
+The backend reads environment variables through `backend/app/config.py`; frontend build-time variables are read by the Next.js app. Configure production values in the VPS service environment and Vercel project settings. The repository does not provide a checked-in `.env.example`. The names below are the current configuration keys; values are illustrative only.
 
 ```ini
 # ==============================================================================
@@ -1110,16 +1170,20 @@ Based on 500+ production evaluations across 5–10 page handwritten answer scrip
 # ==============================================================================
 ENVIRONMENT=production
 DEBUG=False
-SECRET_KEY=generate_a_64_char_cryptographically_secure_random_key
+JWT_SECRET=<strong-random-secret>
+ACCESS_TOKEN_EXPIRE_MINUTES=10080
+FRONTEND_URL=https://www.papergradeai.in
 
 # ==============================================================================
 # DATABASE (SUPABASE POSTGRESQL TRANSACTION POOLER :6543)
 # ==============================================================================
 # Must use transaction pooler port 6543, not session port 5432
 DATABASE_URL=postgresql://postgres.xxx:password@aws-0-ap-south-1.pooler.supabase.com:6543/postgres
-DB_POOL_SIZE=15
-DB_MAX_OVERFLOW=25
-DB_POOL_RECYCLE=300
+DB_POOL_TYPE=queue
+DB_POOL_SIZE=20
+DB_POOL_MAX_OVERFLOW=20
+DB_POOL_TIMEOUT=5.0
+DB_POOL_RECYCLE=900
 
 # ==============================================================================
 # GOOGLE GEMINI MULTI-KEY FAILOVER RING (UP TO 100 KEYS)
@@ -1132,17 +1196,17 @@ GEMINI_API_KEY_5=AIzaSy...key5
 # Or comma-separated list:
 # GEMINI_API_KEYS=key1,key2,key3,key4,key5
 
-GEMINI_PRIMARY_MODEL=gemini-3.8-flash
-GEMINI_FALLBACK_MODELS=gemini-3.6-flash,gemini-3.5-flash
+GEMINI_MODEL=gemini-3.8-flash
+GEMINI_FALLBACK_MODEL_1=gemini-3.6-flash
+GEMINI_FALLBACK_MODEL_2=gemini-3.5-flash
 GEMINI_REEVAL_MODEL=gemini-3.5-flash-lite
 GEMINI_THINKING_BUDGET=2048
-GEMINI_MAX_OUTPUT_TOKENS=65536
 MAX_EVALUATION_WORKERS=1
 
 # ==============================================================================
-# CLOUD OBJECT STORAGE (CLOUDINARY / CLOUDFLARE R2)
+# OBJECT STORAGE (production uses Cloudflare R2; Cloudinary is also supported)
 # ==============================================================================
-STORAGE_BACKEND=cloudinary
+STORAGE_BACKEND=r2
 
 # Cloudinary CDN Configuration
 CLOUDINARY_CLOUD_NAME=your_cloud_name
@@ -1153,7 +1217,7 @@ CLOUDINARY_API_SECRET=your_api_secret
 R2_ACCOUNT_ID=your_account_id
 R2_ACCESS_KEY_ID=your_access_key
 R2_SECRET_ACCESS_KEY=your_secret_key
-R2_BUCKET_NAME=papergrade-assets
+R2_BUCKET_NAME=papergrade-bucket
 R2_PUBLIC_URL=https://pub-xxx.r2.dev
 
 # ==============================================================================
@@ -1174,33 +1238,34 @@ VAPID_PRIVATE_KEY=your_p256_private_key
 VAPID_CLAIMS_EMAIL=mailto:admin@papergrade.ai
 
 # ==============================================================================
-# SECURITY & JWT (7-DAY EXPIRATION)
+# GOOGLE OAUTH, ENCRYPTION & TRANSACTIONAL EMAIL
 # ==============================================================================
-JWT_SECRET=super_secret_jwt_signing_key_replace_in_production
-ACCESS_TOKEN_EXPIRE_MINUTES=10080
+GOOGLE_CLIENT_ID=<oauth-client-id>
+GOOGLE_CLIENT_SECRET=<oauth-client-secret>
+GOOGLE_STORAGE_ENCRYPTION_KEY=<strong-fernet-key>
+BREVO_API_KEY=<transactional-email-api-key>
 
 # ==============================================================================
 # FRONTEND PUBLIC ENVIRONMENT VARIABLES
 # ==============================================================================
-NEXT_PUBLIC_API_URL=https://papergrade-ai-al1w.onrender.com
+NEXT_PUBLIC_API_URL=https://api.papergradeai.in
 NEXT_PUBLIC_SUPABASE_URL=https://xxx.supabase.co
-NEXT_PUBLIC_SUPABASE_ANON_KEY=eyJhbGci...
+NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=<supabase-publishable-key>
 NEXT_PUBLIC_VAPID_PUBLIC_KEY=your_p256_public_key
 ```
 
 ### 15.2 Production Deployment Setup
 
-#### Backend (Render Cloud / Docker)
-- **Runtime:** Python 3.11+
-- **Build Command:** `pip install -r backend/requirements.txt`
-- **Start Command:** `uvicorn backend.app.main:app --host 0.0.0.0 --port $PORT --workers 1`
-  *(Note: Run with 1 Uvicorn worker process so internal threads share the in-memory rate-limiter and claim mutexes without lock contention).*
-- **Keep-Alive Monitor:** Ping `https://papergrade-ai-al1w.onrender.com/api/v1/exams` every 5 minutes via UptimeRobot to maintain zero cold starts.
+#### Backend (GigaNodes VPS)
+- **Runtime:** FastAPI/Uvicorn managed by the `papergrade-backend` systemd service on the VPS; public API traffic is proxied through Cloudflare at `https://api.papergradeai.in`.
+- **Deployment:** `.github/workflows/deploy.yml` deploys backend changes from `main` over SSH, installs requirements, runs `alembic upgrade head`, restarts the systemd service, and checks `/api/status` on the host.
+- **Worker model:** Keep one Uvicorn process so in-process locks and rate-limiter state are shared. Evaluation workers are separate on-demand threads inside that process; they remain dormant when the queue is empty.
+- **Availability check:** Monitor `https://api.papergradeai.in/api/status` (for example, with the configured five-minute uptime check). This endpoint is public and does not require a user token.
 
-#### Frontend (Vercel Edge)
-- **Framework Preset:** Next.js 14 (App Router)
-- **Root Directory:** `frontend`
-- **Build Command:** `npm run build`
+#### Frontend (Vercel)
+- **Framework:** Next.js App Router, deployed from the `frontend` project/root configuration on Vercel.
+- **Environment:** Set `NEXT_PUBLIC_API_URL` to `https://api.papergradeai.in` and configure the required Supabase and VAPID public values in Vercel project settings.
+- **Crawl updates:** The IndexNow workflow runs after deployment and submits the public sitemap URLs.
 
 ---
 
@@ -1208,9 +1273,9 @@ NEXT_PUBLIC_VAPID_PUBLIC_KEY=your_p256_public_key
 
 #### Playbook 1: Submission Window Upload Failure / Network Block
 - **Symptom:** Students encounter upload network errors when submitting answer sheets.
-- **Root Cause:** College Wi-Fi firewall blocks `api.cloudinary.com` direct uploads.
+- **Root Cause:** College Wi-Fi firewall blocks the configured object-storage upload host (Cloudflare R2 or Cloudinary).
 - **Resolution:**
-  1. The client automatically falls back to `POST /api/v1/submissions/{exam_id}/upload-single`.
+  1. The client automatically falls back to `POST /api/submissions/{exam_id}/upload-single`.
   2. If client remains blocked, verify student is on an active cellular network.
   3. Ensure active submission window has not expired or been administratively hard-closed.
 
@@ -1226,22 +1291,34 @@ NEXT_PUBLIC_VAPID_PUBLIC_KEY=your_p256_public_key
 - **Symptom:** Submissions remain in `status = 'PROCESSING'` after a server redeploy.
 - **Root Cause:** Backend process restarted while a worker thread held an active claim.
 - **Resolution:**
-  1. The automated 60-second watchdog thread automatically recovers jobs older than 5 minutes back to `QUEUED`.
-  2. To force immediate recovery via SQL:
-     ```sql
-     UPDATE submissions SET status = 'QUEUED' WHERE status = 'PROCESSING';
-     UPDATE evaluation_queue SET status = 'QUEUED' WHERE status = 'PROCESSING';
-     ```
+  1. Check `GET /api/status`, then inspect the `papergrade-backend` systemd status and recent service logs on the VPS.
+  2. The worker watchdog reclaims processing jobs that have been stale for 15 minutes; jobs at the retry limit are marked failed. The safety heartbeat runs every 30 minutes while the worker is dormant and wakes it if queued work remains.
+  3. Avoid bulk-resetting every `PROCESSING` row: active jobs may be duplicated. Escalate for a targeted recovery if the stale-job watchdog has not handled the affected submission.
 
 #### Playbook 4: 15-Day Storage Retention Manual Sweep
-- **Symptom:** Cloudinary storage usage approaches account limits.
+- **Symptom:** Stored submission documents need an immediate retention sweep.
 - **Resolution:**
   1. Trigger an immediate manual purge sweep:
      ```bash
-     curl -X POST https://papergrade-ai-al1w.onrender.com/api/v1/submissions/purge-expired \
+     curl -X POST https://api.papergradeai.in/api/submissions/purge-expired \
           -H "Authorization: Bearer <ROOT_ADMIN_JWT>"
      ```
-  2. The purge daemon unlinks expired PDFs from Cloudinary and deletes `answer_regions` coordinates while keeping numerical scores permanently intact.
+  2. The purge process removes expired PDF objects from the configured storage backend and deletes document coordinates while retaining numerical scores according to the retention policy.
+
+---
+
+## Appendix A: Architecture Delta Since 2026-11-17
+
+This appendix summarizes the material changes found in the 106 commits after the README's last committed revision (`acbcabb`, 2026-11-17) through `913faf0` (2026-11-28). The main sections above describe the resulting architecture; this is a decision history, not a second API or configuration reference.
+
+- **Evaluation lifecycle and capacity:** Evaluation shifted to an on-demand worker pool that stays dormant when no work is queued, wakes for authorized batches, applies quota backoff, and recovers stale jobs with bounded retries. The deployment is a single Uvicorn process so in-process synchronization remains effective.
+- **Storage and database:** Submission PDFs use signed direct-to-object-storage uploads and downloads. Cloudflare R2 became the production storage target; Cloudinary remains a supported alternative. JSON URL resolution was added for cross-origin PDF.js requests after redirect-based CORS failures. PostgreSQL connection pooling, query batching, indexes, transaction safety, retention handling, and schema migrations were hardened.
+- **Identity, sessions, and Drive:** Authentication gained email OTP password recovery, session visibility/revocation, and Google sign-in. Google Drive BYOS uses separate OAuth consent and encrypted refresh-token storage, with explicit user-triggered subject-folder sync rather than automatic broad Drive access.
+- **Navigation and route access:** Public marketing pages and role-specific workspaces were aligned across desktop and mobile. Shared manual content is now authenticated for every role and keeps the visitor's role shell; login, claim-ID, legal, FAQ, and contact routes have explicit public navigation behavior.
+- **Frontend experience:** The release added or refined mobile drawer and modal motion, page transitions, theme-aware landing animations, the standalone contact page, privacy/terms presentation, sign-in branding, and route-aware progress/navigation behavior.
+- **Search and public information:** Canonicals, structured metadata, FAQ content, sitemap scope, robots rules, `llms.txt`, favicon/alias handling, and post-deployment IndexNow submission were added. The authenticated manual is intentionally omitted from public crawl surfaces.
+
+The detailed sequence, trade-offs, and individual commit references are recorded in `ARCHITECTURAL_AUDIT_AND_DIARY.md` (local operational diary; ignored by Git).
 
 ---
 

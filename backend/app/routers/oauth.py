@@ -223,6 +223,17 @@ def _authenticate_google_login(
         "token_version": getattr(user, "token_version", 1) or 1,
         "sid": sess_row.id,
     }
+    if user.role == "STUDENT":
+        student_info = db.scalar(
+            select(Student)
+            .where(Student.user_id == user.id)
+            .order_by(Student.claimed_at.desc())
+            .limit(1)
+        )
+        if student_info:
+            token_payload["student_id"] = student_info.id
+            token_payload["roll_number"] = student_info.roll_number
+
     token = create_access_token(token_payload)
     return user, token, None
 
