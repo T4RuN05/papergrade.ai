@@ -136,7 +136,7 @@ export default function AboutPage() {
       <footer className="border-t border-hairline bg-canvas-soft py-6 text-xs text-ink-muted">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-3">
           <span>© {new Date().getFullYear()} PaperGrade AI · Coaching Examination Grading Platform</span>
-          <div className="flex items-center gap-5">
+          <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
             <Link href="/" className="hover:text-ink transition-colors">
               Home
             </Link>
@@ -146,6 +146,7 @@ export default function AboutPage() {
             <Link href="/faq" className="hover:text-ink transition-colors">
               FAQ
             </Link>
+            <span className="font-mono text-[10px] uppercase tracking-wider text-ink-faint">Legal</span>
             <Link href="/privacy" className="hover:text-ink transition-colors">
               Privacy
             </Link>

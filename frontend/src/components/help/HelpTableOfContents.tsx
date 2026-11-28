@@ -124,11 +124,20 @@ export function HelpTableOfContents({
             <AlignLeft className="h-3.5 w-3.5 text-primary shrink-0" />
             <span className="text-xs font-semibold text-ink shrink-0">On this page</span>
             <span className="text-ink-faint text-xs shrink-0">·</span>
-            <span className="text-xs font-medium text-primary truncate">{activeLabel}</span>
+            <span
+              aria-live="polite"
+              className="relative block h-4 min-w-0 flex-1 overflow-hidden"
+            >
+              <span key={activeId} className="block truncate toc-active-label-roll">
+                {activeLabel}
+              </span>
+            </span>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
-            <span className="text-[11px] font-mono text-ink-muted tabular-nums">
-              {safeIdx + 1}/{totalSections}
+            <span className="relative block h-4 overflow-hidden text-[11px] font-mono text-ink-muted tabular-nums">
+              <span key={activeId} className="block toc-active-label-roll">
+                {safeIdx + 1}/{totalSections}
+              </span>
             </span>
             <ChevronDown
               className={`h-4 w-4 text-ink-muted shrink-0 transition-transform duration-200 ${

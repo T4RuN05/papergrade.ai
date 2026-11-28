@@ -152,7 +152,8 @@ export default function TermsOfServicePage() {
       <footer className="border-t border-hairline bg-canvas-soft py-6 text-xs text-ink-muted">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left">
           <span>&copy; {new Date().getFullYear()} PaperGrade AI. All rights reserved.</span>
-          <div className="flex items-center gap-5">
+          <div className="flex items-center gap-3">
+            <span className="font-mono text-[10px] uppercase tracking-wider text-ink-faint">Legal</span>
             <Link href="/terms" className="text-ink font-medium underline underline-offset-4">
               Terms of Service
             </Link>

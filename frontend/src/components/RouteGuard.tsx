@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState, useMemo, useCallback } from "react";
+import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useTenant } from "@/lib/TenantContext";
 import { getAuthToken, getStoredUser, getStoredUserPayload } from "@/lib/api";
@@ -70,6 +71,7 @@ export function RouteGuard({ children }: RouteGuardProps) {
     return (
       pathname === "/" ||
       pathname === "/about" ||
+      pathname === "/faq" ||
       pathname === "/privacy" ||
       pathname === "/terms" ||
       pathname.startsWith("/help") ||
@@ -243,10 +245,17 @@ export function RouteGuard({ children }: RouteGuardProps) {
           <main className="flex-1 w-full max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 lg:py-8">
             {children}
           </main>
-          <footer className="border-t border-hairline bg-canvas-soft px-4 py-4 text-center text-xs text-ink-muted">
+          <footer className="border-t border-hairline bg-canvas-soft px-4 py-4 text-xs text-ink-muted">
+            <div className="mx-auto max-w-7xl flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left">
             <p className="max-w-xl mx-auto leading-relaxed">
               PaperGrade AI • High-Integrity Academic Evaluation
             </p>
+              <div className="flex items-center gap-3">
+                <span className="font-mono text-[10px] uppercase tracking-wider text-ink-faint">Legal</span>
+                <Link href="/privacy" className="hover:text-ink transition-colors">Privacy Policy</Link>
+                <Link href="/terms" className="hover:text-ink transition-colors">Terms of Service</Link>
+              </div>
+            </div>
           </footer>
         </div>
 
@@ -262,11 +271,18 @@ export function RouteGuard({ children }: RouteGuardProps) {
       <main className="flex-1 w-full max-w-full overflow-x-clip sm:overflow-x-visible">
         {children}
       </main>
-      {pathname !== "/" && pathname !== "/about" && (
-        <footer className="border-t border-hairline bg-canvas-soft px-4 py-6 text-center text-xs text-ink-muted">
+      {pathname !== "/" && pathname !== "/about" && pathname !== "/privacy" && pathname !== "/terms" && (
+        <footer className="border-t border-hairline bg-canvas-soft px-4 py-6 text-xs text-ink-muted">
+          <div className="mx-auto max-w-5xl flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left">
           <p className="max-w-xl mx-auto leading-relaxed">
             PaperGrade AI • High-Integrity Academic Evaluation
           </p>
+            <div className="flex items-center gap-3">
+              <span className="font-mono text-[10px] uppercase tracking-wider text-ink-faint">Legal</span>
+              <Link href="/privacy" className="hover:text-ink transition-colors">Privacy Policy</Link>
+              <Link href="/terms" className="hover:text-ink transition-colors">Terms of Service</Link>
+            </div>
+          </div>
         </footer>
       )}
 

@@ -492,7 +492,7 @@ export default function LandingPage() {
             </div>
 
             {/* Strictly Public Navigation Columns */}
-            <div className="md:col-span-7 grid grid-cols-2 sm:grid-cols-3 gap-6 text-xs">
+            <div className="md:col-span-7 grid grid-cols-2 lg:grid-cols-4 gap-6 text-xs">
               <div className="space-y-2">
                 <div className="font-mono text-[11px] uppercase tracking-wider text-white dark:text-[#111111] font-semibold">
                   Platform
@@ -583,7 +583,7 @@ export default function LandingPage() {
 
               <div className="space-y-2">
                 <div className="font-mono text-[11px] uppercase tracking-wider text-white dark:text-[#111111] font-semibold">
-                  Company &amp; Legal
+                  Company
                 </div>
                 <ul className="space-y-1.5">
                   <li>
@@ -610,19 +610,20 @@ export default function LandingPage() {
                       support@papergradeai.in
                     </a>
                   </li>
+                </ul>
+              </div>
+              <div className="space-y-2">
+                <div className="font-mono text-[11px] uppercase tracking-wider text-white dark:text-[#111111] font-semibold">
+                  Legal
+                </div>
+                <ul className="space-y-1.5">
                   <li>
-                    <Link
-                      href="/privacy"
-                      className="hover:text-white dark:hover:text-[#111111] transition-colors"
-                    >
+                    <Link href="/privacy" className="hover:text-white dark:hover:text-[#111111] transition-colors">
                       Privacy Policy
                     </Link>
                   </li>
                   <li>
-                    <Link
-                      href="/terms"
-                      className="hover:text-white dark:hover:text-[#111111] transition-colors"
-                    >
+                    <Link href="/terms" className="hover:text-white dark:hover:text-[#111111] transition-colors">
                       Terms of Service
                     </Link>
                   </li>

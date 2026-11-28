@@ -41,12 +41,12 @@ export function SpotlightFrame({
         ref={containerRef}
         onPointerMove={handlePointerMove}
         onPointerLeave={handlePointerLeave}
-        className={`relative rounded-xl border border-[#2a2927] dark:border-[#2a2a2a] bg-[#141413] dark:bg-[#111111] text-[#ebebeb] overflow-hidden shadow-[0_24px_64px_-20px_rgba(0,0,0,0.45)] ${className}`}
+        className={`landing-studio-frame relative rounded-xl border border-[#2a2927] dark:border-[#2a2a2a] bg-[#141413] dark:bg-[#111111] text-[#ebebeb] overflow-hidden shadow-[0_24px_64px_-20px_rgba(0,0,0,0.45)] ${className}`}
       >
         {/* Top specular hairline */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-0 h-px z-20"
+          className="landing-studio-specular pointer-events-none absolute inset-x-0 top-0 h-px z-20"
           style={{
             background:
               "linear-gradient(90deg, transparent 8%, rgba(255,255,255,0.22) 50%, transparent 92%)",
@@ -55,7 +55,7 @@ export function SpotlightFrame({
         {/* Studio overhead spotlight cone */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 z-0"
+          className="landing-studio-overhead pointer-events-none absolute inset-0 z-0"
           style={{
             background:
               "radial-gradient(ellipse 72% 48% at 50% 0%, rgba(35, 131, 226, 0.14) 0%, rgba(35, 131, 226, 0.04) 46%, transparent 78%)",
@@ -64,7 +64,7 @@ export function SpotlightFrame({
         {/* Subtle cursor-follow specular fill (desktop mouse only) */}
         <div
           aria-hidden="true"
-          className="pointer-events-none hidden md:block absolute inset-0 z-0 transition-opacity duration-300"
+          className="landing-studio-cursor-glow pointer-events-none hidden md:block absolute inset-0 z-0 transition-opacity duration-300"
           style={{
             opacity: "var(--spot-opacity, 0)",
             background:

@@ -5,7 +5,6 @@ import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import {
-  Sparkles,
   Menu,
   X,
   Bell,
@@ -13,6 +12,7 @@ import {
   Clock,
   Layers,
   ArrowRight,
+  Mail,
   BookOpen,
   Home,
   ChevronRight,
@@ -115,7 +115,10 @@ export function Navbar() {
   const isMarketingPage = pathname === "/" || pathname === "/about";
   const isHelpPage = pathname.startsWith("/help");
   const isContactPage = pathname.startsWith("/contact");
-  const hasDesktopPublicNavigation = isMarketingPage || isHelpPage || isContactPage;
+  const isFaqPage = pathname === "/faq";
+  const isLegalPage = pathname === "/privacy" || pathname === "/terms";
+  const hasDesktopPublicNavigation =
+    isMarketingPage || isHelpPage || isContactPage || isFaqPage || isLegalPage;
 
   return (
     <header
@@ -322,8 +325,20 @@ export function Navbar() {
           >
 
             {/* Navigation Links */}
-            {isMarketingPage && (!isMounted || !currentUser) ? (
+            {hasDesktopPublicNavigation ? (
               <nav className="flex-1 p-3 space-y-1">
+                {currentUser && (
+                  <Link
+                    href={currentUser.role === "STUDENT" ? "/student/portal" : currentUser.role === "ROOT_ADMIN" ? "/overview" : "/branch/batches"}
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="flex items-center justify-between rounded-md px-3 py-2 text-xs font-medium text-ink-secondary hover:text-ink hover:bg-canvas-soft transition-colors"
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <Clock className="h-4 w-4 text-ink-muted" />
+                      <span>{currentUser.role === "STUDENT" ? "Student Portal" : "Workspace"}</span>
+                    </div>
+                  </Link>
+                )}
                 <Link
                   href="/"
                   onClick={() => setMobileMenuOpen(false)}
@@ -338,36 +353,6 @@ export function Navbar() {
                     <span>Home</span>
                   </div>
                   {pathname === "/" && <span className="h-1.5 w-1.5 rounded-full bg-primary" />}
-                </Link>
-                <Link
-                  href="/#evaluation-cycle"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="flex items-center justify-between rounded-md px-3 py-2 text-xs font-medium text-ink-secondary hover:text-ink hover:bg-canvas-soft transition-colors"
-                >
-                  <div className="flex items-center gap-2.5">
-                    <Layers className="h-4 w-4 text-ink-muted" />
-                    <span>Workflow &amp; Evaluation</span>
-                  </div>
-                </Link>
-                <Link
-                  href="/#institutes"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="flex items-center justify-between rounded-md px-3 py-2 text-xs font-medium text-ink-secondary hover:text-ink hover:bg-canvas-soft transition-colors"
-                >
-                  <div className="flex items-center gap-2.5">
-                    <Clock className="h-4 w-4 text-ink-muted" />
-                    <span>For Coaching Institutes</span>
-                  </div>
-                </Link>
-                <Link
-                  href="/#pilot"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="flex items-center justify-between rounded-md px-3 py-2 text-xs font-medium text-ink-secondary hover:text-ink hover:bg-canvas-soft transition-colors"
-                >
-                  <div className="flex items-center gap-2.5">
-                    <Sparkles className="h-4 w-4 text-ink-muted" />
-                    <span>Pilot Program</span>
-                  </div>
                 </Link>
                 <Link
                   href="/about"
@@ -387,12 +372,24 @@ export function Navbar() {
                 <Link
                   href="/help"
                   onClick={() => setMobileMenuOpen(false)}
-                  className="flex items-center justify-between rounded-md px-3 py-2 text-xs font-medium text-ink-secondary hover:text-ink hover:bg-canvas-soft transition-colors"
+                  className={`flex items-center justify-between rounded-md px-3 py-2 text-xs font-medium transition-colors ${pathname.startsWith("/help") ? "bg-canvas-soft text-ink font-semibold" : "text-ink-secondary hover:text-ink hover:bg-canvas-soft"}`}
                 >
                   <div className="flex items-center gap-2.5">
-                    <HelpCircle className="h-4 w-4 text-ink-muted" />
+                    <HelpCircle className={`h-4 w-4 ${pathname.startsWith("/help") ? "text-primary" : "text-ink-muted"}`} />
                     <span>User Manual &amp; Guides</span>
                   </div>
+                  {pathname.startsWith("/help") && <span className="h-1.5 w-1.5 rounded-full bg-primary" />}
+                </Link>
+                <Link
+                  href="/contact"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className={`flex items-center justify-between rounded-md px-3 py-2 text-xs font-medium transition-colors ${pathname.startsWith("/contact") ? "bg-canvas-soft text-ink font-semibold" : "text-ink-secondary hover:text-ink hover:bg-canvas-soft"}`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <Mail className={`h-4 w-4 ${pathname.startsWith("/contact") ? "text-primary" : "text-ink-muted"}`} />
+                    <span>Contact &amp; Pilot</span>
+                  </div>
+                  {pathname.startsWith("/contact") && <span className="h-1.5 w-1.5 rounded-full bg-primary" />}
                 </Link>
               </nav>
             ) : (

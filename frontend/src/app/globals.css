@@ -576,6 +576,23 @@ body {
   animation: modalContentOut 0.2s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+@keyframes tocActiveLabelRoll {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -65%, 0) rotateX(18deg);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotateX(0);
+  }
+}
+
+.toc-active-label-roll {
+  animation: tocActiveLabelRoll 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  transform-origin: 50% 100%;
+  backface-visibility: hidden;
+}
+
 /* ==========================================================================
    Mobile Bottom-Sheet Drawer Slide In / Out Animations
    Calm deceleration curve on mobile; crisp fade/scale dialog on sm+ viewports
@@ -699,6 +716,7 @@ body {
   .animate-modal-content-out,
   .animate-drawer-in,
   .animate-drawer-out,
+  .toc-active-label-roll,
   .animate-notification-slide-out {
     animation: none !important;
     opacity: 1 !important;
@@ -1660,6 +1678,99 @@ input[type="number"] {
 .landing-mask-lane {
   -webkit-mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.95) 16%, rgba(0, 0, 0, 0.95) 84%, rgba(0, 0, 0, 0) 100%);
   mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.95) 16%, rgba(0, 0, 0, 0.95) 84%, rgba(0, 0, 0, 0) 100%);
+}
+
+/* Theme-aware surface treatment for the animated landing studio */
+html:not(.dark) .landing-studio-frame {
+  color: #263445 !important;
+  background: radial-gradient(ellipse 72% 48% at 50% 0%, #e7f2ff 0%, #f5f7fa 50%, #edf0f4 100%) !important;
+  border-color: #d7dde5 !important;
+  box-shadow: 0 24px 64px -28px rgba(28, 39, 54, 0.28), 0 8px 24px rgba(28, 39, 54, 0.1) !important;
+}
+
+html:not(.dark) .landing-studio-specular {
+  background: linear-gradient(90deg, transparent 8%, rgba(255, 255, 255, 0.92) 50%, transparent 92%) !important;
+}
+
+html:not(.dark) .landing-studio-overhead {
+  background: radial-gradient(ellipse 72% 48% at 50% 0%, rgba(35, 131, 226, 0.11) 0%, rgba(35, 131, 226, 0.035) 48%, transparent 80%) !important;
+}
+
+html:not(.dark) .landing-studio-cursor-glow {
+  background: radial-gradient(380px circle at var(--spot-x, 50%) var(--spot-y, 30%), rgba(35, 131, 226, 0.09), transparent 70%) !important;
+}
+
+html:not(.dark) .landing-studio-frame [class~="bg-[#181817]"],
+html:not(.dark) .landing-studio-frame [class~="bg-[#1d1d1c]"],
+html:not(.dark) .landing-studio-frame [class~="bg-[#1b1b1a]"],
+html:not(.dark) .landing-studio-frame [class~="bg-[#161615]"] {
+  background-color: #f8fafc !important;
+}
+
+html:not(.dark) .landing-studio-frame [class~="bg-[#141413]"],
+html:not(.dark) .landing-studio-frame [class~="bg-[#131312]"],
+html:not(.dark) .landing-studio-frame [class~="bg-[#121211]"],
+html:not(.dark) .landing-studio-frame [class~="bg-[#10100f]"] {
+  background-color: #edf1f5 !important;
+}
+
+html:not(.dark) .landing-studio-frame [class~="bg-[#1b222c]"] {
+  background-color: #e8f2fc !important;
+}
+
+html:not(.dark) .landing-studio-frame [class~="bg-[#171d19]"] {
+  background-color: #eaf5ee !important;
+}
+
+html:not(.dark) .landing-studio-frame [class*="bg-white/"] {
+  background-color: #f7f9fb !important;
+}
+
+html:not(.dark) .landing-studio-frame [class*="border-white/"] {
+  border-color: rgba(46, 61, 79, 0.14) !important;
+}
+
+html:not(.dark) .landing-studio-frame [class*="text-white/"],
+html:not(.dark) .landing-studio-frame [class~="text-white"] {
+  color: #344256 !important;
+}
+
+html:not(.dark) .landing-studio-frame [class*="bg-emerald-"][class~="text-white"],
+html:not(.dark) .landing-studio-frame [class*="bg-amber-"][class~="text-white"],
+html:not(.dark) .landing-studio-frame [class*="bg-red-"][class~="text-white"],
+html:not(.dark) .landing-studio-frame [class~="bg-[#2383e2]"][class~="text-white"] {
+  color: #ffffff !important;
+}
+
+html:not(.dark) .landing-studio-frame [class*="shadow-["] {
+  box-shadow: 0 16px 34px -24px rgba(31, 43, 59, 0.3), 0 5px 14px rgba(31, 43, 59, 0.1) !important;
+}
+
+html:not(.dark) .landing-studio-frame [class~="text-[#8f96a3]"] {
+  color: #68778a !important;
+}
+
+html:not(.dark) .landing-studio-frame [class~="text-[#56a8f5]"] {
+  color: #1769aa !important;
+}
+
+html:not(.dark) .landing-studio-frame [class~="text-[#6cb6ff]"],
+html:not(.dark) .landing-studio-frame [class~="text-[#7ec0ff]"] {
+  color: #1769aa !important;
+}
+
+html:not(.dark) .landing-studio-frame [class~="text-emerald-400"],
+html:not(.dark) .landing-studio-frame [class~="text-emerald-300"] {
+  color: #147548 !important;
+}
+
+html:not(.dark) .landing-studio-frame [class~="text-amber-400"],
+html:not(.dark) .landing-studio-frame [class~="text-[#ff9f5a]"] {
+  color: #a85812 !important;
+}
+
+html:not(.dark) .landing-studio-frame [class~="border-[#1d1d1c]"] {
+  border-color: #f8fafc !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

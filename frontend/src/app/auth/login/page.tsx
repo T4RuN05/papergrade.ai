@@ -1037,16 +1037,14 @@ function LoginForm() {
     <div className="flex min-h-[75vh] items-center justify-center py-6 sm:py-10 px-4">
       <div className="w-full max-w-[390px] space-y-5">
         <div className="text-center space-y-2">
-          <div className="relative inline-flex h-11 w-11 items-center justify-center rounded-lg border border-hairline bg-surface overflow-hidden">
-            <Image
-              src="/logo-icon.png"
-              alt="PaperGrade AI"
-              width={44}
-              height={44}
-              className="h-10 w-10 object-contain"
-              priority
-            />
-          </div>
+          <Image
+            src="/logo-icon.png"
+            alt="PaperGrade AI"
+            width={44}
+            height={44}
+            className="mx-auto h-11 w-11 object-contain"
+            priority
+          />
           <h1 className="notion-heading-2 text-[22px] sm:text-[26px] text-ink">
             {viewMode === "LOGIN"
               ? loginRole === "STUDENT"
