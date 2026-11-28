@@ -616,8 +616,8 @@ body {
    ========================================================================== */
 @keyframes drawerSlideUp {
   0% {
-    opacity: 0;
-    transform: translate3d(0, 32px, 0);
+    opacity: 1;
+    transform: translate3d(0, 100%, 0);
   }
   100% {
     opacity: 1;
@@ -631,11 +631,12 @@ body {
     transform: translate3d(0, 0, 0);
   }
   100% {
-    opacity: 0;
-    transform: translate3d(0, 32px, 0);
+    opacity: 1;
+    transform: translate3d(0, 100%, 0);
   }
 }
 
+/* Mobile drawers travel completely below the viewport; desktop uses its own dialog motion below. */
 .animate-drawer-in {
   animation: drawerSlideUp 0.4s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
