@@ -1,5 +1,4 @@
 import type { MetadataRoute } from "next";
-import { HELP_ROLE_TRACKS } from "@/lib/helpDocsData";
 import { SITE_URL } from "@/lib/seoSchema";
 
 export default function sitemap(): MetadataRoute.Sitemap {
@@ -25,12 +24,6 @@ export default function sitemap(): MetadataRoute.Sitemap {
       priority: 0.85,
     },
     {
-      url: `${SITE_URL}/help`,
-      lastModified: now,
-      changeFrequency: "weekly",
-      priority: 0.9,
-    },
-    {
       url: `${SITE_URL}/privacy`,
       lastModified: now,
       changeFrequency: "yearly",
@@ -44,14 +37,5 @@ export default function sitemap(): MetadataRoute.Sitemap {
     },
   ];
 
-  const helpArticleRoutes: MetadataRoute.Sitemap = HELP_ROLE_TRACKS.flatMap((track) =>
-    track.articles.map((article) => ({
-      url: `${SITE_URL}/help/${track.id}/${article.slug}`,
-      lastModified: now,
-      changeFrequency: "monthly" as const,
-      priority: 0.75,
-    }))
-  );
-
-  return [...staticRoutes, ...helpArticleRoutes];
+  return staticRoutes;
 }

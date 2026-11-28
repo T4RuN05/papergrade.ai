@@ -1,6 +1,6 @@
 import React from "react";
 import Link from "next/link";
-import { Shield, ArrowLeft, Lock, FileCheck, Database, CheckCircle2, XCircle } from "lucide-react";
+import { Shield, Lock, FileCheck, Database, CheckCircle2, XCircle } from "lucide-react";
 
 export const metadata = {
   title: "Privacy Policy",
@@ -13,37 +13,21 @@ export const metadata = {
 export default function PrivacyPolicyPage() {
   return (
     <div className="min-h-screen bg-canvas-soft text-ink flex flex-col selection:bg-primary/20 selection:text-ink overflow-x-hidden">
-      {/* Header */}
-      <header className="border-b border-hairline bg-surface sticky top-0 z-40">
-        <div className="max-w-3xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
-          <Link
-            href="/"
-            className="notion-btn-utility !min-h-8 px-3 text-xs shrink-0"
-          >
-            <ArrowLeft className="w-3.5 h-3.5 text-ink-muted shrink-0" />
-            <span>Back to Home</span>
-          </Link>
-          <span className="text-xs font-medium text-ink-muted truncate">
-            PaperGrade AI Legal
-          </span>
-        </div>
-      </header>
-
       {/* Main Content */}
-      <main className="flex-1 w-full max-w-3xl mx-auto px-4 sm:px-6 py-8 sm:py-12 space-y-6">
+      <main className="flex-1 w-full max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16 space-y-6">
         <div className="pb-5 border-b border-hairline space-y-2.5">
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-surface border border-hairline text-xs font-medium text-ink-secondary">
+          <div className="animate-landing-mount-blur inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-surface border border-hairline text-xs font-medium text-ink-secondary">
             <span className="h-1.5 w-1.5 rounded-full bg-primary shrink-0" />
             <Shield className="w-3.5 h-3.5 text-ink-muted shrink-0" />
             <span>Compliance &amp; Transparency</span>
           </div>
-          <h1 className="notion-heading-2 sm:text-[32px] text-ink">Privacy Policy</h1>
-          <p className="text-xs sm:text-[13px] text-ink-muted">
+          <h1 className="animate-landing-mount-blur notion-heading-2 sm:text-[32px] text-ink" style={{ animationDelay: "100ms" }}>Privacy Policy</h1>
+          <p className="animate-landing-mount-blur text-xs sm:text-[13px] text-ink-muted" style={{ animationDelay: "180ms" }}>
             Effective Date: November 25, 2026 &middot; Last Updated: November 25, 2026
           </p>
         </div>
 
-        <article className="notion-card p-5 sm:p-8 space-y-7 text-[14px] leading-relaxed text-ink-secondary">
+        <article className="notion-card animate-landing-mount-blur p-5 sm:p-8 space-y-7 text-[14px] leading-relaxed text-ink-secondary" style={{ animationDelay: "240ms" }}>
           <section className="space-y-2.5">
             <h2 className="notion-section-title text-base sm:text-[18px] text-ink flex items-center gap-2">
               <Lock className="w-4 h-4 text-ink-muted shrink-0" />
@@ -208,7 +192,7 @@ export default function PrivacyPolicyPage() {
 
       {/* Footer */}
       <footer className="border-t border-hairline bg-canvas-soft py-6 text-xs text-ink-muted">
-        <div className="max-w-3xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left">
+        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left">
           <span>&copy; {new Date().getFullYear()} PaperGrade AI. All rights reserved.</span>
           <div className="flex items-center gap-3">
             <span className="font-mono text-[10px] uppercase tracking-wider text-ink-faint">Legal</span>

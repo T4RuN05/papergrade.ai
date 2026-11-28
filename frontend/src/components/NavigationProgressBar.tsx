@@ -97,10 +97,19 @@ export function NavigationProgressBar() {
         return;
       }
 
-      // If pointing to a different path, start bar immediately
-      const currentPath = window.location.pathname;
-      if (href !== currentPath) {
-        start();
+      // Section links such as "/#workflow" change the URL hash but stay on the
+      // same route. The pathname completion effect will never run for those,
+      // so starting the bar here would leave it parked at its interim width.
+      try {
+        const destination = new URL(href, window.location.href);
+        if (
+          destination.origin === window.location.origin &&
+          destination.pathname !== window.location.pathname
+        ) {
+          start();
+        }
+      } catch {
+        // Ignore malformed or non-navigation hrefs.
       }
     };
 

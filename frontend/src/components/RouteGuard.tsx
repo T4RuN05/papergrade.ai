@@ -63,26 +63,14 @@ export function RouteGuard({ children }: RouteGuardProps) {
     return pathname.startsWith("/settings");
   }, [pathname]);
 
-  const isAuthRoute = useMemo(() => {
-    return pathname.startsWith("/auth/login") || pathname === "/auth/claim";
-  }, [pathname]);
-
-  const isPublicRoute = useMemo(() => {
-    return (
-      pathname === "/" ||
-      pathname === "/about" ||
-      pathname === "/faq" ||
-      pathname === "/privacy" ||
-      pathname === "/terms" ||
-      pathname.startsWith("/help") ||
-      pathname.startsWith("/contact") ||
-      isAuthRoute
-    );
-  }, [pathname, isAuthRoute]);
+  const isHelpRoute = useMemo(() => pathname.startsWith("/help"), [pathname]);
 
   const isAdminLayout = useMemo(() => {
-    return isAdminRoute || (isSettingsRoute && Boolean(role && role !== "STUDENT"));
-  }, [isAdminRoute, isSettingsRoute, role]);
+    return (
+      isAdminRoute ||
+      ((isSettingsRoute || isHelpRoute) && Boolean(role && role !== "STUDENT"))
+    );
+  }, [isAdminRoute, isSettingsRoute, isHelpRoute, role]);
 
   // Determine redirection target if user role and route mismatch
   const targetRedirect = useMemo(() => {
@@ -101,6 +89,9 @@ export function RouteGuard({ children }: RouteGuardProps) {
         return `/auth/login?role=student&redirect=${encodeURIComponent(fullCurrentPath)}`;
       }
       if (isSettingsRoute) {
+        return `/auth/login?redirect=${encodeURIComponent(fullCurrentPath)}`;
+      }
+      if (isHelpRoute) {
         return `/auth/login?redirect=${encodeURIComponent(fullCurrentPath)}`;
       }
       return null;
@@ -128,7 +119,7 @@ export function RouteGuard({ children }: RouteGuardProps) {
     }
 
     return null;
-  }, [mounted, hasToken, role, isAdminRoute, isStudentRoute, isSettingsRoute, pathname, isLoggingOut]);
+  }, [mounted, hasToken, role, isAdminRoute, isStudentRoute, isSettingsRoute, isHelpRoute, pathname, isLoggingOut]);
 
   // Handle browser back/forward (popstate), mobile bfcache restoration (pageshow), and cross-tab logout (storage)
   useEffect(() => {
@@ -139,7 +130,7 @@ export function RouteGuard({ children }: RouteGuardProps) {
       const fullPath =
         pathname + (typeof window !== "undefined" ? window.location.search : "");
 
-      if (!liveToken && (isAdminRoute || isStudentRoute || isSettingsRoute)) {
+      if (!liveToken && (isAdminRoute || isStudentRoute || isSettingsRoute || isHelpRoute)) {
         window.location.replace(
           isAdminRoute
             ? `/auth/login?role=staff&redirect=${encodeURIComponent(fullPath)}`
@@ -179,7 +170,7 @@ export function RouteGuard({ children }: RouteGuardProps) {
       window.removeEventListener("popstate", handleNavigationSync);
       window.removeEventListener("storage", handleNavigationSync);
     };
-  }, [isAdminRoute, isStudentRoute, isSettingsRoute, pathname]);
+  }, [isAdminRoute, isStudentRoute, isSettingsRoute, isHelpRoute, pathname]);
 
   // Execute top-level replacement when redirection target is active
   useEffect(() => {
@@ -189,7 +180,7 @@ export function RouteGuard({ children }: RouteGuardProps) {
     }
   }, [mounted, targetRedirect, isLoggingOut]);
 
-  // Zero-flicker barrier: prevent mounting unauthorized admin or student components
+  // Zero-flicker barrier: prevent mounting unauthorized protected route components
   if (targetRedirect) {
     const isStudentBounced = role === "STUDENT" && isAdminRoute;
     const isStaffBounced = role && role !== "STUDENT" && isStudentRoute;
@@ -229,6 +220,12 @@ export function RouteGuard({ children }: RouteGuardProps) {
         </div>
       </div>
     );
+  }
+
+  // Do not render the operational manual during the unauthenticated SSR or
+  // hydration pass while local session state is being resolved.
+  if (isHelpRoute && !mounted) {
+    return <div className="min-h-screen bg-canvas-soft" aria-hidden="true" />;
   }
 
   // Render Admin Layout for authenticated admin routes & staff viewing /settings

@@ -23,6 +23,5 @@ PaperGrade AI (also referred to as PaperGradeAI) helps coaching institutes keep 
 - [Homepage](https://www.papergradeai.in/): Platform workflow overview and portal access
 - [About PaperGrade AI](https://www.papergradeai.in/about): Grading philosophy and coaching workflow principles
 - [Frequently Asked Questions](https://www.papergradeai.in/faq): Direct answers on handwritten grading, rubrics, and appeals
-- [User Manual & Help Center](https://www.papergradeai.in/help): Role-by-role operational guides for Students, Faculty, and Institute Directors
 - [Privacy Policy](https://www.papergradeai.in/privacy): Data privacy and Google Drive BYOS usage terms
 - [Terms of Service](https://www.papergradeai.in/terms): Platform terms for educational institutes and users

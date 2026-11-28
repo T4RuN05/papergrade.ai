@@ -25,6 +25,7 @@ import { getAuthToken, setStoredUser } from "@/lib/api";
 import { ThemeToggle } from "@/lib/ThemeContext";
 import { useNotifications } from "@/lib/NotificationContext";
 import { useTenant } from "@/lib/TenantContext";
+import { getRoleHomeLabel, getRoleHomePath } from "@/lib/roleHome";
 import { useSlideDrawer } from "@/hooks/useSlideDrawer";
 import { ChangePasswordModal } from "./ChangePasswordModal";
 
@@ -113,12 +114,14 @@ export function Navbar() {
   const isStudent = isMounted && currentUser?.role === "STUDENT";
   const isAdminUser = isMounted && (currentUser?.role === "ROOT_ADMIN" || currentUser?.role === "INSTITUTE_DIRECTOR" || currentUser?.role === "BRANCH_MANAGER");
   const isMarketingPage = pathname === "/" || pathname === "/about";
+  const isAuthPage = pathname.startsWith("/auth/login") || pathname === "/auth/claim";
   const isHelpPage = pathname.startsWith("/help");
   const isContactPage = pathname.startsWith("/contact");
   const isFaqPage = pathname === "/faq";
   const isLegalPage = pathname === "/privacy" || pathname === "/terms";
   const hasDesktopPublicNavigation =
-    isMarketingPage || isHelpPage || isContactPage || isFaqPage || isLegalPage;
+    isMarketingPage || isAuthPage || isContactPage || isFaqPage || isLegalPage;
+  const showAuthenticatedActions = isMounted && Boolean(currentUser) && !isAuthPage;
 
   return (
     <header
@@ -186,12 +189,12 @@ export function Navbar() {
             aria-label="Primary navigation"
             className="hidden md:flex items-center gap-5 lg:gap-7 text-xs font-medium text-ink-secondary"
           >
-            {isHelpPage && currentUser && (
+            {isHelpPage && showAuthenticatedActions && currentUser && (
               <Link
-                href={currentUser.role === "STUDENT" ? "/student/portal" : currentUser.role === "ROOT_ADMIN" ? "/overview" : "/branch/batches"}
+                href={getRoleHomePath(currentUser.role)}
                 className="hover:text-ink transition-colors whitespace-nowrap"
               >
-                {currentUser.role === "STUDENT" ? "Student Portal" : "Workspace"}
+                {getRoleHomeLabel(currentUser.role)}
               </Link>
             )}
             <Link href="/#evaluation-cycle" className="hover:text-ink transition-colors whitespace-nowrap">
@@ -200,21 +203,32 @@ export function Navbar() {
             <Link href="/#institutes" className="hover:text-ink transition-colors whitespace-nowrap">
               Institutes
             </Link>
-            <Link href="/#pilot" className="hover:text-ink transition-colors whitespace-nowrap">
-              Pilot
-            </Link>
+            {showAuthenticatedActions && currentUser ? (
+              <Link
+                href={getRoleHomePath(currentUser.role)}
+                className="hover:text-ink transition-colors whitespace-nowrap"
+              >
+                {getRoleHomeLabel(currentUser.role)}
+              </Link>
+            ) : (
+              <Link href="/#pilot" className="hover:text-ink transition-colors whitespace-nowrap">
+                Pilot
+              </Link>
+            )}
             <Link
               href="/about"
               className={`hover:text-ink transition-colors whitespace-nowrap ${pathname === "/about" ? "text-ink font-semibold" : ""}`}
             >
               About
             </Link>
-            <Link
-              href="/help"
-              className={`hover:text-ink transition-colors whitespace-nowrap ${isHelpPage ? "text-ink font-semibold" : ""}`}
-            >
-              Manual
-            </Link>
+            {showAuthenticatedActions && currentUser && (
+              <Link
+                href="/help"
+                className={`hover:text-ink transition-colors whitespace-nowrap ${isHelpPage ? "text-ink font-semibold" : ""}`}
+              >
+                Manual
+              </Link>
+            )}
             <Link
               href="/contact"
               className={`hover:text-ink transition-colors whitespace-nowrap ${isContactPage ? "text-ink font-semibold" : ""}`}
@@ -226,12 +240,12 @@ export function Navbar() {
 
         {/* Minimal Header Right Desk: Bell + Profile Avatar (or Sign In when logged out) */}
         <div className="flex items-center gap-1.5 sm:gap-2 min-h-[32px] shrink-0">
-          {hasDesktopPublicNavigation && (!isMounted || !currentUser) && (
+          {hasDesktopPublicNavigation && (!showAuthenticatedActions || !currentUser) && (
             <div className="hidden sm:flex items-center mr-1">
               <ThemeToggle size="sm" />
             </div>
           )}
-          {isMounted && currentUser ? (
+          {showAuthenticatedActions && currentUser ? (
             <div className="flex items-center gap-1.5 sm:gap-2">
               {/* Notification Bell Button (Triggers Right Slide-Over Drawer) */}
               <button
@@ -269,7 +283,7 @@ export function Navbar() {
                 )}
               </Link>
             </div>
-          ) : !isMounted || hasToken ? (
+          ) : !isAuthPage && (!isMounted || hasToken) ? (
             /* Subtle skeleton placeholder during initial mount or while verifying token: DO NOT flash Sign In */
             <div className="flex items-center gap-2">
               <div className="h-8 w-8 rounded-md bg-canvas-soft border border-hairline animate-shimmer shrink-0" />
@@ -327,15 +341,15 @@ export function Navbar() {
             {/* Navigation Links */}
             {hasDesktopPublicNavigation ? (
               <nav className="flex-1 p-3 space-y-1">
-                {currentUser && (
+                {showAuthenticatedActions && currentUser && (
                   <Link
-                    href={currentUser.role === "STUDENT" ? "/student/portal" : currentUser.role === "ROOT_ADMIN" ? "/overview" : "/branch/batches"}
+                    href={getRoleHomePath(currentUser.role)}
                     onClick={() => setMobileMenuOpen(false)}
                     className="flex items-center justify-between rounded-md px-3 py-2 text-xs font-medium text-ink-secondary hover:text-ink hover:bg-canvas-soft transition-colors"
                   >
                     <div className="flex items-center gap-2.5">
                       <Clock className="h-4 w-4 text-ink-muted" />
-                      <span>{currentUser.role === "STUDENT" ? "Student Portal" : "Workspace"}</span>
+                      <span>{getRoleHomeLabel(currentUser.role)}</span>
                     </div>
                   </Link>
                 )}
@@ -369,17 +383,19 @@ export function Navbar() {
                   </div>
                   {pathname === "/about" && <span className="h-1.5 w-1.5 rounded-full bg-primary" />}
                 </Link>
-                <Link
-                  href="/help"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className={`flex items-center justify-between rounded-md px-3 py-2 text-xs font-medium transition-colors ${pathname.startsWith("/help") ? "bg-canvas-soft text-ink font-semibold" : "text-ink-secondary hover:text-ink hover:bg-canvas-soft"}`}
-                >
-                  <div className="flex items-center gap-2.5">
-                    <HelpCircle className={`h-4 w-4 ${pathname.startsWith("/help") ? "text-primary" : "text-ink-muted"}`} />
-                    <span>User Manual &amp; Guides</span>
-                  </div>
-                  {pathname.startsWith("/help") && <span className="h-1.5 w-1.5 rounded-full bg-primary" />}
-                </Link>
+                {showAuthenticatedActions && currentUser && (
+                  <Link
+                    href="/help"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className={`flex items-center justify-between rounded-md px-3 py-2 text-xs font-medium transition-colors ${pathname.startsWith("/help") ? "bg-canvas-soft text-ink font-semibold" : "text-ink-secondary hover:text-ink hover:bg-canvas-soft"}`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <HelpCircle className={`h-4 w-4 ${pathname.startsWith("/help") ? "text-primary" : "text-ink-muted"}`} />
+                      <span>User Manual &amp; Guides</span>
+                    </div>
+                    {pathname.startsWith("/help") && <span className="h-1.5 w-1.5 rounded-full bg-primary" />}
+                  </Link>
+                )}
                 <Link
                   href="/contact"
                   onClick={() => setMobileMenuOpen(false)}
@@ -434,7 +450,7 @@ export function Navbar() {
                 {isPortalTab && <span className="h-1.5 w-1.5 rounded-full bg-primary" />}
               </Link>
 
-              {isMounted && currentUser && (
+              {showAuthenticatedActions && currentUser && (
                 <>
                   <Link
                     href="/student/portal?tab=exams"
@@ -480,23 +496,25 @@ export function Navbar() {
                 </>
               )}
 
-              <Link
-                href="/help"
-                onClick={() => setMobileMenuOpen(false)}
-                className={`flex items-center justify-between rounded-md px-3 py-2 text-xs font-medium transition-colors ${
-                  pathname.startsWith("/help")
-                    ? "bg-canvas-soft text-ink font-semibold"
-                    : "text-ink-secondary hover:text-ink hover:bg-canvas-soft"
-                }`}
-              >
-                <div className="flex items-center gap-2.5">
-                  <HelpCircle className={`h-4 w-4 ${pathname.startsWith("/help") ? "text-primary" : "text-ink-muted"}`} />
-                  <span>User Manual & Guides</span>
-                </div>
-                {pathname.startsWith("/help") && (
-                  <span className="h-1.5 w-1.5 rounded-full bg-primary" />
-                )}
-              </Link>
+              {isMounted && currentUser && (
+                <Link
+                  href="/help"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className={`flex items-center justify-between rounded-md px-3 py-2 text-xs font-medium transition-colors ${
+                    pathname.startsWith("/help")
+                      ? "bg-canvas-soft text-ink font-semibold"
+                      : "text-ink-secondary hover:text-ink hover:bg-canvas-soft"
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <HelpCircle className={`h-4 w-4 ${pathname.startsWith("/help") ? "text-primary" : "text-ink-muted"}`} />
+                    <span>User Manual & Guides</span>
+                  </div>
+                  {pathname.startsWith("/help") && (
+                    <span className="h-1.5 w-1.5 rounded-full bg-primary" />
+                  )}
+                </Link>
+              )}
 
               {isAdminUser && (
                 <Link
@@ -525,7 +543,7 @@ export function Navbar() {
                 <ThemeToggle size="sm" />
               </div>
 
-              {isMounted && currentUser ? (
+              {showAuthenticatedActions && currentUser ? (
                 <>
                   {currentUser.role !== "STUDENT" && currentUser.role !== "ROOT_ADMIN" && !currentUser.has_changed_password && (
                     <button

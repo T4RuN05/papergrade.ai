@@ -17,12 +17,12 @@ const PRIVATE_PATHS = [
   "/student/",
   "/auth/",
   "/api/",
+  "/help",
 ];
 
 const PUBLIC_PATHS = [
   "/",
   "/about",
-  "/help",
   "/faq",
   "/privacy",
   "/terms",

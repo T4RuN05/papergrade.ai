@@ -14,6 +14,7 @@ const LogoLoader = dynamic(() => import("@/components/LogoLoader/LogoLoader"), {
 import { HeroMotionStage } from "@/components/landing/HeroMotionStage";
 import { BlendedFeatureCard } from "@/components/landing/SpotlightFrame";
 import { ScrollReveal, WordRevealText } from "@/components/landing/ScrollReveal";
+import { getRoleHomeLabel, getRoleHomePath } from "@/lib/roleHome";
 import { SheetMappingMicro } from "@/components/landing/micros/SheetMappingMicro";
 import { RubricLockMicro } from "@/components/landing/micros/RubricLockMicro";
 import { ScheduleQueueMicro } from "@/components/landing/micros/ScheduleQueueMicro";
@@ -107,20 +108,9 @@ export default function LandingPage() {
     );
   }
 
-  const portalHref = currentUser
-    ? currentUser.role === "ROOT_ADMIN"
-      ? "/overview"
-      : currentUser.role === "BRANCH_MANAGER" || currentUser.role === "INSTITUTE_DIRECTOR"
-      ? "/branch/batches"
-      : "/student/portal"
-    : "/auth/login";
-
+  const portalHref = currentUser ? getRoleHomePath(currentUser.role) : "/auth/login";
   const portalLabel = currentUser
-    ? currentUser.role === "ROOT_ADMIN"
-      ? "Open Administrator Desk"
-      : currentUser.role === "BRANCH_MANAGER" || currentUser.role === "INSTITUTE_DIRECTOR"
-      ? "Open Academic Console"
-      : "Open Student Portal"
+    ? `Open ${getRoleHomeLabel(currentUser.role)}`
     : "Open Portal";
 
   return (

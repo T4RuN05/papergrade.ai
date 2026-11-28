@@ -1718,6 +1718,15 @@ html:not(.dark) .landing-studio-frame [class~="bg-[#1b222c]"] {
   background-color: #e8f2fc !important;
 }
 
+/* Opacity-suffixed studio panels (for example bg-[#1b1b1a]/95) form the
+   prominent outline around the animated answer-sheet preview. Match them to
+   the paper-toned light-mode frame instead of leaving a dark charcoal rim. */
+html:not(.dark) .landing-studio-frame [class*="bg-[#1b1b1a]/"],
+html:not(.dark) .landing-studio-frame [class*="bg-[#181817]/"],
+html:not(.dark) .landing-studio-frame [class*="bg-[#141413]/"] {
+  background-color: #edf1f5 !important;
+}
+
 html:not(.dark) .landing-studio-frame [class~="bg-[#171d19]"] {
   background-color: #eaf5ee !important;
 }
