@@ -114,14 +114,8 @@ export function Navbar() {
   const isAdminUser = isMounted && (currentUser?.role === "ROOT_ADMIN" || currentUser?.role === "INSTITUTE_DIRECTOR" || currentUser?.role === "BRANCH_MANAGER");
   const isMarketingPage = pathname === "/" || pathname === "/about";
   const isHelpPage = pathname.startsWith("/help");
-  const hasDesktopPublicNavigation = isMarketingPage || isHelpPage;
-
-  const handleOpenContact = () => {
-    setMobileMenuOpen(false);
-    if (typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent("papergrade:open-pilot"));
-    }
-  };
+  const isContactPage = pathname.startsWith("/contact");
+  const hasDesktopPublicNavigation = isMarketingPage || isHelpPage || isContactPage;
 
   return (
     <header
@@ -189,58 +183,41 @@ export function Navbar() {
             aria-label="Primary navigation"
             className="hidden md:flex items-center gap-5 lg:gap-7 text-xs font-medium text-ink-secondary"
           >
-            {isHelpPage ? (
-              <>
-                {currentUser && (
-                  <Link
-                    href={currentUser.role === "STUDENT" ? "/student/portal" : currentUser.role === "ROOT_ADMIN" ? "/overview" : "/branch/batches"}
-                    className="hover:text-ink transition-colors whitespace-nowrap"
-                  >
-                    {currentUser.role === "STUDENT" ? "Student Portal" : "Workspace"}
-                  </Link>
-                )}
-                <Link href="/" className="hover:text-ink transition-colors whitespace-nowrap">
-                  Home
-                </Link>
-                <Link
-                  href="/about"
-                  className={`hover:text-ink transition-colors whitespace-nowrap ${pathname === "/about" ? "text-ink font-semibold" : ""}`}
-                >
-                  About
-                </Link>
-                <Link href="/help" className="text-ink font-semibold transition-colors whitespace-nowrap">
-                  Manual
-                </Link>
-              </>
-            ) : (
-              <>
-                <Link href="/#evaluation-cycle" className="hover:text-ink transition-colors whitespace-nowrap">
-                  Workflow
-                </Link>
-                <Link href="/#institutes" className="hover:text-ink transition-colors whitespace-nowrap">
-                  Institutes
-                </Link>
-                <Link href="/#pilot" className="hover:text-ink transition-colors whitespace-nowrap">
-                  Pilot
-                </Link>
-                <Link
-                  href="/about"
-                  className={`hover:text-ink transition-colors whitespace-nowrap ${pathname === "/about" ? "text-ink font-semibold" : ""}`}
-                >
-                  About
-                </Link>
-                <Link href="/help" className="hover:text-ink transition-colors whitespace-nowrap">
-                  Manual
-                </Link>
-                <button
-                  type="button"
-                  onClick={handleOpenContact}
-                  className="hover:text-ink transition-colors whitespace-nowrap cursor-pointer"
-                >
-                  Contact
-                </button>
-              </>
+            {isHelpPage && currentUser && (
+              <Link
+                href={currentUser.role === "STUDENT" ? "/student/portal" : currentUser.role === "ROOT_ADMIN" ? "/overview" : "/branch/batches"}
+                className="hover:text-ink transition-colors whitespace-nowrap"
+              >
+                {currentUser.role === "STUDENT" ? "Student Portal" : "Workspace"}
+              </Link>
             )}
+            <Link href="/#evaluation-cycle" className="hover:text-ink transition-colors whitespace-nowrap">
+              Workflow
+            </Link>
+            <Link href="/#institutes" className="hover:text-ink transition-colors whitespace-nowrap">
+              Institutes
+            </Link>
+            <Link href="/#pilot" className="hover:text-ink transition-colors whitespace-nowrap">
+              Pilot
+            </Link>
+            <Link
+              href="/about"
+              className={`hover:text-ink transition-colors whitespace-nowrap ${pathname === "/about" ? "text-ink font-semibold" : ""}`}
+            >
+              About
+            </Link>
+            <Link
+              href="/help"
+              className={`hover:text-ink transition-colors whitespace-nowrap ${isHelpPage ? "text-ink font-semibold" : ""}`}
+            >
+              Manual
+            </Link>
+            <Link
+              href="/contact"
+              className={`hover:text-ink transition-colors whitespace-nowrap ${isContactPage ? "text-ink font-semibold" : ""}`}
+            >
+              Contact
+            </Link>
           </nav>
         )}
 
@@ -599,15 +576,23 @@ export function Navbar() {
                     >
                       Claim Student ID
                     </Link>
-                    {isMarketingPage ? (
-                      <button
-                        type="button"
-                        onClick={handleOpenContact}
-                        className="hover:text-primary transition-colors underline-offset-2 hover:underline cursor-pointer"
+                      {isMarketingPage ? (
+                      <Link
+                        href="/contact"
+                        onClick={() => setMobileMenuOpen(false)}
+                        className="hover:text-primary transition-colors underline-offset-2 hover:underline"
                       >
                         Request Pilot
-                      </button>
-                    ) : (
+                      </Link>
+                      ) : isHelpPage || isContactPage ? (
+                        <Link
+                          href="/contact"
+                          onClick={() => setMobileMenuOpen(false)}
+                          className="hover:text-primary transition-colors underline-offset-2 hover:underline"
+                        >
+                          Contact
+                        </Link>
+                      ) : (
                       <Link
                         href="/help"
                         onClick={() => setMobileMenuOpen(false)}

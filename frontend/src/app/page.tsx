@@ -14,7 +14,6 @@ const LogoLoader = dynamic(() => import("@/components/LogoLoader/LogoLoader"), {
 import { HeroMotionStage } from "@/components/landing/HeroMotionStage";
 import { BlendedFeatureCard } from "@/components/landing/SpotlightFrame";
 import { ScrollReveal, WordRevealText } from "@/components/landing/ScrollReveal";
-import { PilotInquiryModal } from "@/components/landing/PilotInquiryModal";
 import { SheetMappingMicro } from "@/components/landing/micros/SheetMappingMicro";
 import { RubricLockMicro } from "@/components/landing/micros/RubricLockMicro";
 import { ScheduleQueueMicro } from "@/components/landing/micros/ScheduleQueueMicro";
@@ -29,16 +28,9 @@ export default function LandingPage() {
   const router = useRouter();
   const [currentUser, setCurrentUser] = useState<any>(null);
   const [isRedirectingStudent, setIsRedirectingStudent] = useState(false);
-  const [pilotModalOpen, setPilotModalOpen] = useState(false);
 
   const footerRef = useRef<HTMLElement>(null);
   const [footerHeight, setFooterHeight] = useState<number>(480);
-
-  useEffect(() => {
-    const openPilotHandler = () => setPilotModalOpen(true);
-    window.addEventListener("papergrade:open-pilot", openPilotHandler);
-    return () => window.removeEventListener("papergrade:open-pilot", openPilotHandler);
-  }, []);
 
   useEffect(() => {
     const handleResize = () => {
@@ -182,14 +174,13 @@ export default function LandingPage() {
               className="animate-landing-mount-blur pt-1 flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2.5 sm:gap-3 max-w-xs sm:max-w-none mx-auto"
               style={{ animationDelay: "540ms" }}
             >
-              <button
-                type="button"
-                onClick={() => setPilotModalOpen(true)}
+              <Link
+                href="/contact"
                 className="notion-btn-primary !min-h-[42px] px-5 text-sm font-medium w-full sm:w-auto"
               >
                 <span>Request Pilot Integration</span>
                 <ArrowRight className="h-4 w-4 shrink-0" />
-              </button>
+              </Link>
 
               <Link
                 href={portalHref}
@@ -365,14 +356,10 @@ export default function LandingPage() {
                   </p>
 
                   <div className="pt-1 flex flex-wrap items-center gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => setPilotModalOpen(true)}
-                      className="notion-btn-primary px-4"
-                    >
+                    <Link href="/contact" className="notion-btn-primary px-4">
                       <span>Request a Pilot Walkthrough</span>
                       <ArrowRight className="h-3.5 w-3.5 shrink-0" />
-                    </button>
+                    </Link>
                     <Link href="/about" className="notion-btn-utility px-4">
                       <span>About PaperGrade</span>
                     </Link>
@@ -608,13 +595,12 @@ export default function LandingPage() {
                     </Link>
                   </li>
                   <li>
-                    <button
-                      type="button"
-                      onClick={() => setPilotModalOpen(true)}
-                      className="hover:text-white dark:hover:text-[#111111] transition-colors cursor-pointer text-left"
+                    <Link
+                      href="/contact"
+                      className="hover:text-white dark:hover:text-[#111111] transition-colors"
                     >
                       Request Pilot / Contact
-                    </button>
+                    </Link>
                   </li>
                   <li>
                     <a
@@ -658,7 +644,6 @@ export default function LandingPage() {
         </footer>
       </div>
 
-      <PilotInquiryModal isOpen={pilotModalOpen} onClose={() => setPilotModalOpen(false)} />
     </div>
   );
 }

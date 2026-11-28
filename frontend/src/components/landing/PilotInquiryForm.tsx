@@ -1,18 +1,14 @@
 "use client";
 
 import React, { useState, useMemo } from "react";
+import Link from "next/link";
 import { Mail, Copy, Check, ArrowRight, CheckCircle2, Send, Loader2 } from "lucide-react";
-import { ModalCard, FormInput } from "@/components/ui";
+import { FormInput } from "@/components/ui";
 import { api } from "@/lib/api";
-
-interface PilotInquiryModalProps {
-  isOpen: boolean;
-  onClose: () => void;
-}
 
 const PILOT_EMAIL = "support@papergradeai.in";
 
-export function PilotInquiryModal({ isOpen, onClose }: PilotInquiryModalProps) {
+export function PilotInquiryForm() {
   const [instituteName, setInstituteName] = useState("");
   const [city, setCity] = useState("");
   const [contactInfo, setContactInfo] = useState("");
@@ -102,12 +98,7 @@ export function PilotInquiryModal({ isOpen, onClose }: PilotInquiryModalProps) {
   };
 
   return (
-    <ModalCard
-      isOpen={isOpen}
-      onClose={onClose}
-      title="Request a Pilot Integration"
-      maxWidth="max-w-lg"
-    >
+    <div className="space-y-4">
       {submitted ? (
         <div className="space-y-4 py-1">
           <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/[0.06] p-4 flex items-start gap-3">
@@ -130,13 +121,7 @@ export function PilotInquiryModal({ isOpen, onClose }: PilotInquiryModalProps) {
             >
               Submit Another
             </button>
-            <button
-              type="button"
-              onClick={onClose}
-              className="notion-btn-primary"
-            >
-              Done
-            </button>
+            <Link href="/" className="notion-btn-primary">Back to Home</Link>
           </div>
         </div>
       ) : (
@@ -261,6 +246,6 @@ export function PilotInquiryModal({ isOpen, onClose }: PilotInquiryModalProps) {
           </div>
         </form>
       )}
-    </ModalCard>
+    </div>
   );
 }

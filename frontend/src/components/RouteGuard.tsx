@@ -73,6 +73,7 @@ export function RouteGuard({ children }: RouteGuardProps) {
       pathname === "/privacy" ||
       pathname === "/terms" ||
       pathname.startsWith("/help") ||
+      pathname.startsWith("/contact") ||
       isAuthRoute
     );
   }, [pathname, isAuthRoute]);

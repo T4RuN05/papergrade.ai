@@ -1,21 +1,11 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, BookOpen, Mail } from "lucide-react";
 import { ScrollReveal, WordRevealText } from "@/components/landing/ScrollReveal";
 import { SpotlightFrame } from "@/components/landing/SpotlightFrame";
-import { PilotInquiryModal } from "@/components/landing/PilotInquiryModal";
 
 export default function AboutPage() {
-  const [pilotModalOpen, setPilotModalOpen] = useState(false);
-
-  useEffect(() => {
-    const handler = () => setPilotModalOpen(true);
-    window.addEventListener("papergrade:open-pilot", handler);
-    return () => window.removeEventListener("papergrade:open-pilot", handler);
-  }, []);
-
   return (
     <div className="min-h-screen bg-canvas-soft text-ink">
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-20 space-y-14 sm:space-y-20">
@@ -128,15 +118,11 @@ export default function AboutPage() {
             </div>
 
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => setPilotModalOpen(true)}
-                className="notion-btn-primary px-4"
-              >
+              <Link href="/contact" className="notion-btn-primary px-4">
                 <Mail className="h-3.5 w-3.5 shrink-0" />
                 <span>Request Pilot</span>
                 <ArrowRight className="h-3.5 w-3.5 shrink-0" />
-              </button>
+              </Link>
               <Link href="/help" className="notion-btn-utility px-4">
                 <BookOpen className="h-3.5 w-3.5 text-ink-muted shrink-0" />
                 <span>Guides</span>
@@ -170,7 +156,6 @@ export default function AboutPage() {
         </div>
       </footer>
 
-      <PilotInquiryModal isOpen={pilotModalOpen} onClose={() => setPilotModalOpen(false)} />
     </div>
   );
 }
