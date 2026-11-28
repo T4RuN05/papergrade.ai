@@ -53,7 +53,7 @@ export function AdminSidebar({ mobileOpen = false, onCloseMobile }: AdminSidebar
   const [reportModalOpen, setReportModalOpen] = useState(false);
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
-  const { isRendered: drawerRendered, isVisible: drawerVisible } = useSlideDrawer(mobileOpen, 300);
+  const { isRendered: drawerRendered, isVisible: drawerVisible } = useSlideDrawer(mobileOpen, 360);
 
   const handleLogout = () => {
     if (signingOut) return;
@@ -486,14 +486,14 @@ export function AdminSidebar({ mobileOpen = false, onCloseMobile }: AdminSidebar
           aria-label="Mobile Navigation Sidebar"
         >
           <div
-            className={`fixed inset-0 bg-black/40 transition-opacity duration-300 ease-in-out ${
+            className={`fixed inset-0 bg-black/40 transition-opacity duration-[360ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
               drawerVisible ? "opacity-100" : "opacity-0"
             }`}
             onClick={onCloseMobile}
             aria-hidden="true"
           />
           <aside
-            className={`fixed inset-y-0 left-0 w-64 max-w-[80vw] h-full h-[100dvh] bg-surface shadow-notion-modal border-r border-hairline transition-transform duration-300 ease-in-out will-change-transform ${
+            className={`fixed inset-y-0 left-0 w-64 max-w-[80vw] h-full h-[100dvh] bg-surface shadow-notion-modal border-r border-hairline transition-transform duration-[360ms] ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform ${
               drawerVisible ? "translate-x-0" : "-translate-x-full"
             }`}
           >

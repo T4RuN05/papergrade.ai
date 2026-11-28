@@ -32,7 +32,7 @@ export function HelpSidebar({ currentGuideCode, currentRoleBadge }: HelpSidebarP
   const pathname = usePathname();
   const [searchFilter, setSearchFilter] = useState("");
   const [mobileOpen, setMobileOpen] = useState(false);
-  const { isRendered: drawerRendered, isVisible: drawerVisible } = useSlideDrawer(mobileOpen, 300);
+  const { isRendered: drawerRendered, isVisible: drawerVisible } = useSlideDrawer(mobileOpen, 360);
   const [collapsedTracks, setCollapsedTracks] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
@@ -206,7 +206,7 @@ export function HelpSidebar({ currentGuideCode, currentRoleBadge }: HelpSidebarP
           aria-label="Chapters Navigation"
         >
           <div
-            className={`fixed inset-0 bg-black/45 transition-opacity duration-300 ease-in-out ${
+            className={`fixed inset-0 bg-black/45 transition-opacity duration-[360ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
               drawerVisible ? "opacity-100" : "opacity-0"
             }`}
             onClick={() => setMobileOpen(false)}
@@ -214,7 +214,7 @@ export function HelpSidebar({ currentGuideCode, currentRoleBadge }: HelpSidebarP
           />
 
           <aside
-            className={`fixed inset-y-0 left-0 w-[85vw] max-w-xs h-[100dvh] bg-surface border-r border-hairline shadow-notion-modal flex flex-col p-4 transition-transform duration-300 ease-in-out will-change-transform select-none ${
+            className={`fixed inset-y-0 left-0 w-[85vw] max-w-xs h-[100dvh] bg-surface border-r border-hairline shadow-notion-modal flex flex-col p-4 transition-transform duration-[360ms] ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform select-none ${
               drawerVisible ? "translate-x-0" : "-translate-x-full"
             }`}
           >

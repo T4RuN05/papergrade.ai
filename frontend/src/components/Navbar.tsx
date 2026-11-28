@@ -35,7 +35,7 @@ export function Navbar() {
   const { currentUser, isMounted, loading: tenantLoading, refreshTenancy, logout } = useTenant();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const { isRendered: menuRendered, isVisible: menuVisible } = useSlideDrawer(mobileMenuOpen, 300);
+  const { isRendered: menuRendered, isVisible: menuVisible } = useSlideDrawer(mobileMenuOpen, 360);
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [activeStudentTab, setActiveStudentTab] = useState<"dashboard" | "exams">("dashboard");
@@ -113,6 +113,8 @@ export function Navbar() {
   const isStudent = isMounted && currentUser?.role === "STUDENT";
   const isAdminUser = isMounted && (currentUser?.role === "ROOT_ADMIN" || currentUser?.role === "INSTITUTE_DIRECTOR" || currentUser?.role === "BRANCH_MANAGER");
   const isMarketingPage = pathname === "/" || pathname === "/about";
+  const isHelpPage = pathname.startsWith("/help");
+  const hasDesktopPublicNavigation = isMarketingPage || isHelpPage;
 
   const handleOpenContact = () => {
     setMobileMenuOpen(false);
@@ -132,7 +134,7 @@ export function Navbar() {
             type="button"
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
             className={`p-1.5 rounded-md text-ink-muted hover:text-ink hover:bg-canvas-soft active:bg-canvas-soft transition-colors cursor-pointer ${
-              isMarketingPage ? "md:hidden" : ""
+              hasDesktopPublicNavigation ? "md:hidden" : ""
             }`}
             aria-label={mobileMenuOpen ? "Close navigation menu" : "Open navigation menu"}
             aria-expanded={mobileMenuOpen}
@@ -181,57 +183,70 @@ export function Navbar() {
           </Link>
         </div>
 
-        {/* Desktop Public Landing Navigation Links (Restrained Horizontal Strip) */}
-        {isMarketingPage && (
+        {/* Desktop Public Navigation Links */}
+        {hasDesktopPublicNavigation && (
           <nav
-            aria-label="Primary landing navigation"
+            aria-label="Primary navigation"
             className="hidden md:flex items-center gap-5 lg:gap-7 text-xs font-medium text-ink-secondary"
           >
-            <Link
-              href="/#evaluation-cycle"
-              className="hover:text-ink transition-colors whitespace-nowrap"
-            >
-              Workflow
-            </Link>
-            <Link
-              href="/#institutes"
-              className="hover:text-ink transition-colors whitespace-nowrap"
-            >
-              Institutes
-            </Link>
-            <Link
-              href="/#pilot"
-              className="hover:text-ink transition-colors whitespace-nowrap"
-            >
-              Pilot
-            </Link>
-            <Link
-              href="/about"
-              className={`hover:text-ink transition-colors whitespace-nowrap ${
-                pathname === "/about" ? "text-ink font-semibold" : ""
-              }`}
-            >
-              About
-            </Link>
-            <Link
-              href="/help"
-              className="hover:text-ink transition-colors whitespace-nowrap"
-            >
-              Manual
-            </Link>
-            <button
-              type="button"
-              onClick={handleOpenContact}
-              className="hover:text-ink transition-colors whitespace-nowrap cursor-pointer"
-            >
-              Contact
-            </button>
+            {isHelpPage ? (
+              <>
+                {currentUser && (
+                  <Link
+                    href={currentUser.role === "STUDENT" ? "/student/portal" : currentUser.role === "ROOT_ADMIN" ? "/overview" : "/branch/batches"}
+                    className="hover:text-ink transition-colors whitespace-nowrap"
+                  >
+                    {currentUser.role === "STUDENT" ? "Student Portal" : "Workspace"}
+                  </Link>
+                )}
+                <Link href="/" className="hover:text-ink transition-colors whitespace-nowrap">
+                  Home
+                </Link>
+                <Link
+                  href="/about"
+                  className={`hover:text-ink transition-colors whitespace-nowrap ${pathname === "/about" ? "text-ink font-semibold" : ""}`}
+                >
+                  About
+                </Link>
+                <Link href="/help" className="text-ink font-semibold transition-colors whitespace-nowrap">
+                  Manual
+                </Link>
+              </>
+            ) : (
+              <>
+                <Link href="/#evaluation-cycle" className="hover:text-ink transition-colors whitespace-nowrap">
+                  Workflow
+                </Link>
+                <Link href="/#institutes" className="hover:text-ink transition-colors whitespace-nowrap">
+                  Institutes
+                </Link>
+                <Link href="/#pilot" className="hover:text-ink transition-colors whitespace-nowrap">
+                  Pilot
+                </Link>
+                <Link
+                  href="/about"
+                  className={`hover:text-ink transition-colors whitespace-nowrap ${pathname === "/about" ? "text-ink font-semibold" : ""}`}
+                >
+                  About
+                </Link>
+                <Link href="/help" className="hover:text-ink transition-colors whitespace-nowrap">
+                  Manual
+                </Link>
+                <button
+                  type="button"
+                  onClick={handleOpenContact}
+                  className="hover:text-ink transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  Contact
+                </button>
+              </>
+            )}
           </nav>
         )}
 
         {/* Minimal Header Right Desk: Bell + Profile Avatar (or Sign In when logged out) */}
         <div className="flex items-center gap-1.5 sm:gap-2 min-h-[32px] shrink-0">
-          {isMarketingPage && (!isMounted || !currentUser) && (
+          {hasDesktopPublicNavigation && (!isMounted || !currentUser) && (
             <div className="hidden sm:flex items-center mr-1">
               <ThemeToggle size="sm" />
             </div>
@@ -316,7 +331,7 @@ export function Navbar() {
       {menuRendered && (
         <div className="fixed inset-0 top-14 z-[55]">
           <div
-            className={`fixed inset-0 top-14 bg-black/35 transition-opacity duration-300 ease-in-out ${
+            className={`fixed inset-0 top-14 bg-black/35 transition-opacity duration-[360ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
               menuVisible ? "opacity-100" : "opacity-0"
             }`}
             onClick={() => setMobileMenuOpen(false)}
@@ -324,14 +339,14 @@ export function Navbar() {
           />
 
           <aside
-            className={`fixed top-14 bottom-0 left-0 w-[85vw] max-w-xs md:w-80 border-r border-hairline bg-surface shadow-notion-modal flex flex-col justify-between overflow-y-auto transition-transform duration-300 ease-in-out will-change-transform ${
+            className={`fixed top-14 bottom-0 left-0 w-[85vw] max-w-xs md:w-80 border-r border-hairline bg-surface shadow-notion-modal flex flex-col overflow-y-auto transition-transform duration-[360ms] ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform ${
               menuVisible ? "translate-x-0" : "-translate-x-full"
             }`}
           >
 
             {/* Navigation Links */}
             {isMarketingPage && (!isMounted || !currentUser) ? (
-              <nav className="p-3 space-y-1">
+              <nav className="flex-1 p-3 space-y-1">
                 <Link
                   href="/"
                   onClick={() => setMobileMenuOpen(false)}
@@ -404,7 +419,7 @@ export function Navbar() {
                 </Link>
               </nav>
             ) : (
-            <nav className="p-3 space-y-1">
+            <nav className="flex-1 p-3 space-y-1">
               {(!currentUser || currentUser.role !== "STUDENT") && (
                 <Link
                   href="/"

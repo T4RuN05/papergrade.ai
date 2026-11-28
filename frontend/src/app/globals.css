@@ -561,11 +561,11 @@ body {
 }
 
 .animate-modal-backdrop-in {
-  animation: modalBackdropIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: modalBackdropIn 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .animate-modal-backdrop-out {
-  animation: modalBackdropOut 0.25s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: modalBackdropOut 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .animate-modal-content-in {
@@ -603,11 +603,11 @@ body {
 }
 
 .animate-drawer-in {
-  animation: drawerSlideUp 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: drawerSlideUp 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .animate-drawer-out {
-  animation: drawerSlideDown 0.18s cubic-bezier(0.4, 0, 1, 1) both;
+  animation: drawerSlideDown 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @media (min-width: 640px) {

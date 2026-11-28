@@ -33,7 +33,7 @@ export function NotificationDrawer() {
   const [activeTab, setActiveTab] = useState<"unread" | "all">("unread");
   const [clearingIds, setClearingIds] = useState<Set<string>>(new Set());
   const [isClearingAll, setIsClearingAll] = useState(false);
-  const { isRendered: drawerRendered, isVisible: drawerVisible } = useSlideDrawer(isOpen, 300);
+  const { isRendered: drawerRendered, isVisible: drawerVisible } = useSlideDrawer(isOpen, 360);
 
   useEffect(() => {
     if (isOpen) {
@@ -126,7 +126,7 @@ export function NotificationDrawer() {
       aria-label="Notifications Drawer"
     >
       <div
-        className={`fixed inset-0 bg-black/30 transition-opacity duration-300 ease-in-out ${
+        className={`fixed inset-0 bg-black/30 transition-opacity duration-[360ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
           drawerVisible ? "opacity-100" : "opacity-0"
         }`}
         onClick={closeDrawer}
@@ -134,7 +134,7 @@ export function NotificationDrawer() {
       />
 
       <aside
-        className={`fixed inset-y-0 right-0 w-full max-w-md h-full h-[100dvh] bg-surface shadow-notion-modal border-l border-hairline flex flex-col transition-transform duration-300 ease-in-out will-change-transform ${
+        className={`fixed inset-y-0 right-0 w-full max-w-md h-full h-[100dvh] bg-surface shadow-notion-modal border-l border-hairline flex flex-col transition-transform duration-[360ms] ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform ${
           drawerVisible ? "translate-x-0" : "translate-x-full"
         }`}
       >

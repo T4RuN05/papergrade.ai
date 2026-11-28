@@ -399,7 +399,7 @@ export function ModalCard({
       onClose();
       setIsRendered(false);
       setIsExiting(false);
-    }, 200);
+    }, 280);
   }, [disableClose, isExiting, onClose]);
 
   const { sheetRef, backdropRef, handleProps, resetStyles } = useDrawerDrag({
@@ -423,7 +423,7 @@ export function ModalCard({
       const timer = setTimeout(() => {
         setIsRendered(false);
         setIsExiting(false);
-      }, 200);
+      }, 280);
       prevIsOpenRef.current = isOpen;
       return () => clearTimeout(timer);
     }

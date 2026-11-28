@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
  * Coordinates mount lifecycle and double-rAF transition frames so slide drawers
  * animate smoothly in and out without visibility cutoffs or unmounted-scrim snaps.
  */
-export function useSlideDrawer(isOpen: boolean, durationMs: number = 320) {
+export function useSlideDrawer(isOpen: boolean, durationMs: number = 360) {
   const [isRendered, setIsRendered] = useState(isOpen);
   const [isVisible, setIsVisible] = useState(isOpen);
 
@@ -15,9 +15,7 @@ export function useSlideDrawer(isOpen: boolean, durationMs: number = 320) {
       setIsRendered(true);
       let raf2: number | null = null;
       const raf1 = requestAnimationFrame(() => {
-        raf2 = requestAnimationFrame(() => {
-          setIsVisible(true);
-        });
+        raf2 = requestAnimationFrame(() => setIsVisible(true));
       });
       return () => {
         cancelAnimationFrame(raf1);
@@ -26,9 +24,7 @@ export function useSlideDrawer(isOpen: boolean, durationMs: number = 320) {
     }
 
     setIsVisible(false);
-    const timer = setTimeout(() => {
-      setIsRendered(false);
-    }, durationMs);
+    const timer = setTimeout(() => setIsRendered(false), durationMs);
     return () => clearTimeout(timer);
   }, [isOpen, durationMs]);
 
