@@ -344,7 +344,7 @@ class PersistentQueueWorker:
                 )
                 sub = session.scalar(
                     stmt.order_by(Submission.roll_number.asc(), Submission.created_at.asc())
-                    .with_for_update(skip_locked=True)
+                    .with_for_update(of=Submission, skip_locked=True)
                     .limit(1)
                 )
                 if not sub:

@@ -221,7 +221,7 @@ class VertexBatchWorker:
                     institute_scope,
                 )
                 .order_by(Submission.roll_number.asc(), Submission.created_at.asc())
-                .with_for_update(skip_locked=True)
+                .with_for_update(of=Submission, skip_locked=True)
                 .limit(1)
             )
             if not first:
@@ -239,7 +239,7 @@ class VertexBatchWorker:
                     institute_scope,
                 )
                 .order_by(Submission.roll_number.asc(), Submission.created_at.asc())
-                .with_for_update(skip_locked=True)
+                .with_for_update(of=Submission, skip_locked=True)
             ).all()
             rubric_row = session.scalar(
                 select(RubricVersion)
