@@ -3,7 +3,7 @@ import json
 import shutil
 import logging
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from typing import Optional, List, Dict, Any
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Depends, status, BackgroundTasks, Query
@@ -34,12 +34,13 @@ from backend.app.db.models import (
     CriterionScore,
     EvaluationQueue,
     RevaluationRequest,
+    VertexBatchRun,
     AuditLog,
     Notification,
     ApiUsageEvent,
     ExperimentBenchmark,
 )
-from backend.app.schemas import RubricApproveRequest
+from backend.app.schemas import EvaluationModeUpdateRequest, RubricApproveRequest
 from backend.app.services.exam_service import exam_service
 from backend.app.services.pdf_service import pdf_service
 from backend.app.services.storage import (
@@ -65,9 +66,55 @@ from backend.app.services.notification_service import (
     background_dispatch_results_published,
 )
 from backend.app.services.retention_service import RetentionService
+from backend.app.services.batch_pilot import (
+    TEST_INSTITUTE_ID,
+    unknown_run_has_expired,
+    vertex_batch_allowed_for_institute,
+)
 from backend.app.routers.windows import calculate_window_dict, _window_to_dict
 
 router = APIRouter(tags=["Exams, Rubrics & Publication"])
+
+
+def _effective_exam_institute_id(db: Session, exam: Exam) -> Optional[str]:
+    if exam.institute_id:
+        return exam.institute_id
+    if exam.branch_id:
+        return db.scalar(select(Branch.institute_id).where(Branch.id == exam.branch_id))
+    return None
+
+
+def _assert_vertex_batch_allowed(db: Session, exam: Exam):
+    institute_id = _effective_exam_institute_id(db, exam)
+    if not vertex_batch_allowed_for_institute(institute_id):
+        if institute_id and institute_id != TEST_INSTITUTE_ID:
+            raise HTTPException(
+                status_code=403,
+                detail="Vertex Batch evaluation is forbidden for this institute.",
+            )
+        raise HTTPException(
+            status_code=503,
+            detail="Vertex Batch is not enabled or fully configured on this server.",
+        )
+
+
+def _release_expired_unknown_batch_runs(db: Session, exam_id: str) -> None:
+    now_iso = get_iso_now()
+    unknown_runs = db.scalars(
+        select(VertexBatchRun).where(
+            VertexBatchRun.exam_id == exam_id,
+            VertexBatchRun.status == "SUBMISSION_UNKNOWN",
+        )
+    ).all()
+    for batch_run in unknown_runs:
+        if not unknown_run_has_expired(batch_run.updated_at or batch_run.completed_at):
+            continue
+        batch_run.status = "FAILED"
+        batch_run.last_error = (
+            (batch_run.last_error or "Vertex Batch submission outcome was unknown.")
+            + " Hold expired; the exam may be retried."
+        )[:1000]
+        batch_run.updated_at = now_iso
 
 
 @router.get("")
@@ -325,6 +372,24 @@ def get_exam_evaluation_status(
     active = counts["QUEUED"] + counts["PROCESSING"]
     progress_pct = round((finished / total * 100), 1) if total > 0 else 0.0
 
+    batch_run = db.scalar(
+        select(VertexBatchRun)
+        .where(VertexBatchRun.exam_id == exam_id)
+        .order_by(VertexBatchRun.created_at.desc())
+        .limit(1)
+    )
+    vertex_batch = None
+    if batch_run:
+        vertex_batch = {
+            "id": batch_run.id,
+            "status": batch_run.status,
+            "provider_job_name": batch_run.provider_job_name,
+            "model_name": batch_run.model_name,
+            "submitted_at": batch_run.submitted_at,
+            "completed_at": batch_run.completed_at,
+            "last_error": batch_run.last_error,
+        }
+
     return {
         "exam_id": exam.id,
         "title": exam.title,
@@ -343,6 +408,7 @@ def get_exam_evaluation_status(
             "progress_percent": progress_pct,
         },
         "submissions": submissions_list,
+        "vertex_batch": vertex_batch,
     }
 
 
@@ -845,6 +911,12 @@ def start_evaluation(
     if not exam:
         raise HTTPException(status_code=404, detail="Exam not found")
 
+    evaluation_mode = exam.evaluation_mode or "REALTIME"
+    if evaluation_mode not in {"REALTIME", "VERTEX_BATCH"}:
+        raise HTTPException(status_code=409, detail="Exam has an unsupported evaluation mode.")
+    if evaluation_mode == "VERTEX_BATCH":
+        _assert_vertex_batch_allowed(db, exam)
+
     # 1. Window closed check
     window = db.scalar(
         select(SubmissionWindow)
@@ -885,6 +957,38 @@ def start_evaluation(
         )
         .order_by(Submission.roll_number.asc(), Submission.created_at.asc())
     ).all()
+
+    _release_expired_unknown_batch_runs(db, exam_id)
+    unknown_batch_submission_ids = set()
+    for batch_run in db.scalars(
+        select(VertexBatchRun).where(
+            VertexBatchRun.exam_id == exam_id,
+            VertexBatchRun.status == "SUBMISSION_UNKNOWN",
+        )
+    ).all():
+        try:
+            unknown_batch_submission_ids.update(
+                json.loads(batch_run.request_keys_json).values()
+            )
+        except (json.JSONDecodeError, AttributeError, TypeError):
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "A Vertex Batch submission has an unreadable persisted mapping. "
+                    "Resolve it before retrying evaluation."
+                ),
+            )
+    blocked_unknown_ids = {
+        sub.id for sub in subs_to_grade if sub.id in unknown_batch_submission_ids
+    }
+    if blocked_unknown_ids:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"{len(blocked_unknown_ids)} submission(s) have an unknown Vertex Batch "
+                "submission outcome. Reconcile the provider job before retrying to avoid duplicate grading."
+            ),
+        )
 
     # Avoid duplicate queue rows if submission is already QUEUED or PROCESSING
     active_q_sub_ids = set(
@@ -927,7 +1031,10 @@ def start_evaluation(
         action="START_EVALUATION",
         resource_type="EXAM",
         resource_id=exam_id,
-        details_json=json.dumps({"enqueued_papers": enqueued_count}),
+        details_json=json.dumps({
+            "enqueued_papers": enqueued_count,
+            "evaluation_mode": evaluation_mode,
+        }),
         created_at=now_iso,
     )
     db.add(audit)
@@ -937,14 +1044,219 @@ def start_evaluation(
 
     # Wake up the evaluation worker on-demand only when jobs were actually queued
     if enqueued_count > 0 or active_q_sub_ids:
-        from backend.app.worker.queue_worker import queue_worker
-        queue_worker.wake_up()
+        if evaluation_mode == "VERTEX_BATCH":
+            from backend.app.worker.vertex_batch_worker import vertex_batch_worker
+            vertex_batch_worker.wake_up()
+        else:
+            from backend.app.worker.queue_worker import queue_worker
+            queue_worker.wake_up()
 
     return {
         "status": "evaluation_started" if enqueued_count > 0 else "no_pending_submissions",
         "exam_id": exam_id,
         "enqueued_papers": enqueued_count,
+        "evaluation_mode": evaluation_mode,
     }
+
+
+@router.patch("/{exam_id}/evaluation-mode")
+def update_evaluation_mode(
+    exam_id: str,
+    req: EvaluationModeUpdateRequest,
+    current_user: Dict[str, Any] = Depends(require_root_admin),
+    db: Session = Depends(get_db),
+):
+    exam = db.scalar(select(Exam).where(Exam.id == exam_id))
+    if not exam:
+        raise HTTPException(status_code=404, detail="Exam not found")
+
+    requested_mode = req.evaluation_mode
+    current_mode = exam.evaluation_mode or "REALTIME"
+    if requested_mode == current_mode:
+        return {"exam_id": exam_id, "evaluation_mode": current_mode}
+
+    if bool(exam.is_published) or exam.status == "EVALUATING" or exam.lifecycle_status == "EVALUATING":
+        raise HTTPException(
+            status_code=409,
+            detail="Evaluation mode cannot be changed while evaluation is active or after results are published.",
+        )
+
+    active_states = ("QUEUED", "PROCESSING", "PAUSED_QUOTA")
+    active_submission_id = db.scalar(
+        select(Submission.id)
+        .where(
+            Submission.exam_id == exam_id,
+            Submission.status.in_(active_states),
+        )
+        .limit(1)
+    )
+    active_queue_id = db.scalar(
+        select(EvaluationQueue.id)
+        .where(
+            EvaluationQueue.exam_id == exam_id,
+            EvaluationQueue.status.in_(active_states),
+        )
+        .limit(1)
+    )
+    active_batch_run_id = db.scalar(
+        select(VertexBatchRun.id)
+        .where(
+            VertexBatchRun.exam_id == exam_id,
+            VertexBatchRun.status.in_(
+                (
+                    "STAGING",
+                    "SUBMITTED",
+                    "JOB_STATE_QUEUED",
+                    "JOB_STATE_PENDING",
+                    "JOB_STATE_RUNNING",
+                    "JOB_STATE_PAUSED",
+                    "JOB_STATE_CANCELLING",
+                    "RECONCILING",
+                    "SUBMISSION_UNKNOWN",
+                )
+            ),
+        )
+        .limit(1)
+    )
+    if active_submission_id or active_queue_id or active_batch_run_id:
+        raise HTTPException(
+            status_code=409,
+            detail="Evaluation mode cannot be changed while this exam has active evaluation work.",
+        )
+
+    if requested_mode == "VERTEX_BATCH":
+        _assert_vertex_batch_allowed(db, exam)
+
+    now_iso = get_iso_now()
+    exam.evaluation_mode = requested_mode
+    exam.updated_at = now_iso
+    db.add(AuditLog(
+        id=f"aud_{uuid.uuid4().hex[:12]}",
+        user_id=current_user["sub"],
+        action="UPDATE_EVALUATION_MODE",
+        resource_type="EXAM",
+        resource_id=exam_id,
+        details_json=json.dumps({
+            "previous_mode": current_mode,
+            "evaluation_mode": requested_mode,
+        }),
+        created_at=now_iso,
+    ))
+    db.commit()
+    PortalStateEpochManager.bump_branch(exam.branch_id)
+
+    return {"exam_id": exam_id, "evaluation_mode": requested_mode}
+
+
+@router.post("/{exam_id}/vertex-batch/release-unknown")
+def release_unknown_vertex_batch_run(
+    exam_id: str,
+    current_user: Dict[str, Any] = Depends(require_root_admin),
+    db: Session = Depends(get_db),
+):
+    """Mark stuck SUBMISSION_UNKNOWN runs as FAILED so evaluation can be retried."""
+    exam = db.scalar(select(Exam).where(Exam.id == exam_id))
+    if not exam:
+        raise HTTPException(status_code=404, detail="Exam not found")
+
+    now_iso = get_iso_now()
+    unknown_runs = db.scalars(
+        select(VertexBatchRun).where(
+            VertexBatchRun.exam_id == exam_id,
+            VertexBatchRun.status == "SUBMISSION_UNKNOWN",
+        )
+    ).all()
+    if not unknown_runs:
+        raise HTTPException(status_code=404, detail="No unknown Vertex Batch runs for this exam.")
+
+    released = 0
+    for batch_run in unknown_runs:
+        batch_run.status = "FAILED"
+        batch_run.last_error = (
+            (batch_run.last_error or "Vertex Batch submission outcome was unknown.")
+            + " Released by Root Admin for retry."
+        )[:1000]
+        batch_run.updated_at = now_iso
+        released += 1
+
+    db.add(AuditLog(
+        id=f"aud_{uuid.uuid4().hex[:12]}",
+        user_id=current_user["sub"],
+        action="RELEASE_UNKNOWN_VERTEX_BATCH",
+        resource_type="EXAM",
+        resource_id=exam_id,
+        details_json=json.dumps({"released_runs": released}),
+        created_at=now_iso,
+    ))
+    db.commit()
+    return {"exam_id": exam_id, "released_runs": released}
+
+
+@router.post("/{exam_id}/vertex-batch/cancel")
+def cancel_vertex_batch_runs(
+    exam_id: str,
+    current_user: Dict[str, Any] = Depends(require_root_admin),
+    db: Session = Depends(get_db),
+):
+    """Request cancellation of every active Vertex Batch job for this exam."""
+    exam = db.scalar(select(Exam).where(Exam.id == exam_id))
+    if not exam:
+        raise HTTPException(status_code=404, detail="Exam not found")
+
+    active_states = (
+        "STAGING",
+        "SUBMITTED",
+        "JOB_STATE_QUEUED",
+        "JOB_STATE_PENDING",
+        "JOB_STATE_RUNNING",
+        "JOB_STATE_PAUSED",
+        "JOB_STATE_CANCELLING",
+        "CANCELLING",
+    )
+    runs = db.scalars(
+        select(VertexBatchRun).where(
+            VertexBatchRun.exam_id == exam_id,
+            VertexBatchRun.status.in_(active_states),
+        )
+    ).all()
+    if not runs:
+        reconciling = db.scalar(
+            select(VertexBatchRun.id).where(
+                VertexBatchRun.exam_id == exam_id,
+                VertexBatchRun.status == "RECONCILING",
+            )
+        )
+        if reconciling:
+            raise HTTPException(
+                status_code=409,
+                detail="Vertex Batch output is already being reconciled and cannot be cancelled.",
+            )
+        raise HTTPException(status_code=404, detail="No active Vertex Batch runs for this exam.")
+
+    now_iso = get_iso_now()
+    for batch_run in runs:
+        batch_run.status = "CANCELLING"
+        batch_run.last_error = "Cancellation requested by Root Admin."
+        batch_run.updated_at = now_iso
+
+    db.add(AuditLog(
+        id=f"aud_{uuid.uuid4().hex[:12]}",
+        user_id=current_user["sub"],
+        action="CANCEL_VERTEX_BATCH",
+        resource_type="EXAM",
+        resource_id=exam_id,
+        details_json=json.dumps({"cancelled_runs": len(runs)}),
+        created_at=now_iso,
+    ))
+    db.commit()
+
+    try:
+        from backend.app.worker.vertex_batch_worker import vertex_batch_worker
+        vertex_batch_worker.wake_up()
+    except Exception:
+        logger.exception("Could not wake the Vertex Batch worker for cancellation.")
+
+    return {"exam_id": exam_id, "cancelling_runs": len(runs)}
 
 
 @router.post("/{exam_id}/publish")

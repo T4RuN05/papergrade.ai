@@ -3,6 +3,7 @@ from typing import Optional, Dict, Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from backend.app.services.batch_pilot import vertex_batch_allowed_for_institute
 from backend.app.db.session import get_session
 from backend.app.db.models import (
     Exam,
@@ -72,6 +73,8 @@ class ExamService:
                 "batch_scope": exam.batch_scope,
                 "batch_ids": exam.batch_ids,
                 "status": exam.status,
+                "evaluation_mode": exam.evaluation_mode or "REALTIME",
+                "vertex_batch_available": vertex_batch_allowed_for_institute(eff_inst_id),
                 "created_at": exam.created_at,
                 "updated_at": exam.updated_at,
             }
