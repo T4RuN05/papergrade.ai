@@ -32,6 +32,7 @@ from backend.app.gemini.ai_studio_batch_client import (
     build_inlined_request,
     parse_grading_response,
 )
+from backend.app.schemas import CompactStudentGradingResult
 from backend.app.services.auth import require_root_admin
 from backend.app.worker import ai_studio_batch_worker as worker_module
 from backend.app.worker.ai_studio_batch_worker import AIStudioBatchWorker
@@ -412,3 +413,106 @@ def test_api_toggle_is_gated_and_available_flag_is_exposed(batch_env, monkeypatc
     finally:
         app.dependency_overrides.clear()
         app.dependency_overrides.update(original_overrides)
+
+
+# -------------------------------------------------------------------- compact
+
+COMPACT_PAYLOAD = {
+    "sn": "Aarav",
+    "rn": "1",
+    "a": [
+        {
+            "q": "Q1",
+            "p": 1,
+            "t": "F = ma",
+            "c": [{"i": "C1", "e": 'PASS | QUOTE: "F = ma"', "m": 4}],
+            "b": [{"p": 1, "x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}],
+            "g": "Correct formula.",
+            "m": 4,
+            "u": 0.0,
+            "v": 0.0,
+            "n": False,
+        }
+    ],
+}
+
+
+def _compact_provider_response():
+    return SimpleNamespace(
+        text=json.dumps(COMPACT_PAYLOAD),
+        usage_metadata=SimpleNamespace(
+            prompt_token_count=400,
+            candidates_token_count=80,
+            total_token_count=480,
+            thoughts_token_count=0,
+            cached_content_token_count=0,
+        ),
+    )
+
+
+def test_compact_output_switches_schema_and_expands_back(tmp_path):
+    """Compact grading must change the request schema and still yield canonical results."""
+    pdf = tmp_path / "answer.pdf"
+    pdf.write_bytes(b"%PDF-1.4 test")
+
+    request = build_inlined_request(
+        submission_id="sub-0",
+        pdf_path=pdf,
+        rubric_json=RUBRIC,
+        model_name="gemini-3.8-flash",
+        compact_output=True,
+    )
+    assert request.config.response_schema is CompactStudentGradingResult
+    assert "compact" in (request.config.system_instruction or "").lower()
+
+    result = parse_grading_response(
+        _compact_provider_response(),
+        submission_id="sub-0",
+        rubric_json=RUBRIC,
+        compact_output=True,
+    )
+
+    assert result.answers[0].question_id == "Q1"
+    assert result.answers[0].awarded_marks == 4
+    # Description is resolved from the rubric during expansion, not taken from the model.
+    assert result.answers[0].criterion_scores[0].description == "Formula"
+
+
+def test_reconcile_uses_the_runs_stored_compact_flag(batch_env, monkeypatch):
+    """A settings flip mid-flight must not mis-parse rows produced in compact format."""
+    sessions = batch_env
+    _seed_run(sessions)
+    with sessions() as session:
+        stored = session.get(AIStudioBatchRun, "asbr_1")
+        stored.compact_output = 1
+        session.commit()
+
+    # The live setting disagrees with the run on purpose: reconcile must trust the run.
+    monkeypatch.setattr(settings, "GEMINI_COMPACT_GRADING_OUTPUT", False)
+    graded = []
+    _stub_grading(monkeypatch, graded)
+
+    class CompactResultClient:
+        def results(self, name):
+            return SimpleNamespace(), [
+                {
+                    "key": "sub-0",
+                    "response": _compact_provider_response(),
+                    "error": None,
+                    "usage": {
+                        "input_tokens": 400,
+                        "output_tokens": 80,
+                        "total_tokens": 480,
+                        "thinking_tokens": 0,
+                        "cached_tokens": 0,
+                    },
+                }
+            ]
+
+    worker = AIStudioBatchWorker()
+    worker._reconcile_run(CompactResultClient(), "asbr_1")
+
+    assert graded == ["sub-0"]
+    with sessions() as session:
+        assert session.get(Submission, "sub-0").status == "COMPLETED"
+        assert session.get(AIStudioBatchRun, "asbr_1").status == "PARTIAL"
