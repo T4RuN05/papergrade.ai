@@ -664,10 +664,13 @@ class AIStudioBatchWorker:
                         )
                     )
             session.commit()
-            if not rollback:
-                for submission_id in submission_ids:
-                    if self._submission_status(submission_id) not in (*_GRADED_STATUSES, "FAILED"):
-                        self._mark_submission_failed(submission_id, message)
+
+        # Closed above on purpose: these helpers open their own sessions, and nesting
+        # them under the run transaction would hold two connections for one write.
+        if not rollback:
+            for submission_id in submission_ids:
+                if self._submission_status(submission_id) not in (*_GRADED_STATUSES, "FAILED"):
+                    self._mark_submission_failed(submission_id, message)
         self._refresh_exam_and_batches(exam_id, batch_ids)
 
     @staticmethod
