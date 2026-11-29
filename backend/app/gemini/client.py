@@ -25,7 +25,10 @@ from backend.app.schemas import (
     CriterionScoreItem,
     SingleAnswerReevaluationResult,
 )
-from backend.app.gemini.pricing import calculate_paid_equivalent_cost
+from backend.app.gemini.pricing import (
+    calculate_paid_equivalent_cost,
+    realtime_pricing_version,
+)
 from backend.app.gemini.prompts import (
     RUBRIC_EXTRACTION_SYSTEM_INSTRUCTION,
     STUDENT_GRADING_SYSTEM_INSTRUCTION,
@@ -435,7 +438,7 @@ class GeminiGradingClient:
                     error_code=error_code,
                     retry_attempt=retry_attempt,
                     estimated_cost_usd=cost,
-                    pricing_version=settings.PRICING_VERSION,
+                    pricing_version=realtime_pricing_version(actual_model),
                     is_mock=1 if is_mock else 0,
                     is_paid_tier=is_paid_tier,
                 )

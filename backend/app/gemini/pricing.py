@@ -21,14 +21,32 @@ FLASH_OUTPUT_PRICE_PER_M = MODEL_PRICING_PER_M[DEFAULT_TIER]["output"]
 FLASH_CACHED_PRICE_PER_M = MODEL_PRICING_PER_M[DEFAULT_TIER]["cached"]
 
 
-def _resolve_model_rates(model_name: str) -> Dict[str, float]:
+_REALTIME_PRICING_TABLE_VERSION = "2026-11-29"
+
+
+def _resolve_model_tier(model_name: str) -> str:
     normalized = (model_name or "").lower()
     # Match more specific tiers (flash-lite) before generic flash/pro
     for tier in ("flash-lite", "lite", "pro", "flash"):
         if tier in normalized:
-            mapped = "flash-lite" if tier == "lite" else tier
-            return MODEL_PRICING_PER_M[mapped]
-    return MODEL_PRICING_PER_M[DEFAULT_TIER]
+            return "flash-lite" if tier == "lite" else tier
+    return DEFAULT_TIER
+
+
+def _resolve_model_rates(model_name: str) -> Dict[str, float]:
+    return MODEL_PRICING_PER_M[_resolve_model_tier(model_name)]
+
+
+def realtime_pricing_version(model_name: str) -> str:
+    """Rate-table key recorded with each realtime usage event.
+
+    Derived from the same table that priced the row so a ledger row always
+    says which rate card produced its ``estimated_cost_usd``.
+    """
+    return (
+        f"vertex-realtime-google-{_REALTIME_PRICING_TABLE_VERSION}-"
+        f"{_resolve_model_tier(model_name)}"
+    )
 
 
 def calculate_paid_equivalent_cost(

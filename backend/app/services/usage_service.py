@@ -186,6 +186,39 @@ class UsageService:
                 grade_agg_stmt = grade_agg_stmt.where(ApiUsageEvent.batch_id == batch_id)
             grade_sample_total, sql_avg_in, sql_avg_out, sql_avg_tot, sql_avg_cost = session.execute(grade_agg_stmt).fetchone()
 
+            # Batch inference is priced at 50% of real-time rates, so averaging the two
+            # purposes together hides which rate card actually produced the cost.
+            def _grading_bucket(purposes):
+                bucket_stmt = select(
+                    func.count(ApiUsageEvent.id),
+                    func.avg(ApiUsageEvent.input_tokens),
+                    func.avg(ApiUsageEvent.output_tokens),
+                    func.avg(ApiUsageEvent.total_tokens),
+                    func.avg(ApiUsageEvent.estimated_cost_usd),
+                ).where(
+                    ApiUsageEvent.request_purpose.in_(purposes),
+                    ApiUsageEvent.success == 1,
+                )
+                if exam_id:
+                    bucket_stmt = bucket_stmt.where(ApiUsageEvent.exam_id == exam_id)
+                if batch_id:
+                    bucket_stmt = bucket_stmt.where(ApiUsageEvent.batch_id == batch_id)
+                return session.execute(bucket_stmt).fetchone()
+
+            realtime_bucket_row = _grading_bucket(
+                tuple(p for p in grading_purposes if p != "STUDENT_GRADING_BATCH")
+            )
+            batch_bucket_row = _grading_bucket(("STUDENT_GRADING_BATCH",))
+
+            pricing_versions_stmt = select(ApiUsageEvent.pricing_version).distinct()
+            if exam_id:
+                pricing_versions_stmt = pricing_versions_stmt.where(ApiUsageEvent.exam_id == exam_id)
+            if batch_id:
+                pricing_versions_stmt = pricing_versions_stmt.where(ApiUsageEvent.batch_id == batch_id)
+            recorded_pricing_versions = sorted(
+                version for version in session.scalars(pricing_versions_stmt).all() if version
+            )
+
         events = [
             {
                 "id": e.id,
@@ -296,6 +329,16 @@ class UsageService:
             p90_cost if p90_cost is not None else projection_avg_cost * 1.3
         )
 
+        def _bucket_metrics(row):
+            count, bucket_in, bucket_out, bucket_tot, bucket_cost = row
+            return {
+                "sample_count": int(count or 0),
+                "avg_input_tokens": round(float(bucket_in), 1) if bucket_in is not None else None,
+                "avg_output_tokens": round(float(bucket_out), 1) if bucket_out is not None else None,
+                "avg_total_tokens": round(float(bucket_tot), 1) if bucket_tot is not None else None,
+                "avg_cost_usd": round(float(bucket_cost), 6) if bucket_cost is not None else None,
+            }
+
         retry_rate = (retry_count / total_requests) * 100 if total_requests > 0 else 0.0
         failure_rate = (fail_count / total_requests) * 100 if total_requests > 0 else 0.0
 
@@ -382,7 +425,8 @@ class UsageService:
                 "total_estimated_cost_usd": round(total_spent, 6),
                 "priced_request_count": int(priced_request_count or 0),
                 "unpriced_request_count": int(total_requests - priced_request_count),
-                "pricing_version": settings.PRICING_VERSION
+                "pricing_version": settings.PRICING_VERSION,
+                "pricing_versions_recorded": recorded_pricing_versions
             },
             "latency": {
                 "average_ms": round(avg_duration, 1),
@@ -398,7 +442,9 @@ class UsageService:
                 "avg_total_tokens": round(avg_tot_tokens, 1) if avg_tot_tokens is not None else None,
                 "median_total_tokens": round(median_tot_tokens, 1) if median_tot_tokens is not None else None,
                 "avg_cost_usd": round(avg_cost, 6) if avg_cost is not None else None,
-                "p90_cost_usd": round(p90_cost, 6) if p90_cost is not None else None
+                "p90_cost_usd": round(p90_cost, 6) if p90_cost is not None else None,
+                "realtime": _bucket_metrics(realtime_bucket_row),
+                "batch": _bucket_metrics(batch_bucket_row)
             },
             "quota_settings": quotas,
             "projections": {
@@ -513,13 +559,22 @@ class UsageService:
                 "total_estimated_cost_usd": 0.0,
                 "priced_request_count": 0,
                 "unpriced_request_count": 0,
-                "pricing_version": settings.PRICING_VERSION
+                "pricing_version": settings.PRICING_VERSION,
+                "pricing_versions_recorded": []
             },
             "latency": {"average_ms": 0, "median_ms": 0, "p95_ms": 0},
             "per_paper_metrics": {
                 "sample_count": 0, "avg_input_tokens": 0, "median_input_tokens": 0,
                 "avg_output_tokens": 0, "median_output_tokens": 0, "avg_total_tokens": 0,
-                "median_total_tokens": 0, "avg_cost_usd": 0.0, "p90_cost_usd": 0.0
+                "median_total_tokens": 0, "avg_cost_usd": 0.0, "p90_cost_usd": 0.0,
+                "realtime": {
+                    "sample_count": 0, "avg_input_tokens": 0, "avg_output_tokens": 0,
+                    "avg_total_tokens": 0, "avg_cost_usd": 0.0
+                },
+                "batch": {
+                    "sample_count": 0, "avg_input_tokens": 0, "avg_output_tokens": 0,
+                    "avg_total_tokens": 0, "avg_cost_usd": 0.0
+                }
             },
             "quota_settings": quotas,
             "projections": {"batch_40": proj_40, "batch_50": proj_50},

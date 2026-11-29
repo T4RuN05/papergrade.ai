@@ -258,6 +258,14 @@ export interface BatchProjection {
   };
 }
 
+export interface PerPaperBucketMetrics {
+  sample_count: number;
+  avg_input_tokens: number | null;
+  avg_output_tokens: number | null;
+  avg_total_tokens: number | null;
+  avg_cost_usd: number | null;
+}
+
 export interface UsageMetrics {
   summary: {
     total_requests: number;
@@ -270,6 +278,7 @@ export interface UsageMetrics {
     priced_request_count: number;
     unpriced_request_count: number;
     pricing_version: string;
+    pricing_versions_recorded?: string[];
   };
   latency: {
     average_ms: number;
@@ -286,6 +295,8 @@ export interface UsageMetrics {
     median_total_tokens: number | null;
     avg_cost_usd: number | null;
     p90_cost_usd: number | null;
+    realtime?: PerPaperBucketMetrics;
+    batch?: PerPaperBucketMetrics;
   };
   quota_settings: QuotaSettings;
   projections: {
