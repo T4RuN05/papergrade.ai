@@ -35,6 +35,17 @@ def vertex_batch_allowed_for_institute(institute_id: Optional[str]) -> bool:
     return True
 
 
+def ai_studio_batch_allowed_for_institute(institute_id: Optional[str]) -> bool:
+    """CATCH 25 is never eligible for the free AI Studio batch path."""
+    if is_protected_production_institute(institute_id):
+        return False
+    if not settings.is_ai_studio_batch_configured:
+        return False
+    if settings.AI_STUDIO_BATCH_TEST_INSTITUTE_ONLY:
+        return is_test_institute(institute_id)
+    return True
+
+
 def unknown_run_has_expired(updated_at: Optional[str], now: Optional[datetime] = None) -> bool:
     """Expire an unresolved submission outcome after the configured hold period."""
     if not updated_at:

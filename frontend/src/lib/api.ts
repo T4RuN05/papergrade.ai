@@ -5,7 +5,8 @@ import {
   Batch,
   UsageMetrics,
   BenchmarkSummary,
-  GradedAnswer
+  GradedAnswer,
+  EvaluationMode
 } from "./types";
 
 export const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
@@ -1349,8 +1350,8 @@ export const api = {
 
   async updateEvaluationMode(
     examId: string,
-    evaluationMode: "REALTIME" | "VERTEX_BATCH"
-  ): Promise<{ exam_id: string; evaluation_mode: "REALTIME" | "VERTEX_BATCH" }> {
+    evaluationMode: EvaluationMode
+  ): Promise<{ exam_id: string; evaluation_mode: EvaluationMode }> {
     const res = await fetch(`${API_BASE}/api/exams/${examId}/evaluation-mode`, {
       method: "PATCH",
       headers: { ...getAuthHeaders(), "Content-Type": "application/json" },

@@ -44,6 +44,9 @@ class Exam(Base, UpdatedTimestampMixin):
     submission_windows: Mapped[List["SubmissionWindow"]] = relationship("SubmissionWindow", back_populates="exam", cascade="all, delete-orphan")
     rubric_versions: Mapped[List["RubricVersion"]] = relationship("RubricVersion", back_populates="exam", cascade="all, delete-orphan")
     submissions: Mapped[List["Submission"]] = relationship("Submission", back_populates="exam", cascade="all, delete-orphan")
+    ai_studio_batch_runs: Mapped[List["AIStudioBatchRun"]] = relationship(
+        "AIStudioBatchRun", cascade="all, delete-orphan"
+    )
 
 
 class ExamBatch(Base, TimestampMixin):
