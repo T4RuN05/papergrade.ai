@@ -1347,6 +1347,32 @@ export const api = {
     return data;
   },
 
+  async updateEvaluationMode(
+    examId: string,
+    evaluationMode: "REALTIME" | "VERTEX_BATCH"
+  ): Promise<{ exam_id: string; evaluation_mode: "REALTIME" | "VERTEX_BATCH" }> {
+    const res = await fetch(`${API_BASE}/api/exams/${examId}/evaluation-mode`, {
+      method: "PATCH",
+      headers: { ...getAuthHeaders(), "Content-Type": "application/json" },
+      body: JSON.stringify({ evaluation_mode: evaluationMode }),
+    });
+    const data = await safeJson(res, "Failed to update evaluation mode");
+    clearApiCache(`exams:detail:${examId}`);
+    clearApiCache(`exams:list:`);
+    return data;
+  },
+
+  async cancelVertexBatch(examId: string): Promise<{ exam_id: string; cancelling_runs: number }> {
+    const res = await fetch(`${API_BASE}/api/exams/${examId}/vertex-batch/cancel`, {
+      method: "POST",
+      headers: { ...getAuthHeaders() },
+    });
+    const data = await safeJson(res, "Failed to cancel Vertex Batch runs");
+    clearApiCache(`exams:detail:${examId}`);
+    clearApiCache(`submissions:list:${examId}`);
+    return data;
+  },
+
   async publishResults(examId: string): Promise<any> {
     const res = await fetch(`${API_BASE}/api/exams/${examId}/publish-results`, {
       method: "POST",

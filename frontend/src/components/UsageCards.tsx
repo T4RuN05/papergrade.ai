@@ -348,17 +348,27 @@ export function UsageCards({
                     </div>
                     <div>
                       <div className="font-sans tabular-nums text-xl sm:text-2xl font-bold text-ink leading-tight">
-                        <AnimatedNumber
-                          value={Math.round(per_paper_metrics.avg_total_tokens)}
-                          format={{ useGrouping: true, maximumFractionDigits: 0 }}
-                        />
+                        {per_paper_metrics.avg_total_tokens === null ? (
+                          "—"
+                        ) : (
+                          <AnimatedNumber
+                            value={Math.round(per_paper_metrics.avg_total_tokens)}
+                            format={{ useGrouping: true, maximumFractionDigits: 0 }}
+                          />
+                        )}
                       </div>
                       <div className="text-[10px] sm:text-xs text-ink-muted truncate mt-0.5">
-                        In: {Math.round(per_paper_metrics.avg_input_tokens).toLocaleString()}
+                        In: {per_paper_metrics.avg_input_tokens === null
+                          ? "—"
+                          : Math.round(per_paper_metrics.avg_input_tokens).toLocaleString()}
                       </div>
                     </div>
                     <div className="flex items-center justify-between text-[10px] sm:text-[11px] text-ink-muted border-t border-hairline pt-1.5 sm:pt-2">
-                      <span>Out: <strong className="text-ink font-semibold">{Math.round(per_paper_metrics.avg_output_tokens).toLocaleString()}</strong></span>
+                      <span>Out: <strong className="text-ink font-semibold">
+                        {per_paper_metrics.avg_output_tokens === null
+                          ? "—"
+                          : Math.round(per_paper_metrics.avg_output_tokens).toLocaleString()}
+                      </strong></span>
                       <span className="text-ink-muted text-[10px]">~4 pgs</span>
                     </div>
                   </FeatureCard>
@@ -367,7 +377,7 @@ export function UsageCards({
                   <FeatureCard className="p-3.5 sm:p-5 space-y-2 sm:space-y-3">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[11px] sm:text-xs font-semibold text-ink-muted truncate">
-                        Est Value / Paper
+                        Est Cost / Paper
                       </span>
                       <div className="flex items-center justify-center h-7 w-7 sm:h-8 sm:w-8 rounded-md bg-canvas-soft border border-hairline text-ink-secondary shrink-0">
                         {currencyMode === "USD" ? <DollarSign className="h-3.5 w-3.5 sm:h-4 sm:w-4" /> : <IndianRupee className="h-3.5 w-3.5 sm:h-4 sm:w-4" />}
@@ -375,20 +385,24 @@ export function UsageCards({
                     </div>
                     <div>
                       <div className="font-sans tabular-nums text-xl sm:text-2xl font-bold text-ink leading-tight">
-                        <AnimatedNumber
-                          value={
-                            currencyMode === "USD"
-                              ? per_paper_metrics.avg_cost_usd
-                              : per_paper_metrics.avg_cost_usd * USD_TO_INR
-                          }
-                          prefix={currencyMode === "USD" ? "$" : "₹"}
-                          locales={currencyMode === "USD" ? "en-US" : "en-IN"}
-                          format={
-                            currencyMode === "USD"
-                              ? { minimumFractionDigits: 4, maximumFractionDigits: 4 }
-                              : { minimumFractionDigits: 3, maximumFractionDigits: 3 }
-                          }
-                        />
+                        {per_paper_metrics.avg_cost_usd === null ? (
+                          "—"
+                        ) : (
+                          <AnimatedNumber
+                            value={
+                              currencyMode === "USD"
+                                ? per_paper_metrics.avg_cost_usd
+                                : per_paper_metrics.avg_cost_usd * USD_TO_INR
+                            }
+                            prefix={currencyMode === "USD" ? "$" : "₹"}
+                            locales={currencyMode === "USD" ? "en-US" : "en-IN"}
+                            format={
+                              currencyMode === "USD"
+                                ? { minimumFractionDigits: 4, maximumFractionDigits: 4 }
+                                : { minimumFractionDigits: 3, maximumFractionDigits: 3 }
+                            }
+                          />
+                        )}
                       </div>
                       <div className="text-[10px] sm:text-xs text-ink-muted truncate mt-0.5">
                         Total:{" "}
@@ -408,12 +422,19 @@ export function UsageCards({
                           animateOnMount={false}
                         />
                       </div>
+                      {summary.unpriced_request_count > 0 && (
+                        <div className="text-[10px] text-amber-600 dark:text-amber-400 mt-0.5">
+                          {summary.unpriced_request_count} request(s) without a cost estimate
+                        </div>
+                      )}
                     </div>
                     <div className="flex items-center justify-between text-[10px] sm:text-[11px] text-ink-muted border-t border-hairline pt-1.5 sm:pt-2">
-                      <span className="text-emerald-600 dark:text-emerald-400 font-semibold">Free Tier Value</span>
+                      <span className="text-emerald-600 dark:text-emerald-400 font-semibold">Usage estimate</span>
                       {currencyMode === "DUAL" && (
                         <span className="font-sans tabular-nums text-[9px] text-ink-muted">
-                          (${per_paper_metrics.avg_cost_usd.toFixed(4)})
+                          ({per_paper_metrics.avg_cost_usd === null
+                            ? "—"
+                            : `$${per_paper_metrics.avg_cost_usd.toFixed(4)}`})
                         </span>
                       )}
                     </div>
@@ -773,7 +794,7 @@ export function UsageCards({
                       <span className="text-ink-muted text-[10px] uppercase block">Remaining Balance</span>
                       <span className="font-bold text-emerald-600 dark:text-emerald-400 text-sm">
                         <AnimatedNumber
-                          value={Math.max(0, totalCreditsInr - ((gcp_paid?.total_spent_usd || 0) * USD_TO_INR))}
+                          value={Math.max(0, totalCreditsInr - ((gcp_paid?.total_estimated_cost_usd || 0) * USD_TO_INR))}
                           prefix="₹"
                           locales="en-IN"
                           format={{ minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: true }}
@@ -788,7 +809,7 @@ export function UsageCards({
                       type="button"
                       onClick={() => {
                         setCalibrationTotalInput(totalCreditsInr.toString());
-                        setCalibrationRemainingInput((Math.max(0, totalCreditsInr - ((gcp_paid?.total_spent_usd || 0) * USD_TO_INR))).toFixed(2));
+                        setCalibrationRemainingInput((Math.max(0, totalCreditsInr - ((gcp_paid?.total_estimated_cost_usd || 0) * USD_TO_INR))).toFixed(2));
                         setCalibrationRateInput(usdToInrRate.toFixed(3));
                         setShowSyncModal(true);
                       }}
@@ -807,13 +828,13 @@ export function UsageCards({
                     <div
                       className="bg-primary h-full rounded-full transition-all duration-500"
                       style={{
-                        width: `${Math.min(100, Math.max(0.1, (((gcp_paid?.total_spent_usd || 0) * USD_TO_INR) / totalCreditsInr) * 100))}%`,
+                        width: `${Math.min(100, Math.max(0.1, (((gcp_paid?.total_estimated_cost_usd || 0) * USD_TO_INR) / totalCreditsInr) * 100))}%`,
                       }}
                     />
                   </div>
                   <div className="flex items-center justify-between text-[10px] text-ink-muted">
-                    <span>Consumed: ₹{(((gcp_paid?.total_spent_usd || 0) * USD_TO_INR)).toFixed(2)} ({((((gcp_paid?.total_spent_usd || 0) * USD_TO_INR) / totalCreditsInr) * 100).toFixed(4)}%)</span>
-                    <span>Available: {(100 - ((((gcp_paid?.total_spent_usd || 0) * USD_TO_INR) / totalCreditsInr) * 100)).toFixed(2)}%</span>
+                    <span>Estimated consumed: ₹{(((gcp_paid?.total_estimated_cost_usd || 0) * USD_TO_INR)).toFixed(2)} ({((((gcp_paid?.total_estimated_cost_usd || 0) * USD_TO_INR) / totalCreditsInr) * 100).toFixed(4)}%)</span>
+                    <span>Estimated available: {(100 - ((((gcp_paid?.total_estimated_cost_usd || 0) * USD_TO_INR) / totalCreditsInr) * 100)).toFixed(2)}%</span>
                   </div>
                 </div>
               </FeatureCard>
@@ -821,11 +842,11 @@ export function UsageCards({
               {/* Paid KPI Scorecards (2x2 on mobile, 4-col on desktop) */}
               <NumberFlowGroup>
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
-                  {/* Total Money Spent */}
+                  {/* Estimated Google Cloud cost */}
                   <FeatureCard className="p-3.5 sm:p-5 space-y-2 sm:space-y-3">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[11px] sm:text-xs font-semibold text-ink-muted truncate">
-                        {currencyMode === "USD" ? "Total Billed (USD)" : currencyMode === "INR" ? "Total Billed (INR)" : "Total Billed"}
+                        {currencyMode === "USD" ? "Est. GCP Cost (USD)" : currencyMode === "INR" ? "Est. GCP Cost (INR)" : "Est. GCP Cost"}
                       </span>
                       <div className="flex items-center justify-center h-7 w-7 sm:h-8 sm:w-8 rounded-md bg-primary/10 border border-primary/20 text-primary shrink-0">
                         {currencyMode === "USD" ? <DollarSign className="h-3.5 w-3.5 sm:h-4 sm:w-4" /> : <IndianRupee className="h-3.5 w-3.5 sm:h-4 sm:w-4" />}
@@ -836,8 +857,8 @@ export function UsageCards({
                         <AnimatedNumber
                           value={
                             currencyMode === "USD"
-                              ? gcp_paid?.total_spent_usd || 0
-                              : (gcp_paid?.total_spent_usd || 0) * USD_TO_INR
+                              ? gcp_paid?.total_estimated_cost_usd || 0
+                              : (gcp_paid?.total_estimated_cost_usd || 0) * USD_TO_INR
                           }
                           prefix={currencyMode === "USD" ? "$" : "₹"}
                           locales={currencyMode === "USD" ? "en-US" : "en-IN"}
@@ -849,16 +870,21 @@ export function UsageCards({
                         />
                       </div>
                       <div className="text-[10px] sm:text-xs text-ink-muted truncate mt-0.5">
-                        Account Billing: Active
+                        Estimate from provider token usage
                       </div>
+                      {(gcp_paid?.unpriced_request_count || 0) > 0 && (
+                        <div className="text-[10px] text-amber-600 dark:text-amber-400 mt-0.5">
+                          {gcp_paid?.unpriced_request_count} request(s) without a cost estimate
+                        </div>
+                      )}
                     </div>
                     <div className="flex items-center justify-between text-[10px] sm:text-[11px] text-ink-muted border-t border-hairline pt-1.5 sm:pt-2">
                       <span className="text-[10px] text-ink-secondary font-semibold truncate">
-                        {currencyMode === "INR" ? "Billed to Trial" : "Incurred Cost"}
+                        {currencyMode === "INR" ? "Trial estimate" : "Estimated cost"}
                       </span>
                       {currencyMode === "DUAL" && (
                         <span className="text-[9px] font-sans tabular-nums text-ink-muted">
-                          (${(gcp_paid?.total_spent_usd || 0).toFixed(4)})
+                          (${(gcp_paid?.total_estimated_cost_usd || 0).toFixed(4)})
                         </span>
                       )}
                     </div>
@@ -1126,7 +1152,7 @@ export function UsageCards({
                             {ev.output_tokens ? ev.output_tokens.toLocaleString() : "-"}
                           </td>
                           <td className="px-3 py-2 text-right font-mono text-ink font-semibold">
-                            {ev.duration_ms}ms
+                            {ev.duration_ms === null ? "Async" : `${ev.duration_ms}ms`}
                           </td>
                           <td className="px-3 py-2 text-center">
                             <BadgePill
@@ -1135,7 +1161,7 @@ export function UsageCards({
                             />
                           </td>
                           <td className="px-3 py-2 text-right font-mono text-emerald-600 dark:text-emerald-400 font-semibold whitespace-nowrap">
-                            {currencyMode === "USD" ? (
+                            {ev.estimated_cost_usd === null || ev.estimated_cost_usd === undefined ? "—" : currencyMode === "USD" ? (
                               `$${(ev.estimated_cost_usd || 0).toFixed(5)}`
                             ) : currencyMode === "INR" ? (
                               `₹${((ev.estimated_cost_usd || 0) * USD_TO_INR).toFixed(3)}`
@@ -1224,8 +1250,16 @@ export function UsageCards({
                           <td className="px-3 py-2 font-mono text-[11px] text-primary">
                             <div>{ev.model_name}</div>
                             <div className="text-[10px] text-ink-muted font-sans font-normal">
-                              Vertex AI ({gcp_paid?.location || "global"})
+                              Vertex AI ({ev.provider_location || gcp_paid?.location || "global"})
                             </div>
+                            {ev.provider_job_name && (
+                              <div
+                                className="text-[10px] text-ink-muted font-sans font-normal"
+                                title={ev.provider_job_name}
+                              >
+                                Job: {ev.provider_job_name.split("/").pop()}
+                              </div>
+                            )}
                           </td>
                           <td className="px-3 py-2 text-right font-mono text-ink">
                             {ev.input_tokens ? ev.input_tokens.toLocaleString() : "-"}
@@ -1234,7 +1268,7 @@ export function UsageCards({
                             {ev.output_tokens ? ev.output_tokens.toLocaleString() : "-"}
                           </td>
                           <td className="px-3 py-2 text-right font-mono text-ink font-semibold">
-                            {ev.duration_ms}ms
+                            {ev.duration_ms === null ? "Async" : `${ev.duration_ms}ms`}
                           </td>
                           <td className="px-3 py-2 text-center">
                             <BadgePill
@@ -1243,7 +1277,7 @@ export function UsageCards({
                             />
                           </td>
                           <td className="px-3 py-2 text-right font-mono text-amber-600 dark:text-amber-400 font-semibold whitespace-nowrap">
-                            {currencyMode === "USD" ? (
+                            {ev.estimated_cost_usd === null || ev.estimated_cost_usd === undefined ? "—" : currencyMode === "USD" ? (
                               `$${(ev.estimated_cost_usd || 0).toFixed(6)}`
                             ) : currencyMode === "INR" ? (
                               `₹${((ev.estimated_cost_usd || 0) * USD_TO_INR).toFixed(4)}`
@@ -1334,14 +1368,14 @@ export function UsageCards({
                 </p>
               </div>
 
-              {/* Step 3: Exact Reconciliation */}
+              {/* Step 3: Estimated billing comparison */}
               <div className="rounded-lg border border-hairline bg-canvas-soft p-4 space-y-2.5 text-xs">
                 <div className="flex items-center gap-2 font-bold text-ink">
                   <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                  <span>3. Real-Time Balance Match</span>
+                  <span>3. Estimate vs. Cloud Billing</span>
                 </div>
                 <p className="text-ink-muted leading-relaxed">
-                  Active Free Trial reconciliation against your Google Cloud Console:
+                  Estimated token costs compared with the balance you entered from Google Cloud Console:
                 </p>
                 <div className="space-y-1 font-mono text-[11px] bg-surface p-2.5 rounded border border-hairline">
                   <div className="flex justify-between">
@@ -1349,16 +1383,16 @@ export function UsageCards({
                     <span className="font-semibold text-ink">₹{totalCreditsInr.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-ink-muted">Billed ({gcp_paid?.total_requests || 0} calls):</span>
-                    <span className="font-semibold text-amber-600 dark:text-amber-400">₹{(((gcp_paid?.total_spent_usd || 0) * USD_TO_INR)).toFixed(2)}</span>
+                    <span className="text-ink-muted">Estimated ({gcp_paid?.total_requests || 0} requests):</span>
+                    <span className="font-semibold text-amber-600 dark:text-amber-400">₹{(((gcp_paid?.total_estimated_cost_usd || 0) * USD_TO_INR)).toFixed(2)}</span>
                   </div>
                   <div className="flex justify-between border-t border-hairline pt-1 text-emerald-600 dark:text-emerald-400 font-bold">
-                    <span>Remaining Balance:</span>
-                    <span>₹{(Math.max(0, totalCreditsInr - ((gcp_paid?.total_spent_usd || 0) * USD_TO_INR))).toFixed(2)}</span>
+                    <span>Estimated remaining:</span>
+                    <span>₹{(Math.max(0, totalCreditsInr - ((gcp_paid?.total_estimated_cost_usd || 0) * USD_TO_INR))).toFixed(2)}</span>
                   </div>
                 </div>
                 <p className="text-[10px] text-ink-muted">
-                  Google Cloud Billing reports update in 2–4 hour batches, whereas PaperGrade tracks token consumption in real time immediately after every API return.
+                  These are estimates based on returned token counts and published rates, not a Google Cloud Billing export. Realtime usage is logged on response; Batch usage is logged when output is reconciled.
                 </p>
               </div>
             </div>
@@ -1423,7 +1457,7 @@ export function UsageCards({
                       const total = parseFloat(calibrationTotalInput) || 28569.0;
                       const rem = parseFloat(calibrationRemainingInput) || 28568.46;
                       const spentInr = Math.max(0, total - rem);
-                      const spentUsd = gcp_paid?.total_spent_usd || 0.005361;
+                      const spentUsd = gcp_paid?.total_estimated_cost_usd || 0.005361;
                       if (spentUsd > 0) {
                         const calculatedRate = spentInr / spentUsd;
                         setCalibrationRateInput(calculatedRate.toFixed(3));

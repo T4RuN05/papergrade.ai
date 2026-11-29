@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { Skeleton } from "@/components/ui";
 import { formatExamDate } from "@/lib/dateFormat";
+import type { EvaluationMode } from "@/lib/types";
 
 interface ExamActionHeaderProps {
   title?: string;
@@ -35,7 +36,12 @@ interface ExamActionHeaderProps {
   evaluatedCount?: number;
   hasFailedPapers?: boolean;
   evaluationDisabledReason?: string;
+  evaluationMode?: EvaluationMode;
+  vertexBatchAvailable?: boolean;
+  isEvaluationModeLocked?: boolean;
+  isUpdatingEvaluationMode?: boolean;
   onStartEvaluation?: () => void;
+  onChangeEvaluationMode?: (mode: EvaluationMode) => void;
   onTogglePublish?: () => void;
   onExportCsv?: () => void;
   onDeleteExam?: () => void;
@@ -61,13 +67,19 @@ export function ExamActionHeader({
   evaluatedCount,
   hasFailedPapers = false,
   evaluationDisabledReason,
+  evaluationMode,
+  vertexBatchAvailable = false,
+  isEvaluationModeLocked = false,
+  isUpdatingEvaluationMode = false,
   onStartEvaluation,
+  onChangeEvaluationMode,
   onTogglePublish,
   onExportCsv,
   onDeleteExam,
 }: ExamActionHeaderProps) {
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const moreMenuRef = useRef<HTMLDivElement>(null);
+  const isBatchMode = evaluationMode === "VERTEX_BATCH";
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
@@ -142,6 +154,65 @@ export function ExamActionHeader({
             {title}
           </h1>
         )}
+        {isRootAdmin && evaluationMode && onChangeEvaluationMode && (
+          <div className="pt-2 space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-medium text-ink-secondary">Evaluation mode</span>
+              <div
+                role="radiogroup"
+                aria-label="Evaluation mode"
+                className="inline-flex rounded-md border border-hairline bg-canvas-soft p-0.5"
+              >
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={evaluationMode === "REALTIME"}
+                  disabled={isEvaluationModeLocked || isUpdatingEvaluationMode}
+                  onClick={() => onChangeEvaluationMode("REALTIME")}
+                  className={`rounded px-2.5 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                    evaluationMode === "REALTIME"
+                      ? "bg-surface text-ink shadow-sm"
+                      : "text-ink-muted hover:text-ink"
+                  }`}
+                >
+                  Realtime
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={isBatchMode}
+                  disabled={
+                    !vertexBatchAvailable ||
+                    isEvaluationModeLocked ||
+                    isUpdatingEvaluationMode
+                  }
+                  title={
+                    !vertexBatchAvailable
+                      ? "Vertex Batch is not enabled and fully configured for this exam."
+                      : undefined
+                  }
+                  onClick={() => onChangeEvaluationMode("VERTEX_BATCH")}
+                  className={`rounded px-2.5 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                    isBatchMode
+                      ? "bg-surface text-ink shadow-sm"
+                      : "text-ink-muted hover:text-ink"
+                  }`}
+                >
+                  Vertex Batch <span className="text-[10px]">/ paid, async</span>
+                </button>
+              </div>
+              {isUpdatingEvaluationMode && (
+                <span className="text-[11px] text-ink-muted">Saving...</span>
+              )}
+            </div>
+            <p className="max-w-2xl text-[11px] leading-relaxed text-ink-muted">
+              {isBatchMode
+                ? "Paid Google Vertex AI Batch; jobs are asynchronous, may queue for up to 72 hours, and do not fall back to realtime."
+                : "Realtime Gemini grading starts after the exam submission window closes."}
+              {!vertexBatchAvailable && " Vertex Batch is currently unavailable on this server."}
+            </p>
+          </div>
+        )}
       </div>
 
       <div className="flex items-center gap-2 self-start sm:self-end flex-wrap w-full sm:w-auto">
@@ -173,6 +244,10 @@ export function ExamActionHeader({
                     <span>
                       {isStartingEval
                         ? "Starting Evaluation..."
+                        : isBatchMode
+                        ? hasFailedPapers
+                          ? `Retry Batch Evaluation (${unprocessedCount})`
+                          : `Queue Batch Evaluation (${unprocessedCount})`
                         : hasFailedPapers
                         ? `Retry Evaluation (${unprocessedCount})`
                         : `Start Evaluation (${unprocessedCount})`}

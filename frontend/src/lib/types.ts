@@ -35,6 +35,8 @@ export interface ExamRubric {
   questions: RubricQuestion[];
 }
 
+export type EvaluationMode = "REALTIME" | "VERTEX_BATCH";
+
 export interface Exam {
   id: string;
   title: string;
@@ -43,6 +45,8 @@ export interface Exam {
   question_paper_path?: string;
   answer_key_path?: string;
   status: "DRAFT" | "RUBRIC_APPROVED" | string;
+  evaluation_mode?: EvaluationMode;
+  vertex_batch_available?: boolean;
   lifecycle_status?: string;
   is_published?: boolean | number;
   published_at?: string;
@@ -263,6 +267,8 @@ export interface UsageMetrics {
     retry_rate_pct: number;
     failure_rate_pct: number;
     total_estimated_cost_usd: number;
+    priced_request_count: number;
+    unpriced_request_count: number;
     pricing_version: string;
   };
   latency: {
@@ -272,14 +278,14 @@ export interface UsageMetrics {
   };
   per_paper_metrics: {
     sample_count: number;
-    avg_input_tokens: number;
-    median_input_tokens: number;
-    avg_output_tokens: number;
-    median_output_tokens: number;
-    avg_total_tokens: number;
-    median_total_tokens: number;
-    avg_cost_usd: number;
-    p90_cost_usd: number;
+    avg_input_tokens: number | null;
+    median_input_tokens: number | null;
+    avg_output_tokens: number | null;
+    median_output_tokens: number | null;
+    avg_total_tokens: number | null;
+    median_total_tokens: number | null;
+    avg_cost_usd: number | null;
+    p90_cost_usd: number | null;
   };
   quota_settings: QuotaSettings;
   projections: {
@@ -292,16 +298,23 @@ export interface UsageMetrics {
     timestamp: string;
     request_purpose: string;
     model_name: string;
-    api_key_masked?: string;
-    input_tokens?: number;
-    output_tokens?: number;
-    total_tokens?: number;
-    duration_ms: number;
+    exam_id?: string | null;
+    batch_id?: string | null;
+    submission_id?: string | null;
+    provider_job_name?: string | null;
+    provider_request_key?: string | null;
+    provider_location?: string | null;
+    api_key_masked?: string | null;
+    input_tokens?: number | null;
+    output_tokens?: number | null;
+    total_tokens?: number | null;
+    duration_ms: number | null;
     success: number;
-    http_status?: number;
-    error_code?: string;
+    http_status?: number | null;
+    error_code?: string | null;
     retry_attempt: number;
-    estimated_cost_usd?: number;
+    estimated_cost_usd?: number | null;
+    pricing_version?: string;
     is_mock: number;
   }[];
   gcp_paid?: {
@@ -314,6 +327,9 @@ export interface UsageMetrics {
     failed_requests: number;
     success_rate_pct: number;
     total_spent_usd: number;
+    total_estimated_cost_usd: number;
+    priced_request_count: number;
+    unpriced_request_count: number;
     total_input_tokens: number;
     total_output_tokens: number;
     total_thinking_tokens: number;
@@ -325,16 +341,23 @@ export interface UsageMetrics {
       timestamp: string;
       request_purpose: string;
       model_name: string;
-      api_key_masked?: string;
-      input_tokens?: number;
-      output_tokens?: number;
-      total_tokens?: number;
-      duration_ms: number;
+      exam_id?: string | null;
+      batch_id?: string | null;
+      submission_id?: string | null;
+      provider_job_name?: string | null;
+      provider_request_key?: string | null;
+      provider_location?: string | null;
+      api_key_masked?: string | null;
+      input_tokens?: number | null;
+      output_tokens?: number | null;
+      total_tokens?: number | null;
+      duration_ms: number | null;
       success: number;
-      http_status?: number;
-      error_code?: string;
+      http_status?: number | null;
+      error_code?: string | null;
       retry_attempt: number;
-      estimated_cost_usd?: number;
+      estimated_cost_usd?: number | null;
+      pricing_version?: string;
       is_mock: number;
     }[];
   };

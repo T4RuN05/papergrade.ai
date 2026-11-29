@@ -17,6 +17,7 @@ import {
   clearApiCache,
 } from "@/lib/api";
 import { queryKeys } from "@/lib/queryKeys";
+import type { EvaluationMode } from "@/lib/types";
 import {
   useExamDetail,
   useSubmissionsList,
@@ -69,6 +70,8 @@ export default function ExamDetailPage() {
   const [akUploadStage, setAkUploadStage] = useState<"idle" | "uploading" | "generating">("idle");
   const [isPublishing, setIsPublishing] = useState(false);
   const [isStartingEval, setIsStartingEval] = useState(false);
+  const [isCancellingBatch, setIsCancellingBatch] = useState(false);
+  const [isUpdatingEvaluationMode, setIsUpdatingEvaluationMode] = useState(false);
   const [isOpeningWindow, setIsOpeningWindow] = useState(false);
   const [isClosingWindow, setIsClosingWindow] = useState(false);
   const [isExtendingWindow, setIsExtendingWindow] = useState(false);
@@ -123,6 +126,13 @@ export default function ExamDetailPage() {
 
   // TanStack Query: Lightweight evaluation poller (<5ms, auto-stops when finished)
   const { data: evalStatus } = useExamEvaluationStatus(examId, isEvalActive);
+  const activeBatchStatus = (evalStatus as any)?.vertex_batch?.status as string | undefined;
+  const canCancelBatch = Boolean(
+    isRootAdmin &&
+      exam?.evaluation_mode === "VERTEX_BATCH" &&
+      activeBatchStatus &&
+      !["JOB_STATE_CANCELLED", "JOB_STATE_FAILED", "JOB_STATE_SUCCEEDED", "JOB_STATE_PARTIALLY_SUCCEEDED", "JOB_STATE_EXPIRED", "RECONCILING", "CANCELLING", "JOB_STATE_CANCELLING"].includes(activeBatchStatus)
+  );
   const lastEvalFinishedRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -198,12 +208,49 @@ export default function ExamDetailPage() {
   }, [submissions]);
 
   // Mutations
+  const handleEvaluationModeChange = async (mode: EvaluationMode) => {
+    if (!exam || mode === (exam.evaluation_mode || "REALTIME")) return;
+    if (mode === "VERTEX_BATCH") {
+      const ok = await confirm({
+        title: "Use Paid Vertex Batch",
+        message:
+          "Vertex Batch uses paid Google Cloud processing and is asynchronous. Jobs may wait in Google's queue for up to 72 hours; there is no realtime fallback. Results are not instant. Use this mode for this exam?",
+        confirmText: "Use Vertex Batch",
+        variant: "primary",
+      });
+      if (!ok) return;
+    }
+
+    setIsUpdatingEvaluationMode(true);
+    try {
+      await api.updateEvaluationMode(examId, mode);
+      await queryClient.invalidateQueries({ queryKey: queryKeys.exams.detail(examId) });
+      toast.success(
+        mode === "VERTEX_BATCH"
+          ? "Future evaluation for this exam will use Vertex Batch."
+          : "Future evaluation for this exam will use realtime Gemini.",
+        { title: "Evaluation Mode Updated" }
+      );
+      await refetchExam();
+    } catch (err: any) {
+      toast.error(err.message || "Failed to update evaluation mode", {
+        title: "Evaluation Mode Not Changed",
+      });
+      await refetchExam();
+    } finally {
+      setIsUpdatingEvaluationMode(false);
+    }
+  };
+
   const handleStartEvaluation = async () => {
     if (!exam) return;
+    const isBatchMode = exam.evaluation_mode === "VERTEX_BATCH";
     const ok = await confirm({
-      title: "Start Automated Evaluation",
-      message: `Start automated evaluation for all accepted student papers in "${exam.title}"? Jobs will be processed in roll number ascending order.`,
-      confirmText: "Start Evaluation",
+      title: isBatchMode ? "Queue Vertex Batch Evaluation" : "Start Automated Evaluation",
+      message: isBatchMode
+        ? `Queue accepted papers from "${exam.title}" for paid, asynchronous Vertex Batch grading? This can take up to 72 hours to start and has no realtime fallback.`
+        : `Start automated evaluation for all accepted student papers in "${exam.title}"? Jobs will be processed in roll number ascending order.`,
+      confirmText: isBatchMode ? "Queue Batch Evaluation" : "Start Evaluation",
       variant: "primary",
     });
     if (!ok) return;
@@ -220,8 +267,10 @@ export default function ExamDetailPage() {
       queryClient.invalidateQueries({ queryKey: queryKeys.exams.all() });
 
       toast.success(
-        `Evaluation started! ${res?.enqueued_papers || "All"} submissions enqueued in roll number order.`,
-        { title: "Evaluation Triggered" }
+        isBatchMode
+          ? `Vertex Batch evaluation queued for ${res?.enqueued_papers || "all"} submissions.`
+          : `Evaluation started! ${res?.enqueued_papers || "All"} submissions enqueued in roll number order.`,
+        { title: isBatchMode ? "Vertex Batch Queued" : "Evaluation Triggered" }
       );
       await Promise.all([refetchExam(), refetchSubmissions()]);
     } catch (err: any) {
@@ -229,6 +278,32 @@ export default function ExamDetailPage() {
       await Promise.all([refetchExam(), refetchSubmissions()]);
     } finally {
       setIsStartingEval(false);
+    }
+  };
+
+  const handleCancelBatch = async () => {
+    const ok = await confirm({
+      title: "Cancel Vertex Batch Job",
+      message:
+        "Ask Google Vertex AI to cancel the active batch job? Finished results stay available, but unfinished papers will be marked failed and can be retried later.",
+      confirmText: "Cancel Batch Job",
+      variant: "danger",
+    });
+    if (!ok) return;
+
+    setIsCancellingBatch(true);
+    try {
+      await api.cancelVertexBatch(examId);
+      toast.success("Cancellation requested. The worker will stop the provider job shortly.", {
+        title: "Batch Cancellation Requested",
+      });
+      queryClient.invalidateQueries({ queryKey: queryKeys.exams.detail(examId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.submissions.list(examId) });
+      await Promise.all([refetchExam(), refetchSubmissions()]);
+    } catch (err: any) {
+      toast.error(err.message || "Failed to cancel Vertex Batch", { title: "Cancellation Failed" });
+    } finally {
+      setIsCancellingBatch(false);
     }
   };
 
@@ -491,10 +566,13 @@ export default function ExamDetailPage() {
     !isWindowOpen &&
     hasAk &&
     isRubricApproved &&
+    (exam?.evaluation_mode !== "VERTEX_BATCH" || Boolean(exam?.vertex_batch_available)) &&
     unprocessedCount > 0;
 
   const evaluationDisabledReason = isWindowOpen
     ? "Submission window is active. Please wait until window closes."
+    : exam?.evaluation_mode === "VERTEX_BATCH" && !exam?.vertex_batch_available
+    ? "Vertex Batch is not enabled and fully configured for this exam."
     : !hasAk
     ? "Upload Official Answer Key first."
     : !isRubricApproved
@@ -535,7 +613,12 @@ export default function ExamDetailPage() {
         evaluatedCount={stats.completed}
         hasFailedPapers={hasFailedPapers}
         evaluationDisabledReason={evaluationDisabledReason}
+        evaluationMode={exam?.evaluation_mode || "REALTIME"}
+        vertexBatchAvailable={Boolean(exam?.vertex_batch_available)}
+        isEvaluationModeLocked={isEvalActive || isPublished}
+        isUpdatingEvaluationMode={isUpdatingEvaluationMode}
         onStartEvaluation={handleStartEvaluation}
+        onChangeEvaluationMode={handleEvaluationModeChange}
         onTogglePublish={handlePublishResults}
         onExportCsv={handleExportRankedCSV}
         onDeleteExam={() => setDeleteExamModalOpen(true)}
@@ -614,14 +697,34 @@ export default function ExamDetailPage() {
             <div>
               <p className="font-semibold text-ink">AI Grading in Progress</p>
               <p className="text-xs text-ink-muted mt-0.5">
-                Processing queued student answer scripts via Gemini Vision AI. Results update automatically.
+                {exam?.evaluation_mode === "VERTEX_BATCH"
+                  ? "Vertex AI Batch is processing asynchronously. Cloud processing continues if this local backend is offline; status reconciles when it starts again."
+                  : "Processing queued student answer scripts via Gemini Vision AI. Results update automatically."}
               </p>
             </div>
           </div>
           <div className="flex items-center gap-2 shrink-0 self-start sm:self-auto">
+            {activeBatchStatus && (
+              <span
+                className="text-[11px] text-ink-muted whitespace-nowrap"
+                title="Vertex Batch provider state"
+              >
+                Batch: {activeBatchStatus.replace(/_/g, " ")}
+              </span>
+            )}
             <span className="font-mono tabular-nums font-semibold text-ink text-xs sm:text-sm bg-canvas-soft px-3 py-1.5 rounded-md border border-hairline">
               {evalStatus?.summary?.finished ?? stats.completed} / {evalStatus?.summary?.total ?? stats.total} Evaluated
             </span>
+            {canCancelBatch && (
+              <button
+                type="button"
+                onClick={handleCancelBatch}
+                disabled={isCancellingBatch}
+                className="notion-btn-utility text-xs disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {isCancellingBatch ? "Cancelling..." : "Cancel Batch"}
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -636,7 +739,9 @@ export default function ExamDetailPage() {
             <div>
               <p className="font-semibold text-ink">All Evaluation Prerequisites Satisfied</p>
               <p className="text-xs text-ink-muted mt-0.5">
-                Submission window closed, answer key uploaded, and rubric locked. Ready to evaluate {unprocessedCount} student {unprocessedCount === 1 ? "paper" : "papers"} in FIFO order.
+                {exam?.evaluation_mode === "VERTEX_BATCH"
+                  ? `Submission window closed, answer key uploaded, and rubric locked. Ready to queue ${unprocessedCount} ${unprocessedCount === 1 ? "paper" : "papers"} for paid asynchronous Vertex Batch grading.`
+                  : `Submission window closed, answer key uploaded, and rubric locked. Ready to evaluate ${unprocessedCount} student ${unprocessedCount === 1 ? "paper" : "papers"} in FIFO order.`}
               </p>
             </div>
           </div>
@@ -650,6 +755,8 @@ export default function ExamDetailPage() {
             <span>
               {isStartingEval
                 ? "Starting Evaluation..."
+                : exam?.evaluation_mode === "VERTEX_BATCH"
+                ? `Queue Batch Evaluation (${unprocessedCount})`
                 : `Start Evaluation (${unprocessedCount})`}
             </span>
           </button>
