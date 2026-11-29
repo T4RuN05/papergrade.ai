@@ -152,7 +152,7 @@ def _enforce_evidence_grounding_and_verdict(
                     segments = [
                         s.strip()
                         for s in re.split(
-                            r'[,;\n\r\|]|\band\b|\\\.{3,}|\u2026|\\rightarrow|->',
+                            r'[,;\n\r\|]|\band\b|\.{3,}|\u2026|\\rightarrow|->',
                             clean_quote_str,
                             flags=re.IGNORECASE
                         )
