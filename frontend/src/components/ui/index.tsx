@@ -260,6 +260,26 @@ export function CascadeContainer({
   );
 }
 
+export function RefetchProgressLine({ isFetching }: { isFetching?: boolean }) {
+  const [isMounted, setIsMounted] = useState(false);
+
+  useEffect(() => {
+    setIsMounted(true);
+  }, []);
+
+  if (!isMounted || !isFetching) return null;
+
+  return createPortal(
+    <div
+      className="fixed top-0 left-0 right-0 h-0.5 bg-primary/15 overflow-hidden pointer-events-none z-50 animate-in fade-in duration-200"
+      aria-hidden="true"
+    >
+      <div className="h-full bg-primary toast-bar-primary absolute inset-y-0" />
+    </div>,
+    document.body
+  );
+}
+
 export type StickerColor =
   | "green"
   | "teal"
