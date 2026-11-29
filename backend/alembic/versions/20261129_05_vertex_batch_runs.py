@@ -18,7 +18,6 @@ def upgrade() -> None:
             status TEXT NOT NULL DEFAULT 'STAGING',
             provider_job_name TEXT NULL,
             model_name TEXT NOT NULL,
-            provider_location TEXT NULL,
             compact_output INTEGER NOT NULL DEFAULT 0,
             input_uri TEXT NULL,
             output_uri TEXT NULL,
