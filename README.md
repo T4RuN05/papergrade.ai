@@ -1162,7 +1162,7 @@ Treat this as a rough capacity estimate from queue start, not a completion guara
 
 ### 15.1 Environment Configuration Reference
 
-The backend reads environment variables through `backend/app/config.py`; frontend build-time variables are read by the Next.js app. Configure production values in the VPS service environment and Vercel project settings. The repository does not provide a checked-in `.env.example`. The names below are the current configuration keys; values are illustrative only.
+The backend reads environment variables through `backend/app/config.py`; frontend build-time variables are read by the Next.js app. Configure production values in the VPS service environment and Vercel project settings. The canonical, copy-paste-safe inventory is the checked-in `.env.example` (comments only, so it can be installed directly as a systemd `EnvironmentFile`). The names below are the current configuration keys; values are illustrative only.
 
 ```ini
 # ==============================================================================
@@ -1244,6 +1244,36 @@ GOOGLE_CLIENT_ID=<oauth-client-id>
 GOOGLE_CLIENT_SECRET=<oauth-client-secret>
 GOOGLE_STORAGE_ENCRYPTION_KEY=<strong-fernet-key>
 BREVO_API_KEY=<transactional-email-api-key>
+
+# ==============================================================================
+# RUNTIME PATHS, GRADING OVERRIDES & WORKER SAFETY NET
+# ==============================================================================
+PAPERGRADE_DATA_DIR=/opt/papergrade/app/backend/data
+GEMINI_GRADING_MODEL_OVERRIDE=
+GEMINI_COMPACT_GRADING_OUTPUT=false
+GEMINI_REQUEST_TIMEOUT_MS=360000
+GEMINI_FALLBACK_MODEL=gemini-3.6-flash
+GEMINI_REEVAL_FALLBACK=gemini-3.5-flash
+MAX_ACTIVE_GEMINI_KEYS=5
+EVALUATION_STALE_MINUTES=30
+WORKER_SAFETY_HEARTBEAT_SECONDS=1800
+
+# ==============================================================================
+# VERTEX BATCH PILOT (opt-in; CATCH 25 is always excluded)
+# ==============================================================================
+VERTEX_BATCH_ENABLED=false
+VERTEX_BATCH_BUCKET=<private-gcs-bucket>
+VERTEX_BATCH_MODEL=gemini-3.8-flash
+VERTEX_BATCH_INPUT_PREFIX=papergrade-batch/input
+VERTEX_BATCH_OUTPUT_PREFIX=papergrade-batch/output
+VERTEX_BATCH_POLL_SECONDS=60
+VERTEX_BATCH_TEST_INSTITUTE_ONLY=true
+VERTEX_BATCH_UNKNOWN_GRACE_HOURS=24
+VERTEX_BATCH_STORAGE_SERVICE_ACCOUNT_PATH=/etc/papergrade/vertex_batch_storage_service_account.json
+SUPPRESS_TEST_INSTITUTE_NOTIFICATIONS=true
+GCP_PROJECT_ID=<gcp-project-id>
+GCP_LOCATION=global
+GCP_SERVICE_ACCOUNT_PATH=/etc/papergrade/gcp_service_account.json
 
 # ==============================================================================
 # FRONTEND PUBLIC ENVIRONMENT VARIABLES
