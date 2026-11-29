@@ -33,6 +33,9 @@ class Exam(Base, UpdatedTimestampMixin):
     batch_scope: Mapped[str] = mapped_column(Text, nullable=False, default="ALL")
     batch_ids: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(Text, nullable=False, default="DRAFT")
+    evaluation_mode: Mapped[str] = mapped_column(
+        Text, nullable=False, default="REALTIME", server_default="'REALTIME'"
+    )
 
     # Relationships
     institute: Mapped[Optional["Institute"]] = relationship("Institute")

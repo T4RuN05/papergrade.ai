@@ -36,6 +36,7 @@ from backend.app.db.models.grading import (
     AnswerRegion,
     CriterionScore,
     EvaluationQueue,
+    VertexBatchRun,
     RevaluationRequest,
 )
 
@@ -86,6 +87,7 @@ __all__ = [
     "AnswerRegion",
     "CriterionScore",
     "EvaluationQueue",
+    "VertexBatchRun",
     "RevaluationRequest",
     # Telemetry
     "Notification",

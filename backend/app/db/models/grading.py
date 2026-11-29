@@ -151,6 +151,32 @@ class EvaluationQueue(Base, UpdatedTimestampMixin):
     last_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
 
+class VertexBatchRun(Base, UpdatedTimestampMixin):
+    """Durable provider job state and request-to-submission mapping for Vertex Batch."""
+    __tablename__ = "vertex_batch_runs"
+    __table_args__ = (
+        Index("idx_vertex_batch_runs_status", "status"),
+        Index("idx_vertex_batch_runs_exam", "exam_id"),
+        Index("idx_vertex_batch_runs_provider_job", "provider_job_name", unique=True),
+    )
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    exam_id: Mapped[str] = mapped_column(Text, ForeignKey("exams.id", ondelete="CASCADE"), nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False, default="STAGING")
+    provider_job_name: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    model_name: Mapped[str] = mapped_column(Text, nullable=False)
+    provider_location: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    compact_output: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    input_uri: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    output_uri: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    request_keys_json: Mapped[str] = mapped_column(Text, nullable=False)
+    rubric_json: Mapped[str] = mapped_column(Text, nullable=False)
+    batch_ids_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    last_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    submitted_at: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    completed_at: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+
 class RevaluationRequest(Base):
     """Student appeal for manual re-evaluation restricted to 7-day post-publication window."""
     __tablename__ = "revaluation_requests"

@@ -114,6 +114,12 @@ class ApiUsageEvent(Base):
         Index("idx_api_usage_exam", "exam_id"),
         Index("idx_api_usage_batch", "batch_id"),
         Index("idx_api_usage_timestamp", "timestamp"),
+        Index(
+            "uq_api_usage_provider_request",
+            "provider_job_name",
+            "provider_request_key",
+            unique=True,
+        ),
     )
 
     id: Mapped[str] = mapped_column(Text, primary_key=True, default=lambda: f"use_{uuid.uuid4().hex[:12]}")
@@ -121,6 +127,9 @@ class ApiUsageEvent(Base):
     exam_id: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     batch_id: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     submission_id: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    provider_job_name: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    provider_request_key: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    provider_location: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     request_purpose: Mapped[str] = mapped_column(Text, nullable=False)
     model_name: Mapped[str] = mapped_column(Text, nullable=False)
     api_key_masked: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
