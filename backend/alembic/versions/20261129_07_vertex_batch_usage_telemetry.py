@@ -1,11 +1,16 @@
-"""Persist idempotent per-request Vertex Batch usage telemetry."""
+"""Persist idempotent per-request Vertex Batch usage telemetry.
 
+Revision ID: 20261129_07
+Revises: 20261129_06
+Create Date: 2026-11-29 17:45:00.000000
+
+"""
 from typing import Sequence, Union
 
 from alembic import op
 import sqlalchemy as sa
 
-
+# revision identifiers, used by Alembic.
 revision: str = "20261129_07"
 down_revision: Union[str, Sequence[str], None] = "20261129_06"
 branch_labels: Union[str, Sequence[str], None] = None
@@ -25,21 +30,9 @@ def upgrade() -> None:
         "api_usage_events",
         sa.Column("provider_location", sa.Text(), nullable=True),
     )
-    op.create_index(
-        "uq_api_usage_provider_request",
-        "api_usage_events",
-        ["provider_job_name", "provider_request_key"],
-        unique=True,
-    )
-    op.add_column(
-        "vertex_batch_runs",
-        sa.Column("provider_location", sa.Text(), nullable=True),
-    )
 
 
 def downgrade() -> None:
-    op.drop_column("vertex_batch_runs", "provider_location")
-    op.drop_index("uq_api_usage_provider_request", table_name="api_usage_events")
     op.drop_column("api_usage_events", "provider_location")
     op.drop_column("api_usage_events", "provider_request_key")
     op.drop_column("api_usage_events", "provider_job_name")
