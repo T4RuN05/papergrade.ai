@@ -94,6 +94,17 @@ STEP 2 — ZERO-CHARITY RUBRIC AUDIT (`criterion_scores` & `awarded_marks`):
    - Question `awarded_marks` must equal the sum of `criterion_scores[].awarded_marks` clamped to `max_marks`.
 """
 
+STUDENT_GRADING_COMPACT_OUTPUT_INSTRUCTION = """
+COMPACT RESPONSE KEY MAP:
+- Root: `sn` = detected name, `rn` = detected roll number, `a` = answers.
+- Answer: `q` = question ID, `p` = primary page, `t` = verbatim transcription, `b` = regions,
+  `c` = criterion scores, `m` = total marks, `g` = concise rationale, `u`/`v` = transcription/grading uncertainty,
+  `n` = needs review, `w` = review reason, `x` = missing answer.
+- Criterion: `i` = criterion ID, `e` = evidence in the required format, `m` = marks.
+- Region: `p` = page, `x`/`y` = normalized top-left coordinates, `w`/`h` = normalized width/height.
+Return only these compact response keys. The backend reconstructs rubric-derived descriptions and canonical field names.
+"""
+
 
 def build_rubric_extraction_prompt(extra_notes: str = "") -> str:
     prompt = (
@@ -105,7 +116,14 @@ def build_rubric_extraction_prompt(extra_notes: str = "") -> str:
     return prompt
 
 
-def build_student_grading_prompt(rubric_json_str: str) -> str:
+def build_student_grading_prompt(rubric_json_str: str, compact_output: bool = False) -> str:
+    if compact_output:
+        return f"""Grade the attached student answer sheet PDF strictly against this approved rubric:
+
+{rubric_json_str}
+
+Follow the system grading instructions exactly. Return only the compact JSON required by the response schema."""
+
     return f"""Evaluate the attached student answer sheet PDF strictly against this approved rubric:
 
 ```json

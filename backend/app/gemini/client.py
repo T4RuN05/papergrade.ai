@@ -5,7 +5,7 @@ import logging
 import random
 import uuid
 import threading
-from typing import Optional, Dict, Any, Tuple, List
+from typing import Optional, Dict, Any, Tuple, List, Callable
 from pathlib import Path
 from google import genai
 from google.genai import types
@@ -17,6 +17,7 @@ from backend.app.db.models import ApiUsageEvent
 from backend.app.schemas import (
     ExamRubricExtractionResult,
     StudentGradingExtractionResult,
+    CompactStudentGradingResult,
     RubricQuestion,
     RubricCriterion,
     GradedAnswerItem,
@@ -28,6 +29,7 @@ from backend.app.gemini.pricing import calculate_paid_equivalent_cost
 from backend.app.gemini.prompts import (
     RUBRIC_EXTRACTION_SYSTEM_INSTRUCTION,
     STUDENT_GRADING_SYSTEM_INSTRUCTION,
+    STUDENT_GRADING_COMPACT_OUTPUT_INSTRUCTION,
     SECONDARY_REEVALUATION_SYSTEM_INSTRUCTION,
     build_rubric_extraction_prompt,
     build_student_grading_prompt,
@@ -79,17 +81,13 @@ def is_auth_or_revoked_key_error(e: Exception) -> bool:
 
 class GeminiGradingClient:
     def __init__(self):
-        # Canonical Flash Cascade: 3.8 Flash -> 3.6 Flash -> 3.5 Flash
-        primary = settings.GEMINI_MODEL if ("lite" not in settings.GEMINI_MODEL.lower() and "1.5" not in settings.GEMINI_MODEL) else "gemini-3.8-flash"
-        fallback_1 = getattr(settings, "GEMINI_FALLBACK_MODEL_1", "gemini-3.6-flash")
-        fallback_2 = getattr(settings, "GEMINI_FALLBACK_MODEL_2", "gemini-3.5-flash")
-        raw_cascade = [primary, fallback_1, fallback_2, "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash"]
-        # Strictly ban any -lite or 1.5 models
-        self.candidate_models: List[str] = list(
-            dict.fromkeys(m for m in raw_cascade if m and "lite" not in m.lower() and "1.5" not in m)
+        self.candidate_models = self._candidate_models(
+            settings.GEMINI_GRADING_MODEL_OVERRIDE,
+            settings.GEMINI_MODEL,
+            getattr(settings, "GEMINI_FALLBACK_MODEL_1", "gemini-3.6-flash"),
+            getattr(settings, "GEMINI_FALLBACK_MODEL_2", "gemini-3.5-flash"),
+            settings.ENVIRONMENT,
         )
-        if not self.candidate_models:
-            self.candidate_models = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash"]
         self.model_name = self.candidate_models[0]
         self._model_cooldown_until: Dict[str, float] = {}
         self._key_cooldown_until: Dict[Tuple[str, str], float] = {}
@@ -109,6 +107,37 @@ class GeminiGradingClient:
         # Google Cloud Paid Vertex AI Client
         self._gcp_client: Optional[genai.Client] = None
         self._init_gcp_paid_client()
+
+    @staticmethod
+    def _candidate_models(
+        model_override: str,
+        primary: str,
+        fallback_1: str,
+        fallback_2: str,
+        environment: str,
+    ) -> List[str]:
+        if model_override:
+            if environment.lower() in ("prod", "production"):
+                raise ValueError("GEMINI_GRADING_MODEL_OVERRIDE is only permitted outside production.")
+            return [model_override]
+
+        # Canonical Flash Cascade: 3.8 Flash -> 3.6 Flash -> 3.5 Flash
+        primary_model = primary if ("lite" not in primary.lower() and "1.5" not in primary) else "gemini-3.8-flash"
+        raw_cascade = [
+            primary_model,
+            fallback_1,
+            fallback_2,
+            "gemini-3.8-flash",
+            "gemini-3.6-flash",
+            "gemini-3.5-flash",
+        ]
+        models = list(
+            dict.fromkeys(
+                model for model in raw_cascade
+                if model and "lite" not in model.lower() and "1.5" not in model
+            )
+        )
+        return models or ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash"]
 
     def _init_gcp_paid_client(self):
         try:
@@ -438,6 +467,7 @@ class GeminiGradingClient:
         submission_id: Optional[str],
         page_count: Optional[int],
         file_size_bytes: Optional[int],
+        response_adapter: Optional[Callable[[Any], Any]] = None,
         worker_id: int = 0,
         backoff_sec: float = 2.0,
         failover_jitter_max: float = 0.5,
@@ -481,6 +511,9 @@ class GeminiGradingClient:
                             parsed = response_schema.model_validate_json(repaired)
                         else:
                             raise parse_err
+
+                    if response_adapter is not None:
+                        parsed = response_adapter(parsed)
 
                     usage = response.usage_metadata
                     in_tok = usage.prompt_token_count if usage else None
@@ -603,6 +636,9 @@ class GeminiGradingClient:
                             parsed = response_schema.model_validate_json(repaired)
                         else:
                             raise parse_err
+
+                    if response_adapter is not None:
+                        parsed = response_adapter(parsed)
 
                     usage = response.usage_metadata
                     in_tok = usage.prompt_token_count if usage else None
@@ -919,23 +955,35 @@ class GeminiGradingClient:
 
         # Minified JSON without whitespace tokens to save ~1,000 tokens
         rubric_str = json.dumps(rubric_json, separators=(",", ":"), ensure_ascii=False)
-        prompt_text = build_student_grading_prompt(rubric_str)
+        compact_output = settings.GEMINI_COMPACT_GRADING_OUTPUT
+        prompt_text = build_student_grading_prompt(rubric_str, compact_output=compact_output)
         models_to_try = self.get_active_models()
         contents = [
             types.Part.from_bytes(data=pdf_bytes, mime_type="application/pdf"),
             prompt_text,
         ]
+        response_schema = CompactStudentGradingResult if compact_output else StudentGradingExtractionResult
+        system_instruction = STUDENT_GRADING_SYSTEM_INSTRUCTION
+        if compact_output:
+            system_instruction = (
+                f"{system_instruction}\n{STUDENT_GRADING_COMPACT_OUTPUT_INSTRUCTION}"
+            )
+            response_adapter = lambda compact: self._expand_compact_grading_result(
+                compact, rubric_json, submission_id
+            )
+        else:
+            response_adapter = None
         config = types.GenerateContentConfig(
-            system_instruction=STUDENT_GRADING_SYSTEM_INSTRUCTION,
+            system_instruction=system_instruction,
             temperature=0.0,
             max_output_tokens=65536,
             thinking_config=types.ThinkingConfig(thinking_budget=settings.GEMINI_THINKING_BUDGET),
             response_mime_type="application/json",
-            response_schema=StudentGradingExtractionResult,
+            response_schema=response_schema,
         )
         return self._execute_with_failover(
             models_to_try=models_to_try,
-            response_schema=StudentGradingExtractionResult,
+            response_schema=response_schema,
             contents=contents,
             config=config,
             request_purpose="STUDENT_GRADING",
@@ -944,10 +992,93 @@ class GeminiGradingClient:
             submission_id=submission_id,
             page_count=page_count,
             file_size_bytes=file_size,
+            response_adapter=response_adapter,
             worker_id=worker_id,
             backoff_sec=2.0,
             failover_jitter_max=0.5,
             include_thinking_tokens=True,
+        )
+
+    @staticmethod
+    def _expand_compact_grading_result(
+        compact: CompactStudentGradingResult,
+        rubric_json: Dict[str, Any],
+        submission_id: str,
+    ) -> StudentGradingExtractionResult:
+        rubric_questions = {
+            str(question["question_id"]): question
+            for question in rubric_json.get("questions", [])
+            if question.get("question_id")
+        }
+        expanded_answers: List[GradedAnswerItem] = []
+
+        for answer in compact.a:
+            question_id = answer.q
+            rubric_question = rubric_questions.get(question_id)
+            if rubric_question is None:
+                raise ValueError(
+                    f"Unknown question ID '{question_id}' is not in the approved rubric."
+                )
+
+            rubric_criteria = {
+                str(criterion["criterion_id"]): criterion
+                for criterion in rubric_question.get("criteria", [])
+                if criterion.get("criterion_id")
+            }
+            criterion_scores: List[CriterionScoreItem] = []
+            for score in answer.c:
+                criterion_id = score.i
+                rubric_criterion = rubric_criteria.get(criterion_id)
+                if rubric_criterion is None:
+                    raise ValueError(
+                        f"Unknown criterion ID '{criterion_id}' for rubric question '{question_id}'."
+                    )
+
+                criterion_scores.append(
+                    CriterionScoreItem(
+                        criterion_id=criterion_id,
+                        description=str(rubric_criterion.get("description", "")),
+                        max_marks=float(rubric_criterion.get("marks", 0.0)),
+                        evidence=score.e,
+                        awarded_marks=score.m,
+                    )
+                )
+
+            expanded_answers.append(
+                GradedAnswerItem(
+                    question_id=question_id,
+                    subquestion_id=rubric_question.get("subquestion_id"),
+                    section_id=rubric_question.get("section_id"),
+                    is_extra_attempt=bool(answer.k),
+                    page_number=answer.p,
+                    is_missing=answer.x,
+                    extracted_student_answer=answer.t,
+                    regions=[
+                        AnswerRegionItem(
+                            page_number=region.p,
+                            x=region.x,
+                            y=region.y,
+                            width=region.w,
+                            height=region.h,
+                        )
+                        for region in answer.b
+                    ],
+                    max_marks=float(rubric_question.get("max_marks", 0.0)),
+                    criterion_scores=criterion_scores,
+                    grading_rationale=answer.g,
+                    awarded_marks=answer.m,
+                    transcription_uncertainty=answer.u,
+                    grading_uncertainty=answer.v,
+                    needs_review=answer.n,
+                    review_reason=answer.w,
+                )
+            )
+
+        return StudentGradingExtractionResult(
+            submission_identifier=submission_id,
+            student_name_detected=compact.sn,
+            roll_number_detected=compact.rn,
+            answers=expanded_answers,
         )
 
     def reevaluate_single_answer(

@@ -1,3 +1,4 @@
+import pytest
 from types import SimpleNamespace
 
 from backend.app.gemini.client import (
@@ -31,6 +32,41 @@ def test_deadline_errors_are_detected_for_failover():
     assert is_deadline_or_timeout_error(_DeadlineError("deadline exceeded"))
     assert is_deadline_or_timeout_error(RuntimeError("read timeout"))
     assert not is_deadline_or_timeout_error(RuntimeError("invalid request"))
+
+
+def test_explicit_grading_model_override_disables_model_fallbacks():
+    models = GeminiGradingClient._candidate_models(
+        "gemini-3.5-flash-lite",
+        "gemini-3.8-flash",
+        "gemini-3.6-flash",
+        "gemini-3.5-flash",
+        "development",
+    )
+
+    assert models == ["gemini-3.5-flash-lite"]
+
+
+def test_explicit_grading_model_override_is_rejected_in_production():
+    with pytest.raises(ValueError, match="only permitted outside production"):
+        GeminiGradingClient._candidate_models(
+            "gemini-3.5-flash-lite",
+            "gemini-3.8-flash",
+            "gemini-3.6-flash",
+            "gemini-3.5-flash",
+            "production",
+        )
+
+
+def test_default_grading_cascade_is_unchanged_without_override():
+    models = GeminiGradingClient._candidate_models(
+        "",
+        "gemini-3.8-flash",
+        "gemini-3.6-flash",
+        "gemini-3.5-flash",
+        "development",
+    )
+
+    assert models == ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash"]
 
 
 def test_deadline_moves_to_next_model_without_repeating_same_model():
@@ -67,9 +103,10 @@ def test_deadline_moves_to_next_model_without_repeating_same_model():
         submission_id="sub-1",
         page_count=1,
         file_size_bytes=100,
+        response_adapter=lambda parsed: {"adapted": parsed},
     )
 
-    assert parsed == {"raw": "{}"}
+    assert parsed == {"adapted": {"raw": "{}"}}
     assert event_id == "event-1"
     assert client._calls == ["model-a", "model-b"]
     assert client._cooldowns == ["model-a"]

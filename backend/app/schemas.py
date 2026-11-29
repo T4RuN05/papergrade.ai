@@ -1,5 +1,10 @@
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
+
+
+class EvaluationModeUpdateRequest(BaseModel):
+    evaluation_mode: Literal["REALTIME", "VERTEX_BATCH"]
+
 
 # ====================================================================
 # Rubric Extraction Schemas (Gemini Structured Output)
@@ -109,6 +114,47 @@ class StudentGradingExtractionResult(BaseModel):
     student_name_detected: Optional[str] = Field(None, description="Student name if visible on page header")
     roll_number_detected: Optional[str] = Field(None, description="Roll number if visible on page header")
     answers: List[GradedAnswerItem] = Field(description="Evaluated answers for all rubric questions")
+
+
+class CompactAnswerRegion(BaseModel):
+    p: int = Field(ge=1, description="1-indexed PDF page")
+    x: float = Field(ge=0.0, le=1.0, description="Normalized left coordinate")
+    y: float = Field(ge=0.0, le=1.0, description="Normalized top coordinate")
+    w: float = Field(ge=0.0, le=1.0, description="Normalized width")
+    h: float = Field(ge=0.0, le=1.0, description="Normalized height")
+
+
+class CompactCriterionScore(BaseModel):
+    i: str = Field(description="Criterion ID from the approved rubric")
+    e: str = Field(
+        description=(
+            "Evidence: PASS | QUOTE: \"...\", PARTIAL: flaw | QUOTE: \"...\", "
+            "FAIL: flaw | QUOTE: \"...\", or MISSING"
+        )
+    )
+    m: float = Field(ge=0.0, description="Marks awarded for this criterion")
+
+
+class CompactGradedAnswer(BaseModel):
+    q: str = Field(description="Question ID from the approved rubric")
+    p: int = Field(default=1, ge=1, description="Primary 1-indexed PDF page")
+    t: str = Field(description="Verbatim transcription of the student's physical ink")
+    b: List[CompactAnswerRegion] = Field(description="Answer regions, one per page containing the answer")
+    c: List[CompactCriterionScore] = Field(description="Criterion evidence and marks")
+    m: float = Field(ge=0.0, description="Total marks awarded for this answer")
+    g: str = Field(description="Concise grading rationale")
+    u: float = Field(default=0.0, ge=0.0, le=1.0, description="Transcription uncertainty")
+    v: float = Field(default=0.0, ge=0.0, le=1.0, description="Grading uncertainty")
+    n: bool = Field(default=False, description="Whether this answer needs human review")
+    w: Optional[str] = Field(default=None, description="Reason for human review")
+    x: bool = Field(default=False, description="Whether the answer is missing")
+    k: bool = Field(default=False, description="Whether this answer is an extra attempt")
+
+
+class CompactStudentGradingResult(BaseModel):
+    sn: Optional[str] = Field(default=None, description="Detected student name")
+    rn: Optional[str] = Field(default=None, description="Detected roll number")
+    a: List[CompactGradedAnswer] = Field(description="Graded answers")
 
 
 # ====================================================================

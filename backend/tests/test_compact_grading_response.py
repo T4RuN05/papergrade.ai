@@ -1,0 +1,159 @@
+import pytest
+
+from backend.app.config import settings
+from backend.app.gemini.client import GeminiGradingClient
+from backend.app.schemas import (
+    CompactStudentGradingResult,
+    StudentGradingExtractionResult,
+)
+
+
+@pytest.fixture
+def rubric():
+    return {
+        "questions": [
+            {
+                "question_id": "Q1",
+                "subquestion_id": "a",
+                "section_id": "Section A",
+                "max_marks": 4.0,
+                "criteria": [
+                    {
+                        "criterion_id": "C1",
+                        "description": "Correct formula",
+                        "marks": 2.0,
+                    },
+                    {
+                        "criterion_id": "C2",
+                        "description": "Correct substitution",
+                        "marks": 2.0,
+                    },
+                ],
+            }
+        ]
+    }
+
+
+def test_compact_response_expands_to_canonical_grading_result(rubric):
+    compact = CompactStudentGradingResult.model_validate(
+        {
+            "sn": "Student One",
+            "rn": "R-101",
+            "a": [
+                {
+                    "q": "Q1",
+                    "p": 2,
+                    "t": "F = ma",
+                    "b": [{"p": 2, "x": 0.1, "y": 0.2, "w": 0.3, "h": 0.4}],
+                    "c": [
+                        {"i": "C1", "e": 'PASS | QUOTE: "F = ma"', "m": 2.0},
+                        {"i": "C2", "e": "MISSING", "m": 0.0},
+                    ],
+                    "m": 2.0,
+                    "g": "Formula is correct; substitution is missing.",
+                    "u": 0.1,
+                    "v": 0.2,
+                    "n": True,
+                    "w": "Substitution is missing.",
+                    "x": False,
+                }
+            ],
+        }
+    )
+
+    result = GeminiGradingClient._expand_compact_grading_result(
+        compact,
+        rubric,
+        "submission-1",
+    )
+
+    assert result.submission_identifier == "submission-1"
+    assert result.student_name_detected == "Student One"
+    assert result.roll_number_detected == "R-101"
+    answer = result.answers[0]
+    assert answer.question_id == "Q1"
+    assert answer.subquestion_id == "a"
+    assert answer.section_id == "Section A"
+    assert answer.max_marks == 4.0
+    assert answer.awarded_marks == 2.0
+    assert answer.extracted_student_answer == "F = ma"
+    assert answer.regions[0].page_number == 2
+    assert answer.criterion_scores[0].description == "Correct formula"
+    assert answer.criterion_scores[0].max_marks == 2.0
+    assert answer.criterion_scores[0].evidence == 'PASS | QUOTE: "F = ma"'
+    assert answer.needs_review is True
+    assert answer.review_reason == "Substitution is missing."
+
+
+def test_compact_response_rejects_criterion_not_in_approved_rubric(rubric):
+    compact = CompactStudentGradingResult.model_validate(
+        {
+            "a": [
+                {
+                    "q": "Q1",
+                    "t": "F = ma",
+                    "b": [],
+                    "c": [{"i": "C99", "e": "MISSING", "m": 0.0}],
+                    "m": 0.0,
+                    "g": "No valid criterion returned.",
+                    "x": True,
+                }
+            ]
+        }
+    )
+
+    with pytest.raises(ValueError, match="Unknown criterion ID 'C99'"):
+        GeminiGradingClient._expand_compact_grading_result(
+            compact,
+            rubric,
+            "submission-1",
+        )
+
+
+def test_compact_schema_uses_short_wire_keys():
+    properties = CompactStudentGradingResult.model_json_schema()["properties"]
+
+    assert set(properties) == {"sn", "rn", "a"}
+    assert "answers" not in properties
+
+
+@pytest.mark.parametrize(
+    ("compact_output", "expected_schema"),
+    [
+        (False, StudentGradingExtractionResult),
+        (True, CompactStudentGradingResult),
+    ],
+)
+def test_grading_request_keeps_pdf_first_and_gates_compact_schema(
+    tmp_path,
+    monkeypatch,
+    compact_output,
+    expected_schema,
+):
+    monkeypatch.setattr(settings, "GEMINI_COMPACT_GRADING_OUTPUT", compact_output)
+    client = object.__new__(GeminiGradingClient)
+    client._clients = [object()]
+    client._gcp_client = None
+    client.get_active_models = lambda: ["test-model"]
+    captured = {}
+    client._execute_with_failover = lambda **kwargs: captured.update(kwargs) or (None, "event-1")
+
+    pdf_path = tmp_path / "answer.pdf"
+    pdf_path.write_bytes(b"%PDF-1.4 test")
+    client.grade_student_submission(
+        exam_id="exam-1",
+        batch_id=None,
+        submission_id="submission-1",
+        student_pdf_path=pdf_path,
+        rubric_json={"questions": []},
+        page_count=1,
+    )
+
+    assert captured["response_schema"] is expected_schema
+    assert captured["contents"][0].inline_data.mime_type == "application/pdf"
+    assert "approved rubric" in captured["contents"][1]
+    assert (captured["response_adapter"] is not None) is compact_output
+    if compact_output:
+        assert "EXECUTION CHECKLIST" not in captured["contents"][1]
+    else:
+        assert "EXECUTION CHECKLIST" in captured["contents"][1]

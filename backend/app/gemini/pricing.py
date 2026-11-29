@@ -3,12 +3,15 @@ Pricing calculation for Gemini API usage.
 Calculates paid-equivalent cost estimates based on published Google AI Studio pricing per model tier.
 """
 
-from typing import Dict
+from datetime import date, datetime
+from typing import Dict, Optional, Tuple
 
 # Model-tier pricing per million tokens (USD)
+# Vertex AI realtime Model Garden rates (USD / million tokens), checked 2026-11-29.
+# Gemini 3.6/3.7/3.8 Flash intro input/output; cached input is a 95% discount.
 MODEL_PRICING_PER_M: Dict[str, Dict[str, float]] = {
-    "flash-lite": {"input": 0.0375, "output": 0.150, "cached": 0.009375},
-    "flash": {"input": 0.075, "output": 0.300, "cached": 0.01875},
+    "flash-lite": {"input": 0.30, "output": 2.50, "cached": 0.015},
+    "flash": {"input": 0.75, "output": 3.75, "cached": 0.0375},
     "pro": {"input": 1.250, "output": 5.000, "cached": 0.3125},
 }
 
@@ -51,3 +54,83 @@ def calculate_paid_equivalent_cost(
         (output_count / 1_000_000.0) * rates["output"]
     )
     return round(cost, 6)
+
+
+# Google Cloud Model Garden pricing, checked 2026-11-29. Batch inference is 50% off
+# real-time rates; supported Gemini 3+ cached input receives a 95% total discount.
+_VERTEX_BATCH_RATES_PER_M: Dict[str, Tuple[float, float]] = {
+    "gemini-3.8-flash": (0.75, 3.75),
+    "gemini-3.7-flash": (0.75, 3.75),
+    "gemini-3.6-flash": (0.75, 3.75),
+    "gemini-3.5-flash": (1.50, 9.00),
+    "gemini-3.5-flash-lite": (0.30, 2.50),
+    "gemini-3.1-flash-lite": (0.25, 1.50),
+}
+_VERTEX_INTRO_PRICING_MODELS = {
+    "gemini-3.8-flash",
+    "gemini-3.7-flash",
+    "gemini-3.6-flash",
+}
+_VERTEX_BATCH_PRICING_TABLE_VERSION = "2026-11-29"
+
+
+def estimate_vertex_batch_cost(
+    *,
+    model_name: str,
+    input_tokens: Optional[int],
+    output_tokens: Optional[int],
+    thinking_tokens: Optional[int],
+    cached_tokens: Optional[int],
+    location: Optional[str],
+    submitted_at: Optional[str],
+) -> Tuple[Optional[float], str]:
+    """Estimate a Vertex Batch request cost; unknown rates or usage remain unpriced."""
+    model = (model_name or "").strip().lower()
+    rates = _VERTEX_BATCH_RATES_PER_M.get(model)
+    if rates is None:
+        return None, "vertex-batch-unpriced-model"
+
+    if input_tokens is None or output_tokens is None or cached_tokens is None:
+        return None, "vertex-batch-usage-incomplete"
+    token_counts = (input_tokens, output_tokens, thinking_tokens, cached_tokens)
+    if any(
+        isinstance(value, bool) or not isinstance(value, int) or value < 0
+        for value in token_counts
+        if value is not None
+    ) or cached_tokens > input_tokens:
+        return None, "vertex-batch-usage-invalid"
+
+    if not location or not submitted_at:
+        return None, "vertex-batch-pricing-context-incomplete"
+    try:
+        pricing_date = datetime.fromisoformat(
+            submitted_at.replace("Z", "+00:00")
+        ).date()
+    except (TypeError, ValueError):
+        return None, "vertex-batch-pricing-context-invalid"
+
+    is_global = location.strip().lower() == "global"
+    region_multiplier = 1.0 if is_global else 1.1
+    input_rate, output_rate = rates
+    if model in _VERTEX_INTRO_PRICING_MODELS and pricing_date >= date(2027, 1, 1):
+        input_rate *= 2
+        output_rate *= 2
+        schedule = "standard"
+    elif model in _VERTEX_INTRO_PRICING_MODELS:
+        schedule = "intro"
+    else:
+        schedule = "listed"
+
+    non_cached_input = input_tokens - cached_tokens
+    billable_output = output_tokens + (thinking_tokens or 0)
+    cost = (
+        (non_cached_input * input_rate * 0.5)
+        + (cached_tokens * input_rate * 0.05)
+        + (billable_output * output_rate * 0.5)
+    ) / 1_000_000.0 * region_multiplier
+    location_label = "global" if is_global else "regional"
+    pricing_version = (
+        f"vertex-batch-google-{_VERTEX_BATCH_PRICING_TABLE_VERSION}-"
+        f"{location_label}-{schedule}"
+    )
+    return round(cost, 9), pricing_version
