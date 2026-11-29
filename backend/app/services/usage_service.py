@@ -62,13 +62,26 @@ class UsageService:
                 func.coalesce(func.sum(case((ApiUsageEvent.success == 0, 1), else_=0)), 0),
                 func.coalesce(func.sum(case((ApiUsageEvent.retry_attempt > 0, 1), else_=0)), 0),
                 func.coalesce(func.sum(ApiUsageEvent.estimated_cost_usd), 0.0),
+                func.coalesce(
+                    func.sum(
+                        case((ApiUsageEvent.estimated_cost_usd.is_not(None), 1), else_=0)
+                    ),
+                    0,
+                ),
             )
             if exam_id:
                 agg_stmt = agg_stmt.where(ApiUsageEvent.exam_id == exam_id)
             if batch_id:
                 agg_stmt = agg_stmt.where(ApiUsageEvent.batch_id == batch_id)
 
-            total_requests, succ_count, fail_count, retry_count, total_spent = session.execute(agg_stmt).fetchone()
+            (
+                total_requests,
+                succ_count,
+                fail_count,
+                retry_count,
+                total_spent,
+                priced_request_count,
+            ) = session.execute(agg_stmt).fetchone()
 
             if total_requests == 0:
                 return UsageService._get_empty_metrics()
@@ -94,7 +107,24 @@ class UsageService:
                 func.coalesce(func.sum(ApiUsageEvent.output_tokens), 0),
                 func.coalesce(func.sum(ApiUsageEvent.thinking_tokens), 0),
                 func.coalesce(func.sum(ApiUsageEvent.cached_tokens), 0),
-                func.coalesce(func.avg(ApiUsageEvent.duration_ms), 0.0),
+                func.coalesce(
+                    func.avg(
+                        case(
+                            (
+                                ApiUsageEvent.request_purpose != "STUDENT_GRADING_BATCH",
+                                ApiUsageEvent.duration_ms,
+                            ),
+                            else_=None,
+                        )
+                    ),
+                    0.0,
+                ),
+                func.coalesce(
+                    func.sum(
+                        case((ApiUsageEvent.estimated_cost_usd.is_not(None), 1), else_=0)
+                    ),
+                    0,
+                ),
             ).where(gcp_filter)
             if exam_id:
                 gcp_agg_stmt = gcp_agg_stmt.where(ApiUsageEvent.exam_id == exam_id)
@@ -112,19 +142,36 @@ class UsageService:
                 gcp_think_tokens,
                 gcp_cache_tokens,
                 gcp_avg_latency,
+                gcp_priced_request_count,
             ) = gcp_row
 
             # SQL aggregates for full-dataset averages (not truncated at 500 events)
-            grading_purposes = ("STUDENT_GRADING", "SUBMISSION_GRADING", "STAGE2_BATCH_GRADE", "STAGE1_BLIND_OCR")
+            grading_purposes = (
+                "STUDENT_GRADING",
+                "STUDENT_GRADING_BATCH",
+                "SUBMISSION_GRADING",
+                "STAGE2_BATCH_GRADE",
+                "STAGE1_BLIND_OCR",
+            )
             overall_avg_duration = session.scalar(
                 select(func.coalesce(func.avg(ApiUsageEvent.duration_ms), 0.0)).where(
                     *([ApiUsageEvent.exam_id == exam_id] if exam_id else []),
                     *([ApiUsageEvent.batch_id == batch_id] if batch_id else []),
+                    ApiUsageEvent.request_purpose != "STUDENT_GRADING_BATCH",
                 )
             ) or 0.0
 
             grade_agg_stmt = select(
-                func.count(ApiUsageEvent.id),
+                func.count(
+                    case(
+                        (
+                            ApiUsageEvent.input_tokens.is_not(None)
+                            & ApiUsageEvent.output_tokens.is_not(None),
+                            ApiUsageEvent.id,
+                        ),
+                        else_=None,
+                    )
+                ),
                 func.avg(ApiUsageEvent.input_tokens),
                 func.avg(ApiUsageEvent.output_tokens),
                 func.avg(ApiUsageEvent.total_tokens),
@@ -146,6 +193,9 @@ class UsageService:
                 "exam_id": e.exam_id,
                 "batch_id": e.batch_id,
                 "submission_id": e.submission_id,
+                "provider_job_name": e.provider_job_name,
+                "provider_request_key": e.provider_request_key,
+                "provider_location": e.provider_location,
                 "request_purpose": e.request_purpose,
                 "model_name": e.model_name,
                 "api_key_masked": getattr(e, "api_key_masked", None),
@@ -154,7 +204,11 @@ class UsageService:
                 "total_tokens": e.total_tokens,
                 "thinking_tokens": e.thinking_tokens,
                 "cached_tokens": e.cached_tokens,
-                "duration_ms": e.duration_ms,
+                "duration_ms": (
+                    None
+                    if e.request_purpose == "STUDENT_GRADING_BATCH"
+                    else e.duration_ms
+                ),
                 "page_count": e.page_count,
                 "file_size_bytes": e.file_size_bytes,
                 "success": e.success,
@@ -171,11 +225,18 @@ class UsageService:
 
         grading_events = [
             e for e in events
-            if e["request_purpose"] in ("STUDENT_GRADING", "SUBMISSION_GRADING", "STAGE2_BATCH_GRADE", "STAGE1_BLIND_OCR") and e["success"] == 1
+            if e["request_purpose"] in grading_purposes and e["success"] == 1
         ]
         setup_events = [e for e in events if e["request_purpose"] == "EXAM_SETUP"]
 
-        durations = sorted([e["duration_ms"] for e in events if e["duration_ms"] is not None])
+        durations = sorted(
+            [
+                e["duration_ms"]
+                for e in events
+                if e["duration_ms"] is not None
+                and e["request_purpose"] != "STUDENT_GRADING_BATCH"
+            ]
+        )
         input_tokens = [e["input_tokens"] for e in grading_events if e["input_tokens"] is not None]
         output_tokens = [e["output_tokens"] for e in grading_events if e["output_tokens"] is not None]
         total_tokens = [e["total_tokens"] for e in grading_events if e["total_tokens"] is not None]
@@ -185,20 +246,55 @@ class UsageService:
         median_duration = UsageService._percentile(durations, 50) if durations else 0
         p95_duration = UsageService._percentile(durations, 95) if durations else 0
 
-        avg_in_tokens = float(sql_avg_in) if sql_avg_in is not None else (sum(input_tokens) / len(input_tokens) if input_tokens else 2400)
-        median_in_tokens = UsageService._percentile(input_tokens, 50) if input_tokens else 2400
-        p90_in_tokens = UsageService._percentile(input_tokens, 90) if input_tokens else avg_in_tokens * 1.3
+        avg_in_tokens = float(sql_avg_in) if sql_avg_in is not None else (
+            sum(input_tokens) / len(input_tokens) if input_tokens else None
+        )
+        median_in_tokens = UsageService._percentile(input_tokens, 50) if input_tokens else None
+        p90_in_tokens = UsageService._percentile(input_tokens, 90) if input_tokens else None
 
-        avg_out_tokens = float(sql_avg_out) if sql_avg_out is not None else (sum(output_tokens) / len(output_tokens) if output_tokens else 650)
-        median_out_tokens = UsageService._percentile(output_tokens, 50) if output_tokens else 650
-        p90_out_tokens = UsageService._percentile(output_tokens, 90) if output_tokens else avg_out_tokens * 1.3
+        avg_out_tokens = float(sql_avg_out) if sql_avg_out is not None else (
+            sum(output_tokens) / len(output_tokens) if output_tokens else None
+        )
+        median_out_tokens = UsageService._percentile(output_tokens, 50) if output_tokens else None
+        p90_out_tokens = UsageService._percentile(output_tokens, 90) if output_tokens else None
 
-        avg_tot_tokens = float(sql_avg_tot) if sql_avg_tot is not None else (sum(total_tokens) / len(total_tokens) if total_tokens else avg_in_tokens + avg_out_tokens)
-        median_tot_tokens = UsageService._percentile(total_tokens, 50) if total_tokens else avg_tot_tokens
-        p90_tot_tokens = UsageService._percentile(total_tokens, 90) if total_tokens else avg_tot_tokens * 1.3
+        avg_tot_tokens = float(sql_avg_tot) if sql_avg_tot is not None else (
+            sum(total_tokens) / len(total_tokens) if total_tokens else None
+        )
+        median_tot_tokens = UsageService._percentile(total_tokens, 50) if total_tokens else None
+        p90_tot_tokens = UsageService._percentile(total_tokens, 90) if total_tokens else None
 
-        avg_cost = float(sql_avg_cost) if sql_avg_cost is not None else (sum(costs) / len(costs) if costs else 0.00038)
-        p90_cost = max(avg_cost, UsageService._percentile(costs, 90) if costs else avg_cost * 1.3)
+        avg_cost = float(sql_avg_cost) if sql_avg_cost is not None else (
+            sum(costs) / len(costs) if costs else None
+        )
+        p90_cost = (
+            max(avg_cost, UsageService._percentile(costs, 90) if costs else avg_cost)
+            if avg_cost is not None
+            else None
+        )
+
+        projection_avg_in = avg_in_tokens if avg_in_tokens is not None else 2400
+        projection_avg_out = avg_out_tokens if avg_out_tokens is not None else 650
+        projection_avg_total = (
+            avg_tot_tokens
+            if avg_tot_tokens is not None
+            else projection_avg_in + projection_avg_out
+        )
+        projection_avg_cost = avg_cost if avg_cost is not None else 0.00038
+        projection_p90_in = (
+            p90_in_tokens if p90_in_tokens is not None else projection_avg_in * 1.3
+        )
+        projection_p90_out = (
+            p90_out_tokens if p90_out_tokens is not None else projection_avg_out * 1.3
+        )
+        projection_p90_total = (
+            p90_tot_tokens
+            if p90_tot_tokens is not None
+            else projection_avg_total * 1.3
+        )
+        projection_p90_cost = (
+            p90_cost if p90_cost is not None else projection_avg_cost * 1.3
+        )
 
         retry_rate = (retry_count / total_requests) * 100 if total_requests > 0 else 0.0
         failure_rate = (fail_count / total_requests) * 100 if total_requests > 0 else 0.0
@@ -210,14 +306,14 @@ class UsageService:
 
         projections_40 = UsageService._calculate_batch_projection(
             batch_size=40,
-            avg_in_tok=avg_in_tokens,
-            avg_out_tok=avg_out_tokens,
-            avg_tot_tok=avg_tot_tokens,
-            avg_cost=avg_cost,
-            p90_in_tok=p90_in_tokens,
-            p90_out_tok=p90_out_tokens,
-            p90_tot_tok=p90_tot_tokens,
-            p90_cost=p90_cost,
+            avg_in_tok=projection_avg_in,
+            avg_out_tok=projection_avg_out,
+            avg_tot_tok=projection_avg_total,
+            avg_cost=projection_avg_cost,
+            p90_in_tok=projection_p90_in,
+            p90_out_tok=projection_p90_out,
+            p90_tot_tok=projection_p90_total,
+            p90_cost=projection_p90_cost,
             retry_rate_pct=retry_rate,
             rpm=rpm,
             tpm=tpm,
@@ -226,14 +322,14 @@ class UsageService:
 
         projections_50 = UsageService._calculate_batch_projection(
             batch_size=50,
-            avg_in_tok=avg_in_tokens,
-            avg_out_tok=avg_out_tokens,
-            avg_tot_tok=avg_tot_tokens,
-            avg_cost=avg_cost,
-            p90_in_tok=p90_in_tokens,
-            p90_out_tok=p90_out_tokens,
-            p90_tot_tok=p90_tot_tokens,
-            p90_cost=p90_cost,
+            avg_in_tok=projection_avg_in,
+            avg_out_tok=projection_avg_out,
+            avg_tot_tok=projection_avg_total,
+            avg_cost=projection_avg_cost,
+            p90_in_tok=projection_p90_in,
+            p90_out_tok=projection_p90_out,
+            p90_tot_tok=projection_p90_total,
+            p90_cost=projection_p90_cost,
             retry_rate_pct=retry_rate,
             rpm=rpm,
             tpm=tpm,
@@ -263,6 +359,9 @@ class UsageService:
             "failed_requests": gcp_fail,
             "success_rate_pct": round((gcp_succ / gcp_total) * 100, 1) if gcp_total else 0.0,
             "total_spent_usd": round(gcp_spent, 6),
+            "total_estimated_cost_usd": round(gcp_spent, 6),
+            "priced_request_count": int(gcp_priced_request_count or 0),
+            "unpriced_request_count": int(gcp_total - gcp_priced_request_count),
             "total_input_tokens": gcp_in_tokens,
             "total_output_tokens": gcp_out_tokens,
             "total_thinking_tokens": gcp_think_tokens,
@@ -281,6 +380,8 @@ class UsageService:
                 "retry_rate_pct": round(retry_rate, 2),
                 "failure_rate_pct": round(failure_rate, 2),
                 "total_estimated_cost_usd": round(total_spent, 6),
+                "priced_request_count": int(priced_request_count or 0),
+                "unpriced_request_count": int(total_requests - priced_request_count),
                 "pricing_version": settings.PRICING_VERSION
             },
             "latency": {
@@ -289,15 +390,15 @@ class UsageService:
                 "p95_ms": round(p95_duration, 1)
             },
             "per_paper_metrics": {
-                "sample_count": int(grade_sample_total or len(grading_events)),
-                "avg_input_tokens": round(avg_in_tokens, 1),
-                "median_input_tokens": round(median_in_tokens, 1),
-                "avg_output_tokens": round(avg_out_tokens, 1),
-                "median_output_tokens": round(median_out_tokens, 1),
-                "avg_total_tokens": round(avg_tot_tokens, 1),
-                "median_total_tokens": round(median_tot_tokens, 1),
-                "avg_cost_usd": round(avg_cost, 6),
-                "p90_cost_usd": round(p90_cost, 6)
+                "sample_count": int(grade_sample_total or 0),
+                "avg_input_tokens": round(avg_in_tokens, 1) if avg_in_tokens is not None else None,
+                "median_input_tokens": round(median_in_tokens, 1) if median_in_tokens is not None else None,
+                "avg_output_tokens": round(avg_out_tokens, 1) if avg_out_tokens is not None else None,
+                "median_output_tokens": round(median_out_tokens, 1) if median_out_tokens is not None else None,
+                "avg_total_tokens": round(avg_tot_tokens, 1) if avg_tot_tokens is not None else None,
+                "median_total_tokens": round(median_tot_tokens, 1) if median_tot_tokens is not None else None,
+                "avg_cost_usd": round(avg_cost, 6) if avg_cost is not None else None,
+                "p90_cost_usd": round(p90_cost, 6) if p90_cost is not None else None
             },
             "quota_settings": quotas,
             "projections": {
@@ -409,7 +510,10 @@ class UsageService:
             "summary": {
                 "total_requests": 0, "successful_requests": 0, "failed_requests": 0,
                 "retry_count": 0, "retry_rate_pct": 0.0, "failure_rate_pct": 0.0,
-                "total_estimated_cost_usd": 0.0, "pricing_version": settings.PRICING_VERSION
+                "total_estimated_cost_usd": 0.0,
+                "priced_request_count": 0,
+                "unpriced_request_count": 0,
+                "pricing_version": settings.PRICING_VERSION
             },
             "latency": {"average_ms": 0, "median_ms": 0, "p95_ms": 0},
             "per_paper_metrics": {
@@ -431,6 +535,9 @@ class UsageService:
                 "failed_requests": 0,
                 "success_rate_pct": 0.0,
                 "total_spent_usd": 0.0,
+                "total_estimated_cost_usd": 0.0,
+                "priced_request_count": 0,
+                "unpriced_request_count": 0,
                 "total_input_tokens": 0,
                 "total_output_tokens": 0,
                 "total_thinking_tokens": 0,
