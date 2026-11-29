@@ -11,6 +11,7 @@ from backend.app.db.models import Batch, Submission, Exam, ApiUsageEvent, Branch
 from backend.app.services.auth import get_current_user
 from sqlalchemy import select, func
 from backend.app.worker.queue_worker import queue_worker
+from backend.app.worker.vertex_batch_worker import vertex_batch_worker
 from backend.app.services.retention_service import retention_daemon
 from backend.app.routers import (
     exams,
@@ -39,15 +40,21 @@ async def lifespan(app: FastAPI):
         print("[QueueWorker] Unfinished evaluation jobs detected on startup. Waking worker pool...")
         queue_worker.wake_up()
     else:
-        print("[QueueWorker] Zero pending evaluation jobs on startup. Worker remaining dormant (0 DB queries).")
-    
-    # Start safety net heartbeat (30m interval, self-healing, < 0.5 MB/month)
+        print("[QueueWorker] No real-time evaluation jobs on startup; worker remains dormant.")
+    if vertex_batch_worker.has_pending_jobs():
+        print("[VertexBatchWorker] Unfinished batch runs or queued batch exams detected. Waking worker...")
+        vertex_batch_worker.wake_up()
+    else:
+        print("[VertexBatchWorker] No active batch work on startup; worker remains dormant.")
+
+    # Low-frequency safety net so an orphaned job left by a crashed request is
+    # picked up even when no new start-evaluation call arrives.
     queue_worker.start_safety_heartbeat()
+
     retention_daemon.start()
     yield
     # Shutdown: stop daemons cleanly
     retention_daemon.stop()
-    queue_worker.stop_safety_heartbeat()
     queue_worker.stop()
 
 app = FastAPI(

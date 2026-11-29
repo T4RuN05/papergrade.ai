@@ -7,7 +7,7 @@ from typing import Optional, List, Dict, Any
 from datetime import datetime, timezone, timedelta
 import random
 from sqlalchemy.orm import Session
-from sqlalchemy import select, update, func, or_
+from sqlalchemy import and_, select, update, func, or_
 
 from backend.app.config import settings
 from backend.app.db.session import get_session
@@ -19,6 +19,7 @@ from backend.app.db.models import (
     Batch,
     Exam,
     Answer,
+    Branch,
 )
 from backend.app.services.storage import get_storage_service
 from backend.app.services.grading_service import grading_service
@@ -49,10 +50,8 @@ class PersistentQueueWorker:
         self._lifecycle_lock = threading.Lock()
         self._wake_event = threading.Event()
         self._stop_event = threading.Event()
-
-        # Guarantee B: Background Safety Net Heartbeat (Runs every 30 minutes, < 0.5 MB/mo)
-        self._heartbeat_thread: Optional[threading.Thread] = None
         self._heartbeat_stop = threading.Event()
+        self._heartbeat_thread: Optional[threading.Thread] = None
 
     @property
     def running(self) -> bool:
@@ -71,12 +70,43 @@ class PersistentQueueWorker:
             with get_session() as session:
                 count = session.scalar(
                     select(func.count(Submission.id))
+                    .join(Exam, Submission.exam_id == Exam.id)
                     .where(Submission.status.in_(('QUEUED', 'PROCESSING')))
+                    .where(or_(Exam.evaluation_mode.is_(None), Exam.evaluation_mode == "REALTIME"))
                 )
                 return bool(count and count > 0)
         except Exception as e:
             print(f"[QueueWorker] Error checking pending jobs: {e}")
             return False
+
+    def start_safety_heartbeat(self):
+        """Low-frequency orphan recovery. This is not a grading poller."""
+        with self._lifecycle_lock:
+            if self._heartbeat_thread and self._heartbeat_thread.is_alive():
+                return
+            self._heartbeat_stop.clear()
+            self._heartbeat_thread = threading.Thread(
+                target=self._run_safety_heartbeat,
+                daemon=True,
+                name="QueueWorker-SafetyHeartbeat",
+            )
+            self._heartbeat_thread.start()
+            interval = max(60, int(getattr(settings, "WORKER_SAFETY_HEARTBEAT_SECONDS", 1800)))
+            print(f"[QueueWorker] Safety heartbeat started ({interval}s).")
+
+    def _run_safety_heartbeat(self):
+        interval = max(60, int(getattr(settings, "WORKER_SAFETY_HEARTBEAT_SECONDS", 1800)))
+        while not self._heartbeat_stop.wait(timeout=interval):
+            try:
+                if not self.running and self.has_pending_jobs():
+                    print("[QueueWorker] Safety heartbeat found orphaned realtime work. Waking worker.")
+                    self.wake_up()
+                from backend.app.worker.vertex_batch_worker import vertex_batch_worker
+                if not vertex_batch_worker.running and vertex_batch_worker.has_pending_jobs():
+                    print("[QueueWorker] Safety heartbeat found orphaned batch work. Waking Vertex Batch worker.")
+                    vertex_batch_worker.wake_up()
+            except Exception as error:
+                print(f"[QueueWorker] Safety heartbeat error: {error}")
 
     def wake_up(self):
         """
@@ -138,58 +168,21 @@ class PersistentQueueWorker:
         print(f"[QueueWorker] Worker pool ACTIVE with {self.num_workers} parallel worker(s) and 1 watchdog.")
 
     def stop(self):
+        self._heartbeat_stop.set()
         with self._lifecycle_lock:
             self.state = WorkerState.DORMANT
             self._stop_event.set()
             self._wake_event.set()
+            heartbeat = self._heartbeat_thread
             for t in self._threads:
                 if t.is_alive():
                     t.join(timeout=3.0)
             self._threads = []
             print("[QueueWorker] Background worker pool stopped (DORMANT).")
-
-    def start_safety_heartbeat(self):
-        """Starts the ultra-low-frequency 30-minute safety net daemon."""
-        if self._heartbeat_thread and self._heartbeat_thread.is_alive():
-            return
-        self._heartbeat_stop.clear()
-        self._heartbeat_thread = threading.Thread(
-            target=self._run_safety_heartbeat_loop,
-            daemon=True,
-            name="QueueWorker-SafetyHeartbeat"
-        )
-        self._heartbeat_thread.start()
-        print("[QueueWorker] Safety net heartbeat started (runs every 30m to catch orphaned jobs).")
-
-    def stop_safety_heartbeat(self):
-        """Stops the safety net heartbeat."""
-        self._heartbeat_stop.set()
-        if self._heartbeat_thread and self._heartbeat_thread.is_alive():
-            self._heartbeat_thread.join(timeout=2.0)
-        self._heartbeat_thread = None
-
-    def _run_safety_heartbeat_loop(self):
-        """
-        Runs once every 30 minutes (only 48 checks/day = ~0.45 MB/month egress).
-        If the worker is DORMANT but orphan QUEUED jobs exist, it self-heals by waking up.
-        """
-        # Initial 60-second grace period after server boot
-        if self._heartbeat_stop.wait(60.0):
-            return
-
-        while not self._heartbeat_stop.is_set():
-            try:
-                # Only check if currently dormant (if active, normal worker is already grading)
-                if self.state == WorkerState.DORMANT:
-                    if self.has_pending_jobs():
-                        print("[QueueWorker-SafetyHeartbeat] Detected orphan jobs while DORMANT. Self-healing: waking worker pool...")
-                        self.wake_up()
-            except Exception as e:
-                print(f"[QueueWorker-SafetyHeartbeat] Heartbeat check failed: {e}")
-
-            # Wait 30 minutes (1800 seconds)
-            if self._heartbeat_stop.wait(1800.0):
-                break
+        if heartbeat and heartbeat.is_alive():
+            heartbeat.join(timeout=2.0)
+        from backend.app.worker.vertex_batch_worker import vertex_batch_worker
+        vertex_batch_worker.stop()
 
     def recover_stalled_jobs(self, stale_only: bool = False, max_stale_minutes: int = 15):
         """
@@ -205,11 +198,14 @@ class PersistentQueueWorker:
 
                 # 1. Fail jobs that exceeded retry cap (>= 3 attempts), joining by Submission.id
                 fail_sub_ids = session.scalars(
-                    select(Submission.id).where(
+                    select(Submission.id)
+                    .join(Exam, Submission.exam_id == Exam.id)
+                    .where(
                         Submission.status == 'PROCESSING',
                         or_(Submission.updated_at.is_(None), Submission.updated_at < cutoff),
                         Submission.retry_count >= 3,
                     )
+                    .where(or_(Exam.evaluation_mode.is_(None), Exam.evaluation_mode == "REALTIME"))
                 ).all()
                 if fail_sub_ids:
                     session.execute(
@@ -234,11 +230,14 @@ class PersistentQueueWorker:
 
                 # 2. Requeue recoverable jobs (< 3 attempts), joining by Submission.id
                 requeue_sub_ids = session.scalars(
-                    select(Submission.id).where(
+                    select(Submission.id)
+                    .join(Exam, Submission.exam_id == Exam.id)
+                    .where(
                         Submission.status == 'PROCESSING',
                         or_(Submission.updated_at.is_(None), Submission.updated_at < cutoff),
                         Submission.retry_count < 3,
                     )
+                    .where(or_(Exam.evaluation_mode.is_(None), Exam.evaluation_mode == "REALTIME"))
                 ).all()
                 if requeue_sub_ids:
                     session.execute(
@@ -262,7 +261,10 @@ class PersistentQueueWorker:
                     print(f"[QueueWorker] Watchdog recovered {len(requeue_sub_ids)} stalled job(s) back to QUEUED.")
             else:
                 stalled_ids = session.scalars(
-                    select(Submission.id).where(Submission.status == 'PROCESSING')
+                    select(Submission.id)
+                    .join(Exam, Submission.exam_id == Exam.id)
+                    .where(Submission.status == 'PROCESSING')
+                    .where(or_(Exam.evaluation_mode.is_(None), Exam.evaluation_mode == "REALTIME"))
                 ).all()
                 if stalled_ids:
                     session.execute(
@@ -333,10 +335,15 @@ class PersistentQueueWorker:
         now = get_iso_now()
         with self._claim_lock:
             with get_session() as session:
-                sub = session.scalar(
+                stmt = (
                     select(Submission)
+                    .join(Exam, Submission.exam_id == Exam.id)
+                    .outerjoin(Branch, Exam.branch_id == Branch.id)
                     .where(Submission.status == 'QUEUED')
-                    .order_by(Submission.roll_number.asc(), Submission.created_at.asc())
+                    .where(or_(Exam.evaluation_mode.is_(None), Exam.evaluation_mode == "REALTIME"))
+                )
+                sub = session.scalar(
+                    stmt.order_by(Submission.roll_number.asc(), Submission.created_at.asc())
                     .with_for_update(skip_locked=True)
                     .limit(1)
                 )

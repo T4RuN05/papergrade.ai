@@ -19,12 +19,16 @@ class Settings:
 
     # Gemini API settings (Single-Pass Flash-Only Architecture: 3.8 -> 3.6 -> 3.5)
     GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip()
+    GEMINI_GRADING_MODEL_OVERRIDE: str = os.getenv("GEMINI_GRADING_MODEL_OVERRIDE", "").strip()
     GEMINI_FALLBACK_MODEL_1: str = os.getenv("GEMINI_FALLBACK_MODEL_1", "gemini-3.6-flash").strip()
     GEMINI_FALLBACK_MODEL_2: str = os.getenv("GEMINI_FALLBACK_MODEL_2", "gemini-3.5-flash").strip()
     GEMINI_FALLBACK_MODEL: str = os.getenv("GEMINI_FALLBACK_MODEL", "gemini-3.6-flash").strip()
     GEMINI_REEVAL_MODEL: str = os.getenv("GEMINI_REEVAL_MODEL", "gemini-3.5-flash-lite").strip()
     GEMINI_REEVAL_FALLBACK: str = os.getenv("GEMINI_REEVAL_FALLBACK", "gemini-3.5-flash").strip()
     GEMINI_THINKING_BUDGET: int = int(os.getenv("GEMINI_THINKING_BUDGET", "2048"))
+    GEMINI_COMPACT_GRADING_OUTPUT: bool = os.getenv(
+        "GEMINI_COMPACT_GRADING_OUTPUT", "false"
+    ).strip().lower() in ("true", "1", "yes")
     # Transport timeout for one multimodal provider request; this is not the job deadline.
     GEMINI_REQUEST_TIMEOUT_MS: int = int(os.getenv("GEMINI_REQUEST_TIMEOUT_MS", "360000"))
     EVALUATION_STALE_MINUTES: int = int(os.getenv("EVALUATION_STALE_MINUTES", "30"))
@@ -39,10 +43,41 @@ class Settings:
     GCP_SERVICE_ACCOUNT_PATH: Path = Path(os.getenv("GCP_SERVICE_ACCOUNT_PATH", str(Path(__file__).resolve().parent.parent / "credentials" / "gcp_service_account.json")))
     GCP_SERVICE_ACCOUNT_JSON: str = os.getenv("GCP_SERVICE_ACCOUNT_JSON", "").strip()
     GCP_PAID_API_KEY: str = os.getenv("GCP_PAID_API_KEY", "").strip()
+    VERTEX_BATCH_STORAGE_SERVICE_ACCOUNT_PATH: Optional[Path] = (
+        Path(os.getenv("VERTEX_BATCH_STORAGE_SERVICE_ACCOUNT_PATH", "")).expanduser()
+        if os.getenv("VERTEX_BATCH_STORAGE_SERVICE_ACCOUNT_PATH", "").strip()
+        else None
+    )
+    VERTEX_BATCH_STORAGE_SERVICE_ACCOUNT_JSON: str = os.getenv(
+        "VERTEX_BATCH_STORAGE_SERVICE_ACCOUNT_JSON", ""
+    ).strip()
+
+    # Vertex Batch API (opt-in; primary grading only)
+    VERTEX_BATCH_ENABLED: bool = os.getenv("VERTEX_BATCH_ENABLED", "false").strip().lower() in ("true", "1", "yes")
+    VERTEX_BATCH_BUCKET: str = os.getenv("VERTEX_BATCH_BUCKET", "").strip()
+    VERTEX_BATCH_MODEL: str = os.getenv("VERTEX_BATCH_MODEL", GEMINI_MODEL).strip()
+    VERTEX_BATCH_INPUT_PREFIX: str = os.getenv("VERTEX_BATCH_INPUT_PREFIX", "papergrade-batch/input").strip("/")
+    VERTEX_BATCH_OUTPUT_PREFIX: str = os.getenv("VERTEX_BATCH_OUTPUT_PREFIX", "papergrade-batch/output").strip("/")
+    VERTEX_BATCH_POLL_SECONDS: int = int(os.getenv("VERTEX_BATCH_POLL_SECONDS", "60"))
+    VERTEX_BATCH_TEST_INSTITUTE_ONLY: bool = os.getenv(
+        "VERTEX_BATCH_TEST_INSTITUTE_ONLY", "true"
+    ).strip().lower() in ("true", "1", "yes")
+    # Hold time before an unresolved provider submission outcome can be released.
+    VERTEX_BATCH_UNKNOWN_GRACE_HOURS: int = int(
+        os.getenv("VERTEX_BATCH_UNKNOWN_GRACE_HOURS", "24")
+    )
+    # Test-institute pilot runs must never notify production CATCH 25 users.
+    SUPPRESS_TEST_INSTITUTE_NOTIFICATIONS: bool = os.getenv(
+        "SUPPRESS_TEST_INSTITUTE_NOTIFICATIONS", "true"
+    ).strip().lower() in ("true", "1", "yes")
+    # Low-frequency safety net for the on-demand workers. This is not a grading poller.
+    WORKER_SAFETY_HEARTBEAT_SECONDS: int = int(
+        os.getenv("WORKER_SAFETY_HEARTBEAT_SECONDS", "1800")
+    )
 
     # Data & Storage
     BASE_DIR: Path = Path(__file__).resolve().parent.parent
-    DATA_DIR: Path = BASE_DIR / "data"
+    DATA_DIR: Path = Path(os.getenv("PAPERGRADE_DATA_DIR", str(BASE_DIR / "data"))).expanduser().resolve()
     UPLOADS_DIR: Path = DATA_DIR / "uploads"
     RENDERS_DIR: Path = DATA_DIR / "page_renders"
     EXPORTS_DIR: Path = DATA_DIR / "exports"
@@ -136,7 +171,7 @@ class Settings:
     DEFAULT_RPD_LIMIT: int = int(os.getenv("USER_RPD_LIMIT", "1500"))
 
     # Pricing table version
-    PRICING_VERSION: str = "2026-03-gemini-flash"
+    PRICING_VERSION: str = "2026-11-vertex-gemini-flash"
 
     def ensure_directories(self):
         for directory in [self.DATA_DIR, self.UPLOADS_DIR, self.RENDERS_DIR, self.EXPORTS_DIR, self.REPORTS_DIR]:
@@ -183,6 +218,26 @@ class Settings:
             return self.GCP_SERVICE_ACCOUNT_PATH.exists()
         except Exception:
             return False
+
+    @property
+    def is_vertex_batch_credentials_configured(self) -> bool:
+        storage_credentials_configured = bool(self.VERTEX_BATCH_STORAGE_SERVICE_ACCOUNT_JSON)
+        if not storage_credentials_configured and self.VERTEX_BATCH_STORAGE_SERVICE_ACCOUNT_PATH:
+            storage_credentials_configured = self.VERTEX_BATCH_STORAGE_SERVICE_ACCOUNT_PATH.is_file()
+        # Fall back to the main GCP service account when a dedicated bucket identity is
+        # not configured. The bucket IAM still decides what that identity may read/write.
+        if not storage_credentials_configured:
+            storage_credentials_configured = self.is_gcp_paid_configured
+        return bool(
+            self.VERTEX_BATCH_BUCKET
+            and self.GCP_PROJECT_ID
+            and self.is_gcp_paid_configured
+            and storage_credentials_configured
+        )
+
+    @property
+    def is_vertex_batch_configured(self) -> bool:
+        return self.VERTEX_BATCH_ENABLED and self.is_vertex_batch_credentials_configured
 
 settings = Settings()
 settings.ensure_directories()

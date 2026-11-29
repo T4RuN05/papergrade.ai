@@ -113,6 +113,37 @@ def _filter_non_c25_users_in_test(cursor, user_ids: List[str]) -> List[str]:
     return clean_uids
 
 
+def _is_test_institute_scope(cursor, branch_id: Optional[str] = None, exam_id: Optional[str] = None) -> bool:
+    """Return True when a notification target belongs to the TEST INSTITUTE pilot."""
+    if not getattr(settings, "SUPPRESS_TEST_INSTITUTE_NOTIFICATIONS", False):
+        return False
+    test_institute_id = "inst_test_institute"
+    try:
+        if exam_id and cursor is not None:
+            if isinstance(cursor, Session):
+                ex = cursor.scalar(select(Exam.institute_id).where(Exam.id == exam_id))
+                if ex == test_institute_id:
+                    return True
+            else:
+                cursor.execute("SELECT institute_id FROM exams WHERE id = ?", (exam_id,))
+                row = cursor.fetchone()
+                if row and row["institute_id"] == test_institute_id:
+                    return True
+        if branch_id and cursor is not None:
+            if isinstance(cursor, Session):
+                inst_id = cursor.scalar(select(Branch.institute_id).where(Branch.id == branch_id))
+                if inst_id == test_institute_id:
+                    return True
+            else:
+                cursor.execute("SELECT institute_id FROM branches WHERE id = ?", (branch_id,))
+                row = cursor.fetchone()
+                if row and row["institute_id"] == test_institute_id:
+                    return True
+    except Exception as exc:
+        logger.warning("Test-institute notification scope check failed: %s", exc)
+    return False
+
+
 def _send_single_webpush(sub_id: str, endpoint: str, p256dh: str, auth: str, payload_str: str) -> Optional[str]:
     """Deliver a Web Push encrypted packet to Google FCM / Apple APNs / Mozilla push servers.
     Returns sub_id if expired (HTTP 404 or 410 Gone) for bulk cleanup."""
@@ -405,6 +436,9 @@ def notify_branch_students(
     if _is_prod_c25_scope_in_test(cursor, branch_id=branch_id, exam_id=exam_id):
         logger.warning("Blocked test-mode student notification targeting production CATCH 25.")
         return 0
+    if _is_test_institute_scope(cursor, branch_id=branch_id, exam_id=exam_id):
+        logger.info("Suppressed TEST INSTITUTE student notification during the batch pilot.")
+        return 0
     scoped_batch_ids: List[str] = []
     if batch_ids:
         scoped_batch_ids = [str(b).strip() for b in batch_ids if str(b).strip()]
@@ -563,6 +597,9 @@ def notify_branch_managers(
     """Dispatch notifications to branch managers using bulk SQL insertion or ORM session."""
     if _is_prod_c25_scope_in_test(cursor, branch_id=branch_id):
         logger.warning("Blocked test-mode branch manager notification targeting production CATCH 25.")
+        return 0
+    if _is_test_institute_scope(cursor, branch_id=branch_id):
+        logger.info("Suppressed TEST INSTITUTE branch manager notification during the batch pilot.")
         return 0
     now = get_iso_now()
     if isinstance(cursor, Session):

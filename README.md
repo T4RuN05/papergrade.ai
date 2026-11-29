@@ -71,7 +71,7 @@
     - 11.1 Supabase PostgreSQL 15 & PgBouncer Transaction Mode (`:6543`)
     - 11.2 SQLAlchemy 2.0 ORM Configuration & Health Verification
     - 11.3 Atomic Sequence Roll Number Generation (`C25-BVI-001`)
-    - 11.4 Complete Schema Inventory (27 Verified Database Tables) & Master ER Diagram
+    - 11.4 Complete Schema Inventory (28 Verified Database Tables) & Master ER Diagram
     - 11.5 Performance Index Inventory & N+1 Query Elimination
 12. [Backend API Router Catalog](#12-backend-api-router-catalog)
     - Representative Contracts Across 15 Routers
@@ -257,7 +257,7 @@ flowchart TB
 | **Frontend UI** | Next.js 14 (App Router), React 18, Tailwind CSS, Lucide Icons, NumberFlow | Responsive spatial inspection canvas, mobile PWA student portal, Notion-grade warm/obsidian theme context, animated KPI counters. |
 | **Document Engine** | Web Worker, `OffscreenCanvas`, `pdf-lib`, PDF.js, PyMuPDF (`fitz`) | Client-side 1920px image downscaling, upright PDF compilation, client-side canvas streaming, vector annotations. |
 | **Backend API** | Python 3.11, FastAPI, Pydantic v2, Uvicorn, systemd | High-throughput REST endpoints, HMAC-SHA upload signing, role authorization, ETag 304 fast paths. |
-| **Database** | PostgreSQL 15 (Supabase), PgBouncer (`:6543`), SQLAlchemy 2.0 | LIFO `QueuePool` (20 + 20 overflow), composite B-tree indexing, Alembic migrations, 27 normalized tables across 6 domains. |
+| **Database** | PostgreSQL 15 (Supabase), PgBouncer (`:6543`), SQLAlchemy 2.0 | LIFO `QueuePool` (20 + 20 overflow), composite B-tree indexing, Alembic migrations, 28 normalized tables across 6 domains. |
 | **Background Daemons**| Python `threading.Thread`, on-demand state machine, watchdog timer | No continuous queue polling while dormant; explicit wake via `start-evaluation`; 30-minute safety heartbeat; 15-minute stale-job recovery. |
 | **AI Inference** | Google GenAI SDK (`google-genai`), Gemini Flash model tiers | Single-pass multimodal grading, configurable API-key pool (up to 100 keys supported; active pool defaults to 5), configured output-token limit, anti-parametric verification. |
 | **Storage Tier** | Cloudflare R2 (primary), Cloudinary, Local SSD buffer, Google Drive BYOS | Pre-signed upload/download streaming, zero-server-RAM delivery, 15-day TTL purge, flat student-owned Drive archives. |
@@ -791,9 +791,9 @@ $$\text{Roll Number} = \{\text{INSTITUTE\_CODE}\}-\{\text{BRANCH\_CODE}\}-\{\tex
 - **Row-Lock Allocation:** In `backend/app/routers/tenancy.py`, sequences are allocated using PostgreSQL row locks (`SELECT ... FOR UPDATE` on `branches`).
 - **Batch Code Deprecation:** The redundant manual `code` column was removed from `batches` via migration, eliminating human entry errors.
 
-### 11.4 Complete Schema Inventory (27 Verified Database Tables) & Master ER Diagram
+### 11.4 Complete Schema Inventory (28 Verified Database Tables) & Master ER Diagram
 
-The 27 tables are grouped into six domains: **tenancy** (institutes, branches, subjects, batches, students), **auth** (users, password reset requests, user sessions), **academic** (exams, exam batches, submission windows, rubric versions), **grading** (submissions, answers, answer regions, criterion scores, evaluation queue, revaluation requests), **telemetry** (notifications, push subscriptions, technical reports, audit logs, API usage events, quota settings, experiment benchmarks), and **BYOS** (Google storage connections, published document archives).
+The 28 tables are grouped into six domains: **tenancy** (institutes, branches, subjects, batches, students), **auth** (users, password reset requests, user sessions), **academic** (exams, exam batches, submission windows, rubric versions), **grading** (submissions, answers, answer regions, criterion scores, evaluation queue, vertex batch runs, revaluation requests), **telemetry** (notifications, push subscriptions, technical reports, audit logs, API usage events, quota settings, experiment benchmarks), and **BYOS** (Google storage connections, published document archives).
 
 ```mermaid
 erDiagram
