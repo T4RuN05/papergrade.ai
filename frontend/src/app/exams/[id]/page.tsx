@@ -29,6 +29,7 @@ import { useToast } from "@/lib/ToastContext";
 import { useTenant } from "@/lib/TenantContext";
 import {
   exportRankedStandingsCSV,
+  exportRankedStandingsJpeg,
   exportRosterCSV,
   computeRankedSubmissions,
 } from "@/components/ExamRankedTable";
@@ -533,6 +534,15 @@ export default function ExamDetailPage() {
     }
   };
 
+  const handleExportRankedJPEG = () => {
+    if (!exam) return;
+    const rankedAll = computeRankedSubmissions(submissions as any, exam.total_marks || 25);
+    const ok = exportRankedStandingsJpeg(exam.title, rankedAll, exam.total_marks || 25);
+    if (!ok) {
+      toast.info("No evaluated submissions available to rank.", { title: "Leaderboard Empty" });
+    }
+  };
+
   if (!isExamLoading && !exam) {
     return (
       <div className="max-w-xl mx-auto py-12">
@@ -621,6 +631,7 @@ export default function ExamDetailPage() {
         onChangeEvaluationMode={handleEvaluationModeChange}
         onTogglePublish={handlePublishResults}
         onExportCsv={handleExportRankedCSV}
+        onExportJpeg={handleExportRankedJPEG}
         onDeleteExam={() => setDeleteExamModalOpen(true)}
       />
 
@@ -883,6 +894,7 @@ export default function ExamDetailPage() {
           }}
           onExportRosterCsv={handleExportRosterCSV}
           onExportRankedCsv={handleExportRankedCSV}
+          onExportRankedJpeg={handleExportRankedJPEG}
           needsReviewCount={stats.needsReview}
           onClearAllReviews={handleClearAllExamReviews}
           isBulkClearing={isBulkClearing}

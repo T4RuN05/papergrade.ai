@@ -12,6 +12,7 @@ import {
   Target,
   Sparkles,
   FileSpreadsheet,
+  Image as ImageIcon,
   BarChart3,
   X,
   Lock,
@@ -122,6 +123,135 @@ export function exportRankedStandingsCSV(
   a.download = `${examTitle.replace(/[^a-z0-9]/gi, "_")}_Ranked_Leaderboard.csv`;
   a.click();
   URL.revokeObjectURL(url);
+  return true;
+}
+
+export function exportRankedStandingsJpeg(
+  examTitle: string,
+  rankedAll: ReturnType<typeof computeRankedSubmissions>,
+  maxMarks: number = 25
+): boolean {
+  if (rankedAll.length === 0) return false;
+
+  const scale = 2;
+  const logicalWidth = 1080;
+  const titleRowH = 84;
+  const headerRowH = 70;
+  const dataRowH = 64;
+  const padding = 0;
+  const colSrWidth = 240;
+  const colMarksWidth = 300;
+  const colNameWidth = logicalWidth - colSrWidth - colMarksWidth;
+  const borderColor = "#6b6459";
+  const peachBg = "#f3c79a";
+  const orangeHeader = "#e8a87c";
+  const whiteBg = "#ffffff";
+  const inkColor = "#1a1a1a";
+
+  const totalRows = rankedAll.length;
+  const logicalHeight =
+    padding + titleRowH + headerRowH + totalRows * dataRowH + padding;
+
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(logicalWidth * scale);
+  canvas.height = Math.round(logicalHeight * scale);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return false;
+  ctx.scale(scale, scale);
+
+  // Full background
+  ctx.fillStyle = whiteBg;
+  ctx.fillRect(0, 0, logicalWidth, logicalHeight);
+
+  // Title row
+  ctx.fillStyle = peachBg;
+  ctx.fillRect(0, 0, logicalWidth, titleRowH);
+  ctx.fillStyle = inkColor;
+  ctx.font = "700 30px 'Segoe UI', Arial, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  const titleText = (examTitle || "EXAMINATION RESULTS").toUpperCase();
+  ctx.fillText(titleText, logicalWidth / 2, titleRowH / 2);
+
+  // Header row
+  const headerY = titleRowH;
+  ctx.fillStyle = orangeHeader;
+  ctx.fillRect(0, headerY, logicalWidth, headerRowH);
+  ctx.font = "700 24px 'Segoe UI', Arial, sans-serif";
+  const headers = ["SR NO", "NAME", `MARKS (${maxMarks})`];
+  const colX = [colSrWidth / 2, colSrWidth + colNameWidth / 2, colSrWidth + colNameWidth + colMarksWidth / 2];
+  headers.forEach((h, i) => {
+    ctx.fillStyle = inkColor;
+    ctx.fillText(h, colX[i], headerY + headerRowH / 2);
+  });
+
+  // Data rows
+  ctx.font = "700 22px 'Segoe UI', Arial, sans-serif";
+  rankedAll.forEach((row, idx) => {
+    const y = titleRowH + headerRowH + idx * dataRowH;
+    // zebra: keep all white like screenshot
+    ctx.fillStyle = whiteBg;
+    ctx.fillRect(0, y, logicalWidth, dataRowH);
+
+    const marksValue = row.effectiveScore;
+    const marksText =
+      Number.isInteger(marksValue)
+        ? String(marksValue)
+        : marksValue.toFixed(1);
+    const nameText = (row.student_name || "").toUpperCase();
+
+    ctx.fillStyle = inkColor;
+    ctx.textAlign = "center";
+    ctx.fillText(String(idx + 1), colX[0], y + dataRowH / 2);
+
+    ctx.textAlign = "center";
+    // Truncate name if too long
+    const maxNameWidth = colNameWidth - 40;
+    let displayName = nameText;
+    if (ctx.measureText(displayName).width > maxNameWidth) {
+      while (displayName.length > 1 && ctx.measureText(displayName + "…").width > maxNameWidth) {
+        displayName = displayName.slice(0, -1);
+      }
+      displayName = displayName + "…";
+    }
+    ctx.fillText(displayName, colX[1], y + dataRowH / 2);
+
+    ctx.fillText(marksText, colX[2], y + dataRowH / 2);
+  });
+
+  // Grid lines (drawn on top of fills for crisp borders)
+  ctx.strokeStyle = borderColor;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  // Outer
+  ctx.rect(0, 0, logicalWidth, logicalHeight);
+  // Vertical dividers
+  ctx.moveTo(colSrWidth, 0);
+  ctx.lineTo(colSrWidth, logicalHeight);
+  ctx.moveTo(colSrWidth + colNameWidth, 0);
+  ctx.lineTo(colSrWidth + colNameWidth, logicalHeight);
+  // Horizontal dividers
+  for (let r = 0; r <= totalRows + 1; r++) {
+    const y = titleRowH + headerRowH + r * dataRowH;
+    if (y <= logicalHeight) {
+      ctx.moveTo(0, y);
+      ctx.lineTo(logicalWidth, y);
+    }
+  }
+  ctx.stroke();
+
+  // Export
+  const fileName = `${(examTitle || "Standings").replace(/[^a-z0-9]/gi, "_")}_Standings.jpeg`;
+  canvas.toBlob((blob) => {
+    if (!blob) return;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = fileName;
+    a.click();
+    URL.revokeObjectURL(url);
+  }, "image/jpeg", 0.92);
+
   return true;
 }
 
@@ -436,6 +566,16 @@ export function ExamRankedTable({
     toast.success("Ranked exam standings exported successfully.", { title: "CSV Download" });
   };
 
+  // 4b. Export Ranked List as JPEG (Faculty only)
+  const handleExportJPEG = () => {
+    const success = exportRankedStandingsJpeg(examTitle, rankedAll, maxMarks || 25);
+    if (!success) {
+      toast.warning("No ranked student data available to export.", { title: "Export JPEG" });
+      return;
+    }
+    toast.success("Ranked exam standings exported as JPEG.", { title: "JPEG Download" });
+  };
+
   // Helper to render Rank column badge
   const renderRankBadge = (rank: number) => {
     if (rank === 1) {
@@ -648,6 +788,19 @@ export function ExamRankedTable({
               >
                 <FileSpreadsheet className="h-3.5 w-3.5 text-[#1aae39] shrink-0" />
                 <span>Export CSV</span>
+              </button>
+            )}
+
+            {/* Export JPEG Button (Faculty Only) */}
+            {!isStudentView && (
+              <button
+                type="button"
+                onClick={handleExportJPEG}
+                className="notion-btn-utility w-full sm:w-auto shrink-0"
+                title="Download ranked standings as a shareable JPEG image"
+              >
+                <ImageIcon className="h-3.5 w-3.5 text-[#c2410c] shrink-0" />
+                <span>Export JPEG</span>
               </button>
             )}
           </div>

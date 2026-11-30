@@ -9,6 +9,7 @@ import {
   Search,
   X,
   FileSpreadsheet,
+  Image as ImageIcon,
   RefreshCw,
   CheckCircle2,
   ArrowRight,
@@ -46,6 +47,7 @@ interface ExamSubmissionsGridProps {
   onRefresh: () => void;
   onExportRosterCsv: () => void;
   onExportRankedCsv: () => void;
+  onExportRankedJpeg?: () => void;
   needsReviewCount: number;
   onClearAllReviews?: () => void;
   isBulkClearing?: boolean;
@@ -61,6 +63,7 @@ export function ExamSubmissionsGrid({
   onRefresh,
   onExportRosterCsv,
   onExportRankedCsv,
+  onExportRankedJpeg,
   needsReviewCount,
   onClearAllReviews,
   isBulkClearing = false,
@@ -258,6 +261,18 @@ export function ExamSubmissionsGrid({
               <FileSpreadsheet className="h-3.5 w-3.5 text-ink-secondary shrink-0" />
               <span>Export CSV</span>
             </button>
+
+            {submissionViewMode === "ranked" && onExportRankedJpeg && (
+              <button
+                type="button"
+                onClick={onExportRankedJpeg}
+                className="notion-btn-utility justify-center text-xs shrink-0"
+                title="Export ranked standings as a shareable JPEG image"
+              >
+                <ImageIcon className="h-3.5 w-3.5 text-[#c2410c] shrink-0" />
+                <span>Export JPEG</span>
+              </button>
+            )}
 
             <button
               type="button"

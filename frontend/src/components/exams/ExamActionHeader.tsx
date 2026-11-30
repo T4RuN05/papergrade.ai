@@ -6,6 +6,7 @@ import {
   Trash2,
   MoreHorizontal,
   FileSpreadsheet,
+  Image as ImageIcon,
   Globe,
   Lock,
   Play,
@@ -44,6 +45,7 @@ interface ExamActionHeaderProps {
   onChangeEvaluationMode?: (mode: EvaluationMode) => void;
   onTogglePublish?: () => void;
   onExportCsv?: () => void;
+  onExportJpeg?: () => void;
   onDeleteExam?: () => void;
 }
 
@@ -75,6 +77,7 @@ export function ExamActionHeader({
   onChangeEvaluationMode,
   onTogglePublish,
   onExportCsv,
+  onExportJpeg,
   onDeleteExam,
 }: ExamActionHeaderProps) {
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
@@ -309,6 +312,20 @@ export function ExamActionHeader({
                     >
                       <FileSpreadsheet className="h-3.5 w-3.5 text-primary shrink-0" />
                       <span>Export Standings CSV</span>
+                    </button>
+                  )}
+
+                  {onExportJpeg && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        onExportJpeg();
+                      }}
+                      className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-canvas-soft transition-colors cursor-pointer"
+                    >
+                      <ImageIcon className="h-3.5 w-3.5 text-[#c2410c] shrink-0" />
+                      <span>Export Standings JPEG</span>
                     </button>
                   )}
 
