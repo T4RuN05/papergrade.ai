@@ -3,7 +3,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class EvaluationModeUpdateRequest(BaseModel):
-    evaluation_mode: Literal["REALTIME", "VERTEX_BATCH", "AI_STUDIO_BATCH"]
+    evaluation_mode: Literal["REALTIME", "VERTEX_BATCH"]
 
 
 # ====================================================================

@@ -12,7 +12,6 @@ from backend.app.services.auth import get_current_user
 from sqlalchemy import select, func
 from backend.app.worker.queue_worker import queue_worker
 from backend.app.worker.vertex_batch_worker import vertex_batch_worker
-from backend.app.worker.ai_studio_batch_worker import ai_studio_batch_worker
 from backend.app.services.retention_service import retention_daemon
 from backend.app.routers import (
     exams,
@@ -47,11 +46,6 @@ async def lifespan(app: FastAPI):
         vertex_batch_worker.wake_up()
     else:
         print("[VertexBatchWorker] No active batch work on startup; worker remains dormant.")
-    if ai_studio_batch_worker.has_pending_jobs():
-        print("[AIStudioBatchWorker] Unfinished AI Studio batch runs detected. Waking worker...")
-        ai_studio_batch_worker.wake_up()
-    else:
-        print("[AIStudioBatchWorker] No AI Studio batch work on startup; worker remains dormant.")
 
     # Low-frequency safety net so an orphaned job left by a crashed request is
     # picked up even when no new start-evaluation call arrives.
@@ -62,7 +56,6 @@ async def lifespan(app: FastAPI):
     # Shutdown: stop daemons cleanly
     retention_daemon.stop()
     queue_worker.stop()
-    ai_studio_batch_worker.stop()
 
 app = FastAPI(
     title=settings.APP_NAME,

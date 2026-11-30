@@ -219,15 +219,6 @@ export default function ExamDetailPage() {
         variant: "primary",
       });
       if (!ok) return;
-    } else if (mode === "AI_STUDIO_BATCH") {
-      const ok = await confirm({
-        title: "Use Free AI Studio Batch",
-        message:
-          "AI Studio Batch runs on the free Gemini Developer API tier and is asynchronous with no realtime fallback, so results are not instant. Use this mode for this exam?",
-        confirmText: "Use AI Studio Batch",
-        variant: "primary",
-      });
-      if (!ok) return;
     }
 
     setIsUpdatingEvaluationMode(true);
@@ -237,8 +228,6 @@ export default function ExamDetailPage() {
       toast.success(
         mode === "VERTEX_BATCH"
           ? "Future evaluation for this exam will use Vertex Batch."
-          : mode === "AI_STUDIO_BATCH"
-          ? "Future evaluation for this exam will use free AI Studio Batch."
           : "Future evaluation for this exam will use realtime Gemini.",
         { title: "Evaluation Mode Updated" }
       );
@@ -255,19 +244,11 @@ export default function ExamDetailPage() {
 
   const handleStartEvaluation = async () => {
     if (!exam) return;
-    const isVertexBatchMode = exam.evaluation_mode === "VERTEX_BATCH";
-    const isAiStudioBatchMode = exam.evaluation_mode === "AI_STUDIO_BATCH";
-    const isBatchMode = isVertexBatchMode || isAiStudioBatchMode;
+    const isBatchMode = exam.evaluation_mode === "VERTEX_BATCH";
     const ok = await confirm({
-      title: isVertexBatchMode
-        ? "Queue Vertex Batch Evaluation"
-        : isAiStudioBatchMode
-        ? "Queue AI Studio Batch Evaluation"
-        : "Start Automated Evaluation",
-      message: isVertexBatchMode
+      title: isBatchMode ? "Queue Vertex Batch Evaluation" : "Start Automated Evaluation",
+      message: isBatchMode
         ? `Queue accepted papers from "${exam.title}" for paid, asynchronous Vertex Batch grading? This can take up to 72 hours to start and has no realtime fallback.`
-        : isAiStudioBatchMode
-        ? `Queue accepted papers from "${exam.title}" for free, asynchronous AI Studio batch grading? It has no realtime fallback and results are not instant.`
         : `Start automated evaluation for all accepted student papers in "${exam.title}"? Jobs will be processed in roll number ascending order.`,
       confirmText: isBatchMode ? "Queue Batch Evaluation" : "Start Evaluation",
       variant: "primary",
@@ -586,15 +567,12 @@ export default function ExamDetailPage() {
     hasAk &&
     isRubricApproved &&
     (exam?.evaluation_mode !== "VERTEX_BATCH" || Boolean(exam?.vertex_batch_available)) &&
-    (exam?.evaluation_mode !== "AI_STUDIO_BATCH" || Boolean(exam?.ai_studio_batch_available)) &&
     unprocessedCount > 0;
 
   const evaluationDisabledReason = isWindowOpen
     ? "Submission window is active. Please wait until window closes."
     : exam?.evaluation_mode === "VERTEX_BATCH" && !exam?.vertex_batch_available
     ? "Vertex Batch is not enabled and fully configured for this exam."
-    : exam?.evaluation_mode === "AI_STUDIO_BATCH" && !exam?.ai_studio_batch_available
-    ? "AI Studio Batch is not enabled and fully configured for this exam."
     : !hasAk
     ? "Upload Official Answer Key first."
     : !isRubricApproved
@@ -637,7 +615,6 @@ export default function ExamDetailPage() {
         evaluationDisabledReason={evaluationDisabledReason}
         evaluationMode={exam?.evaluation_mode || "REALTIME"}
         vertexBatchAvailable={Boolean(exam?.vertex_batch_available)}
-        aiStudioBatchAvailable={Boolean(exam?.ai_studio_batch_available)}
         isEvaluationModeLocked={isEvalActive || isPublished}
         isUpdatingEvaluationMode={isUpdatingEvaluationMode}
         onStartEvaluation={handleStartEvaluation}

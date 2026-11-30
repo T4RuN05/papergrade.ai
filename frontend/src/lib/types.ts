@@ -35,7 +35,7 @@ export interface ExamRubric {
   questions: RubricQuestion[];
 }
 
-export type EvaluationMode = "REALTIME" | "VERTEX_BATCH" | "AI_STUDIO_BATCH";
+export type EvaluationMode = "REALTIME" | "VERTEX_BATCH";
 
 export interface Exam {
   id: string;
@@ -47,7 +47,6 @@ export interface Exam {
   status: "DRAFT" | "RUBRIC_APPROVED" | string;
   evaluation_mode?: EvaluationMode;
   vertex_batch_available?: boolean;
-  ai_studio_batch_available?: boolean;
   lifecycle_status?: string;
   is_published?: boolean | number;
   published_at?: string;

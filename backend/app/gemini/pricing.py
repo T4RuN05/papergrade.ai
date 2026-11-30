@@ -33,11 +33,6 @@ def _resolve_model_tier(model_name: str) -> str:
     return DEFAULT_TIER
 
 
-def resolve_model_rates(model_name: str) -> Dict[str, float]:
-    """Public accessor for the tier rate card (USD per million tokens)."""
-    return _resolve_model_rates(model_name)
-
-
 def _resolve_model_rates(model_name: str) -> Dict[str, float]:
     return MODEL_PRICING_PER_M[_resolve_model_tier(model_name)]
 
@@ -157,52 +152,3 @@ def estimate_vertex_batch_cost(
         f"{location_label}-{schedule}"
     )
     return round(cost, 9), pricing_version
-
-
-# Gemini Developer API batch pricing, checked 2026-11-29. ``batchGenerateContent``
-# bills the same model tier at 50% of interactive rates; cached input keeps its
-# 95% discount on top.
-_AI_STUDIO_BATCH_PRICING_TABLE_VERSION = "2026-11-29"
-_AI_STUDIO_BATCH_DISCOUNT = 0.5
-
-
-def ai_studio_batch_pricing_version(model_name: str) -> str:
-    """Rate-table key recorded with each AI Studio batch usage event."""
-    return (
-        f"ai-studio-batch-google-{_AI_STUDIO_BATCH_PRICING_TABLE_VERSION}-"
-        f"{_resolve_model_tier(model_name)}"
-    )
-
-
-def estimate_ai_studio_batch_cost(
-    *,
-    model_name: str,
-    input_tokens: Optional[int],
-    output_tokens: Optional[int],
-    thinking_tokens: Optional[int] = None,
-    cached_tokens: Optional[int] = None,
-) -> Tuple[Optional[float], str]:
-    """Estimate one AI Studio batch request at 50% of the tier's interactive rate.
-
-    Unknown models or incomplete usage stay explicitly unpriced instead of
-    silently recording a zero cost with a real pricing version.
-    """
-    version = ai_studio_batch_pricing_version(model_name)
-    if input_tokens is None or output_tokens is None:
-        return None, "ai-studio-batch-usage-incomplete"
-    counts = (input_tokens, output_tokens, thinking_tokens or 0, cached_tokens or 0)
-    if any(
-        isinstance(value, bool) or not isinstance(value, int) or value < 0
-        for value in counts
-    ) or (cached_tokens or 0) > input_tokens:
-        return None, "ai-studio-batch-usage-invalid"
-
-    rates = _resolve_model_rates(model_name)
-    non_cached_input = input_tokens - (cached_tokens or 0)
-    billable_output = output_tokens + (thinking_tokens or 0)
-    cost = (
-        (non_cached_input / 1_000_000.0) * rates["input"] * _AI_STUDIO_BATCH_DISCOUNT
-        + ((cached_tokens or 0) / 1_000_000.0) * rates["cached"] * _AI_STUDIO_BATCH_DISCOUNT
-        + (billable_output / 1_000_000.0) * rates["output"] * _AI_STUDIO_BATCH_DISCOUNT
-    )
-    return round(cost, 9), version

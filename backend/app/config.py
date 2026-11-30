@@ -66,29 +66,6 @@ class Settings:
     VERTEX_BATCH_UNKNOWN_GRACE_HOURS: int = int(
         os.getenv("VERTEX_BATCH_UNKNOWN_GRACE_HOURS", "24")
     )
-    # Free AI Studio Batch API (Gemini Developer API ``batchGenerateContent``).
-    # Separate from the Vertex Batch pilot: it runs on the shared Gemini API key
-    # used by realtime grading, so it needs no GCP project or Cloud Storage.
-    AI_STUDIO_BATCH_ENABLED: bool = os.getenv("AI_STUDIO_BATCH_ENABLED", "false").strip().lower() in ("true", "1", "yes")
-    # Optional dedicated key. Empty means "use the first shared Gemini key".
-    AI_STUDIO_BATCH_API_KEY: str = os.getenv("AI_STUDIO_BATCH_API_KEY", "").strip()
-    AI_STUDIO_BATCH_MODEL: str = os.getenv("AI_STUDIO_BATCH_MODEL", GEMINI_MODEL).strip()
-    AI_STUDIO_BATCH_POLL_SECONDS: int = int(os.getenv("AI_STUDIO_BATCH_POLL_SECONDS", "60"))
-    AI_STUDIO_BATCH_MAX_POLL_HOURS: int = int(os.getenv("AI_STUDIO_BATCH_MAX_POLL_HOURS", "24"))
-    AI_STUDIO_BATCH_MAX_REQUESTS: int = int(os.getenv("AI_STUDIO_BATCH_MAX_REQUESTS", "200"))
-    AI_STUDIO_BATCH_TEST_INSTITUTE_ONLY: bool = os.getenv(
-        "AI_STUDIO_BATCH_TEST_INSTITUTE_ONLY", "true"
-    ).strip().lower() in ("true", "1", "yes")
-
-    @property
-    def ai_studio_batch_api_key_value(self) -> str:
-        """The AI Studio path prefers its own key and otherwise shares the first Gemini key."""
-        return self.AI_STUDIO_BATCH_API_KEY or getattr(self, "GEMINI_API_KEY", "")
-
-    @property
-    def is_ai_studio_batch_configured(self) -> bool:
-        return bool(self.AI_STUDIO_BATCH_ENABLED) and bool(self.ai_studio_batch_api_key_value)
-
     # Test-institute pilot runs must never notify production CATCH 25 users.
     SUPPRESS_TEST_INSTITUTE_NOTIFICATIONS: bool = os.getenv(
         "SUPPRESS_TEST_INSTITUTE_NOTIFICATIONS", "true"

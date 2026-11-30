@@ -71,8 +71,6 @@ from backend.app.services.batch_pilot import (
     unknown_run_has_expired,
     vertex_batch_allowed_for_institute,
 )
-from backend.app.db.models import AIStudioBatchRun
-from backend.app.services.batch_pilot import ai_studio_batch_allowed_for_institute
 from backend.app.routers.windows import calculate_window_dict, _window_to_dict
 
 router = APIRouter(tags=["Exams, Rubrics & Publication"])
@@ -97,20 +95,6 @@ def _assert_vertex_batch_allowed(db: Session, exam: Exam):
         raise HTTPException(
             status_code=503,
             detail="Vertex Batch is not enabled or fully configured on this server.",
-        )
-
-
-def _assert_ai_studio_batch_allowed(db: Session, exam: Exam):
-    institute_id = _effective_exam_institute_id(db, exam)
-    if not ai_studio_batch_allowed_for_institute(institute_id):
-        if institute_id and institute_id != TEST_INSTITUTE_ID:
-            raise HTTPException(
-                status_code=403,
-                detail="AI Studio Batch evaluation is forbidden for this institute.",
-            )
-        raise HTTPException(
-            status_code=503,
-            detail="AI Studio Batch is not enabled or not configured on this server.",
         )
 
 
@@ -928,12 +912,10 @@ def start_evaluation(
         raise HTTPException(status_code=404, detail="Exam not found")
 
     evaluation_mode = exam.evaluation_mode or "REALTIME"
-    if evaluation_mode not in {"REALTIME", "VERTEX_BATCH", "AI_STUDIO_BATCH"}:
+    if evaluation_mode not in {"REALTIME", "VERTEX_BATCH"}:
         raise HTTPException(status_code=409, detail="Exam has an unsupported evaluation mode.")
     if evaluation_mode == "VERTEX_BATCH":
         _assert_vertex_batch_allowed(db, exam)
-    elif evaluation_mode == "AI_STUDIO_BATCH":
-        _assert_ai_studio_batch_allowed(db, exam)
 
     # 1. Window closed check
     window = db.scalar(
@@ -1065,9 +1047,6 @@ def start_evaluation(
         if evaluation_mode == "VERTEX_BATCH":
             from backend.app.worker.vertex_batch_worker import vertex_batch_worker
             vertex_batch_worker.wake_up()
-        elif evaluation_mode == "AI_STUDIO_BATCH":
-            from backend.app.worker.ai_studio_batch_worker import ai_studio_batch_worker
-            ai_studio_batch_worker.wake_up()
         else:
             from backend.app.worker.queue_worker import queue_worker
             queue_worker.wake_up()
@@ -1139,26 +1118,7 @@ def update_evaluation_mode(
         )
         .limit(1)
     )
-    active_ai_studio_run_id = db.scalar(
-        select(AIStudioBatchRun.id)
-        .where(
-            AIStudioBatchRun.exam_id == exam_id,
-            AIStudioBatchRun.status.in_(
-                (
-                    "STAGING",
-                    "SUBMITTED",
-                    "JOB_STATE_QUEUED",
-                    "JOB_STATE_PENDING",
-                    "JOB_STATE_RUNNING",
-                    "JOB_STATE_PAUSED",
-                    "CANCELLING",
-                    "RECONCILING",
-                )
-            ),
-        )
-        .limit(1)
-    )
-    if active_submission_id or active_queue_id or active_batch_run_id or active_ai_studio_run_id:
+    if active_submission_id or active_queue_id or active_batch_run_id:
         raise HTTPException(
             status_code=409,
             detail="Evaluation mode cannot be changed while this exam has active evaluation work.",
@@ -1166,8 +1126,6 @@ def update_evaluation_mode(
 
     if requested_mode == "VERTEX_BATCH":
         _assert_vertex_batch_allowed(db, exam)
-    elif requested_mode == "AI_STUDIO_BATCH":
-        _assert_ai_studio_batch_allowed(db, exam)
 
     now_iso = get_iso_now()
     exam.evaluation_mode = requested_mode

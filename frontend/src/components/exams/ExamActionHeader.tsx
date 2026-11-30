@@ -38,7 +38,6 @@ interface ExamActionHeaderProps {
   evaluationDisabledReason?: string;
   evaluationMode?: EvaluationMode;
   vertexBatchAvailable?: boolean;
-  aiStudioBatchAvailable?: boolean;
   isEvaluationModeLocked?: boolean;
   isUpdatingEvaluationMode?: boolean;
   onStartEvaluation?: () => void;
@@ -70,7 +69,6 @@ export function ExamActionHeader({
   evaluationDisabledReason,
   evaluationMode,
   vertexBatchAvailable = false,
-  aiStudioBatchAvailable = false,
   isEvaluationModeLocked = false,
   isUpdatingEvaluationMode = false,
   onStartEvaluation,
@@ -81,9 +79,7 @@ export function ExamActionHeader({
 }: ExamActionHeaderProps) {
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const moreMenuRef = useRef<HTMLDivElement>(null);
-  const isVertexBatchMode = evaluationMode === "VERTEX_BATCH";
-  const isAiStudioBatchMode = evaluationMode === "AI_STUDIO_BATCH";
-  const isBatchMode = isVertexBatchMode || isAiStudioBatchMode;
+  const isBatchMode = evaluationMode === "VERTEX_BATCH";
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
@@ -184,7 +180,7 @@ export function ExamActionHeader({
                 <button
                   type="button"
                   role="radio"
-                  aria-checked={isVertexBatchMode}
+                  aria-checked={isBatchMode}
                   disabled={
                     !vertexBatchAvailable ||
                     isEvaluationModeLocked ||
@@ -197,35 +193,12 @@ export function ExamActionHeader({
                   }
                   onClick={() => onChangeEvaluationMode("VERTEX_BATCH")}
                   className={`rounded px-2.5 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
-                    isVertexBatchMode
+                    isBatchMode
                       ? "bg-surface text-ink shadow-sm"
                       : "text-ink-muted hover:text-ink"
                   }`}
                 >
                   Vertex Batch <span className="text-[10px]">/ paid, async</span>
-                </button>
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={isAiStudioBatchMode}
-                  disabled={
-                    !aiStudioBatchAvailable ||
-                    isEvaluationModeLocked ||
-                    isUpdatingEvaluationMode
-                  }
-                  title={
-                    !aiStudioBatchAvailable
-                      ? "AI Studio Batch is not enabled and fully configured for this exam."
-                      : undefined
-                  }
-                  onClick={() => onChangeEvaluationMode("AI_STUDIO_BATCH")}
-                  className={`rounded px-2.5 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
-                    isAiStudioBatchMode
-                      ? "bg-surface text-ink shadow-sm"
-                      : "text-ink-muted hover:text-ink"
-                  }`}
-                >
-                  AI Studio <span className="text-[10px]">/ free, async</span>
                 </button>
               </div>
               {isUpdatingEvaluationMode && (
@@ -233,13 +206,10 @@ export function ExamActionHeader({
               )}
             </div>
             <p className="max-w-2xl text-[11px] leading-relaxed text-ink-muted">
-              {isAiStudioBatchMode
-                ? "Free Gemini Developer API batch grading; jobs run asynchronously in Google's queue with no realtime fallback."
-                : isVertexBatchMode
+              {isBatchMode
                 ? "Paid Google Vertex AI Batch; jobs are asynchronous, may queue for up to 72 hours, and do not fall back to realtime."
                 : "Realtime Gemini grading starts after the exam submission window closes."}
               {!vertexBatchAvailable && " Vertex Batch is currently unavailable on this server."}
-              {!aiStudioBatchAvailable && " AI Studio Batch is currently unavailable on this server."}
             </p>
           </div>
         )}

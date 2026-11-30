@@ -40,9 +40,6 @@ from backend.app.db.models.grading import (
     RevaluationRequest,
 )
 
-# AI Studio Batch Domain (free Gemini Developer API batch path)
-from backend.app.db.models.ai_studio_batch import AIStudioBatchRun
-
 # Telemetry Domain
 from backend.app.db.models.telemetry import (
     Notification,
@@ -91,7 +88,6 @@ __all__ = [
     "CriterionScore",
     "EvaluationQueue",
     "VertexBatchRun",
-    "AIStudioBatchRun",
     "RevaluationRequest",
     # Telemetry
     "Notification",
