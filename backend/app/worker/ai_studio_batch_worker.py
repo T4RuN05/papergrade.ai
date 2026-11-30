@@ -23,7 +23,6 @@ import hashlib
 import json
 import logging
 import threading
-import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -102,32 +101,6 @@ def _ai_studio_scope_filter():
     return and_(*conditions)
 
 
-def is_non_retryable_submit_error(error: Exception) -> bool:
-    """Provider rejections that will fail identically on every retry.
-
-    ``400 FAILED_PRECONDITION`` is what the Gemini API returns when the project
-    is not entitled to Batch (it is paid-tier only) and Google's docs state it is
-    not retryable. Resubmitting such an error just floods the provider and, since
-    batch creation is not idempotent, risks duplicate jobs.
-    """
-    code = getattr(error, "code", None)
-    if isinstance(code, tuple):
-        code = code[0] if code else None
-    if code in (400, 401, 403, 404):
-        return True
-    text = str(error).upper()
-    return any(
-        marker in text
-        for marker in (
-            "FAILED_PRECONDITION",
-            "PERMISSION_DENIED",
-            "INVALID_ARGUMENT",
-            "API_KEY_INVALID",
-            "UNAUTHENTICATED",
-        )
-    )
-
-
 def _parse_iso(value: Optional[str]) -> Optional[datetime]:
     if not value:
         return None
@@ -148,9 +121,6 @@ class AIStudioBatchWorker:
         self._lock = threading.Lock()
         self._wake_event = threading.Event()
         self._stop_event = threading.Event()
-        # Transient submission failures are spaced out instead of hot-looping.
-        self._consecutive_submit_failures = 0
-        self._submit_backoff_until = 0.0
 
     @property
     def running(self) -> bool:
@@ -225,10 +195,6 @@ class AIStudioBatchWorker:
                 run = self._active_run()
                 if run:
                     self._handle_run(client, run)
-                    continue
-                backoff_remaining = self._submit_backoff_until - time.monotonic()
-                if backoff_remaining > 0:
-                    self._stop_event.wait(backoff_remaining)
                     continue
                 if not self._submit_next_group(client):
                     with self._lock:
@@ -399,21 +365,7 @@ class AIStudioBatchWorker:
             job = client.submit(requests, display_name=f"papergrade-{exam_id}-{run_id}")
         except Exception as error:
             logger.exception("Unable to submit AI Studio batch run %s.", run_id)
-            if is_non_retryable_submit_error(error):
-                # Terminal: returns the papers to a state an operator can retry from,
-                # but does not resubmit automatically.
-                self._fail_run(
-                    run_id,
-                    f"Provider rejected the batch and it will not succeed on retry: {error}",
-                    rollback=False,
-                )
-                return True
-            self._note_submit_failure()
-            self._fail_run(
-                run_id,
-                f"Transient submission failure, will retry with backoff: {error}",
-                rollback=True,
-            )
+            self._fail_run(run_id, f"Submission rejected by provider: {error}", rollback=True)
             return True
 
         with get_session() as session:
@@ -426,22 +378,8 @@ class AIStudioBatchWorker:
                 persisted.submitted_at = get_iso_now()
                 persisted.updated_at = persisted.submitted_at
             session.commit()
-        self._consecutive_submit_failures = 0
-        self._submit_backoff_until = 0.0
         logger.info("Submitted AI Studio batch job %s with %s requests.", job.name, len(requests))
         return True
-
-    def _note_submit_failure(self, max_consecutive: int = 5) -> None:
-        """Exponential backoff between transient submission attempts (capped)."""
-        self._consecutive_submit_failures += 1
-        if self._consecutive_submit_failures >= max_consecutive:
-            logger.error(
-                "AI Studio batch submission failed %s times consecutively; pausing before retry.",
-                self._consecutive_submit_failures,
-            )
-        delay = min(5 * (2 ** (self._consecutive_submit_failures - 1)), 900)
-        self._submit_backoff_until = time.monotonic() + delay
-        logger.warning("Backing off AI Studio batch submission for %ss.", delay)
 
     # -------------------------------------------------------------------- poll
 

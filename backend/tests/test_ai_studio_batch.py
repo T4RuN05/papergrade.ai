@@ -7,7 +7,6 @@ state-machine bugs that made a run unrecoverable.
 """
 
 import json
-import time
 from contextlib import contextmanager
 from types import SimpleNamespace
 
@@ -282,73 +281,6 @@ def test_submit_failure_returns_submissions_to_queue(batch_env, monkeypatch, tmp
         assert "provider rejected the batch" in (run.last_error or "")
         assert {sub.status for sub in session.scalars(select(Submission)).all()} == {"QUEUED"}
         assert {row.status for row in session.scalars(select(EvaluationQueue)).all()} == {"QUEUED"}
-
-
-class _RetryableFailure(Exception):
-    """Transient: no HTTP status attached."""
-
-
-class _PreconditionFailure(Exception):
-    code = 400
-
-    def __str__(self):
-        return "400 FAILED_PRECONDITION. {'error': {'code': 400, 'status': 'FAILED_PRECONDITION'}}"
-
-
-def test_non_retryable_submit_failure_is_terminal(batch_env, monkeypatch, tmp_path):
-    """400 FAILED_PRECONDITION must not be resubmitted (batch create is not idempotent)."""
-    sessions = batch_env
-    _seed_exam(sessions)
-    pdf = tmp_path / "answer.pdf"
-    pdf.write_bytes(b"%PDF-1.4 test")
-    monkeypatch.setattr(
-        worker_module, "get_storage_service", lambda: SimpleNamespace(
-            get_local_path_or_download=lambda _path: pdf
-        )
-    )
-
-    class RejectingClient:
-        calls = 0
-
-        def submit(self, requests, display_name=None):
-            RejectingClient.calls += 1
-            raise _PreconditionFailure("billing required")
-
-    worker = AIStudioBatchWorker()
-    assert worker._submit_next_group(RejectingClient()) is True
-    # Nothing left QUEUED, so a second pass must not build another run.
-    assert worker._submit_next_group(RejectingClient()) is False
-    assert RejectingClient.calls == 1
-
-    with sessions() as session:
-        assert {sub.status for sub in session.scalars(select(Submission)).all()} == {"FAILED"}
-        run = session.scalar(select(AIStudioBatchRun))
-        assert run.status == "FAILED"
-        assert "will not succeed on retry" in (run.last_error or "")
-
-
-def test_transient_submit_failure_rolls_back_and_backs_off(batch_env, monkeypatch, tmp_path):
-    sessions = batch_env
-    _seed_exam(sessions)
-    pdf = tmp_path / "answer.pdf"
-    pdf.write_bytes(b"%PDF-1.4 test")
-    monkeypatch.setattr(
-        worker_module, "get_storage_service", lambda: SimpleNamespace(
-            get_local_path_or_download=lambda _path: pdf
-        )
-    )
-
-    class FlakyClient:
-        def submit(self, requests, display_name=None):
-            raise _RetryableFailure("timed out")
-
-    worker = AIStudioBatchWorker()
-    assert worker._submit_next_group(FlakyClient()) is True
-
-    with sessions() as session:
-        assert {sub.status for sub in session.scalars(select(Submission)).all()} == {"QUEUED"}
-    assert worker._submit_backoff_until > time.monotonic()
-    assert worker._consecutive_submit_failures == 1
 
 
 def test_terminal_provider_failure_never_marks_succeeded(batch_env):
