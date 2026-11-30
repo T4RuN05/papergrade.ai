@@ -110,6 +110,62 @@ def test_compact_response_rejects_criterion_not_in_approved_rubric(rubric):
         )
 
 
+def test_compact_response_recovers_swapped_criterion_fields(rubric):
+    evidence = 'FAIL: wrong sign | QUOTE: "x = -2"'
+    compact = CompactStudentGradingResult.model_validate(
+        {
+            "a": [
+                {
+                    "q": "Q1",
+                    "t": "x = -2",
+                    "b": [],
+                    "c": [{"i": evidence, "e": "C2", "m": 0.0}],
+                    "m": 0.0,
+                    "g": "g",
+                }
+            ]
+        }
+    )
+
+    result = GeminiGradingClient._expand_compact_grading_result(
+        compact, rubric, "submission-1"
+    )
+
+    criterion_score = result.answers[0].criterion_scores[0]
+    # Swap must win over positional mapping (position 0 would otherwise be C1).
+    assert criterion_score.criterion_id == "C2"
+    assert criterion_score.evidence == evidence
+
+
+def test_compact_response_recovers_criteria_by_position(rubric):
+    compact = CompactStudentGradingResult.model_validate(
+        {
+            "a": [
+                {
+                    "q": "Q1",
+                    "t": "F = ma",
+                    "b": [],
+                    "c": [
+                        {"i": "", "e": 'PASS | QUOTE: "F = ma"', "m": 2.0},
+                        {"i": "", "e": "MISSING", "m": 0.0},
+                    ],
+                    "m": 2.0,
+                    "g": "g",
+                }
+            ]
+        }
+    )
+
+    result = GeminiGradingClient._expand_compact_grading_result(
+        compact, rubric, "submission-1"
+    )
+
+    scores = result.answers[0].criterion_scores
+    assert [c.criterion_id for c in scores] == ["C1", "C2"]
+    assert scores[0].evidence == 'PASS | QUOTE: "F = ma"'
+    assert scores[1].evidence == "MISSING"
+
+
 def test_compact_schema_uses_short_wire_keys():
     properties = CompactStudentGradingResult.model_json_schema()["properties"]
 

@@ -19,6 +19,7 @@ from backend.app.schemas import (
     StudentGradingExtractionResult,
     CompactStudentGradingResult,
     CompactGradedAnswer,
+    CompactCriterionScore,
     RubricQuestion,
     RubricCriterion,
     GradedAnswerItem,
@@ -1054,6 +1055,35 @@ class GeminiGradingClient:
         return None
 
     @staticmethod
+    def _resolve_compact_criterion(
+        score: CompactCriterionScore,
+        position: int,
+        score_count: int,
+        rubric_criteria: Dict[str, Dict[str, Any]],
+        rubric_criteria_list: List[Dict[str, Any]],
+    ) -> Optional[Tuple[str, str]]:
+        """Resolve a compact criterion score to ``(criterion_id, evidence)``.
+
+        Models occasionally misplace the short criterion id (``i``), for example
+        writing the evidence string there instead. Recover gracefully so a single
+        slip does not fail the whole submission.
+        """
+        declared = str(score.i).strip()
+        if declared in rubric_criteria:
+            return declared, score.e
+
+        # Model swapped ``i`` and ``e``: the criterion id landed in the evidence field.
+        evidence_as_id = str(score.e).strip()
+        if evidence_as_id in rubric_criteria:
+            return evidence_as_id, score.i
+
+        # One score per rubric criterion: trust the rubric's declared ordering.
+        if score_count == len(rubric_criteria_list) and 0 <= position < len(rubric_criteria_list):
+            return str(rubric_criteria_list[position]["criterion_id"]), score.e
+
+        return None
+
+    @staticmethod
     def _expand_compact_grading_result(
         compact: CompactStudentGradingResult,
         rubric_json: Dict[str, Any],
@@ -1083,26 +1113,33 @@ class GeminiGradingClient:
                 )
             question_id = str(rubric_question["question_id"])
 
-            rubric_criteria = {
-                str(criterion["criterion_id"]): criterion
+            rubric_criteria_list = [
+                criterion
                 for criterion in rubric_question.get("criteria", [])
                 if criterion.get("criterion_id")
+            ]
+            rubric_criteria = {
+                str(criterion["criterion_id"]): criterion
+                for criterion in rubric_criteria_list
             }
             criterion_scores: List[CriterionScoreItem] = []
-            for score in answer.c:
-                criterion_id = score.i
-                rubric_criterion = rubric_criteria.get(criterion_id)
-                if rubric_criterion is None:
+            for position, score in enumerate(answer.c):
+                resolved = GeminiGradingClient._resolve_compact_criterion(
+                    score, position, len(answer.c), rubric_criteria, rubric_criteria_list
+                )
+                if resolved is None:
                     raise ValueError(
-                        f"Unknown criterion ID '{criterion_id}' for rubric question '{question_id}'."
+                        f"Unknown criterion ID '{score.i}' for rubric question '{question_id}'."
                     )
+                criterion_id, evidence = resolved
+                rubric_criterion = rubric_criteria[criterion_id]
 
                 criterion_scores.append(
                     CriterionScoreItem(
                         criterion_id=criterion_id,
                         description=str(rubric_criterion.get("description", "")),
                         max_marks=float(rubric_criterion.get("marks", 0.0)),
-                        evidence=score.e,
+                        evidence=evidence,
                         awarded_marks=score.m,
                     )
                 )

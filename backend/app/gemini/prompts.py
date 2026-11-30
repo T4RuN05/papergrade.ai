@@ -100,10 +100,11 @@ COMPACT RESPONSE KEY MAP:
 - Answer: `q` = question ID, `s` = sub-question ID, `p` = primary page, `t` = verbatim transcription, `b` = regions,
   `c` = criterion scores, `m` = total marks, `g` = concise rationale, `u`/`v` = transcription/grading uncertainty,
   `n` = needs review, `w` = review reason, `x` = missing answer.
-- Criterion: `i` = criterion ID, `e` = evidence in the required format, `m` = marks.
+- Criterion: `i` = criterion ID (short id copied verbatim from the rubric, e.g. `C1`), `e` = evidence in the required format, `m` = marks.
 - Region: `p` = page, `x`/`y` = normalized top-left coordinates, `w`/`h` = normalized width/height.
 Identity rules:
 - Copy `q` from the rubric entry's `question_id` and `s` from its `subquestion_id`, VERBATIM. Omit `s` only when the rubric entry has no `subquestion_id`.
+- Copy `i` from the rubric criterion's `criterion_id`, VERBATIM. Never place evidence text, rationale, or prose in `i`; the evidence string (`PASS`, `PARTIAL: ...`, `FAIL: ...`, `MISSING`) always goes in `e`.
 - Emit exactly one answer object per rubric entry. Never invent fused IDs such as `Q1.1` or `Q1(i)`; a rubric entry whose `question_id` is repeated is distinguished solely by `s`.
 Return only these compact response keys. The backend reconstructs rubric-derived descriptions and canonical field names.
 """
