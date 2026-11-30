@@ -70,6 +70,9 @@ def _enable_batch(monkeypatch):
         '{"type":"service_account"}',
     )
     monkeypatch.setattr(settings, "VERTEX_BATCH_TEST_INSTITUTE_ONLY", True)
+    monkeypatch.setattr(
+        settings, "VERTEX_BATCH_ALLOWED_INSTITUTE_IDS", "inst_test_institute"
+    )
 
 
 def test_root_admin_can_set_batch_mode_for_test_institute(evaluation_client, monkeypatch):
@@ -267,13 +270,28 @@ def test_batch_status_and_cancel_are_durable(evaluation_client, monkeypatch):
     assert wakes == ["batch"]
 
 
-def test_pilot_guard_allows_only_test_institute_and_never_catch25(monkeypatch):
+def test_pilot_guard_uses_explicit_allowlist(monkeypatch):
     _enable_batch(monkeypatch)
 
     assert vertex_batch_allowed_for_institute("inst_test_institute") is True
     assert vertex_batch_allowed_for_institute("inst_e1eeda3473c3") is False
+    assert vertex_batch_allowed_for_institute("inst_other") is False
 
-    # Even when the test-institute-only pilot flag is relaxed, CATCH 25 stays excluded.
+    # Relaxing the test-only switch alone does not enroll CATCH 25.
     monkeypatch.setattr(settings, "VERTEX_BATCH_TEST_INSTITUTE_ONLY", False)
     assert vertex_batch_allowed_for_institute("inst_e1eeda3473c3") is False
-    assert vertex_batch_allowed_for_institute("inst_other") is True
+    assert vertex_batch_allowed_for_institute("inst_other") is False
+    assert vertex_batch_allowed_for_institute("inst_test_institute") is True
+
+    # Production is enabled only by adding it to the explicit allowlist.
+    monkeypatch.setattr(
+        settings,
+        "VERTEX_BATCH_ALLOWED_INSTITUTE_IDS",
+        "inst_test_institute,inst_e1eeda3473c3",
+    )
+    assert vertex_batch_allowed_for_institute("inst_e1eeda3473c3") is True
+    assert vertex_batch_allowed_for_institute("inst_other") is False
+
+    # The test-only switch always wins, even if the allowlist contains production.
+    monkeypatch.setattr(settings, "VERTEX_BATCH_TEST_INSTITUTE_ONLY", True)
+    assert vertex_batch_allowed_for_institute("inst_e1eeda3473c3") is False

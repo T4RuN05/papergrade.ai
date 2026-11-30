@@ -1259,7 +1259,7 @@ EVALUATION_STALE_MINUTES=30
 WORKER_SAFETY_HEARTBEAT_SECONDS=1800
 
 # ==============================================================================
-# VERTEX BATCH PILOT (opt-in; CATCH 25 is always excluded)
+# VERTEX BATCH PILOT (opt-in; explicit institute allowlist)
 # ==============================================================================
 VERTEX_BATCH_ENABLED=false
 VERTEX_BATCH_BUCKET=<private-gcs-bucket>
@@ -1267,7 +1267,10 @@ VERTEX_BATCH_MODEL=gemini-3.8-flash
 VERTEX_BATCH_INPUT_PREFIX=papergrade-batch/input
 VERTEX_BATCH_OUTPUT_PREFIX=papergrade-batch/output
 VERTEX_BATCH_POLL_SECONDS=60
+# true = test institute only, regardless of the allowlist.
 VERTEX_BATCH_TEST_INSTITUTE_ONLY=true
+# Add inst_e1eeda3473c3 to enable production CATCH 25 after setting the switch above to false.
+VERTEX_BATCH_ALLOWED_INSTITUTE_IDS=inst_test_institute
 VERTEX_BATCH_UNKNOWN_GRACE_HOURS=24
 VERTEX_BATCH_STORAGE_SERVICE_ACCOUNT_PATH=/etc/papergrade/vertex_batch_storage_service_account.json
 SUPPRESS_TEST_INSTITUTE_NOTIFICATIONS=true

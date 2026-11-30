@@ -2,9 +2,12 @@
 
 There is deliberately no daytime or overnight gating in code. The evaluation
 window is an operational practice handled by the people running the pilot, not
-by application logic. The coded guards here only protect the production
-CATCH 25 institute and keep the pilot scoped to the TEST INSTITUTE when
-``VERTEX_BATCH_TEST_INSTITUTE_ONLY`` is enabled.
+by application logic.
+
+Batch eligibility is controlled by an explicit institute allowlist
+(``VERTEX_BATCH_ALLOWED_INSTITUTE_IDS``). ``VERTEX_BATCH_TEST_INSTITUTE_ONLY``
+still wins when true, so the pilot stays test-only unless an operator both adds
+an institute to the allowlist and disables that switch.
 """
 
 from datetime import datetime, timedelta, timezone
@@ -25,14 +28,19 @@ def is_test_institute(institute_id: Optional[str]) -> bool:
 
 
 def vertex_batch_allowed_for_institute(institute_id: Optional[str]) -> bool:
-    """CATCH 25 is never eligible for Vertex Batch, even if the pilot flag is relaxed."""
-    if is_protected_production_institute(institute_id):
+    """Return True only for explicitly allowlisted institutes.
+
+    CATCH 25 is not hard-excluded any more, but it remains off unless an operator
+    adds ``inst_e1eeda3473c3`` to ``VERTEX_BATCH_ALLOWED_INSTITUTE_IDS`` and sets
+    ``VERTEX_BATCH_TEST_INSTITUTE_ONLY=false``.
+    """
+    if not institute_id:
         return False
     if not settings.is_vertex_batch_configured:
         return False
     if settings.VERTEX_BATCH_TEST_INSTITUTE_ONLY:
         return is_test_institute(institute_id)
-    return True
+    return institute_id in settings.vertex_batch_allowed_institute_ids
 
 
 def unknown_run_has_expired(updated_at: Optional[str], now: Optional[datetime] = None) -> bool:

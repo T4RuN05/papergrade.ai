@@ -5,7 +5,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import and_, false, func, or_, select, update
 
 from backend.app.config import settings
 from backend.app.db.base import get_iso_now
@@ -26,7 +26,7 @@ from backend.app.services.vertex_batch import (
     parse_vertex_batch_output_record,
 )
 from backend.app.services.vertex_batch_telemetry import persist_vertex_batch_usage_events
-from backend.app.services.batch_pilot import PROD_CATCH25_INSTITUTE_ID, TEST_INSTITUTE_ID
+from backend.app.services.batch_pilot import TEST_INSTITUTE_ID
 
 logger = logging.getLogger(__name__)
 
@@ -51,26 +51,17 @@ _TERMINAL_PROVIDER_STATES = {
 
 
 def _batch_institute_scope_filter():
-    """Restrict batch selection to eligible institutes; CATCH 25 is always excluded."""
-    conditions = [
-        or_(Exam.institute_id.is_(None), Exam.institute_id != PROD_CATCH25_INSTITUTE_ID),
-        or_(
-            Exam.institute_id.is_not(None),
-            Branch.institute_id.is_(None),
-            Branch.institute_id != PROD_CATCH25_INSTITUTE_ID,
-        ),
-    ]
+    """Restrict batch selection to explicitly allowlisted institutes."""
+    allowed_ids = settings.vertex_batch_allowed_institute_ids
     if settings.VERTEX_BATCH_TEST_INSTITUTE_ONLY:
-        conditions.append(
-            or_(
-                Exam.institute_id == TEST_INSTITUTE_ID,
-                and_(
-                    Exam.institute_id.is_(None),
-                    Branch.institute_id == TEST_INSTITUTE_ID,
-                ),
-            )
-        )
-    return and_(*conditions)
+        allowed_ids = {TEST_INSTITUTE_ID}
+    allowed = sorted(allowed_ids)
+    if not allowed:
+        return false()
+    return or_(
+        Exam.institute_id.in_(allowed),
+        and_(Exam.institute_id.is_(None), Branch.institute_id.in_(allowed)),
+    )
 
 
 class VertexBatchWorker:

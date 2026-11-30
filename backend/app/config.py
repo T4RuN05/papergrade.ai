@@ -62,6 +62,11 @@ class Settings:
     VERTEX_BATCH_TEST_INSTITUTE_ONLY: bool = os.getenv(
         "VERTEX_BATCH_TEST_INSTITUTE_ONLY", "true"
     ).strip().lower() in ("true", "1", "yes")
+    # Explicit institute allowlist. Production CATCH 25 is included only when its
+    # institute ID is added here AND VERTEX_BATCH_TEST_INSTITUTE_ONLY is false.
+    VERTEX_BATCH_ALLOWED_INSTITUTE_IDS: str = os.getenv(
+        "VERTEX_BATCH_ALLOWED_INSTITUTE_IDS", "inst_test_institute"
+    ).strip()
     # Hold time before an unresolved provider submission outcome can be released.
     VERTEX_BATCH_UNKNOWN_GRACE_HOURS: int = int(
         os.getenv("VERTEX_BATCH_UNKNOWN_GRACE_HOURS", "24")
@@ -238,6 +243,15 @@ class Settings:
     @property
     def is_vertex_batch_configured(self) -> bool:
         return self.VERTEX_BATCH_ENABLED and self.is_vertex_batch_credentials_configured
+
+    @property
+    def vertex_batch_allowed_institute_ids(self) -> set[str]:
+        ids = {
+            part.strip()
+            for part in self.VERTEX_BATCH_ALLOWED_INSTITUTE_IDS.split(",")
+            if part.strip()
+        }
+        return ids or {"inst_test_institute"}
 
 settings = Settings()
 settings.ensure_directories()
