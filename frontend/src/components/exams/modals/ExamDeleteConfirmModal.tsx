@@ -41,6 +41,8 @@ export function ExamDeleteConfirmModal({
       isOpen={isOpen}
       onClose={handleClose}
       title="Delete Examination"
+      disableClose={isDeleting}
+      preventBackdropClose={isDeleting}
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         <div className="p-3.5 rounded-lg bg-red-50/80 dark:bg-[#2a1313] border border-red-200/80 dark:border-[#4a1f1f] text-xs text-red-900 dark:text-[#f28b82] flex items-start gap-2.5">

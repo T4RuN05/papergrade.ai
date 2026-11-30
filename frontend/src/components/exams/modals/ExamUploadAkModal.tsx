@@ -155,6 +155,12 @@ export function ExamUploadAkModal({
     };
   }, [pages.length]);
 
+  useEffect(() => {
+    if (sortableInstanceRef.current) {
+      sortableInstanceRef.current.option("disabled", isBusy);
+    }
+  }, [isBusy]);
+
   const revokePreviews = (items: PageItem[]) => {
     items.forEach((item) => {
       if (item.previewUrl && !item.isPdf) {
@@ -245,6 +251,8 @@ export function ExamUploadAkModal({
       isOpen={isOpen}
       onClose={handleClose}
       title="Upload Official Answer Key"
+      disableClose={isBusy}
+      preventBackdropClose={isBusy}
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         <p className="text-xs text-ink-muted leading-relaxed">
@@ -263,7 +271,7 @@ export function ExamUploadAkModal({
           onDrop={handleDrop}
           className={`border border-dashed rounded-lg p-6 text-center transition-colors bg-canvas-soft ${
             isDragging ? "border-primary bg-primary/5" : "border-hairline"
-          }`}
+          } ${isBusy ? "opacity-40 pointer-events-none cursor-not-allowed select-none" : ""}`}
         >
           <input
             ref={fileInputRef}
@@ -305,7 +313,7 @@ export function ExamUploadAkModal({
               type="button"
               onClick={() => cameraInputRef.current?.click()}
               disabled={isBusy}
-              className="notion-btn-utility"
+              className="notion-btn-utility disabled:opacity-40 disabled:cursor-not-allowed disabled:pointer-events-none"
             >
               <Camera className="h-3.5 w-3.5 shrink-0" />
               <span>Scan with camera</span>
@@ -314,7 +322,7 @@ export function ExamUploadAkModal({
               type="button"
               onClick={() => fileInputRef.current?.click()}
               disabled={isBusy}
-              className="notion-btn-utility"
+              className="notion-btn-utility disabled:opacity-40 disabled:cursor-not-allowed disabled:pointer-events-none"
             >
               <Files className="h-3.5 w-3.5 shrink-0" />
               <span>Choose files</span>
@@ -343,7 +351,7 @@ export function ExamUploadAkModal({
                   data-id={page.id}
                   className={`sortable-page-card flex items-center justify-between p-2.5 rounded-lg border border-hairline transition-colors duration-150 select-none cursor-grab active:cursor-grabbing ${
                     isBusy
-                      ? "bg-canvas-soft/30 opacity-60 pointer-events-none select-none"
+                      ? "bg-canvas-soft/30 opacity-40 pointer-events-none select-none cursor-not-allowed"
                       : "bg-canvas-soft/40 hover:bg-canvas-soft/80"
                   }`}
                 >
@@ -420,14 +428,14 @@ export function ExamUploadAkModal({
             type="button"
             onClick={handleClose}
             disabled={isBusy}
-            className="notion-btn-utility justify-center"
+            className="notion-btn-utility justify-center disabled:opacity-40 disabled:cursor-not-allowed disabled:pointer-events-none"
           >
             Cancel
           </button>
           <button
             type="submit"
             disabled={pages.length === 0 || isBusy}
-            className="notion-btn-primary justify-center disabled:opacity-50"
+            className="notion-btn-primary justify-center disabled:opacity-50 disabled:cursor-not-allowed disabled:pointer-events-none"
           >
             {isBusy ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />

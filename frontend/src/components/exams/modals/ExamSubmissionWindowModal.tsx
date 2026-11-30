@@ -57,7 +57,13 @@ export function ExamSubmissionWindowModal({
     : "Open Student Submission Window";
 
   return (
-    <ModalCard isOpen={isOpen} onClose={() => !isStarting && onClose()} title={modalTitle}>
+    <ModalCard
+      isOpen={isOpen}
+      onClose={() => !isStarting && onClose()}
+      title={modalTitle}
+      disableClose={isStarting}
+      preventBackdropClose={isStarting}
+    >
       <form onSubmit={handleSubmit} className="space-y-4">
         <p className="text-xs text-ink-muted leading-relaxed">
           Configure submission window duration and target student scope. Once activated, the

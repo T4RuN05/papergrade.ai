@@ -45,6 +45,8 @@ export function RosterCsvImportModal({
       isOpen={isOpen}
       title={`Import Student Roster (${batchName || "Batch"})`}
       onClose={handleClose}
+      disableClose={isImporting}
+      preventBackdropClose={isImporting}
     >
       {importStats ? (
         <div className="text-center py-4 space-y-4">

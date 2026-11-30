@@ -170,6 +170,13 @@ body {
   .notion-btn-primary:active:not(:disabled) {
     transform: scale(0.985);
   }
+  .notion-btn-primary:disabled,
+  .notion-btn-primary[disabled] {
+    opacity: 0.45;
+    cursor: not-allowed;
+    pointer-events: none;
+    transform: none !important;
+  }
 
   .notion-btn-utility {
     display: inline-flex;
@@ -188,13 +195,20 @@ body {
     background-color: var(--surface);
     color: var(--ink);
     border: 1px solid var(--hairline);
-    transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+    transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease, opacity 0.15s ease;
   }
   .notion-btn-utility:hover:not(:disabled) {
     background-color: var(--canvas-soft);
   }
   .notion-btn-utility:active:not(:disabled) {
     transform: scale(0.985);
+  }
+  .notion-btn-utility:disabled,
+  .notion-btn-utility[disabled] {
+    opacity: 0.45;
+    cursor: not-allowed;
+    pointer-events: none;
+    transform: none !important;
   }
 
   .notion-btn-danger {
@@ -214,7 +228,14 @@ body {
     background-color: var(--surface);
     color: #c93b3b;
     border: 1px solid var(--hairline);
-    transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+    transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease, opacity 0.15s ease;
+  }
+  .notion-btn-danger:disabled,
+  .notion-btn-danger[disabled] {
+    opacity: 0.45;
+    cursor: not-allowed;
+    pointer-events: none;
+    transform: none !important;
   }
   .dark .notion-btn-danger {
     color: #f28b82;
