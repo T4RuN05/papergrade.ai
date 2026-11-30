@@ -709,7 +709,7 @@ export default function ExamDetailPage() {
               <p className="font-semibold text-ink">AI Grading in Progress</p>
               <p className="text-xs text-ink-muted mt-0.5">
                 {exam?.evaluation_mode === "VERTEX_BATCH"
-                  ? "Vertex AI Batch is processing asynchronously. Cloud processing continues if this local backend is offline; status reconciles when it starts again."
+                  ? "Vertex AI Batch is grading these scripts in the cloud. Results update automatically as each paper finishes."
                   : "Processing queued student answer scripts via Gemini Vision AI. Results update automatically."}
               </p>
             </div>
