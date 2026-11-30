@@ -137,6 +137,10 @@ class CompactCriterionScore(BaseModel):
 
 class CompactGradedAnswer(BaseModel):
     q: str = Field(description="Question ID from the approved rubric")
+    s: Optional[str] = Field(
+        default=None,
+        description="Sub-question ID from the approved rubric (verbatim); omit when the entry has none",
+    )
     p: int = Field(default=1, ge=1, description="Primary 1-indexed PDF page")
     t: str = Field(description="Verbatim transcription of the student's physical ink")
     b: List[CompactAnswerRegion] = Field(description="Answer regions, one per page containing the answer")

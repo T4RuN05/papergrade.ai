@@ -157,3 +157,97 @@ def test_grading_request_keeps_pdf_first_and_gates_compact_schema(
         assert "EXECUTION CHECKLIST" not in captured["contents"][1]
     else:
         assert "EXECUTION CHECKLIST" in captured["contents"][1]
+
+
+@pytest.fixture
+def subquestion_rubric():
+    return {
+        "questions": [
+            {
+                "question_id": "Q1",
+                "subquestion_id": "i",
+                "section_id": "Section A",
+                "max_marks": 2.0,
+                "criteria": [{"criterion_id": "C1", "description": "c1", "marks": 2.0}],
+            },
+            {
+                "question_id": "Q1",
+                "subquestion_id": "ii",
+                "section_id": "Section A",
+                "max_marks": 2.0,
+                "criteria": [{"criterion_id": "C1", "description": "c1", "marks": 2.0}],
+            },
+            {
+                "question_id": "Q1",
+                "subquestion_id": "iii",
+                "section_id": "Section A",
+                "max_marks": 2.0,
+                "criteria": [{"criterion_id": "C1", "description": "c1", "marks": 2.0}],
+            },
+            {
+                "question_id": "Q2",
+                "subquestion_id": "i",
+                "section_id": "Section B",
+                "max_marks": 1.0,
+                "criteria": [{"criterion_id": "C1", "description": "c1", "marks": 1.0}],
+            },
+        ]
+    }
+
+
+def test_compact_response_expands_subquestions_by_composite_key(subquestion_rubric):
+    compact = CompactStudentGradingResult.model_validate(
+        {
+            "a": [
+                {"q": "Q1", "s": "i", "t": "a", "b": [], "c": [{"i": "C1", "e": "PASS", "m": 2.0}], "m": 2.0, "g": "g"},
+                {"q": "Q1", "s": "ii", "t": "b", "b": [], "c": [{"i": "C1", "e": "FAIL", "m": 0.0}], "m": 0.0, "g": "g"},
+                {"q": "Q1", "s": "iii", "t": "c", "b": [], "c": [], "m": 0.0, "g": "g", "x": True},
+                {"q": "Q2", "s": "i", "t": "d", "b": [], "c": [{"i": "C1", "e": "PASS", "m": 1.0}], "m": 1.0, "g": "g"},
+            ]
+        }
+    )
+
+    result = GeminiGradingClient._expand_compact_grading_result(
+        compact, subquestion_rubric, "submission-1"
+    )
+
+    assert [(a.question_id, a.subquestion_id) for a in result.answers] == [
+        ("Q1", "i"),
+        ("Q1", "ii"),
+        ("Q1", "iii"),
+        ("Q2", "i"),
+    ]
+    assert [a.max_marks for a in result.answers] == [2.0, 2.0, 2.0, 1.0]
+    assert result.answers[2].is_missing is True
+
+
+def test_compact_response_recovers_fused_subquestion_identifier(subquestion_rubric):
+    compact = CompactStudentGradingResult.model_validate(
+        {
+            "a": [
+                {"q": "Q1.2", "t": "b", "b": [], "c": [{"i": "C1", "e": "PASS", "m": 2.0}], "m": 2.0, "g": "g"},
+            ]
+        }
+    )
+
+    result = GeminiGradingClient._expand_compact_grading_result(
+        compact, subquestion_rubric, "submission-1"
+    )
+
+    assert result.answers[0].question_id == "Q1"
+    assert result.answers[0].subquestion_id == "ii"
+
+
+def test_compact_response_rejects_unknown_subquestion(subquestion_rubric):
+    compact = CompactStudentGradingResult.model_validate(
+        {
+            "a": [
+                {"q": "Q1", "s": "vii", "t": "a", "b": [], "c": [{"i": "C1", "e": "PASS", "m": 2.0}], "m": 2.0, "g": "g"},
+            ]
+        }
+    )
+
+    with pytest.raises(ValueError, match="Unknown question ID 'Q1'"):
+        GeminiGradingClient._expand_compact_grading_result(
+            compact, subquestion_rubric, "submission-1"
+        )

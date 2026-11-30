@@ -18,6 +18,7 @@ from backend.app.schemas import (
     ExamRubricExtractionResult,
     StudentGradingExtractionResult,
     CompactStudentGradingResult,
+    CompactGradedAnswer,
     RubricQuestion,
     RubricCriterion,
     GradedAnswerItem,
@@ -1003,25 +1004,84 @@ class GeminiGradingClient:
         )
 
     @staticmethod
+    def _normalize_subquestion_token(value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        token = str(value).strip().lower().strip("()[]{} \t.")
+        return token or None
+
+    @staticmethod
+    def _split_composite_question_token(token: str) -> Optional[Tuple[str, str]]:
+        """Split fused identifiers such as ``Q1.1`` or ``Q1(i)`` into ``("Q1", "1"|"i")``."""
+        for separator in (".", "_", "-", " ", "("):
+            if separator in token:
+                base, _, suffix = token.partition(separator)
+                base = base.strip()
+                suffix = GeminiGradingClient._normalize_subquestion_token(suffix)
+                if base and suffix:
+                    return base, suffix
+        return None
+
+    @staticmethod
+    def _resolve_rubric_question(
+        answer: CompactGradedAnswer,
+        by_key: Dict[Tuple[str, Optional[str]], Dict[str, Any]],
+        by_qid: Dict[str, List[Dict[str, Any]]],
+    ) -> Optional[Dict[str, Any]]:
+        qid = str(answer.q).strip()
+        sub = GeminiGradingClient._normalize_subquestion_token(answer.s)
+
+        found = by_key.get((qid, sub))
+        if found is not None:
+            return found
+
+        composite = GeminiGradingClient._split_composite_question_token(qid)
+        if composite is not None:
+            base, sub_token = composite
+            candidates = by_qid.get(base)
+            if candidates:
+                direct = by_key.get((base, sub_token))
+                if direct is not None:
+                    return direct
+                if sub_token.isdigit():
+                    index = int(sub_token) - 1
+                    if 0 <= index < len(candidates):
+                        return candidates[index]
+
+        candidates = by_qid.get(qid)
+        if candidates is not None and len(candidates) == 1:
+            return candidates[0]
+        return None
+
+    @staticmethod
     def _expand_compact_grading_result(
         compact: CompactStudentGradingResult,
         rubric_json: Dict[str, Any],
         submission_id: str,
     ) -> StudentGradingExtractionResult:
-        rubric_questions = {
-            str(question["question_id"]): question
-            for question in rubric_json.get("questions", [])
-            if question.get("question_id")
-        }
+        # Rubric identity is (question_id, subquestion_id): question_id repeats when
+        # a question is split into sub-questions, so a question_id-only map would
+        # silently collapse duplicates.
+        by_key: Dict[Tuple[str, Optional[str]], Dict[str, Any]] = {}
+        by_qid: Dict[str, List[Dict[str, Any]]] = {}
+        for question in rubric_json.get("questions", []):
+            raw_question_id = question.get("question_id")
+            if not raw_question_id:
+                continue
+            qid = str(raw_question_id)
+            sub = GeminiGradingClient._normalize_subquestion_token(question.get("subquestion_id"))
+            by_key[(qid, sub)] = question
+            by_qid.setdefault(qid, []).append(question)
+
         expanded_answers: List[GradedAnswerItem] = []
 
         for answer in compact.a:
-            question_id = answer.q
-            rubric_question = rubric_questions.get(question_id)
+            rubric_question = GeminiGradingClient._resolve_rubric_question(answer, by_key, by_qid)
             if rubric_question is None:
                 raise ValueError(
-                    f"Unknown question ID '{question_id}' is not in the approved rubric."
+                    f"Unknown question ID '{answer.q}' is not in the approved rubric."
                 )
+            question_id = str(rubric_question["question_id"])
 
             rubric_criteria = {
                 str(criterion["criterion_id"]): criterion
