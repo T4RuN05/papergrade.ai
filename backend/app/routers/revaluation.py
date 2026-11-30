@@ -1,7 +1,7 @@
 import uuid
 import json
 from datetime import datetime, timezone, timedelta
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Tuple
 from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -43,6 +43,9 @@ class SubmitRevaluationRequest(BaseModel):
 
 class RevisedAnswerItem(BaseModel):
     question_id: str
+    # Rubric identity is (question_id, subquestion_id): MCQ sub-questions repeat
+    # question_id, so the sub-question token is required to target one answer.
+    subquestion_id: Optional[str] = None
     revised_marks: float
     comment: str
 
@@ -410,16 +413,31 @@ def resolve_revaluation_request(
                 status_code=400,
                 detail="Decision MARKS_REVISED requires at least one revised answer item."
             )
+        from backend.app.services.grading_service import _rubric_question_key
+
         ans_list = db.scalars(select(Answer).where(Answer.submission_id == sub_id)).all()
-        ans_map = {a.question_id.strip().lower(): a for a in ans_list}
+        ans_map: Dict[Tuple[str, Optional[str]], List[Answer]] = {}
+        for a in ans_list:
+            ans_map.setdefault(_rubric_question_key(a.question_id, a.subquestion_id), []).append(a)
 
         for item in req.revised_answers:
-            target_ans = ans_map.get(item.question_id.strip().lower())
-            if not target_ans:
+            candidates = ans_map.get(_rubric_question_key(item.question_id, item.subquestion_id)) or []
+            if not candidates and item.subquestion_id is None:
+                # A payload naming only the question is safe only when it is unambiguous.
+                candidates = [
+                    a for a in ans_list
+                    if str(a.question_id or "").strip().lower() == str(item.question_id or "").strip().lower()
+                ]
+            if len(candidates) != 1:
                 raise HTTPException(
                     status_code=400,
-                    detail=f"Question '{item.question_id}' not found in submission answers."
+                    detail=(
+                        f"Question '{item.question_id}'"
+                        + (f" ({item.subquestion_id})" if item.subquestion_id else "")
+                        + " does not identify exactly one answer in this submission."
+                    )
                 )
+            target_ans = candidates[0]
             target_ans.awarded_marks = max(0.0, min(float(item.revised_marks), float(target_ans.max_marks)))
             target_ans.is_manual_override = 1
             target_ans.is_missing = 0

@@ -138,6 +138,7 @@ export function AdminRevaluationModal({
           ? [
             {
               question_id: answer.question_id,
+              subquestion_id: answer.subquestion_id,
               revised_marks: Number(revisedMarks),
               comment: reviewerNotes.trim(),
             },

@@ -64,6 +64,37 @@ def _clean_math_and_latex(text: str) -> str:
     return t
 
 
+def _normalize_subquestion_token(value: Optional[str]) -> Optional[str]:
+    """Canonical sub-question token so ``1``, ``(1)`` and `` 1 `` compare equal."""
+    if value is None:
+        return None
+    token = str(value).strip().lower().strip("()[]{} \t.")
+    return token or None
+
+
+def _rubric_question_key(
+    question_id: Optional[str], subquestion_id: Optional[str]
+) -> Tuple[str, Optional[str]]:
+    """
+    Rubric identity is (question_id, subquestion_id).
+
+    A rubric repeats ``question_id`` when one question is split into sub-questions
+    (Q1.1..Q1.5 all carry question_id "Q1"), so any map keyed by question_id alone
+    silently collapses them and the last entry wins for every sibling.
+    """
+    return (str(question_id or "").strip().lower(), _normalize_subquestion_token(subquestion_id))
+
+
+def _build_rubric_question_map(
+    questions: List[Dict[str, Any]],
+) -> Dict[Tuple[str, Optional[str]], Dict[str, Any]]:
+    return {
+        _rubric_question_key(q.get("question_id"), q.get("subquestion_id")): q
+        for q in questions
+        if q.get("question_id")
+    }
+
+
 def _enforce_evidence_grounding_and_verdict(
     awarded_marks: float,
     max_marks: float,
@@ -196,9 +227,13 @@ def _enforce_evidence_grounding_and_verdict(
                 if not is_grounded:
                     return 0.0
 
-    # Rule 3: Clamp to [0.0, max_marks] and snap to discrete 0.5 increments
-    clamped = max(0.0, min(float(awarded_marks), float(max_marks)))
-    if ev_upper.startswith("PARTIAL"):
+    # Rule 3: A grounded PASS verdict means the criterion was fully met, so it always
+    # pays the criterion's full marks. Models previously returned PASS with half marks.
+    if ev_upper.startswith("PASS"):
+        clamped = float(max_marks)
+    else:
+        # PARTIAL: clamp to [0.0, max_marks] and snap to discrete 0.5 increments
+        clamped = max(0.0, min(float(awarded_marks), float(max_marks)))
         if clamped >= float(max_marks) and float(max_marks) >= 1.0:
             clamped = float(max_marks) - 0.5
         elif clamped <= 0.0 and float(max_marks) >= 0.5:
@@ -375,18 +410,19 @@ class GradingService:
         computes verified totals on backend, and persists answers & regions via SQLAlchemy ORM.
         """
         now = get_iso_now()
-        questions_dict = {q["question_id"]: q for q in rubric_data.get("questions", [])}
+        questions_dict = _build_rubric_question_map(rubric_data.get("questions", []))
 
         with get_session() as session:
             # Check existing manual overrides so we do not overwrite them
-            existing_overrides = set(
-                session.scalars(
-                    select(Answer.question_id).where(
+            existing_overrides = {
+                _rubric_question_key(row[0], row[1])
+                for row in session.execute(
+                    select(Answer.question_id, Answer.subquestion_id).where(
                         Answer.submission_id == submission_id,
                         Answer.is_manual_override == 1
                     )
                 ).all()
-            )
+            }
 
             answers_to_insert: List[Answer] = []
             regions_to_insert: List[AnswerRegion] = []
@@ -396,26 +432,32 @@ class GradingService:
             has_needs_review = False
 
             # CRIT-EVAL-01: Discard hallucinated question IDs not in rubric
-            valid_model_answers = [ans for ans in grading_result.answers if ans.question_id in questions_dict]
-            returned_qids = {ans.question_id for ans in valid_model_answers}
-            missing_qids = set(questions_dict.keys()) - returned_qids
+            valid_model_answers = [
+                ans for ans in grading_result.answers
+                if _rubric_question_key(ans.question_id, ans.subquestion_id) in questions_dict
+            ]
+            returned_keys = {
+                _rubric_question_key(ans.question_id, ans.subquestion_id) for ans in valid_model_answers
+            }
+            missing_keys = set(questions_dict.keys()) - returned_keys
             total_rubric_q_count = len(questions_dict)
 
             # CRIT-EVAL-02: Truncated LLM JSON reconciler (> 40% missing triggers retry)
-            if total_rubric_q_count > 0 and (len(missing_qids) / total_rubric_q_count) > 0.40:
+            if total_rubric_q_count > 0 and (len(missing_keys) / total_rubric_q_count) > 0.40:
                 raise ValueError(
-                    f"AI extraction truncated: {len(missing_qids)}/{total_rubric_q_count} questions omitted from response (> 40%). Re-evaluating."
+                    f"AI extraction truncated: {len(missing_keys)}/{total_rubric_q_count} questions omitted from response (> 40%). Re-evaluating."
                 )
 
             # Process each answer from model result
             for ans in valid_model_answers:
                 qid = ans.question_id
-                rubric_q = questions_dict.get(qid, {})
+                rubric_key = _rubric_question_key(ans.question_id, ans.subquestion_id)
+                rubric_q = questions_dict.get(rubric_key, {})
                 max_m = float(rubric_q.get("max_marks", ans.max_marks))
                 sec_id = rubric_q.get("section_id") or getattr(ans, "section_id", None)
 
                 # If teacher manually edited this question before, preserve manual values!
-                if qid in existing_overrides:
+                if rubric_key in existing_overrides:
                     continue
 
                 # Invariant 1: awarded_marks in range [0, max_m]
@@ -504,10 +546,11 @@ class GradingService:
                     ))
 
             # Reconcile omitted questions (<= 40% omitted): mark as missing & needs review
-            for missing_qid in missing_qids:
-                if missing_qid in existing_overrides:
+            for missing_key in missing_keys:
+                if missing_key in existing_overrides:
                     continue
-                rq = questions_dict.get(missing_qid, {})
+                rq = questions_dict.get(missing_key, {})
+                missing_qid = rq.get("question_id", missing_key[0])
                 m_max = float(rq.get("max_marks", 1.0))
                 m_sec = rq.get("section_id")
                 m_subq = rq.get("subquestion_id")
@@ -896,7 +939,7 @@ class GradingService:
             }
 
         # Assembly in memory (zero DB latency)
-        rubric_q_map = {q["question_id"]: q for q in rubric_data.get("questions", [])}
+        rubric_q_map = _build_rubric_question_map(rubric_data.get("questions", []))
         regions_by_ans = {}
         for r in all_regions:
             rd = {
@@ -958,7 +1001,7 @@ class GradingService:
                 "created_at": a.created_at,
                 "updated_at": a.updated_at,
             }
-            q_info = rubric_q_map.get(a.question_id, {})
+            q_info = rubric_q_map.get(_rubric_question_key(a.question_id, a.subquestion_id), {})
             a_dict["official_answer"] = q_info.get("official_answer", "")
             a_dict["question_text"] = q_info.get("question_text", "")
             a_dict["rubric_criteria"] = q_info.get("criteria", [])
@@ -1718,6 +1761,7 @@ class GradingService:
             ]
 
             old_ans_qid = old_ans.question_id
+            old_ans_subquestion_id = old_ans.subquestion_id
             old_ans_max_marks = float(old_ans.max_marks or 1.0)
             old_ans_awarded_marks = old_ans.awarded_marks
             old_ans_extracted_text = old_ans.extracted_text or ""
@@ -1734,20 +1778,26 @@ class GradingService:
             rubric_data = json.loads(rub_r.rubric_data) if rub_r and rub_r.rubric_data else {}
             questions = rubric_data.get("questions", [])
 
-            # Match question in rubric
+            # Match question in rubric on (question_id, subquestion_id) so sibling
+            # sub-questions never inherit each other's text or answer key.
+            target_key = _rubric_question_key(old_ans_qid, old_ans_subquestion_id)
             matched_q = None
             for q in questions:
-                if q.get("question_id") == old_ans_qid:
+                if _rubric_question_key(q.get("question_id"), q.get("subquestion_id")) == target_key:
                     matched_q = q
                     break
             if not matched_q:
-                for q in questions:
-                    if str(q.get("question_id", "")).strip().lower() == str(old_ans_qid).strip().lower():
-                        matched_q = q
-                        break
+                # Legacy answer rows without a sub-question token: only an unambiguous
+                # question_id match is safe.
+                candidates = [
+                    q for q in questions
+                    if str(q.get("question_id", "")).strip().lower() == str(old_ans_qid or "").strip().lower()
+                ]
+                if len(candidates) == 1:
+                    matched_q = candidates[0]
 
             q_text = matched_q.get("question_text", "") if matched_q else ""
-            official_sol = matched_q.get("official_solution", "") if matched_q else ""
+            official_sol = matched_q.get("official_answer", "") if matched_q else ""
 
             # Load criteria from DB or rubric
             existing_crit_scores = session.scalars(

@@ -1424,7 +1424,7 @@ export const api = {
   async resolveRevaluation(requestId: string, data: {
     decision: "MARKS_REVISED" | "MARKS_UPHELD";
     reviewer_notes: string;
-    revised_answers?: Array<{ question_id: string; revised_marks: number; comment: string }>;
+    revised_answers?: Array<{ question_id: string; subquestion_id?: string; revised_marks: number; comment: string }>;
   }): Promise<any> {
     const res = await fetch(`${API_BASE}/api/revaluation/${requestId}/resolve`, {
       method: "POST",
