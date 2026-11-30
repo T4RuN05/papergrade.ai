@@ -335,11 +335,11 @@ export default function ExamDetailPage() {
     }
   };
 
-  const handleUploadQp = async (file: File) => {
+  const handleUploadQp = async (files: File[]) => {
     setIsUploadingQp(true);
     try {
       const formData = new FormData();
-      formData.append("question_paper", file);
+      files.forEach((file) => formData.append("question_paper", file));
       await api.uploadQuestionPaper(examId, formData);
       setUploadQpOpen(false);
       queryClient.invalidateQueries({ queryKey: queryKeys.exams.detail(examId) });
@@ -352,7 +352,7 @@ export default function ExamDetailPage() {
     }
   };
 
-  const handleUploadAk = async (file: File) => {
+  const handleUploadAk = async (files: File[]) => {
     setAkUploadStage("uploading");
     const uploadToastId = toast.loading("Uploading official Answer Key...", {
       title: "Uploading Answer Key",
@@ -360,7 +360,7 @@ export default function ExamDetailPage() {
     let activeToastId: string | null = uploadToastId;
     try {
       const formData = new FormData();
-      formData.append("answer_key", file);
+      files.forEach((file) => formData.append("answer_key", file));
       formData.append("auto_generate_rubric", "false");
       await api.uploadAnswerKey(examId, formData);
 
