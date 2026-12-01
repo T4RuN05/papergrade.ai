@@ -302,6 +302,13 @@ function LoginForm() {
     } else if (roleParam === "student" || (redirectParam && redirectParam.includes("/student"))) {
       setLoginRole("STUDENT");
     }
+
+    const rollParam = searchParams.get("roll") || searchParams.get("roll_number");
+    if (rollParam) {
+      const cleanRoll = rollParam.trim().toUpperCase();
+      setClaimRollNumber(cleanRoll);
+      setEmail(cleanRoll);
+    }
   }, [searchParams]);
 
   // Handle Popup window bridge (if Google OAuth callback lands inside a popup)

@@ -5,7 +5,12 @@ import LogoLoader from "@/components/LogoLoader/LogoLoader";
 
 export default function ClaimAccountPage() {
   useEffect(() => {
-    window.location.replace("/auth/login?role=claim");
+    const params = new URLSearchParams(window.location.search);
+    const roll = params.get("roll") || params.get("roll_number");
+    const target = roll
+      ? `/auth/login?role=claim&roll=${encodeURIComponent(roll)}`
+      : "/auth/login?role=claim";
+    window.location.replace(target);
   }, []);
 
   return (
