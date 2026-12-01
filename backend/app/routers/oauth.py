@@ -51,6 +51,7 @@ def _sanitize_frontend_origin(origin: Optional[str]) -> str:
         default_origin,
         "https://www.papergradeai.in",
         "https://papergradeai.in",
+        "https://papergrade-ai.vercel.app",
         "http://localhost:3000",
         "http://127.0.0.1:3000",
     }
