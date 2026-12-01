@@ -204,7 +204,7 @@ export default function StudentSubmissionViewerPage() {
               <ArrowLeft className="h-3.5 w-3.5 mr-1.5" />
               Back to Dashboard
             </ButtonUtility>
-            <ButtonPrimary size="sm" onClick={() => refetchSubmission()}>
+            <ButtonPrimary size="sm" onClick={() => refetchSubmission()} isLoading={isFetching}>
               Retry
             </ButtonPrimary>
           </div>

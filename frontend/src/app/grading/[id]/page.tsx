@@ -249,10 +249,11 @@ export default function GradingPage() {
             <button
               type="button"
               onClick={() => refetchSubmission()}
-              className="notion-btn-primary"
+              disabled={isFetching}
+              className="notion-btn-primary disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              <RefreshCw className="h-3.5 w-3.5" />
-              <span>Retry Connection</span>
+              <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`} />
+              <span>{isFetching ? "Connecting..." : "Retry Connection"}</span>
             </button>
           </div>
         </div>
@@ -303,10 +304,11 @@ export default function GradingPage() {
             <button
               type="button"
               onClick={() => refetchSubmission()}
-              className="notion-btn-primary"
+              disabled={isFetching}
+              className="notion-btn-primary disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              <RefreshCw className="h-3.5 w-3.5" />
-              <span>Check Status</span>
+              <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`} />
+              <span>{isFetching ? "Checking..." : "Check Status"}</span>
             </button>
           </div>
         </div>

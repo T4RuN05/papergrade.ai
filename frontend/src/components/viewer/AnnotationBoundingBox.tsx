@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import {
   CheckCircle2,
   AlertTriangle,
@@ -77,6 +77,8 @@ export function AnnotationBoundingBox({
   onRevertRegion,
   onDeleteRegion,
 }: AnnotationBoundingBoxProps) {
+  const [isDeleting, setIsDeleting] = useState(false);
+
   // Compute status colors
   const getStatusColor = (ans: GradedAnswer) => {
     if (ans.needs_review) {
@@ -332,6 +334,7 @@ export function AnnotationBoundingBox({
           isNearBottom={isNearBottom}
           invScale={invScale}
           saving={savingRegionId === (region.id || answer.id)}
+          deleting={isDeleting}
           canDelete={Boolean(onDeleteRegion && region.id && !region.id.startsWith("draft-"))}
           onSave={() => onSaveRegion(region.id || answer.id, coords, answer.id)}
           onRevert={() => onRevertRegion(regId)}
@@ -339,8 +342,13 @@ export function AnnotationBoundingBox({
             onDeleteRegion && region.id && !region.id.startsWith("draft-")
               ? async () => {
                   if (confirm(`Remove this bounding box region for ${answer.question_id}?`)) {
-                    await onDeleteRegion(region.id!);
-                    onExitEditMode();
+                    setIsDeleting(true);
+                    try {
+                      await onDeleteRegion(region.id!);
+                      onExitEditMode();
+                    } finally {
+                      setIsDeleting(false);
+                    }
                   }
                 }
               : undefined

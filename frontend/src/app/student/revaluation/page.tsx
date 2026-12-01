@@ -360,7 +360,7 @@ export default function StudentRevaluationPage() {
               <h3 className="text-base font-semibold text-ink">Failed to Load Appeals</h3>
               <p className="text-xs text-ink-muted">{error}</p>
             </div>
-            <ButtonPrimary onClick={() => refetchAppeals()} className="mx-auto">
+            <ButtonPrimary onClick={() => refetchAppeals()} isLoading={isFetching} className="mx-auto">
               <RotateCcw className="h-3.5 w-3.5 mr-1.5" />
               Try Again
             </ButtonPrimary>

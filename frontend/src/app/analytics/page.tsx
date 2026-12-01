@@ -7,6 +7,8 @@ import {
   Layers,
   Sparkles,
   ClipboardCheck,
+  RefreshCw,
+  Loader2,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { UsageCards } from "@/components/UsageCards";
@@ -191,9 +193,15 @@ export default function AnalyticsPage() {
               <button
                 type="button"
                 onClick={() => refetchMetrics()}
-                className="notion-btn-primary"
+                disabled={isMetricsRefetching}
+                className="notion-btn-primary inline-flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                Retry Telemetry Fetch
+                {isMetricsRefetching ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                ) : (
+                  <RefreshCw className="h-3.5 w-3.5 shrink-0" />
+                )}
+                <span>{isMetricsRefetching ? "Retrying..." : "Retry Telemetry Fetch"}</span>
               </button>
             </div>
           </div>

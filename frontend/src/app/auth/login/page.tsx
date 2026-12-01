@@ -598,13 +598,19 @@ function LoginForm() {
     };
   }, [viewMode, activeRequestId, sessionSecret, toast, loginRole]);
 
+  const [installBusy, setInstallBusy] = useState(false);
   const handleInstallClick = async (e: React.MouseEvent) => {
     e.preventDefault();
-    if (!deferredPrompt) return;
-    deferredPrompt.prompt();
-    const { outcome } = await deferredPrompt.userChoice;
-    if (outcome === "accepted") {
-      setDeferredPrompt(null);
+    if (!deferredPrompt || installBusy) return;
+    setInstallBusy(true);
+    try {
+      deferredPrompt.prompt();
+      const { outcome } = await deferredPrompt.userChoice;
+      if (outcome === "accepted") {
+        setDeferredPrompt(null);
+      }
+    } finally {
+      setInstallBusy(false);
     }
   };
 
@@ -1526,10 +1532,16 @@ function LoginForm() {
                 type="button"
                 onClick={handleInstallClick}
                 id="btn-install-pwa"
-                className="notion-btn-utility w-full justify-center text-xs"
+                disabled={installBusy}
+                className="notion-btn-utility w-full justify-center text-xs disabled:opacity-60 disabled:cursor-not-allowed"
+                aria-busy={installBusy}
               >
-                <Download className="h-3.5 w-3.5 text-primary shrink-0" />
-                <span>Install Student App on this Device</span>
+                {installBusy ? (
+                  <Loader2 className="h-3.5 w-3.5 text-primary shrink-0 animate-spin" />
+                ) : (
+                  <Download className="h-3.5 w-3.5 text-primary shrink-0" />
+                )}
+                <span>{installBusy ? "Opening Install Prompt..." : "Install Student App on this Device"}</span>
               </button>
             </div>
           )}

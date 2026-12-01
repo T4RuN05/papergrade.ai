@@ -96,6 +96,8 @@ export default function ExamsPage() {
 
   const [windowsMap, setWindowsMap] = useState<Record<string, any>>({});
   const [closingExamId, setClosingExamId] = useState<string | null>(null);
+  const [archivingExamId, setArchivingExamId] = useState<string | null>(null);
+  const [restoringExamId, setRestoringExamId] = useState<string | null>(null);
 
   // Custom Open/Reopen Window Modal
   const [reopenModalOpen, setReopenModalOpen] = useState(false);
@@ -290,22 +292,28 @@ export default function ExamsPage() {
     });
     if (!ok) return;
 
+    setArchivingExamId(exam.id);
     try {
       await api.archiveExam(exam.id);
       toast.success(`Exam "${exam.title}" archived successfully.`, { title: "Exam Archived" });
       queryClient.invalidateQueries({ queryKey: queryKeys.exams.all() });
     } catch (err: any) {
       toast.error(err.message || "Failed to archive exam", { title: "Archive Failed" });
+    } finally {
+      setArchivingExamId(null);
     }
   };
 
   const handleRestoreExam = async (exam: Exam) => {
+    setRestoringExamId(exam.id);
     try {
       const res = await api.restoreExam(exam.id);
       toast.success(res.message || `Exam "${exam.title}" restored.`, { title: "Exam Restored" });
       queryClient.invalidateQueries({ queryKey: queryKeys.exams.all() });
     } catch (err: any) {
       toast.error(err.message || "Failed to restore exam", { title: "Restore Failed" });
+    } finally {
+      setRestoringExamId(null);
     }
   };
 
@@ -744,22 +752,32 @@ export default function ExamsPage() {
                         <button
                           type="button"
                           onClick={() => handleRestoreExam(exam)}
-                          className="notion-btn-utility min-h-0 h-8 px-2.5 text-xs"
+                          disabled={restoringExamId === exam.id}
+                          className="notion-btn-utility min-h-0 h-8 px-2.5 text-xs disabled:opacity-50 disabled:cursor-not-allowed"
                           title="Restore Archived Exam"
                         >
-                          <RotateCcw className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                          <span>Restore</span>
+                          {restoringExamId === exam.id ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                          ) : (
+                            <RotateCcw className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                          )}
+                          <span>{restoringExamId === exam.id ? "Restoring..." : "Restore"}</span>
                         </button>
                       ) : (
                         (exam.is_published || ["PUBLISHED", "EVALUATED", "COMPLETED"].includes(exam.status)) && (
                           <button
                             type="button"
                             onClick={() => handleArchiveExam(exam)}
-                            className="notion-btn-utility min-h-0 h-8 px-2.5 text-xs"
+                            disabled={archivingExamId === exam.id}
+                            className="notion-btn-utility min-h-0 h-8 px-2.5 text-xs disabled:opacity-50 disabled:cursor-not-allowed"
                             title="Archive Exam (Preserves all historical grades and records)"
                           >
-                            <Archive className="h-3.5 w-3.5 text-ink-muted shrink-0" />
-                            <span>Archive</span>
+                            {archivingExamId === exam.id ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                            ) : (
+                              <Archive className="h-3.5 w-3.5 text-ink-muted shrink-0" />
+                            )}
+                            <span>{archivingExamId === exam.id ? "Archiving..." : "Archive"}</span>
                           </button>
                         )
                       )}

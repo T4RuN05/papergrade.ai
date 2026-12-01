@@ -16,6 +16,7 @@ import {
   BarChart3,
   X,
   Lock,
+  Loader2,
 } from "lucide-react";
 import { useToast } from "@/lib/ToastContext";
 import { PodiumBooths } from "./student/PodiumBooths";
@@ -556,24 +557,42 @@ export function ExamRankedTable({
     return () => observer.disconnect();
   }, [filteredRanked, listMounted]);
 
+  const [exporting, setExporting] = useState<"csv" | "jpeg" | null>(null);
+
   // 4. Export Ranked List as CSV (Faculty only)
-  const handleExportCSV = () => {
-    const success = exportRankedStandingsCSV(examTitle, rankedAll);
-    if (!success) {
-      toast.warning("No ranked student data available to export.", { title: "Export CSV" });
-      return;
+  const handleExportCSV = async () => {
+    if (exporting) return;
+    setExporting("csv");
+    // Yield a frame so the button's spinner paints before the synchronous export blocks.
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    try {
+      const success = exportRankedStandingsCSV(examTitle, rankedAll);
+      if (!success) {
+        toast.warning("No ranked student data available to export.", { title: "Export CSV" });
+        return;
+      }
+      toast.success("Ranked exam standings exported successfully.", { title: "CSV Download" });
+    } finally {
+      setExporting(null);
     }
-    toast.success("Ranked exam standings exported successfully.", { title: "CSV Download" });
   };
 
   // 4b. Export Ranked List as JPEG (Faculty only)
-  const handleExportJPEG = () => {
-    const success = exportRankedStandingsJpeg(examTitle, rankedAll, maxMarks || 25);
-    if (!success) {
-      toast.warning("No ranked student data available to export.", { title: "Export JPEG" });
-      return;
+  const handleExportJPEG = async () => {
+    if (exporting) return;
+    setExporting("jpeg");
+    // Yield a frame so the button's spinner paints before the synchronous export blocks.
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    try {
+      const success = exportRankedStandingsJpeg(examTitle, rankedAll, maxMarks || 25);
+      if (!success) {
+        toast.warning("No ranked student data available to export.", { title: "Export JPEG" });
+        return;
+      }
+      toast.success("Ranked exam standings exported as JPEG.", { title: "JPEG Download" });
+    } finally {
+      setExporting(null);
     }
-    toast.success("Ranked exam standings exported as JPEG.", { title: "JPEG Download" });
   };
 
   // Helper to render Rank column badge
@@ -783,11 +802,17 @@ export function ExamRankedTable({
               <button
                 type="button"
                 onClick={handleExportCSV}
-                className="notion-btn-utility w-full sm:w-auto shrink-0"
+                disabled={exporting !== null}
+                className="notion-btn-utility w-full sm:w-auto shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
                 title="Download complete ranked list as CSV"
+                aria-busy={exporting === "csv"}
               >
-                <FileSpreadsheet className="h-3.5 w-3.5 text-[#1aae39] shrink-0" />
-                <span>Export CSV</span>
+                {exporting === "csv" ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0 text-[#1aae39]" />
+                ) : (
+                  <FileSpreadsheet className="h-3.5 w-3.5 text-[#1aae39] shrink-0" />
+                )}
+                <span>{exporting === "csv" ? "Exporting..." : "Export CSV"}</span>
               </button>
             )}
 
@@ -796,11 +821,17 @@ export function ExamRankedTable({
               <button
                 type="button"
                 onClick={handleExportJPEG}
-                className="notion-btn-utility w-full sm:w-auto shrink-0"
+                disabled={exporting !== null}
+                className="notion-btn-utility w-full sm:w-auto shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
                 title="Download ranked standings as a shareable JPEG image"
+                aria-busy={exporting === "jpeg"}
               >
-                <ImageIcon className="h-3.5 w-3.5 text-[#c2410c] shrink-0" />
-                <span>Export JPEG</span>
+                {exporting === "jpeg" ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0 text-[#c2410c]" />
+                ) : (
+                  <ImageIcon className="h-3.5 w-3.5 text-[#c2410c] shrink-0" />
+                )}
+                <span>{exporting === "jpeg" ? "Exporting..." : "Export JPEG"}</span>
               </button>
             )}
           </div>

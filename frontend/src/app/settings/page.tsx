@@ -805,7 +805,8 @@ function SettingsContent() {
                 disabled={disconnecting}
                 className="notion-btn-utility w-full sm:w-auto justify-center text-xs disabled:opacity-50"
               >
-                <span>Pause Drive Auto-Sync</span>
+                {disconnecting && <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />}
+                <span>{disconnecting ? "Pausing Auto-Sync..." : "Pause Drive Auto-Sync"}</span>
               </button>
             )
           ) : (

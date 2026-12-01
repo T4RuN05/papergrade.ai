@@ -9,6 +9,7 @@ import {
   Search,
   ShieldCheck,
   X,
+  Loader2,
 } from "lucide-react";
 import { Skeleton } from "@/components/ui";
 
@@ -31,6 +32,8 @@ interface BatchRosterTableProps {
   onImportRosterClick: () => void;
   onDeleteBatchClick: () => void;
   onDeleteStudent: (studentId: string, studentName: string) => void;
+  deletingBatch?: boolean;
+  deletingStudentId?: string | null;
 }
 
 export function BatchRosterTable({
@@ -43,6 +46,8 @@ export function BatchRosterTable({
   onImportRosterClick,
   onDeleteBatchClick,
   onDeleteStudent,
+  deletingBatch = false,
+  deletingStudentId = null,
 }: BatchRosterTableProps) {
   const filteredStudents = useMemo(() => {
     if (!studentSearch.trim()) return students;
@@ -112,11 +117,16 @@ export function BatchRosterTable({
           <button
             type="button"
             onClick={onDeleteBatchClick}
+            disabled={deletingBatch}
             title="Delete batch"
-            className="notion-btn-danger justify-center text-xs px-3"
+            className="notion-btn-danger justify-center text-xs px-3 disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            <Trash2 className="h-3.5 w-3.5 shrink-0" />
-            <span className="sm:hidden">Delete Batch</span>
+            {deletingBatch ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+            ) : (
+              <Trash2 className="h-3.5 w-3.5 shrink-0" />
+            )}
+            <span className="sm:hidden">{deletingBatch ? "Deleting..." : "Delete Batch"}</span>
           </button>
         </div>
       </div>
@@ -220,13 +230,19 @@ export function BatchRosterTable({
                   </div>
                   <button
                     type="button"
+                    disabled={deletingStudentId === stu.id}
                     onClick={() =>
                       onDeleteStudent(stu.id, stu.full_name || stu.student_name || "")
                     }
-                    className="p-1.5 rounded-md text-ink-muted hover:text-red-600 dark:hover:text-[#f28b82] hover:bg-red-50/70 dark:hover:bg-[#2a1313] transition-colors shrink-0 cursor-pointer"
+                    className="p-1.5 rounded-md text-ink-muted hover:text-red-600 dark:hover:text-[#f28b82] hover:bg-red-50/70 dark:hover:bg-[#2a1313] transition-colors shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:pointer-events-none"
                     title="Remove student from batch"
+                    aria-busy={deletingStudentId === stu.id}
                   >
-                    <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                    {deletingStudentId === stu.id ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0 text-red-500" />
+                    ) : (
+                      <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                    )}
                   </button>
                 </div>
               );
@@ -300,16 +316,22 @@ export function BatchRosterTable({
                       <td className="px-4 py-3 text-right">
                         <button
                           type="button"
+                          disabled={deletingStudentId === stu.id}
                           onClick={() =>
                             onDeleteStudent(
                               stu.id,
                               stu.full_name || stu.student_name || ""
                             )
                           }
-                          className="p-1.5 rounded-md text-ink-muted hover:text-red-600 dark:hover:text-[#f28b82] hover:bg-red-50/70 dark:hover:bg-[#2a1313] transition-colors cursor-pointer"
+                          className="p-1.5 rounded-md text-ink-muted hover:text-red-600 dark:hover:text-[#f28b82] hover:bg-red-50/70 dark:hover:bg-[#2a1313] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:pointer-events-none"
                           title="Remove student from batch"
+                          aria-busy={deletingStudentId === stu.id}
                         >
-                          <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                          {deletingStudentId === stu.id ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0 text-red-500" />
+                          ) : (
+                            <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                          )}
                         </button>
                       </td>
                     </tr>

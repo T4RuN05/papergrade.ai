@@ -16,6 +16,7 @@ import {
   HelpCircle,
   BookOpen,
   Calendar,
+  Loader2,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { formatExamDate } from "@/lib/dateFormat";
@@ -941,10 +942,16 @@ export function ArtifactViewerModal({
                 <button
                   type="button"
                   onClick={() => fetchMetadata(activeArtifact, false)}
-                  className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md btn-glass-primary cursor-pointer"
+                  disabled={loadingMeta}
+                  className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md btn-glass-primary cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                  aria-busy={loadingMeta}
                 >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  <span>Retry Loading</span>
+                  {loadingMeta ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <RotateCcw className="h-3.5 w-3.5" />
+                  )}
+                  <span>{loadingMeta ? "Retrying..." : "Retry Loading"}</span>
                 </button>
               )}
             </div>

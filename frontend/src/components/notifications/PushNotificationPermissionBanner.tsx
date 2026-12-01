@@ -1,7 +1,7 @@
 "use client";
 
-import React from "react";
-import { Bell, BellRing } from "lucide-react";
+import React, { useState } from "react";
+import { Bell, BellRing, Loader2 } from "lucide-react";
 
 export interface PushNotificationPermissionBannerProps {
   isSupported: boolean;
@@ -16,6 +16,29 @@ export const PushNotificationPermissionBanner: React.FC<PushNotificationPermissi
   onRequestPermission,
   onSendTestNotification,
 }) => {
+  const [requesting, setRequesting] = useState(false);
+  const [sendingTest, setSendingTest] = useState(false);
+
+  const handleAllow = async () => {
+    if (requesting) return;
+    setRequesting(true);
+    try {
+      await onRequestPermission();
+    } finally {
+      setRequesting(false);
+    }
+  };
+
+  const handleSendTest = async () => {
+    if (sendingTest) return;
+    setSendingTest(true);
+    try {
+      await onSendTestNotification();
+    } finally {
+      setSendingTest(false);
+    }
+  };
+
   if (!isSupported) return null;
 
   return (
@@ -32,11 +55,17 @@ export const PushNotificationPermissionBanner: React.FC<PushNotificationPermissi
             </p>
             <button
               type="button"
-              onClick={() => onRequestPermission()}
-              className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-primary text-white text-[11px] font-medium hover:bg-primary-active transition-colors cursor-pointer"
+              onClick={handleAllow}
+              disabled={requesting}
+              className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-primary text-white text-[11px] font-medium hover:bg-primary-active transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+              aria-busy={requesting}
             >
-              <BellRing className="h-3 w-3" />
-              Allow Notifications
+              {requesting ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <BellRing className="h-3 w-3" />
+              )}
+              {requesting ? "Enabling..." : "Allow Notifications"}
             </button>
           </div>
         </div>
@@ -50,10 +79,13 @@ export const PushNotificationPermissionBanner: React.FC<PushNotificationPermissi
           </span>
           <button
             type="button"
-            onClick={() => onSendTestNotification()}
-            className="text-emerald-700 dark:text-emerald-300 hover:underline font-semibold cursor-pointer"
+            onClick={handleSendTest}
+            disabled={sendingTest}
+            className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300 hover:underline font-semibold cursor-pointer disabled:opacity-60 disabled:no-underline disabled:cursor-not-allowed"
+            aria-busy={sendingTest}
           >
-            Send Test Alert
+            {sendingTest && <Loader2 className="h-3 w-3 animate-spin" />}
+            {sendingTest ? "Sending..." : "Send Test Alert"}
           </button>
         </div>
       )}

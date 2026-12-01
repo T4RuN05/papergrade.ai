@@ -44,6 +44,8 @@ export default function BranchBatchesPage() {
   const [importRosterOpen, setImportRosterOpen] = useState(false);
   const [resetModalOpen, setResetModalOpen] = useState(false);
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
+  const [deletingBatchId, setDeletingBatchId] = useState<string | null>(null);
+  const [deletingStudentId, setDeletingStudentId] = useState<string | null>(null);
 
   useEffect(() => {
     setMounted(true);
@@ -72,6 +74,7 @@ export default function BranchBatchesPage() {
   const {
     data: batchesData = [],
     isLoading: loadingBatches,
+    isFetching: isFetchingBatches,
     refetch: refetchBatches,
   } = useTenancyBatches(effectiveBranchId);
 
@@ -211,6 +214,7 @@ export default function BranchBatchesPage() {
     });
     if (!ok) return;
 
+    setDeletingBatchId(batchId);
     try {
       await api.deleteBatch(batchId);
       toast.success(`Batch "${batchName}" deleted.`, { title: "Batch Removed" });
@@ -222,6 +226,8 @@ export default function BranchBatchesPage() {
       await refetchBatches();
     } catch (err: any) {
       toast.error(err.message || "Failed to delete batch.", { title: "Delete Failed" });
+    } finally {
+      setDeletingBatchId(null);
     }
   };
 
@@ -235,6 +241,7 @@ export default function BranchBatchesPage() {
     });
     if (!ok) return;
 
+    setDeletingStudentId(studentId);
     try {
       await api.deleteStudent(selectedBatch.id, studentId);
       toast.success(`Student "${studentName}" removed from roster.`, { title: "Student Removed" });
@@ -243,6 +250,8 @@ export default function BranchBatchesPage() {
       await Promise.all([refetchStudents(), refetchBatches()]);
     } catch (err: any) {
       toast.error(err.message || "Failed to delete student.", { title: "Removal Failed" });
+    } finally {
+      setDeletingStudentId(null);
     }
   };
 
@@ -440,6 +449,8 @@ export default function BranchBatchesPage() {
               batches={batchesData}
               selectedBatch={selectedBatch}
               loadingBatches={loadingBatches}
+              refreshing={isFetchingBatches}
+              deletingBatchId={deletingBatchId}
               onSelectBatch={(b) => setSelectedBatchId(b.id)}
               onDeleteBatch={handleDeleteBatch}
               onRefresh={() => refetchBatches()}
@@ -467,6 +478,8 @@ export default function BranchBatchesPage() {
                 }
               }}
               onDeleteStudent={handleDeleteStudent}
+              deletingBatch={Boolean(selectedBatch && deletingBatchId === selectedBatch.id)}
+              deletingStudentId={deletingStudentId}
             />
           </div>
         </div>

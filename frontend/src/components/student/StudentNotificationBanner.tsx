@@ -1,12 +1,13 @@
 "use client";
 
 import React, { useState } from "react";
-import { Bell } from "lucide-react";
+import { Bell, Loader2 } from "lucide-react";
 import { useNotifications } from "@/lib/NotificationContext";
 
 export function StudentNotificationBanner() {
   const { permission, isSupported, requestPermission } = useNotifications();
   const [hideBanner, setHideBanner] = useState(false);
+  const [enabling, setEnabling] = useState(false);
 
   if (!isSupported || permission !== "default" || hideBanner) {
     return null;
@@ -38,13 +39,28 @@ export function StudentNotificationBanner() {
         </button>
         <button
           type="button"
+          disabled={enabling}
           onClick={async () => {
-            const ok = await requestPermission();
-            if (ok) setHideBanner(true);
+            if (enabling) return;
+            setEnabling(true);
+            try {
+              const ok = await requestPermission();
+              if (ok) setHideBanner(true);
+            } finally {
+              setEnabling(false);
+            }
           }}
-          className="h-9 px-3.5 rounded-md text-xs notion-btn-primary cursor-pointer"
+          className="h-9 px-3.5 rounded-md text-xs notion-btn-primary cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+          aria-busy={enabling}
         >
-          Enable Alerts
+          {enabling ? (
+            <>
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <span>Enabling...</span>
+            </>
+          ) : (
+            "Enable Alerts"
+          )}
         </button>
       </div>
     </div>

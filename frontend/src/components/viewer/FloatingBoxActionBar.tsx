@@ -8,6 +8,7 @@ interface FloatingBoxActionBarProps {
   isNearBottom: boolean;
   invScale: number;
   saving: boolean;
+  deleting?: boolean;
   canDelete: boolean;
   onSave: () => void;
   onRevert: () => void;
@@ -20,6 +21,7 @@ export function FloatingBoxActionBar({
   isNearBottom,
   invScale,
   saving,
+  deleting = false,
   canDelete,
   onSave,
   onRevert,
@@ -76,11 +78,17 @@ export function FloatingBoxActionBar({
         <button
           type="button"
           onClick={onDelete}
-          className="notion-btn-danger min-h-0 h-6 px-2 text-[11px] ml-0.5"
+          disabled={deleting}
+          className="notion-btn-danger min-h-0 h-6 px-2 text-[11px] ml-0.5 disabled:opacity-50 disabled:cursor-not-allowed"
           title="Delete this bounding box region"
+          aria-busy={deleting}
         >
-          <Trash2 className="h-3 w-3" />
-          <span>Delete</span>
+          {deleting ? (
+            <Loader2 className="h-3 w-3 animate-spin" />
+          ) : (
+            <Trash2 className="h-3 w-3" />
+          )}
+          <span>{deleting ? "Deleting..." : "Delete"}</span>
         </button>
       )}
 

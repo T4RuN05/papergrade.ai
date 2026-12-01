@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { Users, RefreshCw, Trash2 } from "lucide-react";
+import { Users, RefreshCw, Trash2, Loader2 } from "lucide-react";
 import { Skeleton } from "@/components/ui";
 
 interface BatchItem {
@@ -15,6 +15,8 @@ interface BatchSidebarListProps {
   batches: BatchItem[];
   selectedBatch: BatchItem | null;
   loadingBatches: boolean;
+  refreshing?: boolean;
+  deletingBatchId?: string | null;
   onSelectBatch: (batch: BatchItem) => void;
   onDeleteBatch: (batchId: string, batchName: string) => void;
   onRefresh: () => void;
@@ -24,6 +26,8 @@ export function BatchSidebarList({
   batches,
   selectedBatch,
   loadingBatches,
+  refreshing = false,
+  deletingBatchId = null,
   onSelectBatch,
   onDeleteBatch,
   onRefresh,
@@ -42,10 +46,13 @@ export function BatchSidebarList({
         <button
           type="button"
           onClick={onRefresh}
-          className="notion-btn-utility min-h-[28px] h-7 px-2 text-xs"
+          disabled={refreshing}
+          className="notion-btn-utility min-h-[28px] h-7 px-2 text-xs disabled:opacity-50 disabled:cursor-not-allowed"
           title="Refresh Batches"
         >
-          <RefreshCw className="h-3.5 w-3.5 text-ink-muted shrink-0" />
+          <RefreshCw
+            className={`h-3.5 w-3.5 shrink-0 ${refreshing ? "animate-spin text-primary" : "text-ink-muted"}`}
+          />
         </button>
       </div>
 
@@ -102,14 +109,20 @@ export function BatchSidebarList({
                   </span>
                   <button
                     type="button"
+                    disabled={deletingBatchId === b.id}
                     onClick={(e) => {
                       e.stopPropagation();
                       onDeleteBatch(b.id, b.name);
                     }}
-                    className="p-1.5 rounded-md text-ink-muted hover:text-red-600 dark:hover:text-[#f28b82] hover:bg-red-50/70 dark:hover:bg-[#2a1313] md:opacity-0 md:group-hover:opacity-100 transition-opacity cursor-pointer"
-                    title="Delete Batch"
+                    className="p-1.5 rounded-md text-ink-muted hover:text-red-600 dark:hover:text-[#f28b82] hover:bg-red-50/70 dark:hover:bg-[#2a1313] md:opacity-0 md:group-hover:opacity-100 transition-opacity cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:pointer-events-none"
+                    title={deletingBatchId === b.id ? "Deleting batch..." : "Delete Batch"}
+                    aria-busy={deletingBatchId === b.id}
                   >
-                    <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                    {deletingBatchId === b.id ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0 text-red-500" />
+                    ) : (
+                      <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                    )}
                   </button>
                 </div>
               </div>
