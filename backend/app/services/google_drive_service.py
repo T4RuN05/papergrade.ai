@@ -535,14 +535,19 @@ async def sync_published_submission_to_google_drive(
 
         storage = get_storage_service()
         sub_annotated = getattr(submission, "annotated_pdf_path", None)
+        has_valid_remote_export = bool(sub_annotated and sub_annotated not in ("", "PURGED"))
         annotated_key = (
             sub_annotated
-            if sub_annotated and sub_annotated not in ("", "PURGED")
+            if has_valid_remote_export
             else f"exports/{submission_id}_annotated.pdf"
         )
 
         pdf_bytes: Optional[bytes] = None
-        if not grading_service.is_export_dirty(submission_id) and await asyncio.to_thread(storage.file_exists, annotated_key):
+        if (
+            has_valid_remote_export
+            and not grading_service.is_export_dirty(submission_id)
+            and await asyncio.to_thread(storage.file_exists, annotated_key)
+        ):
             try:
                 pdf_bytes = await asyncio.to_thread(storage.download_file, annotated_key)
             except Exception as dl_err:
@@ -647,3 +652,151 @@ async def sync_published_submission_to_google_drive(
         if raise_on_error:
             raise
         return None
+
+
+def _is_overnight_window_ist() -> bool:
+    """Return True only during the >= 20:00 IST to < 07:00 IST batch window."""
+    from datetime import datetime, timezone, timedelta
+
+    ist_now = datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)
+    return ist_now.hour >= 20 or ist_now.hour < 7
+
+
+def run_nightly_drive_backfill(respect_window: bool = True, pace_seconds: float = 0.5) -> Dict[str, Any]:
+    """
+    Retroactively backs up previously published, non-purged graded PDFs for students
+    who linked their Google Drive after exam results were already published.
+
+    Designed for the overnight batch window (>= 8:00 PM IST to < 7:00 AM IST):
+    - Zero-egress guard: exits immediately if no active connections have backfill_pending == 1.
+    - Sequential (concurrency=1) with gentle pacing to protect 1 vCPU / 2 GB RAM VPS.
+    - Deduplicates via PublishedDocumentArchive (archive_status == 'EXPORTED').
+    - Stops early per-user on quota exhaustion or revoked token without blocking other students.
+    """
+    import asyncio
+    import time
+    from sqlalchemy import or_
+    from backend.app.db.session import get_session
+    from backend.app.db.models import Exam, Student, Submission, User
+
+    if respect_window and not _is_overnight_window_ist():
+        return {"status": "skipped_daytime_window", "processed": 0, "synced": 0, "failed": 0}
+
+    with get_session() as session:
+        pending_conns = session.scalars(
+            select(GoogleStorageConnection).where(
+                GoogleStorageConnection.is_active == 1,
+                GoogleStorageConnection.backfill_pending == 1,
+            )
+        ).all()
+        pending_user_ids = [c.user_id for c in pending_conns]
+
+    if not pending_user_ids:
+        return {"status": "no_pending_connections", "processed": 0, "synced": 0, "failed": 0}
+
+    total_processed = 0
+    total_synced = 0
+    total_failed = 0
+
+    for uid in pending_user_ids:
+        if respect_window and not _is_overnight_window_ist():
+            logger.info("Overnight Drive backfill pausing: approached daytime exam window.")
+            break
+
+        with get_session() as session:
+            user = session.get(User, uid)
+            if not user:
+                continue
+
+            student_rows = session.scalars(
+                select(Student).where(Student.user_id == uid)
+            ).all()
+            student_ids = [s.id for s in student_rows]
+            roll_numbers = [s.roll_number for s in student_rows if s.roll_number]
+
+            if not student_ids and not roll_numbers:
+                conn = session.scalar(
+                    select(GoogleStorageConnection).where(GoogleStorageConnection.user_id == uid)
+                )
+                if conn:
+                    conn.backfill_pending = 0
+                    conn.updated_at = get_iso_now()
+                    session.commit()
+                continue
+
+            ownership_filters = []
+            if student_ids:
+                ownership_filters.append(Submission.student_id.in_(student_ids))
+            if roll_numbers:
+                ownership_filters.append(Submission.roll_number.in_(roll_numbers))
+
+            already_exported_sub_ids = select(PublishedDocumentArchive.submission_id).where(
+                PublishedDocumentArchive.archive_status == "EXPORTED"
+            )
+
+            sub_ids = session.scalars(
+                select(Submission.id)
+                .join(Exam, Submission.exam_id == Exam.id)
+                .where(
+                    or_(*ownership_filters),
+                    Submission.is_document_purged == 0,
+                    Submission.status.in_(["COMPLETED", "NEEDS_REVIEW", "GRADED"]),
+                    or_(Submission.publication_status == "PUBLISHED", Exam.is_published == 1),
+                    ~Submission.id.in_(already_exported_sub_ids),
+                )
+                .order_by(Submission.created_at.desc())
+            ).all()
+
+        user_aborted = False
+        for sub_id in sub_ids:
+            if respect_window and not _is_overnight_window_ist():
+                user_aborted = True
+                break
+
+            total_processed += 1
+            try:
+                with get_session() as session:
+                    res = asyncio.run(sync_published_submission_to_google_drive(session, sub_id))
+                if res and res.get("status") == "success":
+                    total_synced += 1
+                else:
+                    total_failed += 1
+            except Exception as err:
+                total_failed += 1
+                logger.warning(f"Nightly Drive backfill error for sub {sub_id} (user {uid}): {err}")
+
+            # Check if connection got deactivated or hit quota/auth error
+            with get_session() as session:
+                conn = session.scalar(
+                    select(GoogleStorageConnection).where(GoogleStorageConnection.user_id == uid)
+                )
+                if not conn or conn.is_active == 0 or (
+                    conn.error_state
+                    and any(
+                        kw in conn.error_state.upper()
+                        for kw in ("QUOTA", "REVOKED", "INVALID_GRANT", "STORAGEQUOTAEXCEEDED")
+                    )
+                ):
+                    user_aborted = True
+                    break
+
+            if pace_seconds > 0:
+                time.sleep(pace_seconds)
+
+        if not user_aborted:
+            with get_session() as session:
+                conn = session.scalar(
+                    select(GoogleStorageConnection).where(GoogleStorageConnection.user_id == uid)
+                )
+                if conn:
+                    conn.backfill_pending = 0
+                    conn.updated_at = get_iso_now()
+                    session.commit()
+
+    return {
+        "status": "completed",
+        "users_checked": len(pending_user_ids),
+        "processed": total_processed,
+        "synced": total_synced,
+        "failed": total_failed,
+    }

@@ -475,6 +475,20 @@ class RetentionDaemon:
             if self._stop_event.wait(wait_seconds):
                 return
 
+            # Run retroactive Google Drive backfill BEFORE purging expired R2 documents
+            try:
+                from backend.app.services.google_drive_service import run_nightly_drive_backfill
+
+                backfill_res = run_nightly_drive_backfill(respect_window=True)
+                if backfill_res.get("processed", 0) > 0:
+                    logging.getLogger("RetentionDaemon").info(
+                        f"Nightly Google Drive backfill completed: {backfill_res}"
+                    )
+            except Exception as e:
+                logging.getLogger("RetentionDaemon").error(
+                    f"Error in RetentionDaemon Drive backfill: {e}", exc_info=True
+                )
+
             try:
                 result = RetentionService.check_and_purge_expired_submissions()
                 purged_subs = result.get("purged_submissions_count", 0)

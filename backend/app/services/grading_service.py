@@ -697,7 +697,8 @@ class GradingService:
     @staticmethod
     def trigger_background_export_pdf(submission_id: str):
         """
-        Marks the submission export as dirty and unlinks any stale annotated PDF on disk.
+        Marks the submission export as dirty, clears any stale DB/remote annotated PDF pointer,
+        and unlinks any stale annotated PDF on local disk.
         The fresh PDF is generated Just-In-Time (JIT) when requested for download.
         Eliminates unmanaged background threads and CPU saturation during interactive grading.
         """
@@ -710,6 +711,26 @@ class GradingService:
                 annotated_path.unlink()
         except Exception:
             pass
+
+        stale_key: Optional[str] = None
+        try:
+            with get_session() as session:
+                sub = session.scalar(select(Submission).where(Submission.id == submission_id))
+                if sub and sub.annotated_pdf_path and sub.annotated_pdf_path not in ("", "PURGED"):
+                    stale_key = sub.annotated_pdf_path
+                    sub.annotated_pdf_path = None
+                    sub.updated_at = get_iso_now()
+                    session.commit()
+        except Exception:
+            pass
+
+        if stale_key:
+            try:
+                storage = get_storage_service()
+                if is_remote_storage(storage):
+                    storage.delete_file(stale_key)
+            except Exception:
+                pass
 
     @staticmethod
     def generate_export_pdf_for_submission(submission_id: str):

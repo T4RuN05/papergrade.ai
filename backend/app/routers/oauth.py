@@ -497,6 +497,7 @@ async def google_oauth_callback(
                             google_email=google_email,
                             encrypted_refresh_token=enc_token,
                             is_active=1,
+                            backfill_pending=1,
                             created_at=now,
                         )
                         db.add(conn)
@@ -505,12 +506,14 @@ async def google_oauth_callback(
                         conn.google_email = google_email
                         conn.encrypted_refresh_token = enc_token
                         conn.is_active = 1
+                        conn.backfill_pending = 1
                         conn.error_state = None
                         conn.updated_at = now
                 elif conn and conn.google_sub == google_sub and conn.encrypted_refresh_token:
                     # Google omitted refresh_token on re-consent; reactivate existing vault token
                     conn.google_email = google_email
                     conn.is_active = 1
+                    conn.backfill_pending = 1
                     conn.error_state = None
                     conn.updated_at = now
                 else:

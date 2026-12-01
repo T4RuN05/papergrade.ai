@@ -20,6 +20,7 @@ class GoogleStorageConnection(Base, TimestampMixin):
     encrypted_refresh_token: Mapped[str] = mapped_column(Text, nullable=False)
     root_folder_id: Mapped[Optional[str]] = mapped_column(Text, nullable=True)  # My Drive/PaperGrade AI folder ID
     is_active: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    backfill_pending: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     last_sync_at: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     error_state: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 

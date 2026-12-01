@@ -48,9 +48,23 @@ class ExportService:
         annotated_path = settings.EXPORTS_DIR / f"{submission_id}_annotated.pdf"
         if not annotated_path.exists():
             storage = get_storage_service()
-            remote_key = f"exports/{submission_id}_annotated.pdf"
+            sub_annotated_path: Optional[str] = None
+            with get_session() as session:
+                sub = session.scalar(select(Submission).where(Submission.id == submission_id))
+                if sub:
+                    sub_annotated_path = sub.annotated_pdf_path
+
+            has_valid_remote_export = bool(
+                sub_annotated_path and sub_annotated_path not in ("", "PURGED")
+            )
+            remote_key = (
+                sub_annotated_path
+                if has_valid_remote_export
+                else f"exports/{submission_id}_annotated.pdf"
+            )
             if (
-                not grading_service.is_export_dirty(submission_id)
+                has_valid_remote_export
+                and not grading_service.is_export_dirty(submission_id)
                 and is_remote_storage(storage)
                 and storage.file_exists(remote_key)
             ):

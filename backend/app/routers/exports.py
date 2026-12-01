@@ -105,12 +105,17 @@ def _resolve_pdf_response(
         safe_name = _sanitize_download_filename(f"{raw_roll}_{raw_name}_Graded", "pdf")
 
     storage = get_storage_service()
+    has_valid_remote_export = bool(sub_annotated_path and sub_annotated_path not in ("", "PURGED"))
     annotated_key = (
         sub_annotated_path
-        if sub_annotated_path and sub_annotated_path not in ("", "PURGED")
+        if has_valid_remote_export
         else f"exports/{clean_sub_id}_annotated.pdf"
     )
-    if is_remote_storage(storage) and not grading_service.is_export_dirty(clean_sub_id):
+    if (
+        is_remote_storage(storage)
+        and has_valid_remote_export
+        and not grading_service.is_export_dirty(clean_sub_id)
+    ):
         if storage.file_exists(annotated_key):
             redirect_resp = build_remote_redirect_response(
                 storage, annotated_key, filename=safe_name, attachment=True

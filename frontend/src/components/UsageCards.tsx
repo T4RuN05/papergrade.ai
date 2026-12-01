@@ -1106,14 +1106,14 @@ export function UsageCards({
                 <table className="w-full text-left text-xs">
                   <thead className="border-b border-hairline bg-canvas-soft text-[11px] uppercase tracking-wider text-ink-muted">
                     <tr>
-                      <th className="px-3 py-2">Timestamp</th>
-                      <th className="px-3 py-2">Purpose</th>
-                      <th className="px-3 py-2">Model & Rotated Key</th>
-                      <th className="px-3 py-2 text-right">In Tokens</th>
-                      <th className="px-3 py-2 text-right">Out Tokens</th>
-                      <th className="px-3 py-2 text-right">Duration</th>
-                      <th className="px-3 py-2 text-center">Status</th>
-                      <th className="px-3 py-2 text-right">
+                      <th className="px-2.5 py-2">Timestamp</th>
+                      <th className="px-2.5 py-2">Purpose</th>
+                      <th className="px-2.5 py-2">Model & Rotated Key</th>
+                      <th className="px-2.5 py-2 text-right">In Tokens</th>
+                      <th className="px-2.5 py-2 text-right">Out Tokens</th>
+                      <th className="px-2.5 py-2 text-right">Duration</th>
+                      <th className="px-2.5 py-2 text-center max-w-[180px]">Status</th>
+                      <th className="px-2.5 py-2 text-right">
                         Est Cost ({currencyMode === "USD" ? "USD" : currencyMode === "INR" ? "INR ₹" : "₹ / $"})
                       </th>
                     </tr>
@@ -1128,15 +1128,15 @@ export function UsageCards({
                     ) : (
                       recent_events.map((ev) => (
                         <tr key={ev.id} className="hover:bg-canvas-soft transition-colors">
-                          <td className="px-3 py-2 font-mono text-[11px] text-ink-muted whitespace-nowrap">
+                          <td className="px-2.5 py-2 font-mono text-[11px] text-ink-muted">
                             {new Date(ev.timestamp).toLocaleString()}
                           </td>
-                          <td className="px-3 py-2 font-medium text-ink">
-                            <span className="rounded bg-canvas-soft border border-hairline px-1.5 py-0.5 text-[10px]">
+                          <td className="px-2.5 py-2 font-medium text-ink">
+                            <span className="inline-block rounded bg-canvas-soft border border-hairline px-1.5 py-0.5 text-[10px] break-words">
                               {ev.request_purpose}
                             </span>
                           </td>
-                          <td className="px-3 py-2 font-mono text-[11px] text-primary">
+                          <td className="px-2.5 py-2 font-mono text-[11px] text-primary">
                             <div>{ev.model_name}</div>
                             {ev.api_key_masked && (
                               <div className="text-[10px] text-ink-muted font-sans font-normal">
@@ -1145,19 +1145,20 @@ export function UsageCards({
                             )}
                             {ev.is_mock === 1 && <span className="ml-1 text-[9px] text-amber-600 dark:text-amber-400 font-semibold">(mock)</span>}
                           </td>
-                          <td className="px-3 py-2 text-right font-mono text-ink">
+                          <td className="px-2.5 py-2 text-right font-mono text-ink">
                             {ev.input_tokens ? ev.input_tokens.toLocaleString() : "-"}
                           </td>
-                          <td className="px-3 py-2 text-right font-mono text-ink">
+                          <td className="px-2.5 py-2 text-right font-mono text-ink">
                             {ev.output_tokens ? ev.output_tokens.toLocaleString() : "-"}
                           </td>
-                          <td className="px-3 py-2 text-right font-mono text-ink font-semibold">
+                          <td className="px-2.5 py-2 text-right font-mono text-ink font-semibold">
                             {ev.duration_ms === null ? "Async" : `${ev.duration_ms}ms`}
                           </td>
-                          <td className="px-3 py-2 text-center">
+                          <td className="px-2.5 py-2 text-center max-w-[180px] align-middle">
                             <BadgePill
                               label={ev.success === 1 ? "SUCCESS" : ev.error_code || "FAIL"}
                               color={ev.success === 1 ? "green" : "pink"}
+                              className="!whitespace-normal break-all text-left leading-snug max-w-[170px]"
                             />
                           </td>
                           <td className="px-3 py-2 text-right font-mono text-emerald-600 dark:text-emerald-400 font-semibold whitespace-nowrap">
@@ -1215,14 +1216,14 @@ export function UsageCards({
                 <table className="w-full text-left text-xs">
                   <thead className="border-b border-hairline bg-canvas-soft text-[11px] uppercase tracking-wider text-ink-muted">
                     <tr>
-                      <th className="px-3 py-2">Timestamp</th>
-                      <th className="px-3 py-2">Purpose</th>
-                      <th className="px-3 py-2">Model</th>
-                      <th className="px-3 py-2 text-right">In Tokens</th>
-                      <th className="px-3 py-2 text-right">Out Tokens</th>
-                      <th className="px-3 py-2 text-right">Duration</th>
-                      <th className="px-3 py-2 text-center">Status / Error Code</th>
-                      <th className="px-3 py-2 text-right">
+                      <th className="px-2.5 py-2">Timestamp</th>
+                      <th className="px-2.5 py-2">Purpose</th>
+                      <th className="px-2.5 py-2">Model</th>
+                      <th className="px-2.5 py-2 text-right">In Tokens</th>
+                      <th className="px-2.5 py-2 text-right">Out Tokens</th>
+                      <th className="px-2.5 py-2 text-right">Duration</th>
+                      <th className="px-2.5 py-2 text-center max-w-[180px]">Status / Error Code</th>
+                      <th className="px-2.5 py-2 text-right">
                         Billed ({currencyMode === "USD" ? "USD" : currencyMode === "INR" ? "INR ₹" : "₹ / $"})
                       </th>
                     </tr>
@@ -1239,15 +1240,15 @@ export function UsageCards({
                     ) : (
                       gcpEvents.map((ev) => (
                         <tr key={ev.id} className="hover:bg-canvas-soft transition-colors">
-                          <td className="px-3 py-2 font-mono text-[11px] text-ink-muted whitespace-nowrap">
+                          <td className="px-2.5 py-2 font-mono text-[11px] text-ink-muted">
                             {new Date(ev.timestamp).toLocaleString()}
                           </td>
-                          <td className="px-3 py-2 font-medium text-ink">
-                            <span className="rounded bg-canvas-soft border border-hairline px-1.5 py-0.5 text-[10px]">
+                          <td className="px-2.5 py-2 font-medium text-ink">
+                            <span className="inline-block rounded bg-canvas-soft border border-hairline px-1.5 py-0.5 text-[10px] break-words">
                               {ev.request_purpose}
                             </span>
                           </td>
-                          <td className="px-3 py-2 font-mono text-[11px] text-primary">
+                          <td className="px-2.5 py-2 font-mono text-[11px] text-primary">
                             <div>{ev.model_name}</div>
                             <div className="text-[10px] text-ink-muted font-sans font-normal">
                               Vertex AI ({ev.provider_location || gcp_paid?.location || "global"})
@@ -1261,19 +1262,20 @@ export function UsageCards({
                               </div>
                             )}
                           </td>
-                          <td className="px-3 py-2 text-right font-mono text-ink">
+                          <td className="px-2.5 py-2 text-right font-mono text-ink">
                             {ev.input_tokens ? ev.input_tokens.toLocaleString() : "-"}
                           </td>
-                          <td className="px-3 py-2 text-right font-mono text-ink">
+                          <td className="px-2.5 py-2 text-right font-mono text-ink">
                             {ev.output_tokens ? ev.output_tokens.toLocaleString() : "-"}
                           </td>
-                          <td className="px-3 py-2 text-right font-mono text-ink font-semibold">
+                          <td className="px-2.5 py-2 text-right font-mono text-ink font-semibold">
                             {ev.duration_ms === null ? "Async" : `${ev.duration_ms}ms`}
                           </td>
-                          <td className="px-3 py-2 text-center">
+                          <td className="px-2.5 py-2 text-center max-w-[180px] align-middle">
                             <BadgePill
-                              label={ev.success === 1 ? "200 OK" : ev.error_code ? ev.error_code.slice(0, 30) : "FAIL"}
+                              label={ev.success === 1 ? "200 OK" : ev.error_code || "FAIL"}
                               color={ev.success === 1 ? "green" : "pink"}
+                              className="!whitespace-normal break-all text-left leading-snug max-w-[170px]"
                             />
                           </td>
                           <td className="px-3 py-2 text-right font-mono text-amber-600 dark:text-amber-400 font-semibold whitespace-nowrap">
