@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   Activity,
   DollarSign,
@@ -31,6 +32,130 @@ import { api } from "@/lib/api";
 import { AnimatedNumber, NumberFlowGroup } from "@/components/ui/AnimatedNumber";
 import { ButtonPrimary, FeatureCard, BadgePill, AppleNumberStepper } from "./ui";
 import { useToast } from "@/lib/ToastContext";
+
+function parseErrorBadge(errorCode?: string | null): { shortLabel: string; formattedPayload: string } {
+  const raw = (errorCode || "").trim();
+  if (!raw) return { shortLabel: "FAIL", formattedPayload: "Unknown failure (no error payload recorded)." };
+
+  // Extract HTTP status code + category (e.g. "503 UNAVAILABLE", "429 RESOURCE_EXHAUSTED")
+  let shortLabel = "";
+  const codeCatMatch = raw.match(/\b(\d{3})\s+([A-Z][A-Z0-9_]{2,})\b/);
+  if (codeCatMatch) {
+    shortLabel = `${codeCatMatch[1]} ${codeCatMatch[2]}`;
+  } else {
+    const jsonCodeMatch = raw.match(/['"]code['"]\s*:\s*(\d{3})/);
+    const jsonStatusMatch = raw.match(/['"]status['"]\s*:\s*['"]([A-Z][A-Z0-9_]{2,})['"]/);
+    if (jsonCodeMatch && jsonStatusMatch) {
+      shortLabel = `${jsonCodeMatch[1]} ${jsonStatusMatch[1]}`;
+    } else if (jsonCodeMatch) {
+      shortLabel = `ERR ${jsonCodeMatch[1]}`;
+    } else if (raw.length <= 22) {
+      shortLabel = raw;
+    } else {
+      const prefix = raw.split(/[:.\n]/)[0].trim();
+      shortLabel = prefix.length <= 22 ? prefix : "FAIL";
+    }
+  }
+
+  // Extract & pretty-print embedded JSON or Python-style dict payload if present
+  let formattedPayload = raw;
+  const braceIdx = raw.indexOf("{");
+  if (braceIdx !== -1) {
+    const jsonCandidate = raw.slice(braceIdx);
+    try {
+      const parsed = JSON.parse(jsonCandidate);
+      const prefix = raw.slice(0, braceIdx).trim();
+      formattedPayload = (prefix ? `${prefix}\n\n` : "") + JSON.stringify(parsed, null, 2);
+    } catch {
+      try {
+        // Convert Python single-quoted dict strings to JSON for readable formatting
+        const normalized = jsonCandidate
+          .replace(/'([^'\\]*(?:\\.[^'\\]*)*)'/g, (_, inner) => `"${inner.replace(/"/g, '\\"')}"`)
+          .replace(/\bNone\b/g, "null")
+          .replace(/\bTrue\b/g, "true")
+          .replace(/\bFalse\b/g, "false");
+        const parsed = JSON.parse(normalized);
+        const prefix = raw.slice(0, braceIdx).trim();
+        formattedPayload = (prefix ? `${prefix}\n\n` : "") + JSON.stringify(parsed, null, 2);
+      } catch {
+        formattedPayload = raw;
+      }
+    }
+  }
+
+  return { shortLabel, formattedPayload };
+}
+
+function StatusErrorBadge({
+  success,
+  errorCode,
+  okLabel,
+}: {
+  success: number;
+  errorCode?: string | null;
+  okLabel: string;
+}) {
+  const triggerRef = useRef<HTMLDivElement>(null);
+  const [coords, setCoords] = useState<{ top: number; left: number; placeBelow: boolean } | null>(null);
+
+  if (success === 1) {
+    return <BadgePill label={okLabel} color="green" />;
+  }
+
+  const { shortLabel, formattedPayload } = parseErrorBadge(errorCode);
+
+  const showPopover = () => {
+    const el = triggerRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const popoverWidth = 360;
+    const placeBelow = rect.top < 220;
+    const left = Math.max(12, Math.min(window.innerWidth - popoverWidth - 12, rect.right - popoverWidth));
+    const top = placeBelow ? rect.bottom + 8 : rect.top - 8;
+    setCoords({ top, left, placeBelow });
+  };
+
+  return (
+    <div
+      ref={triggerRef}
+      className="inline-block"
+      onMouseEnter={showPopover}
+      onMouseLeave={() => setCoords(null)}
+      onFocus={showPopover}
+      onBlur={() => setCoords(null)}
+      tabIndex={0}
+    >
+      <BadgePill label={shortLabel} color="pink" className="cursor-help" />
+      {coords &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            style={{
+              position: "fixed",
+              top: coords.top,
+              left: coords.left,
+              width: 360,
+              transform: coords.placeBelow ? "translateY(0)" : "translateY(-100%)",
+            }}
+            className="z-[9999] pointer-events-none rounded-lg border border-hairline bg-surface-elevated shadow-notion-modal p-3 text-left"
+          >
+            <div className="flex items-center justify-between gap-2 pb-1.5 mb-2 border-b border-hairline">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+                Error Response Payload
+              </span>
+              <span className="text-[10px] font-mono font-semibold text-red-500 dark:text-[#f4a7b5]">
+                {shortLabel}
+              </span>
+            </div>
+            <pre className="text-[11px] font-mono text-ink-secondary whitespace-pre-wrap break-words max-h-56 overflow-hidden leading-relaxed">
+              {formattedPayload}
+            </pre>
+          </div>,
+          document.body
+        )}
+    </div>
+  );
+}
 
 interface UsageCardsProps {
   metrics: UsageMetrics;
@@ -1112,7 +1237,7 @@ export function UsageCards({
                       <th className="px-2.5 py-2 text-right">In Tokens</th>
                       <th className="px-2.5 py-2 text-right">Out Tokens</th>
                       <th className="px-2.5 py-2 text-right">Duration</th>
-                      <th className="px-2.5 py-2 text-center max-w-[180px]">Status</th>
+                      <th className="px-2.5 py-2 text-center">Status</th>
                       <th className="px-2.5 py-2 text-right">
                         Est Cost ({currencyMode === "USD" ? "USD" : currencyMode === "INR" ? "INR ₹" : "₹ / $"})
                       </th>
@@ -1154,11 +1279,11 @@ export function UsageCards({
                           <td className="px-2.5 py-2 text-right font-mono text-ink font-semibold">
                             {ev.duration_ms === null ? "Async" : `${ev.duration_ms}ms`}
                           </td>
-                          <td className="px-2.5 py-2 text-center max-w-[180px] align-middle">
-                            <BadgePill
-                              label={ev.success === 1 ? "SUCCESS" : ev.error_code || "FAIL"}
-                              color={ev.success === 1 ? "green" : "pink"}
-                              className="!whitespace-normal break-all text-left leading-snug max-w-[170px]"
+                          <td className="px-2.5 py-2 text-center align-middle">
+                            <StatusErrorBadge
+                              success={ev.success}
+                              errorCode={ev.error_code}
+                              okLabel="SUCCESS"
                             />
                           </td>
                           <td className="px-3 py-2 text-right font-mono text-emerald-600 dark:text-emerald-400 font-semibold whitespace-nowrap">
@@ -1222,7 +1347,7 @@ export function UsageCards({
                       <th className="px-2.5 py-2 text-right">In Tokens</th>
                       <th className="px-2.5 py-2 text-right">Out Tokens</th>
                       <th className="px-2.5 py-2 text-right">Duration</th>
-                      <th className="px-2.5 py-2 text-center max-w-[180px]">Status / Error Code</th>
+                      <th className="px-2.5 py-2 text-center">Status / Error Code</th>
                       <th className="px-2.5 py-2 text-right">
                         Billed ({currencyMode === "USD" ? "USD" : currencyMode === "INR" ? "INR ₹" : "₹ / $"})
                       </th>
@@ -1271,11 +1396,11 @@ export function UsageCards({
                           <td className="px-2.5 py-2 text-right font-mono text-ink font-semibold">
                             {ev.duration_ms === null ? "Async" : `${ev.duration_ms}ms`}
                           </td>
-                          <td className="px-2.5 py-2 text-center max-w-[180px] align-middle">
-                            <BadgePill
-                              label={ev.success === 1 ? "200 OK" : ev.error_code || "FAIL"}
-                              color={ev.success === 1 ? "green" : "pink"}
-                              className="!whitespace-normal break-all text-left leading-snug max-w-[170px]"
+                          <td className="px-2.5 py-2 text-center align-middle">
+                            <StatusErrorBadge
+                              success={ev.success}
+                              errorCode={ev.error_code}
+                              okLabel="200 OK"
                             />
                           </td>
                           <td className="px-3 py-2 text-right font-mono text-amber-600 dark:text-amber-400 font-semibold whitespace-nowrap">
