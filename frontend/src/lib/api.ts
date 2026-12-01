@@ -1294,13 +1294,56 @@ export const api = {
   },
 
   async generateRubric(examId: string): Promise<any> {
-    const res = await fetch(`${API_BASE}/api/exams/${examId}/generate-rubric`, {
+    const res = await fetch(`${API_BASE}/api/exams/${examId}/generate-rubric?async_mode=true`, {
       method: "POST",
       headers: { ...getAuthHeaders() },
     });
     const resData = await safeJson(res, "Failed to generate rubric");
-    clearApiCache("exams:");
 
+    if (resData?.status === "generating" || resData?.status === "running") {
+      const maxWaitMs = 5 * 60 * 1000;
+      const pollIntervalMs = 2500;
+      const startedAt = Date.now();
+      let consecutiveTransientErrors = 0;
+
+      while (Date.now() - startedAt < maxWaitMs) {
+        await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
+        try {
+          const statusRes = await fetch(`${API_BASE}/api/exams/${examId}/generate-rubric/status`, {
+            headers: { ...getAuthHeaders() },
+            cache: "no-store",
+          });
+          const statusData = await safeJson(statusRes, "Failed to check rubric generation status");
+          consecutiveTransientErrors = 0;
+
+          if (statusData?.status === "completed") {
+            clearApiCache("exams:");
+            return statusData;
+          }
+          if (statusData?.status === "failed") {
+            throw new Error(statusData?.detail || "Failed to generate rubric");
+          }
+          if (statusData?.status === "idle") {
+            throw new Error("Rubric generation stopped unexpectedly. Please retry.");
+          }
+        } catch (err: any) {
+          // Retry transient poll network hiccups up to 3 times before surfacing an error
+          const msg = String(err?.message || "");
+          const isExplicitFailure =
+            msg && !msg.toLowerCase().includes("failed to fetch") && !msg.toLowerCase().includes("network");
+          if (isExplicitFailure) {
+            throw err;
+          }
+          consecutiveTransientErrors += 1;
+          if (consecutiveTransientErrors >= 3) {
+            throw err;
+          }
+        }
+      }
+      throw new Error("Rubric generation timed out after 5 minutes. Please refresh to check status.");
+    }
+
+    clearApiCache("exams:");
     return resData;
   },
 

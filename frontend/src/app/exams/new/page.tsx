@@ -66,6 +66,7 @@ export default function NewExamPage() {
   const [isQpDragging, setIsQpDragging] = useState(false);
   const [isAkDragging, setIsAkDragging] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isRedirecting, setIsRedirecting] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [currentStep, setCurrentStep] = useState(0);
 
@@ -325,7 +326,7 @@ export default function NewExamPage() {
         });
       }
 
-      setIsSubmitting(false);
+      setIsRedirecting(true);
       queryClient.invalidateQueries({ queryKey: queryKeys.exams.all() });
       try {
         router.push(targetUrl);
@@ -341,6 +342,7 @@ export default function NewExamPage() {
       if (activeLoadingToastId) toast.dismiss(activeLoadingToastId);
       const msg = err.message || "Failed to create exam";
       toast.error(msg, { title: "Exam Creation Failed" });
+      setIsRedirecting(false);
       setIsSubmitting(false);
     }
   };
@@ -497,10 +499,12 @@ export default function NewExamPage() {
                 </div>
 
                 <h2 className="notion-heading-3 text-lg sm:text-xl text-ink">
-                  Creating Examination...
+                  {isRedirecting ? "Exam Created! Redirecting..." : "Creating Examination..."}
                 </h2>
                 <p className="mt-1 text-xs text-ink-muted max-w-sm leading-relaxed">
-                  Registering examination record, linking branch settings, and initializing workspace.
+                  {isRedirecting
+                    ? "Opening your examination workspace now..."
+                    : "Registering examination record, linking branch settings, and initializing workspace."}
                 </p>
               </div>
             )}
@@ -1138,7 +1142,9 @@ export default function NewExamPage() {
                 <>
                   <Loader2 className="h-4 w-4 animate-spin shrink-0" />
                   <span>
-                    {isSynthesizingRubric
+                    {isRedirecting
+                      ? "Redirecting to Exam..."
+                      : isSynthesizingRubric
                       ? `Synthesizing Rubric with Agent (${elapsedSeconds}s)...`
                       : "Creating Examination..."}
                   </span>

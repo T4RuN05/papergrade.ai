@@ -3,6 +3,7 @@ import json
 import shutil
 import logging
 import asyncio
+import threading
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from typing import Optional, List, Dict, Any
@@ -743,13 +744,130 @@ async def upload_question_paper(
     }
 
 
-@router.post("/{exam_id}/generate-rubric")
-def generate_rubric(
+_RUBRIC_GENERATION_JOBS: Dict[str, Dict[str, Any]] = {}
+_RUBRIC_GENERATION_LOCK = threading.Lock()
+
+
+def _run_rubric_generation_sync(
+    exam_id: str,
+    ak_path: Path,
+    qp_path: Path,
+    exam_subject: str,
+) -> Dict[str, Any]:
+    from backend.app.gemini.client import gemini_client
+
+    draft_rubric, _ = gemini_client.extract_exam_rubric(
+        exam_id=exam_id,
+        question_paper_path=qp_path,
+        answer_key_path=ak_path,
+        extra_notes=f"Subject: {exam_subject}",
+    )
+
+    version_id = f"rub_{uuid.uuid4().hex[:12]}"
+    now = get_iso_now()
+    rubric_total = getattr(draft_rubric, "total_marks", getattr(draft_rubric, "total_exam_marks", None))
+    if rubric_total is None or rubric_total == 0.0:
+        rubric_total = sum(getattr(q, "max_marks", 0.0) for q in getattr(draft_rubric, "questions", [])) or 0.0
+    total_marks = float(rubric_total)
+
+    with get_session() as db:
+        exam = db.scalar(select(Exam).where(Exam.id == exam_id))
+        if not exam:
+            raise HTTPException(status_code=404, detail="Exam not found")
+        v_count = db.scalar(select(func.count(RubricVersion.id)).where(RubricVersion.exam_id == exam_id)) or 0
+        v_num = v_count + 1
+
+        rubric_row = RubricVersion(
+            id=version_id,
+            exam_id=exam_id,
+            version_num=v_num,
+            is_approved=0,
+            rubric_data=draft_rubric.model_dump_json(),
+            created_at=now,
+        )
+        db.add(rubric_row)
+
+        exam.total_marks = total_marks
+        exam.current_rubric_version_id = version_id
+        exam.lifecycle_status = "EVALUATION_READY"
+        exam.updated_at = now
+        db.commit()
+
+    return {
+        "status": "draft_rubric_generated",
+        "exam_id": exam_id,
+        "rubric_version_id": version_id,
+        "is_approved": False,
+        "rubric_data": draft_rubric.model_dump(),
+    }
+
+
+def _run_rubric_generation_bg(
+    exam_id: str,
+    ak_path: Path,
+    qp_path: Path,
+    exam_subject: str,
+) -> None:
+    try:
+        result = _run_rubric_generation_sync(exam_id, ak_path, qp_path, exam_subject)
+        with _RUBRIC_GENERATION_LOCK:
+            _RUBRIC_GENERATION_JOBS[exam_id] = {
+                "status": "completed",
+                "result": result,
+                "error": None,
+            }
+    except Exception as exc:
+        logger.exception("Background rubric generation failed for exam %s", exam_id)
+        detail = getattr(exc, "detail", None) or str(exc) or "Rubric generation failed"
+        with _RUBRIC_GENERATION_LOCK:
+            _RUBRIC_GENERATION_JOBS[exam_id] = {
+                "status": "failed",
+                "result": None,
+                "error": detail,
+            }
+
+
+@router.get("/{exam_id}/generate-rubric/status")
+def get_rubric_generation_status(
     exam_id: str,
     current_user: Dict[str, Any] = Depends(require_root_admin),
 ):
     """
+    Poll status of asynchronous draft rubric generation so long-running Gemini calls
+    do not hit reverse-proxy HTTP timeouts.
+    """
+    with _RUBRIC_GENERATION_LOCK:
+        job = _RUBRIC_GENERATION_JOBS.get(exam_id)
+        if job:
+            if job["status"] == "completed":
+                return {"status": "completed", **(job["result"] or {})}
+            if job["status"] == "failed":
+                return {"status": "failed", "detail": job["error"] or "Rubric generation failed"}
+            return {"status": "running", "exam_id": exam_id}
+
+    with get_session() as db:
+        exam = db.scalar(select(Exam).where(Exam.id == exam_id))
+        if not exam:
+            raise HTTPException(status_code=404, detail="Exam not found")
+        if exam.current_rubric_version_id:
+            return {
+                "status": "completed",
+                "exam_id": exam_id,
+                "rubric_version_id": exam.current_rubric_version_id,
+            }
+    return {"status": "idle", "exam_id": exam_id}
+
+
+@router.post("/{exam_id}/generate-rubric")
+def generate_rubric(
+    exam_id: str,
+    async_mode: bool = Query(False),
+    current_user: Dict[str, Any] = Depends(require_root_admin),
+):
+    """
     Root Admin triggers draft rubric generation via Gemini Multimodal AI (Zero-Hold).
+    When async_mode=True, returns immediately and runs generation in a background thread
+    so reverse-proxy HTTP timeouts cannot cause false Network Error toasts.
     """
     with get_session() as db:
         exam = db.scalar(select(Exam).where(Exam.id == exam_id))
@@ -790,51 +908,25 @@ def generate_rubric(
                 except Exception:
                     continue
 
-    from backend.app.gemini.client import gemini_client
-    draft_rubric, _ = gemini_client.extract_exam_rubric(
-        exam_id=exam_id,
-        question_paper_path=qp_path,
-        answer_key_path=ak_path,
-        extra_notes=f"Subject: {exam_subject}"
-    )
-
-    version_id = f"rub_{uuid.uuid4().hex[:12]}"
-    now = get_iso_now()
-    rubric_total = getattr(draft_rubric, "total_marks", getattr(draft_rubric, "total_exam_marks", None))
-    if rubric_total is None or rubric_total == 0.0:
-        rubric_total = sum(getattr(q, "max_marks", 0.0) for q in getattr(draft_rubric, "questions", [])) or 0.0
-    total_marks = float(rubric_total)
-
-    with get_session() as db:
-        exam = db.scalar(select(Exam).where(Exam.id == exam_id))
-        if not exam:
-            raise HTTPException(status_code=404, detail="Exam not found")
-        v_count = db.scalar(select(func.count(RubricVersion.id)).where(RubricVersion.exam_id == exam_id)) or 0
-        v_num = v_count + 1
-
-        rubric_row = RubricVersion(
-            id=version_id,
-            exam_id=exam_id,
-            version_num=v_num,
-            is_approved=0,
-            rubric_data=draft_rubric.model_dump_json(),
-            created_at=now,
+    if async_mode:
+        with _RUBRIC_GENERATION_LOCK:
+            existing = _RUBRIC_GENERATION_JOBS.get(exam_id)
+            if existing and existing.get("status") == "running":
+                return {"status": "generating", "exam_id": exam_id}
+            _RUBRIC_GENERATION_JOBS[exam_id] = {
+                "status": "running",
+                "result": None,
+                "error": None,
+            }
+        worker = threading.Thread(
+            target=_run_rubric_generation_bg,
+            args=(exam_id, ak_path, qp_path, exam_subject),
+            daemon=True,
         )
-        db.add(rubric_row)
+        worker.start()
+        return {"status": "generating", "exam_id": exam_id}
 
-        exam.total_marks = total_marks
-        exam.current_rubric_version_id = version_id
-        exam.lifecycle_status = "EVALUATION_READY"
-        exam.updated_at = now
-        db.commit()
-
-    return {
-        "status": "draft_rubric_generated",
-        "exam_id": exam_id,
-        "rubric_version_id": version_id,
-        "is_approved": False,
-        "rubric_data": draft_rubric.model_dump(),
-    }
+    return _run_rubric_generation_sync(exam_id, ak_path, qp_path, exam_subject)
 
 
 @router.post("/{exam_id}/rubric/approve")

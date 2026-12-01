@@ -106,7 +106,7 @@ export function SubmissionWindowControlBar({
             title="Add 15 minutes to submission window"
           >
             <Plus className="h-3.5 w-3.5 shrink-0" />
-            <span>{isExtendingWindow ? "Extending..." : "+15 Min"}</span>
+            <span>{isExtendingWindow ? "Extending..." : "15 Min"}</span>
           </button>
           <button
             type="button"

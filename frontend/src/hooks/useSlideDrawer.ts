@@ -13,20 +13,26 @@ export function useSlideDrawer(isOpen: boolean, durationMs: number = 360) {
   useEffect(() => {
     if (isOpen) {
       setIsRendered(true);
-      let raf2: number | null = null;
-      const raf1 = requestAnimationFrame(() => {
-        raf2 = requestAnimationFrame(() => setIsVisible(true));
-      });
-      return () => {
-        cancelAnimationFrame(raf1);
-        if (raf2 !== null) cancelAnimationFrame(raf2);
-      };
+      return;
     }
 
     setIsVisible(false);
     const timer = setTimeout(() => setIsRendered(false), durationMs);
     return () => clearTimeout(timer);
   }, [isOpen, durationMs]);
+
+  useEffect(() => {
+    if (!isOpen || !isRendered) return;
+
+    let raf2: number | null = null;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => setIsVisible(true));
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      if (raf2 !== null) cancelAnimationFrame(raf2);
+    };
+  }, [isOpen, isRendered]);
 
   return { isRendered, isVisible };
 }
