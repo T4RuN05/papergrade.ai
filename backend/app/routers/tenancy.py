@@ -671,31 +671,44 @@ async def import_students_excel(
     if len(rows) < 2:
         raise HTTPException(status_code=400, detail="Excel file is empty or has no data rows.")
 
-    header = [str(c).strip().lower() for c in rows[0] if c is not None]
+    # Locate the actual header row (scan top 5 rows) requiring an explicit Name / Student column
+    header_row_idx = None
+    roll_idx = name_idx = email_idx = phone_idx = None
+    for idx in range(min(5, len(rows))):
+        cand_header = [str(c).strip().lower() if c is not None else "" for c in rows[idx]]
+        cand_name_idx = next((i for i, h in enumerate(cand_header) if "name" in h or "student" in h), None)
+        if cand_name_idx is not None:
+            header_row_idx = idx
+            name_idx = cand_name_idx
+            roll_idx = next((i for i, h in enumerate(cand_header) if "roll" in h or "id" in h), None)
+            email_idx = next((i for i, h in enumerate(cand_header) if "email" in h or "mail" in h), None)
+            phone_idx = next((i for i, h in enumerate(cand_header) if "phone" in h or "mobile" in h), None)
+            break
 
-    roll_idx = next((i for i, h in enumerate(header) if "roll" in h or "id" in h), None)
-    name_idx = next((i for i, h in enumerate(header) if "name" in h or "student" in h), None)
-    email_idx = next((i for i, h in enumerate(header) if "email" in h or "mail" in h), None)
-    phone_idx = next((i for i, h in enumerate(header) if "phone" in h or "mobile" in h), None)
-
-    if name_idx is None:
-        if roll_idx == 0 and len(header) > 1:
-            name_idx = 1
-        else:
-            name_idx = 0
+    if header_row_idx is None or name_idx is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid roster spreadsheet: missing a 'Name' or 'Student Name' column header.",
+        )
 
     skipped_duplicates = []
     raw_rows = []
-    for row in rows[1:]:
+    for row in rows[header_row_idx + 1:]:
         if not row or all(c is None or str(c).strip() == "" for c in row):
             continue
         full_name = ""
-        if name_idx is not None and name_idx < len(row) and row[name_idx] is not None:
+        if name_idx < len(row) and row[name_idx] is not None:
             full_name = str(row[name_idx]).strip()
-        if not full_name and roll_idx is not None and roll_idx < len(row) and row[roll_idx] is not None:
-            full_name = str(row[roll_idx]).strip()
-        if not full_name:
-            full_name = "Student"
+
+        # Skip non-student rows (blank names, pure numbers/ranks, date/header artifacts)
+        upper_name = full_name.upper()
+        if (
+            not full_name
+            or full_name.isdigit()
+            or upper_name in ("RANK", "SR NO", "SR. NO.", "S.NO", "NAME", "STUDENT", "STUDENT NAME")
+            or upper_name.startswith("DATE:")
+        ):
+            continue
 
         provided_roll = None
         if roll_idx is not None and roll_idx < len(row) and row[roll_idx] is not None:
