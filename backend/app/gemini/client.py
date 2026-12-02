@@ -10,7 +10,7 @@ from pathlib import Path
 from google import genai
 from google.genai import types
 
-from backend.app.config import settings
+from backend.app.config import REALTIME_ENGINE_AI_GATEWAY, settings
 from backend.app.db.session import get_session
 from backend.app.db.base import get_iso_now
 from backend.app.db.models import ApiUsageEvent
@@ -923,11 +923,16 @@ class GeminiGradingClient:
         student_pdf_path: Path,
         rubric_json: Dict[str, Any],
         page_count: int,
-        worker_id: int = 0
+        worker_id: int = 0,
+        realtime_engine: str = "GEMINI_POOL",
     ) -> Tuple[StudentGradingExtractionResult, str]:
         """
         Single-Pass Multimodal Architecture:
         Evaluates student script PDF directly against approved rubric in ONE request.
+
+        ``realtime_engine`` selects the provider for this call: ``GEMINI_POOL``
+        uses the multi-key Gemini free pool, ``AI_GATEWAY_QWEN`` uses the single
+        Vercel AI Gateway key and never falls back to Gemini.
         """
         pdf_bytes = student_pdf_path.read_bytes()
         file_size = len(pdf_bytes)
@@ -993,7 +998,14 @@ class GeminiGradingClient:
         ]
         response_schema = CompactStudentGradingResult if compact_output else StudentGradingExtractionResult
 
-        if settings.AI_GATEWAY_ENABLED and self._ai_gateway.is_configured:
+        if realtime_engine == REALTIME_ENGINE_AI_GATEWAY:
+            # Dedicated single-provider engine: no silent fallback to the Gemini
+            # key pool, so a comparison run measures exactly one model.
+            if not settings.is_ai_gateway_configured:
+                raise RuntimeError(
+                    "Realtime engine AI_GATEWAY_QWEN is selected but the AI Gateway is "
+                    "not configured on this server (AI_GATEWAY_ENABLED/API_KEY/MODEL)."
+                )
             gateway_grading = self._grade_via_ai_gateway(
                 exam_id=exam_id,
                 batch_id=batch_id,
@@ -1005,9 +1017,10 @@ class GeminiGradingClient:
                 response_schema=response_schema,
                 compact_output=compact_output,
                 rubric_json=rubric_json,
+                strict=True,
             )
-            if gateway_grading is not None:
-                return gateway_grading
+            assert gateway_grading is not None
+            return gateway_grading
         system_instruction = STUDENT_GRADING_SYSTEM_INSTRUCTION
         if compact_output:
             system_instruction = (
@@ -1065,8 +1078,13 @@ class GeminiGradingClient:
         response_schema: Any,
         compact_output: bool,
         rubric_json: Dict[str, Any],
+        strict: bool = False,
     ) -> Optional[Tuple[Any, str]]:
-        """One grading pass on the AI Gateway. Returns None so the caller falls back to Gemini."""
+        """One grading pass on the AI Gateway.
+
+        Returns None on failure so a caller that allows fallback can continue on
+        the Gemini pool; ``strict`` re-raises instead.
+        """
         started = time.time()
         try:
             parsed, usage, duration_ms = self._ai_gateway.grade_student_submission(
@@ -1092,6 +1110,8 @@ class GeminiGradingClient:
                 model_name=self._ai_gateway.model,
                 api_key="AI_GATEWAY",
             )
+            if strict:
+                raise
             print(
                 f"[AiGateway] {self._ai_gateway.model} failed, falling back to the Gemini pool: "
                 f"{gateway_error}"

@@ -395,8 +395,9 @@ class PersistentQueueWorker:
         batch_id = job["batch_id"]
         now = get_iso_now()
 
-        # 1. Fetch approved rubric for this exam (strictly closed session before any follow-up DB write)
+        # 1. Fetch approved rubric and the exam's realtime engine before any follow-up DB write
         rubric_data = None
+        realtime_engine = "GEMINI_POOL"
         with get_session() as session:
             r_row = session.scalar(
                 select(RubricVersion)
@@ -406,6 +407,9 @@ class PersistentQueueWorker:
             )
             if r_row and r_row.rubric_data:
                 rubric_data = json.loads(r_row.rubric_data)
+            exam_row = session.get(Exam, exam_id)
+            if exam_row is not None:
+                realtime_engine = exam_row.realtime_engine or "GEMINI_POOL"
 
         if rubric_data is None:
             err_msg = f"No approved rubric found for exam {exam_id}. Cannot grade."
@@ -455,6 +459,7 @@ class PersistentQueueWorker:
                 rubric_json=rubric_data,
                 page_count=job.get("page_count", 1),
                 worker_id=worker_id,
+                realtime_engine=realtime_engine,
             )
 
             # 4. Enforce Invariants and Save within the same safe execution boundary

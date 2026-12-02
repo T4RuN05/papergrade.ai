@@ -215,6 +215,101 @@ def test_grading_request_keeps_pdf_first_and_gates_compact_schema(
         assert "EXECUTION CHECKLIST" in captured["contents"][1]
 
 
+def _enable_gateway(monkeypatch):
+    monkeypatch.setattr(settings, "AI_GATEWAY_ENABLED", True)
+    monkeypatch.setattr(settings, "AI_GATEWAY_API_KEY", "vck_test_key")
+    monkeypatch.setattr(settings, "AI_GATEWAY_MODEL", "alibaba/qwen3.7-flash")
+
+
+def _gateway_only_client(tmp_path):
+    client = object.__new__(GeminiGradingClient)
+    client._clients = [object()]
+    client._gcp_client = None
+    client.get_active_models = lambda: ["test-model"]
+    client._execute_with_failover = lambda **kwargs: pytest.fail(
+        "The Gemini pool must not run for the AI_GATEWAY_QWEN engine"
+    )
+    pdf_path = tmp_path / "answer.pdf"
+    pdf_path.write_bytes(b"%PDF-1.4 test")
+    return client, pdf_path
+
+
+def test_realtime_engine_routes_to_ai_gateway_without_gemini_fallback(tmp_path, monkeypatch):
+    _enable_gateway(monkeypatch)
+    client, pdf_path = _gateway_only_client(tmp_path)
+    recorded = {}
+
+    class _Gateway:
+        model = "alibaba/qwen3.7-flash"
+        is_configured = True
+
+        def grade_student_submission(self, **kwargs):
+            return (
+                StudentGradingExtractionResult(
+                    submission_identifier="submission-1",
+                    student_name_detected=None,
+                    roll_number_detected=None,
+                    answers=[],
+                ),
+                {
+                    "input_tokens": 10,
+                    "output_tokens": 5,
+                    "total_tokens": 15,
+                    "cost_usd": 0.001,
+                },
+                1200,
+            )
+
+    client._ai_gateway = _Gateway()
+
+    def _record(**kwargs):
+        recorded.update(kwargs)
+        return "event-1"
+
+    client._record_usage_event = _record
+
+    result, event_id = client.grade_student_submission(
+        exam_id="exam-1",
+        batch_id=None,
+        submission_id="submission-1",
+        student_pdf_path=pdf_path,
+        rubric_json={"questions": []},
+        page_count=1,
+        realtime_engine="AI_GATEWAY_QWEN",
+    )
+
+    assert result.answers == []
+    assert event_id == "event-1"
+    assert recorded["model_name"] == "alibaba/qwen3.7-flash"
+    assert recorded["actual_cost_usd"] == 0.001
+
+
+def test_ai_gateway_engine_fails_loudly_instead_of_falling_back(tmp_path, monkeypatch):
+    _enable_gateway(monkeypatch)
+    client, pdf_path = _gateway_only_client(tmp_path)
+
+    class _FailingGateway:
+        model = "alibaba/qwen3.7-flash"
+        is_configured = True
+
+        def grade_student_submission(self, **kwargs):
+            raise RuntimeError("gateway down")
+
+    client._ai_gateway = _FailingGateway()
+    client._record_usage_event = lambda **kwargs: "event-1"
+
+    with pytest.raises(RuntimeError, match="gateway down"):
+        client.grade_student_submission(
+            exam_id="exam-1",
+            batch_id=None,
+            submission_id="submission-1",
+            student_pdf_path=pdf_path,
+            rubric_json={"questions": []},
+            page_count=1,
+            realtime_engine="AI_GATEWAY_QWEN",
+        )
+
+
 @pytest.fixture
 def subquestion_rubric():
     return {

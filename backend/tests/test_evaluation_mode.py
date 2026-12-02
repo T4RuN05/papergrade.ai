@@ -295,3 +295,64 @@ def test_pilot_guard_uses_explicit_allowlist(monkeypatch):
     # The test-only switch always wins, even if the allowlist contains production.
     monkeypatch.setattr(settings, "VERTEX_BATCH_TEST_INSTITUTE_ONLY", True)
     assert vertex_batch_allowed_for_institute("inst_e1eeda3473c3") is False
+
+
+def _enable_gateway(monkeypatch):
+    monkeypatch.setattr(settings, "AI_GATEWAY_ENABLED", True)
+    monkeypatch.setattr(settings, "AI_GATEWAY_API_KEY", "vck_test_key")
+    monkeypatch.setattr(settings, "AI_GATEWAY_MODEL", "alibaba/qwen3.7-flash")
+
+
+def test_root_admin_can_switch_realtime_engine(evaluation_client, monkeypatch):
+    _enable_gateway(monkeypatch)
+    client, test_sessions = evaluation_client
+    with test_sessions() as session:
+        _create_exam(session)
+
+    response = client.patch(
+        "/api/exams/exam-test/realtime-engine",
+        json={"realtime_engine": "AI_GATEWAY_QWEN"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["realtime_engine"] == "AI_GATEWAY_QWEN"
+    with test_sessions() as session:
+        exam = session.get(Exam, "exam-test")
+        audit = session.scalar(
+            select(AuditLog).where(AuditLog.action == "UPDATE_REALTIME_ENGINE")
+        )
+        assert exam.realtime_engine == "AI_GATEWAY_QWEN"
+        assert exam.evaluation_mode == "REALTIME"
+        assert audit.user_id == "root-test"
+
+
+def test_realtime_engine_rejected_when_gateway_unconfigured(evaluation_client, monkeypatch):
+    monkeypatch.setattr(settings, "AI_GATEWAY_ENABLED", False)
+    client, test_sessions = evaluation_client
+    with test_sessions() as session:
+        _create_exam(session)
+
+    response = client.patch(
+        "/api/exams/exam-test/realtime-engine",
+        json={"realtime_engine": "AI_GATEWAY_QWEN"},
+    )
+
+    assert response.status_code == 503
+    with test_sessions() as session:
+        assert session.get(Exam, "exam-test").realtime_engine == "GEMINI_POOL"
+
+
+def test_realtime_engine_only_applies_to_realtime_exams(evaluation_client, monkeypatch):
+    _enable_gateway(monkeypatch)
+    client, test_sessions = evaluation_client
+    with test_sessions() as session:
+        exam = _create_exam(session)
+        exam.evaluation_mode = "VERTEX_BATCH"
+        session.commit()
+
+    response = client.patch(
+        "/api/exams/exam-test/realtime-engine",
+        json={"realtime_engine": "AI_GATEWAY_QWEN"},
+    )
+
+    assert response.status_code == 409

@@ -15,7 +15,11 @@ import fitz
 
 logger = logging.getLogger(__name__)
 
-from backend.app.config import settings
+from backend.app.config import (
+    REALTIME_ENGINE_AI_GATEWAY,
+    REALTIME_ENGINE_GEMINI_POOL,
+    settings,
+)
 from backend.app.db.session import get_db, get_session
 from backend.app.db.base import get_iso_now
 from backend.app.services.portal_cache import PortalStateEpochManager
@@ -41,7 +45,11 @@ from backend.app.db.models import (
     ApiUsageEvent,
     ExperimentBenchmark,
 )
-from backend.app.schemas import EvaluationModeUpdateRequest, RubricApproveRequest
+from backend.app.schemas import (
+    EvaluationModeUpdateRequest,
+    RealtimeEngineUpdateRequest,
+    RubricApproveRequest,
+)
 from backend.app.services.exam_service import exam_service
 from backend.app.services.pdf_service import pdf_service
 from backend.app.services.storage import (
@@ -1238,6 +1246,86 @@ def update_evaluation_mode(
     PortalStateEpochManager.bump_branch(exam.branch_id)
 
     return {"exam_id": exam_id, "evaluation_mode": requested_mode}
+
+
+@router.patch("/{exam_id}/realtime-engine")
+def update_realtime_engine(
+    exam_id: str,
+    req: RealtimeEngineUpdateRequest,
+    current_user: Dict[str, Any] = Depends(require_root_admin),
+    db: Session = Depends(get_db),
+):
+    """Switch an exam between the multi-key Gemini free pool and the AI Gateway (Qwen)."""
+    exam = db.scalar(select(Exam).where(Exam.id == exam_id))
+    if not exam:
+        raise HTTPException(status_code=404, detail="Exam not found")
+
+    requested_engine = req.realtime_engine
+    current_engine = exam.realtime_engine or REALTIME_ENGINE_GEMINI_POOL
+    if requested_engine == current_engine:
+        return {"exam_id": exam_id, "realtime_engine": current_engine}
+
+    if (exam.evaluation_mode or "REALTIME") != "REALTIME":
+        raise HTTPException(
+            status_code=409,
+            detail="The realtime engine only applies to exams using realtime evaluation.",
+        )
+
+    if bool(exam.is_published) or exam.status == "EVALUATING" or exam.lifecycle_status == "EVALUATING":
+        raise HTTPException(
+            status_code=409,
+            detail="The realtime engine cannot be changed while evaluation is active or after results are published.",
+        )
+
+    active_states = ("QUEUED", "PROCESSING", "PAUSED_QUOTA")
+    active_submission_id = db.scalar(
+        select(Submission.id)
+        .where(
+            Submission.exam_id == exam_id,
+            Submission.status.in_(active_states),
+        )
+        .limit(1)
+    )
+    active_queue_id = db.scalar(
+        select(EvaluationQueue.id)
+        .where(
+            EvaluationQueue.exam_id == exam_id,
+            EvaluationQueue.status.in_(active_states),
+        )
+        .limit(1)
+    )
+    if active_submission_id or active_queue_id:
+        raise HTTPException(
+            status_code=409,
+            detail="The realtime engine cannot be changed while this exam has active evaluation work.",
+        )
+
+    if requested_engine == REALTIME_ENGINE_AI_GATEWAY and not settings.is_ai_gateway_configured:
+        raise HTTPException(
+            status_code=503,
+            detail="The AI Gateway engine is not configured on this server.",
+        )
+
+    now_iso = get_iso_now()
+    exam.realtime_engine = requested_engine
+    exam.updated_at = now_iso
+    db.add(AuditLog(
+        id=f"aud_{uuid.uuid4().hex[:12]}",
+        user_id=current_user["sub"],
+        action="UPDATE_REALTIME_ENGINE",
+        resource_type="EXAM",
+        resource_id=exam_id,
+        details_json=json.dumps({
+            "previous_engine": current_engine,
+            "realtime_engine": requested_engine,
+            "model": settings.AI_GATEWAY_MODEL if requested_engine == REALTIME_ENGINE_AI_GATEWAY else settings.GEMINI_MODEL,
+        }),
+        created_at=now_iso,
+    ))
+    db.commit()
+    PortalStateEpochManager.bump_branch(exam.branch_id)
+
+    return {"exam_id": exam_id, "realtime_engine": requested_engine}
 
 
 @router.post("/{exam_id}/vertex-batch/release-unknown")

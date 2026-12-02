@@ -1405,6 +1405,21 @@ export const api = {
     return data;
   },
 
+  async updateRealtimeEngine(
+    examId: string,
+    realtimeEngine: "GEMINI_POOL" | "AI_GATEWAY_QWEN"
+  ): Promise<{ exam_id: string; realtime_engine: "GEMINI_POOL" | "AI_GATEWAY_QWEN" }> {
+    const res = await fetch(`${API_BASE}/api/exams/${examId}/realtime-engine`, {
+      method: "PATCH",
+      headers: { ...getAuthHeaders(), "Content-Type": "application/json" },
+      body: JSON.stringify({ realtime_engine: realtimeEngine }),
+    });
+    const data = await safeJson(res, "Failed to update realtime engine");
+    clearApiCache(`exams:detail:${examId}`);
+    clearApiCache(`exams:list:`);
+    return data;
+  },
+
   async cancelVertexBatch(examId: string): Promise<{ exam_id: string; cancelling_runs: number }> {
     const res = await fetch(`${API_BASE}/api/exams/${examId}/vertex-batch/cancel`, {
       method: "POST",

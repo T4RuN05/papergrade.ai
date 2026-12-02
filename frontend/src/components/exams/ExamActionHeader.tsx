@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { Skeleton } from "@/components/ui";
 import { formatExamDate } from "@/lib/dateFormat";
-import type { EvaluationMode } from "@/lib/types";
+import type { EvaluationMode, RealtimeEngine } from "@/lib/types";
 
 interface ExamActionHeaderProps {
   title?: string;
@@ -38,11 +38,16 @@ interface ExamActionHeaderProps {
   hasFailedPapers?: boolean;
   evaluationDisabledReason?: string;
   evaluationMode?: EvaluationMode;
+  realtimeEngine?: RealtimeEngine;
+  aiGatewayAvailable?: boolean;
+  aiGatewayModel?: string;
+  isUpdatingRealtimeEngine?: boolean;
   vertexBatchAvailable?: boolean;
   isEvaluationModeLocked?: boolean;
   isUpdatingEvaluationMode?: boolean;
   onStartEvaluation?: () => void;
   onChangeEvaluationMode?: (mode: EvaluationMode) => void;
+  onChangeRealtimeEngine?: (engine: RealtimeEngine) => void;
   onTogglePublish?: () => void;
   onExportCsv?: () => void;
   onExportJpeg?: () => void;
@@ -70,11 +75,16 @@ export function ExamActionHeader({
   hasFailedPapers = false,
   evaluationDisabledReason,
   evaluationMode,
+  realtimeEngine = "GEMINI_POOL",
+  aiGatewayAvailable = false,
+  aiGatewayModel,
+  isUpdatingRealtimeEngine = false,
   vertexBatchAvailable = false,
   isEvaluationModeLocked = false,
   isUpdatingEvaluationMode = false,
   onStartEvaluation,
   onChangeEvaluationMode,
+  onChangeRealtimeEngine,
   onTogglePublish,
   onExportCsv,
   onExportJpeg,
@@ -208,10 +218,64 @@ export function ExamActionHeader({
                 <span className="text-[11px] text-ink-muted">Saving...</span>
               )}
             </div>
+            {!isBatchMode && onChangeRealtimeEngine && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-medium text-ink-secondary">Realtime engine</span>
+                <div
+                  role="radiogroup"
+                  aria-label="Realtime engine"
+                  className="inline-flex rounded-md border border-hairline bg-canvas-soft p-0.5"
+                >
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={realtimeEngine === "GEMINI_POOL"}
+                    disabled={isEvaluationModeLocked || isUpdatingRealtimeEngine}
+                    onClick={() => onChangeRealtimeEngine("GEMINI_POOL")}
+                    className={`rounded px-2.5 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                      realtimeEngine === "GEMINI_POOL"
+                        ? "bg-surface text-ink shadow-sm"
+                        : "text-ink-muted hover:text-ink"
+                    }`}
+                  >
+                    Gemini pool <span className="text-[10px]">/ multikey, free</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={realtimeEngine === "AI_GATEWAY_QWEN"}
+                    disabled={
+                      !aiGatewayAvailable ||
+                      isEvaluationModeLocked ||
+                      isUpdatingRealtimeEngine
+                    }
+                    title={
+                      !aiGatewayAvailable
+                        ? "The AI Gateway key is not configured on this server."
+                        : undefined
+                    }
+                    onClick={() => onChangeRealtimeEngine("AI_GATEWAY_QWEN")}
+                    className={`rounded px-2.5 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                      realtimeEngine === "AI_GATEWAY_QWEN"
+                        ? "bg-surface text-ink shadow-sm"
+                        : "text-ink-muted hover:text-ink"
+                    }`}
+                  >
+                    {aiGatewayModel ? aiGatewayModel.replace(/^alibaba\//, "") : "Qwen"}{" "}
+                    <span className="text-[10px]">/ AI Gateway, single key</span>
+                  </button>
+                </div>
+                {isUpdatingRealtimeEngine && (
+                  <span className="text-[11px] text-ink-muted">Saving...</span>
+                )}
+              </div>
+            )}
             <p className="max-w-2xl text-[11px] leading-relaxed text-ink-muted">
               {isBatchMode
                 ? "Paid Google Vertex AI Batch; jobs are asynchronous, may queue for up to 72 hours, and do not fall back to realtime."
-                : "Realtime Gemini grading starts after the exam submission window closes."}
+                : realtimeEngine === "AI_GATEWAY_QWEN"
+                ? `Realtime grading runs on the AI Gateway model ${aiGatewayModel || "Qwen"} with one key, and does not fall back to the Gemini pool.`
+                : "Realtime Gemini grading uses the multi-key free pool and starts after the exam submission window closes."}
               {!vertexBatchAvailable && " Vertex Batch is currently unavailable on this server."}
             </p>
           </div>

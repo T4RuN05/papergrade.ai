@@ -8,6 +8,11 @@ ROOT_DIR = Path(__file__).resolve().parent.parent.parent
 load_dotenv(ROOT_DIR / ".env")
 load_dotenv()  # fallback to current working directory
 
+# Selectable realtime grading engines. Persisted per exam in exams.realtime_engine.
+REALTIME_ENGINE_GEMINI_POOL = "GEMINI_POOL"
+REALTIME_ENGINE_AI_GATEWAY = "AI_GATEWAY_QWEN"
+REALTIME_ENGINES = (REALTIME_ENGINE_GEMINI_POOL, REALTIME_ENGINE_AI_GATEWAY)
+
 class Settings:
     APP_NAME: str = "PaperGrade AI"
     APP_VERSION: str = "1.0.0-phase1-poc"
@@ -33,13 +38,14 @@ class Settings:
     GEMINI_REQUEST_TIMEOUT_MS: int = int(os.getenv("GEMINI_REQUEST_TIMEOUT_MS", "360000"))
 
     # Vercel AI Gateway (OpenAI-compatible) grading path - opt-in evaluation only.
-    # Disabled by default: the Gemini key pool stays the production engine.
+    # This switch only exposes the gateway engine; an exam must also select
+    # realtime_engine=AI_GATEWAY_QWEN before any grading call is routed to it.
     AI_GATEWAY_ENABLED: bool = os.getenv(
         "AI_GATEWAY_ENABLED", "false"
     ).strip().lower() in ("true", "1", "yes")
     AI_GATEWAY_API_KEY: str = os.getenv("AI_GATEWAY_API_KEY", "").strip()
-    # Gateway model id, e.g. alibaba/qwen3.8-flash.
-    AI_GATEWAY_MODEL: str = os.getenv("AI_GATEWAY_MODEL", "alibaba/qwen3.8-flash").strip()
+    # Gateway model id served by the AI_GATEWAY_QWEN realtime engine.
+    AI_GATEWAY_MODEL: str = os.getenv("AI_GATEWAY_MODEL", "alibaba/qwen3.7-flash").strip()
     AI_GATEWAY_BASE_URL: str = os.getenv(
         "AI_GATEWAY_BASE_URL", "https://ai-gateway.vercel.sh/v1"
     ).strip()

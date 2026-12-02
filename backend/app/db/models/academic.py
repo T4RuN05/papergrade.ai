@@ -36,6 +36,10 @@ class Exam(Base, UpdatedTimestampMixin):
     evaluation_mode: Mapped[str] = mapped_column(
         Text, nullable=False, default="REALTIME", server_default="'REALTIME'"
     )
+    # Realtime engine: GEMINI_POOL (multi-key Gemini free pool) or AI_GATEWAY_QWEN.
+    realtime_engine: Mapped[str] = mapped_column(
+        Text, nullable=False, default="GEMINI_POOL", server_default="'GEMINI_POOL'"
+    )
 
     # Relationships
     institute: Mapped[Optional["Institute"]] = relationship("Institute")

@@ -6,6 +6,10 @@ class EvaluationModeUpdateRequest(BaseModel):
     evaluation_mode: Literal["REALTIME", "VERTEX_BATCH"]
 
 
+class RealtimeEngineUpdateRequest(BaseModel):
+    realtime_engine: Literal["GEMINI_POOL", "AI_GATEWAY_QWEN"]
+
+
 # ====================================================================
 # Rubric Extraction Schemas (Gemini Structured Output)
 # ====================================================================

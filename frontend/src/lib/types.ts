@@ -37,6 +37,8 @@ export interface ExamRubric {
 
 export type EvaluationMode = "REALTIME" | "VERTEX_BATCH";
 
+export type RealtimeEngine = "GEMINI_POOL" | "AI_GATEWAY_QWEN";
+
 export interface Exam {
   id: string;
   title: string;
@@ -47,6 +49,9 @@ export interface Exam {
   status: "DRAFT" | "RUBRIC_APPROVED" | string;
   evaluation_mode?: EvaluationMode;
   vertex_batch_available?: boolean;
+  realtime_engine?: RealtimeEngine;
+  ai_gateway_available?: boolean;
+  ai_gateway_model?: string;
   lifecycle_status?: string;
   is_published?: boolean | number;
   published_at?: string;

@@ -17,7 +17,7 @@ import {
   clearApiCache,
 } from "@/lib/api";
 import { queryKeys } from "@/lib/queryKeys";
-import type { EvaluationMode } from "@/lib/types";
+import type { EvaluationMode, RealtimeEngine } from "@/lib/types";
 import {
   useExamDetail,
   useSubmissionsList,
@@ -73,6 +73,7 @@ export default function ExamDetailPage() {
   const [isStartingEval, setIsStartingEval] = useState(false);
   const [isCancellingBatch, setIsCancellingBatch] = useState(false);
   const [isUpdatingEvaluationMode, setIsUpdatingEvaluationMode] = useState(false);
+  const [isUpdatingRealtimeEngine, setIsUpdatingRealtimeEngine] = useState(false);
   const [isOpeningWindow, setIsOpeningWindow] = useState(false);
   const [isClosingWindow, setIsClosingWindow] = useState(false);
   const [isExtendingWindow, setIsExtendingWindow] = useState(false);
@@ -240,6 +241,30 @@ export default function ExamDetailPage() {
       await refetchExam();
     } finally {
       setIsUpdatingEvaluationMode(false);
+    }
+  };
+
+  const handleRealtimeEngineChange = async (engine: RealtimeEngine) => {
+    if (!exam || engine === (exam.realtime_engine || "GEMINI_POOL")) return;
+
+    setIsUpdatingRealtimeEngine(true);
+    try {
+      await api.updateRealtimeEngine(examId, engine);
+      await queryClient.invalidateQueries({ queryKey: queryKeys.exams.detail(examId) });
+      toast.success(
+        engine === "AI_GATEWAY_QWEN"
+          ? "Future realtime grading for this exam will use the AI Gateway Qwen key."
+          : "Future realtime grading for this exam will use the Gemini key pool.",
+        { title: "Realtime Engine Updated" }
+      );
+      await refetchExam();
+    } catch (err: any) {
+      toast.error(err.message || "Failed to update realtime engine", {
+        title: "Realtime Engine Not Changed",
+      });
+      await refetchExam();
+    } finally {
+      setIsUpdatingRealtimeEngine(false);
     }
   };
 
@@ -624,11 +649,16 @@ export default function ExamDetailPage() {
         hasFailedPapers={hasFailedPapers}
         evaluationDisabledReason={evaluationDisabledReason}
         evaluationMode={exam?.evaluation_mode || "REALTIME"}
+        realtimeEngine={exam?.realtime_engine || "GEMINI_POOL"}
+        aiGatewayAvailable={Boolean(exam?.ai_gateway_available)}
+        aiGatewayModel={exam?.ai_gateway_model}
+        isUpdatingRealtimeEngine={isUpdatingRealtimeEngine}
         vertexBatchAvailable={Boolean(exam?.vertex_batch_available)}
         isEvaluationModeLocked={isEvalActive || isPublished}
         isUpdatingEvaluationMode={isUpdatingEvaluationMode}
         onStartEvaluation={handleStartEvaluation}
         onChangeEvaluationMode={handleEvaluationModeChange}
+        onChangeRealtimeEngine={handleRealtimeEngineChange}
         onTogglePublish={handlePublishResults}
         onExportCsv={handleExportRankedCSV}
         onExportJpeg={handleExportRankedJPEG}
