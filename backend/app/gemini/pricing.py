@@ -1,6 +1,13 @@
 """
 Pricing calculation for Gemini API usage.
 Calculates paid-equivalent cost estimates based on published Google AI Studio pricing per model tier.
+
+Two rate cards live here:
+  * the Gemini tiers used by the real-time and Vertex Batch paths, and
+  * the Vercel AI Gateway card for the OpenAI-compatible Qwen models wired through
+    ``backend/app/gemini/ai_gateway.py``.
+A model that is not on the Gemini card must never fall through to the default
+``flash`` tier, because that silently prices a 5x-cheaper model at Gemini rates.
 """
 
 from datetime import date, datetime
@@ -15,6 +22,19 @@ MODEL_PRICING_PER_M: Dict[str, Dict[str, float]] = {
     "pro": {"input": 1.250, "output": 5.000, "cached": 0.3125},
 }
 
+# Vercel AI Gateway rates (USD / million tokens), read from
+# GET https://ai-gateway.vercel.sh/v1/models on 2026-12-02.
+# These are the gateway's own per-token prices, so a ledger row priced here is
+# comparable with the invoice rather than with a Gemini rate card.
+AI_GATEWAY_PRICING_PER_M: Dict[str, Dict[str, float]] = {
+    "alibaba/qwen3.8-flash": {"input": 0.15, "output": 0.47, "cached": 0.016},
+    "alibaba/qwen3.8-omni-flash": {"input": 0.15, "output": 0.47, "cached": 0.016},
+    "alibaba/qwen3.7-flash": {"input": 0.03, "output": 0.13, "cached": 0.006},
+    "alibaba/qwen3.5-flash": {"input": 0.10, "output": 0.40, "cached": 0.010},
+}
+
+_AI_GATEWAY_PRICING_TABLE_VERSION = "2026-12-02"
+
 DEFAULT_TIER = "flash"
 FLASH_INPUT_PRICE_PER_M = MODEL_PRICING_PER_M[DEFAULT_TIER]["input"]
 FLASH_OUTPUT_PRICE_PER_M = MODEL_PRICING_PER_M[DEFAULT_TIER]["output"]
@@ -22,6 +42,11 @@ FLASH_CACHED_PRICE_PER_M = MODEL_PRICING_PER_M[DEFAULT_TIER]["cached"]
 
 
 _REALTIME_PRICING_TABLE_VERSION = "2026-11-29"
+
+
+def is_ai_gateway_model(model_name: str) -> bool:
+    """True when ``model_name`` is priced from the Vercel AI Gateway card."""
+    return (model_name or "").strip().lower() in AI_GATEWAY_PRICING_PER_M
 
 
 def _resolve_model_tier(model_name: str) -> str:
@@ -34,6 +59,9 @@ def _resolve_model_tier(model_name: str) -> str:
 
 
 def _resolve_model_rates(model_name: str) -> Dict[str, float]:
+    gateway_rates = AI_GATEWAY_PRICING_PER_M.get((model_name or "").strip().lower())
+    if gateway_rates is not None:
+        return gateway_rates
     return MODEL_PRICING_PER_M[_resolve_model_tier(model_name)]
 
 
@@ -43,6 +71,11 @@ def realtime_pricing_version(model_name: str) -> str:
     Derived from the same table that priced the row so a ledger row always
     says which rate card produced its ``estimated_cost_usd``.
     """
+    if is_ai_gateway_model(model_name):
+        return (
+            f"vercel-ai-gateway-{_AI_GATEWAY_PRICING_TABLE_VERSION}-"
+            f"{(model_name or '').strip().lower()}"
+        )
     return (
         f"vertex-realtime-google-{_REALTIME_PRICING_TABLE_VERSION}-"
         f"{_resolve_model_tier(model_name)}"
@@ -63,8 +96,13 @@ def calculate_paid_equivalent_cost(
     rates = _resolve_model_rates(model_name)
     input_count = max(0, (input_tokens or 0) - (cached_tokens or 0))
     cached_count = max(0, cached_tokens or 0)
-    # Thinking tokens are billed as output tokens in Gemini models
-    output_count = max(0, (output_tokens or 0) + (thinking_tokens or 0))
+    if is_ai_gateway_model(model_name):
+        # Gateway reasoning tokens are already counted inside completion_tokens;
+        # adding them again double-bills the row.
+        output_count = max(0, output_tokens or 0)
+    else:
+        # Thinking tokens are billed as output tokens in Gemini models
+        output_count = max(0, (output_tokens or 0) + (thinking_tokens or 0))
 
     cost = (
         (input_count / 1_000_000.0) * rates["input"] +

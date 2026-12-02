@@ -31,6 +31,23 @@ class Settings:
     ).strip().lower() in ("true", "1", "yes")
     # Transport timeout for one multimodal provider request; this is not the job deadline.
     GEMINI_REQUEST_TIMEOUT_MS: int = int(os.getenv("GEMINI_REQUEST_TIMEOUT_MS", "360000"))
+
+    # Vercel AI Gateway (OpenAI-compatible) grading path - opt-in evaluation only.
+    # Disabled by default: the Gemini key pool stays the production engine.
+    AI_GATEWAY_ENABLED: bool = os.getenv(
+        "AI_GATEWAY_ENABLED", "false"
+    ).strip().lower() in ("true", "1", "yes")
+    AI_GATEWAY_API_KEY: str = os.getenv("AI_GATEWAY_API_KEY", "").strip()
+    # Gateway model id, e.g. alibaba/qwen3.8-flash.
+    AI_GATEWAY_MODEL: str = os.getenv("AI_GATEWAY_MODEL", "alibaba/qwen3.8-flash").strip()
+    AI_GATEWAY_BASE_URL: str = os.getenv(
+        "AI_GATEWAY_BASE_URL", "https://ai-gateway.vercel.sh/v1"
+    ).strip()
+    # One multimodal grading call can take minutes on a reasoning model.
+    AI_GATEWAY_TIMEOUT_S: int = int(os.getenv("AI_GATEWAY_TIMEOUT_S", "600"))
+    # Gateway providers reject PDFs, so pages are rasterized; cap at the upload limit.
+    AI_GATEWAY_MAX_PAGES: int = int(os.getenv("AI_GATEWAY_MAX_PAGES", "15"))
+    AI_GATEWAY_DPI: int = int(os.getenv("AI_GATEWAY_DPI", "120"))
     EVALUATION_STALE_MINUTES: int = int(os.getenv("EVALUATION_STALE_MINUTES", "30"))
     ENABLE_TWO_STAGE_PIPELINE: bool = False
     GRADING_BATCH_SIZE: int = 1
@@ -210,6 +227,10 @@ class Settings:
         # Active Gemini key pool (default 5, supports AI Studio keys + GCP Paid Key)
         max_pool = int(os.getenv("MAX_ACTIVE_GEMINI_KEYS", "5"))
         return valid_keys[:max_pool]
+
+    @property
+    def is_ai_gateway_configured(self) -> bool:
+        return bool(self.AI_GATEWAY_ENABLED and self.AI_GATEWAY_API_KEY and self.AI_GATEWAY_MODEL)
 
     @property
     def is_gemini_configured(self) -> bool:

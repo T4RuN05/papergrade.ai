@@ -42,6 +42,9 @@ from backend.app.gemini.prompts import (
 )
 
 
+from backend.app.gemini.ai_gateway import AiGatewayClient
+
+
 class AllGeminiKeysExhaustedError(RuntimeError):
     """Raised when all configured Gemini API keys have exhausted their quota / rate limits."""
     pass
@@ -112,6 +115,7 @@ class GeminiGradingClient:
         # Google Cloud Paid Vertex AI Client
         self._gcp_client: Optional[genai.Client] = None
         self._init_gcp_paid_client()
+        self._ai_gateway = AiGatewayClient()
 
     @staticmethod
     def _candidate_models(
@@ -316,7 +320,13 @@ class GeminiGradingClient:
 
     @property
     def is_live(self) -> bool:
-        return len(self._clients) > 0 or self._gcp_client is not None
+        # The AI Gateway is a first-class engine: with the gateway enabled and no
+        # Gemini key left in the pool, grading must still run live.
+        return (
+            len(self._clients) > 0
+            or self._gcp_client is not None
+            or (settings.AI_GATEWAY_ENABLED and self._ai_gateway.is_configured)
+        )
 
     @property
     def active_key_count(self) -> int:
@@ -368,6 +378,8 @@ class GeminiGradingClient:
     def mask_key(self, api_key: Optional[str]) -> str:
         if not api_key:
             return "default"
+        if api_key.startswith("AI_GATEWAY"):
+            return "AI Gateway (vercel)"
         if api_key.startswith("GCP_PAID") or api_key == "GCP_PAID":
             proj = settings.GCP_PROJECT_ID
             short_proj = f"{proj[:15]}..." if len(proj) > 15 else proj
@@ -402,12 +414,20 @@ class GeminiGradingClient:
         retry_attempt: int = 0,
         is_mock: bool = False,
         model_name: Optional[str] = None,
-        api_key: Optional[str] = None
+        api_key: Optional[str] = None,
+        actual_cost_usd: Optional[float] = None
     ) -> str:
         actual_model = model_name or self.model_name
         masked_key = self.mask_key(api_key) if api_key else "default"
         gcp_paid_key = getattr(settings, "GCP_PAID_API_KEY", "")
-        is_paid_tier = 1 if (api_key and (api_key.startswith("GCP_PAID") or (gcp_paid_key and api_key == gcp_paid_key))) else 0
+        is_paid_tier = 1 if (
+            api_key
+            and (
+                api_key.startswith("GCP_PAID")
+                or api_key.startswith("AI_GATEWAY")
+                or (gcp_paid_key and api_key == gcp_paid_key)
+            )
+        ) else 0
         cost = calculate_paid_equivalent_cost(
             input_tokens=input_tokens or 0,
             output_tokens=output_tokens or 0,
@@ -415,6 +435,10 @@ class GeminiGradingClient:
             thinking_tokens=thinking_tokens or 0,
             model_name=actual_model
         )
+        if actual_cost_usd is not None:
+            # The AI Gateway reports the billed amount per request; trust it over
+            # re-deriving a cost from a rate card.
+            cost = round(float(actual_cost_usd), 6)
         event_id = str(uuid.uuid4())
         try:
             with get_session() as session:
@@ -968,6 +992,22 @@ class GeminiGradingClient:
             prompt_text,
         ]
         response_schema = CompactStudentGradingResult if compact_output else StudentGradingExtractionResult
+
+        if settings.AI_GATEWAY_ENABLED and self._ai_gateway.is_configured:
+            gateway_grading = self._grade_via_ai_gateway(
+                exam_id=exam_id,
+                batch_id=batch_id,
+                submission_id=submission_id,
+                student_pdf_path=student_pdf_path,
+                page_count=page_count,
+                file_size=file_size,
+                prompt_text=prompt_text,
+                response_schema=response_schema,
+                compact_output=compact_output,
+                rubric_json=rubric_json,
+            )
+            if gateway_grading is not None:
+                return gateway_grading
         system_instruction = STUDENT_GRADING_SYSTEM_INSTRUCTION
         if compact_output:
             system_instruction = (
@@ -1003,6 +1043,83 @@ class GeminiGradingClient:
             failover_jitter_max=0.5,
             include_thinking_tokens=True,
         )
+
+    @staticmethod
+    def _gateway_grading_system_instruction(compact_output: bool) -> str:
+        if compact_output:
+            return (
+                f"{STUDENT_GRADING_SYSTEM_INSTRUCTION}\n{STUDENT_GRADING_COMPACT_OUTPUT_INSTRUCTION}"
+            )
+        return STUDENT_GRADING_SYSTEM_INSTRUCTION
+
+    def _grade_via_ai_gateway(
+        self,
+        *,
+        exam_id: str,
+        batch_id: Optional[str],
+        submission_id: str,
+        student_pdf_path: Path,
+        page_count: int,
+        file_size: int,
+        prompt_text: str,
+        response_schema: Any,
+        compact_output: bool,
+        rubric_json: Dict[str, Any],
+    ) -> Optional[Tuple[Any, str]]:
+        """One grading pass on the AI Gateway. Returns None so the caller falls back to Gemini."""
+        started = time.time()
+        try:
+            parsed, usage, duration_ms = self._ai_gateway.grade_student_submission(
+                pdf_path=student_pdf_path,
+                submission_id=submission_id,
+                system_instruction=self._gateway_grading_system_instruction(compact_output),
+                prompt_text=prompt_text,
+                response_schema=response_schema,
+            )
+        except Exception as gateway_error:
+            duration_ms = int((time.time() - started) * 1000)
+            self._record_usage_event(
+                exam_id=exam_id,
+                batch_id=batch_id,
+                submission_id=submission_id,
+                request_purpose="STUDENT_GRADING",
+                duration_ms=duration_ms,
+                success=False,
+                page_count=page_count,
+                file_size_bytes=file_size,
+                http_status=getattr(gateway_error, "http_status", None),
+                error_code=f"{type(gateway_error).__name__}: {str(gateway_error)[:150]}",
+                model_name=self._ai_gateway.model,
+                api_key="AI_GATEWAY",
+            )
+            print(
+                f"[AiGateway] {self._ai_gateway.model} failed, falling back to the Gemini pool: "
+                f"{gateway_error}"
+            )
+            return None
+
+        if compact_output:
+            parsed = self._expand_compact_grading_result(parsed, rubric_json, submission_id)
+        event_id = self._record_usage_event(
+            exam_id=exam_id,
+            batch_id=batch_id,
+            submission_id=submission_id,
+            request_purpose="STUDENT_GRADING",
+            duration_ms=duration_ms,
+            success=True,
+            input_tokens=usage.get("input_tokens"),
+            output_tokens=usage.get("output_tokens"),
+            total_tokens=usage.get("total_tokens"),
+            thinking_tokens=usage.get("thinking_tokens"),
+            cached_tokens=usage.get("cached_tokens"),
+            page_count=usage.get("page_count") or page_count,
+            file_size_bytes=file_size,
+            http_status=200,
+            model_name=usage.get("model_name") or self._ai_gateway.model,
+            api_key="AI_GATEWAY",
+            actual_cost_usd=usage.get("cost_usd"),
+        )
+        return parsed, event_id
 
     @staticmethod
     def _normalize_subquestion_token(value: Optional[str]) -> Optional[str]:
