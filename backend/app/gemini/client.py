@@ -1453,14 +1453,16 @@ Emit exactly one compact answer object per rubric entry listed above, using the 
                 for criterion in rubric_criteria_list
             }
             criterion_scores: List[CriterionScoreItem] = []
+            unresolved_criteria: List[str] = []
             for position, score in enumerate(answer.c):
                 resolved = GeminiGradingClient._resolve_compact_criterion(
                     score, position, len(answer.c), rubric_criteria, rubric_criteria_list
                 )
                 if resolved is None:
-                    raise ValueError(
-                        f"Unknown criterion ID '{score.i}' for rubric question '{question_id}'."
-                    )
+                    # Never let one invented criterion id discard the whole paper:
+                    # drop the stray score and send the answer to a teacher instead.
+                    unresolved_criteria.append(str(score.i))
+                    continue
                 criterion_id, evidence = resolved
                 rubric_criterion = rubric_criteria[criterion_id]
 
@@ -1473,6 +1475,19 @@ Emit exactly one compact answer object per rubric entry listed above, using the 
                         awarded_marks=score.m,
                     )
                 )
+
+            answer_needs_review = bool(answer.n)
+            answer_review_reason = answer.w
+            if unresolved_criteria:
+                answer_needs_review = True
+                note = (
+                    f"Criterion id(s) {', '.join(unresolved_criteria)} not in the approved "
+                    f"rubric for {question_id}; ignored."
+                )
+                answer_review_reason = (
+                    f"{answer_review_reason}; {note}" if answer_review_reason else note
+                )
+                print(f"[AiGateway] {note}")
 
             expanded_answers.append(
                 GradedAnswerItem(
@@ -1499,8 +1514,8 @@ Emit exactly one compact answer object per rubric entry listed above, using the 
                     awarded_marks=answer.m,
                     transcription_uncertainty=answer.u,
                     grading_uncertainty=answer.v,
-                    needs_review=answer.n,
-                    review_reason=answer.w,
+                    needs_review=answer_needs_review,
+                    review_reason=answer_review_reason,
                 )
             )
 
