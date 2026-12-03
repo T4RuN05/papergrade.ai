@@ -172,7 +172,11 @@ export function GradingModal({
       setShowAddPageDropdown(false);
       setShowTranscriptionMath(true);
     }
-  }, [isOpen, answer, resetStyles]);
+    // Depend on the answer's identity, not the object: the parent re-hydrates the
+    // submission after every region edit / status poll and passes a new object,
+    // which used to re-run this reset and silently discard an applied AI proposal
+    // (or a typed mark) before the teacher could save it.
+  }, [isOpen, answer?.id, resetStyles]);
 
   // Secondary Evaluator Timer
   useEffect(() => {
