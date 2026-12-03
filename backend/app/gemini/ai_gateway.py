@@ -62,6 +62,11 @@ class AiGatewayClient:
         self.timeout_s: float = float(getattr(settings, "AI_GATEWAY_TIMEOUT_S", 600))
         self.max_pages: int = int(getattr(settings, "AI_GATEWAY_MAX_PAGES", 15))
         self.dpi: int = int(getattr(settings, "AI_GATEWAY_DPI", 120))
+        # Hidden reasoning is billed as completion tokens. A positive budget caps
+        # it via the gateway's `reasoning.max_tokens`; 0 keeps it uncapped.
+        self.reasoning_budget: int = int(
+            getattr(settings, "AI_GATEWAY_REASONING_BUDGET", 0) or 0
+        )
 
     @property
     def is_configured(self) -> bool:
@@ -235,6 +240,7 @@ class AiGatewayClient:
         response_schema: Any,
         model_name: Optional[str] = None,
         max_output_tokens: int = 16000,
+        reasoning_budget: Optional[int] = None,
     ) -> Tuple[Any, Dict[str, Any], int]:
         """
         One multimodal grading pass through the gateway.
@@ -271,6 +277,12 @@ class AiGatewayClient:
                 },
             },
         }
+
+        budget = self.reasoning_budget if reasoning_budget is None else int(reasoning_budget)
+        if budget > 0:
+            # Omitting `reasoning` leaves the model on its provider default, which
+            # was generating 6k-11k thinking tokens per paper.
+            payload["reasoning"] = {"max_tokens": budget, "enabled": True}
 
         started = time.time()
         try:

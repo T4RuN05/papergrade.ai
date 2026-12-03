@@ -1119,6 +1119,16 @@ class GeminiGradingClient:
             return None
 
         if compact_output:
+            parsed = self._repair_missing_answers(
+                compact=parsed,
+                rubric_json=rubric_json,
+                exam_id=exam_id,
+                batch_id=batch_id,
+                submission_id=submission_id,
+                student_pdf_path=student_pdf_path,
+                page_count=page_count,
+                file_size=file_size,
+            )
             parsed = self._expand_compact_grading_result(parsed, rubric_json, submission_id)
         event_id = self._record_usage_event(
             exam_id=exam_id,
@@ -1140,6 +1150,186 @@ class GeminiGradingClient:
             actual_cost_usd=usage.get("cost_usd"),
         )
         return parsed, event_id
+
+    # Coverage repair: any omitted rubric entry triggers a targeted re-ask for
+    # just those entries. The full paper is never re-graded to recover a partial
+    # answer, and the repair call is a normal metered gateway request.
+    MAX_COVERAGE_REPAIR_ATTEMPTS = 2
+
+    @staticmethod
+    def _rubric_key_index(rubric_json: Dict[str, Any]) -> Dict[Tuple[str, Optional[str]], Dict[str, Any]]:
+        by_key: Dict[Tuple[str, Optional[str]], Dict[str, Any]] = {}
+        for question in rubric_json.get("questions", []):
+            raw_question_id = question.get("question_id")
+            if not raw_question_id:
+                continue
+            qid = str(raw_question_id)
+            sub = GeminiGradingClient._normalize_subquestion_token(question.get("subquestion_id"))
+            by_key[(qid, sub)] = question
+        return by_key
+
+    @staticmethod
+    def _covered_rubric_keys(compact: CompactStudentGradingResult, rubric_json: Dict[str, Any]) -> set:
+        """Rubric entries the model actually returned, resolved to canonical ids."""
+        by_key = GeminiGradingClient._rubric_key_index(rubric_json)
+        by_qid: Dict[str, List[Dict[str, Any]]] = {}
+        for (qid, _sub), question in by_key.items():
+            by_qid.setdefault(qid, []).append(question)
+        covered = set()
+        for answer in compact.a:
+            resolved = GeminiGradingClient._resolve_rubric_question(answer, by_key, by_qid)
+            if resolved is None:
+                continue
+            covered.add((
+                str(resolved["question_id"]),
+                GeminiGradingClient._normalize_subquestion_token(resolved.get("subquestion_id")),
+            ))
+        return covered
+
+    @classmethod
+    def _missing_rubric_questions(
+        cls, compact: CompactStudentGradingResult, rubric_json: Dict[str, Any]
+    ) -> List[Dict[str, Any]]:
+        covered = cls._covered_rubric_keys(compact, rubric_json)
+        missing: List[Dict[str, Any]] = []
+        for question in rubric_json.get("questions", []):
+            raw_question_id = question.get("question_id")
+            if not raw_question_id:
+                continue
+            key = (
+                str(raw_question_id),
+                cls._normalize_subquestion_token(question.get("subquestion_id")),
+            )
+            if key not in covered:
+                missing.append(question)
+        return missing
+
+    @staticmethod
+    def _build_coverage_repair_prompt(rubric_subset_json: str, missing_labels: List[str]) -> str:
+        labels = ", ".join(missing_labels)
+        return f"""You already graded this student answer sheet, but these approved rubric entries were omitted from your response: {labels}
+
+Return ONLY those entries, graded exactly as instructed against this subset of the approved rubric:
+
+{rubric_subset_json}
+
+Emit exactly one compact answer object per rubric entry listed above, using the same compact response keys. Do not return any other question. Return only the compact JSON required by the response schema."""
+
+    def _repair_missing_answers(
+        self,
+        *,
+        compact: CompactStudentGradingResult,
+        rubric_json: Dict[str, Any],
+        exam_id: str,
+        batch_id: Optional[str],
+        submission_id: str,
+        student_pdf_path: Path,
+        page_count: int,
+        file_size: int,
+    ) -> CompactStudentGradingResult:
+        """Re-ask only the rubric entries the first pass omitted."""
+        missing = self._missing_rubric_questions(compact, rubric_json)
+        attempt = 0
+        while missing and attempt < self.MAX_COVERAGE_REPAIR_ATTEMPTS:
+            attempt += 1
+            labels = [
+                f"{q.get('question_id')}"
+                + (f"({q.get('subquestion_id')})" if q.get("subquestion_id") else "")
+                for q in missing
+            ]
+            missing_keys = {
+                (
+                    str(q.get("question_id")),
+                    self._normalize_subquestion_token(q.get("subquestion_id")),
+                )
+                for q in missing
+            }
+            subset = {k: v for k, v in rubric_json.items() if k != "questions"}
+            subset["questions"] = missing
+            prompt_text = self._build_coverage_repair_prompt(
+                json.dumps(subset, separators=(",", ":"), ensure_ascii=False), labels
+            )
+            print(
+                f"[AiGateway] Coverage repair {attempt}/{self.MAX_COVERAGE_REPAIR_ATTEMPTS}: "
+                f"{len(missing)} omitted rubric entr{'y' if len(missing) == 1 else 'ies'} -> {', '.join(labels)}"
+            )
+            started = time.time()
+            try:
+                repaired, usage, duration_ms = self._ai_gateway.grade_student_submission(
+                    pdf_path=student_pdf_path,
+                    submission_id=submission_id,
+                    system_instruction=self._gateway_grading_system_instruction(True),
+                    prompt_text=prompt_text,
+                    response_schema=CompactStudentGradingResult,
+                    max_output_tokens=8000,
+                )
+            except Exception as repair_error:
+                duration_ms = int((time.time() - started) * 1000)
+                self._record_usage_event(
+                    exam_id=exam_id,
+                    batch_id=batch_id,
+                    submission_id=submission_id,
+                    request_purpose="STUDENT_GRADING_REPAIR",
+                    duration_ms=duration_ms,
+                    success=False,
+                    page_count=page_count,
+                    file_size_bytes=file_size,
+                    http_status=getattr(repair_error, "http_status", None),
+                    error_code=f"{type(repair_error).__name__}: {str(repair_error)[:150]}",
+                    model_name=self._ai_gateway.model,
+                    api_key="AI_GATEWAY",
+                )
+                print(f"[AiGateway] Coverage repair failed: {repair_error}")
+                break
+
+            self._record_usage_event(
+                exam_id=exam_id,
+                batch_id=batch_id,
+                submission_id=submission_id,
+                request_purpose="STUDENT_GRADING_REPAIR",
+                duration_ms=duration_ms,
+                success=True,
+                input_tokens=usage.get("input_tokens"),
+                output_tokens=usage.get("output_tokens"),
+                total_tokens=usage.get("total_tokens"),
+                thinking_tokens=usage.get("thinking_tokens"),
+                cached_tokens=usage.get("cached_tokens"),
+                page_count=usage.get("page_count") or page_count,
+                file_size_bytes=file_size,
+                http_status=200,
+                model_name=usage.get("model_name") or self._ai_gateway.model,
+                api_key="AI_GATEWAY",
+                actual_cost_usd=usage.get("cost_usd"),
+            )
+
+            by_key = self._rubric_key_index(rubric_json)
+            by_qid: Dict[str, List[Dict[str, Any]]] = {}
+            for (qid, _sub), question in by_key.items():
+                by_qid.setdefault(qid, []).append(question)
+            already = self._covered_rubric_keys(compact, rubric_json)
+            merged = list(compact.a)
+            for answer in (repaired.a if repaired else []):
+                resolved = self._resolve_rubric_question(answer, by_key, by_qid)
+                if resolved is None:
+                    continue
+                key = (
+                    str(resolved["question_id"]),
+                    self._normalize_subquestion_token(resolved.get("subquestion_id")),
+                )
+                if key not in missing_keys or key in already:
+                    continue
+                merged.append(answer)
+                already.add(key)
+            compact = CompactStudentGradingResult(
+                sn=compact.sn or (repaired.sn if repaired else None),
+                rn=compact.rn or (repaired.rn if repaired else None),
+                a=merged,
+            )
+            missing = self._missing_rubric_questions(compact, rubric_json)
+
+        if missing:
+            print(f"[AiGateway] Coverage repair exhausted: {len(missing)} rubric entries still missing")
+        return compact
 
     @staticmethod
     def _normalize_subquestion_token(value: Optional[str]) -> Optional[str]:

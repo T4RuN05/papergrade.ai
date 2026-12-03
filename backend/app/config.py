@@ -54,6 +54,10 @@ class Settings:
     # Gateway providers reject PDFs, so pages are rasterized; cap at the upload limit.
     AI_GATEWAY_MAX_PAGES: int = int(os.getenv("AI_GATEWAY_MAX_PAGES", "15"))
     AI_GATEWAY_DPI: int = int(os.getenv("AI_GATEWAY_DPI", "120"))
+    # Thinking-token budget sent as `reasoning.max_tokens`. 0 leaves reasoning
+    # uncapped (pre-2026-12 behaviour); a positive value caps hidden reasoning,
+    # which is billed inside completion_tokens.
+    AI_GATEWAY_REASONING_BUDGET: int = int(os.getenv("AI_GATEWAY_REASONING_BUDGET", "0") or 0)
     EVALUATION_STALE_MINUTES: int = int(os.getenv("EVALUATION_STALE_MINUTES", "30"))
     ENABLE_TWO_STAGE_PIPELINE: bool = False
     GRADING_BATCH_SIZE: int = 1

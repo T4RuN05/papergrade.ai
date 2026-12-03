@@ -442,10 +442,14 @@ class GradingService:
             missing_keys = set(questions_dict.keys()) - returned_keys
             total_rubric_q_count = len(questions_dict)
 
-            # CRIT-EVAL-02: Truncated LLM JSON reconciler (> 40% missing triggers retry)
-            if total_rubric_q_count > 0 and (len(missing_keys) / total_rubric_q_count) > 0.40:
+            # CRIT-EVAL-02: Truncated LLM JSON reconciler. Any omitted rubric entry
+            # is an extraction failure: the model must return every entry (with
+            # is_missing=true when unattempted). The gateway path repairs omissions
+            # with a targeted re-ask before persisting, so reaching here means the
+            # repair did not recover the entry and the worker's retry should run.
+            if missing_keys and total_rubric_q_count > 0:
                 raise ValueError(
-                    f"AI extraction truncated: {len(missing_keys)}/{total_rubric_q_count} questions omitted from response (> 40%). Re-evaluating."
+                    f"AI extraction truncated: {len(missing_keys)}/{total_rubric_q_count} questions omitted from response. Re-evaluating."
                 )
 
             # Process each answer from model result
