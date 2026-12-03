@@ -158,6 +158,37 @@ class CompactGradedAnswer(BaseModel):
     x: bool = Field(default=False, description="Whether the answer is missing")
     k: bool = Field(default=False, description="Whether this answer is an extra attempt")
 
+    @model_validator(mode="before")
+    @classmethod
+    def _normalise_unattempted(cls, values: Any) -> Any:
+        """Fill the required compact fields on an unattempted entry.
+
+        The gateway model routinely returns blank rubric entries as
+        ``{'q': 'Q8', 'x': true}`` and omits t/b/c/m/g, which fails validation and
+        kills the whole paper. An entry flagged missing carries no marks by
+        definition, so default those fields instead of rejecting the response.
+        """
+        if not isinstance(values, dict) or not values.get("x"):
+            return values
+        normalised = dict(values)
+        if normalised.get("t") is None:
+            normalised["t"] = ""
+        if normalised.get("b") is None:
+            normalised["b"] = []
+        if normalised.get("m") is None:
+            normalised["m"] = 0.0
+        if normalised.get("g") is None:
+            normalised["g"] = ""
+        criteria = normalised.get("c")
+        if criteria is None:
+            normalised["c"] = []
+        elif isinstance(criteria, list):
+            normalised["c"] = [
+                {**item, "m": 0.0} if isinstance(item, dict) and item.get("m") is None else item
+                for item in criteria
+            ]
+        return normalised
+
 
 class CompactStudentGradingResult(BaseModel):
     sn: Optional[str] = Field(default=None, description="Detected student name")

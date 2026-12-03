@@ -1213,7 +1213,7 @@ Return ONLY those entries, graded exactly as instructed against this subset of t
 
 {rubric_subset_json}
 
-Emit exactly one compact answer object per rubric entry listed above, using the same compact response keys. Do not return any other question. Return only the compact JSON required by the response schema."""
+Emit exactly one compact answer object per rubric entry listed above, using the same compact response keys. Do not return any other question. Every object must carry all required keys: for an entry the student did not attempt, still return `t` (empty string), `b` (empty list), `c` (empty list), `m` (0) and `g` (short reason), with `x` set to true. Return only the compact JSON required by the response schema."""
 
     def _repair_missing_answers(
         self,
@@ -1279,8 +1279,11 @@ Emit exactly one compact answer object per rubric entry listed above, using the 
                     model_name=self._ai_gateway.model,
                     api_key="AI_GATEWAY",
                 )
+                # A malformed repair response must not discard the paper: the
+                # attempt budget is what bounds this loop, so retry the remaining
+                # omitted entries instead of aborting.
                 print(f"[AiGateway] Coverage repair failed: {repair_error}")
-                break
+                continue
 
             self._record_usage_event(
                 exam_id=exam_id,
