@@ -85,7 +85,7 @@ def test_compact_response_expands_to_canonical_grading_result(rubric):
     assert answer.review_reason == "Substitution is missing."
 
 
-def test_compact_response_rejects_criterion_not_in_approved_rubric(rubric):
+def test_compact_response_ignores_criterion_not_in_approved_rubric(rubric):
     compact = CompactStudentGradingResult.model_validate(
         {
             "a": [
@@ -102,12 +102,19 @@ def test_compact_response_rejects_criterion_not_in_approved_rubric(rubric):
         }
     )
 
-    with pytest.raises(ValueError, match="Unknown criterion ID 'C99'"):
-        GeminiGradingClient._expand_compact_grading_result(
-            compact,
-            rubric,
-            "submission-1",
-        )
+    # A stray criterion id must not discard the paper: it is dropped and the
+    # answer is sent to a teacher instead of raising.
+    result = GeminiGradingClient._expand_compact_grading_result(
+        compact,
+        rubric,
+        "submission-1",
+    )
+
+    answer = result.answers[0]
+    assert answer.criterion_scores == []
+    assert answer.needs_review is True
+    assert "C99" in (answer.review_reason or "")
+    assert "not in the approved rubric" in (answer.review_reason or "")
 
 
 def test_compact_response_recovers_swapped_criterion_fields(rubric):

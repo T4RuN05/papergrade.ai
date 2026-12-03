@@ -95,37 +95,46 @@ def _build_rubric_question_map(
     }
 
 
-def _enforce_evidence_grounding_and_verdict(
-    awarded_marks: float,
-    max_marks: float,
-    evidence: str,
-    extracted_student_answer: str,
-    grading_rationale: Optional[str] = None,
-) -> float:
+UNVERIFIED_EVIDENCE_PREFIX = "UNVERIFIED: quote not found in transcription | "
+
+
+def _sequence_tokens(text: str) -> List[str]:
+    """Alphanumeric tokens with subscripts folded in (``n_1`` -> ``n1``)."""
+    return re.findall(r"[a-z0-9]{2,}", (text or "").lower().replace("_", ""))
+
+
+def _is_token_subsequence(needle: List[str], haystack: List[str], max_span: int = 30) -> bool:
+    """True when every token of ``needle`` appears in ``haystack`` in order, gaps allowed.
+
+    Models quote conclusions rather than verbatim spans: the student writes
+    ``n1 = v/l = 2n`` and the model cites ``n1 = 2n``. Order-preserving token
+    matching grounds those elided equations, which no substring test can. The
+    match must also stay inside ``max_span`` transcript tokens, so two unrelated
+    words on opposite ends of a page cannot ground a fabricated quote.
     """
-    Deterministic kill-switch:
-    1. Forces 0.0 marks if evidence does not start with 'PASS' or contains failure markers.
-    2. Forces 0.0 marks if the quoted text is missing or fabricated (not in extracted_student_answer).
-       Applies pre-normalization of newlines, LaTeX command stripping, multi-segment equation
-       matching (e.g. 3r=7, q-1=-4, 2p+3=1), token-bag matching, and affirmative rationale fallback.
-    3. Rounds valid marks to nearest 0.5 step within [0.0, max_marks].
+    if len(needle) < 2:
+        return False
+    start = None
+    index = 0
+    for position, token in enumerate(haystack):
+        if token != needle[index]:
+            continue
+        if index == 0:
+            start = position
+        index += 1
+        if index == len(needle):
+            return (position - start) <= max_span
+    return False
+
+
+def _quote_grounding_status(ev: str, extracted_student_answer: str) -> str:
+    """Classify a verdict's QUOTE against the transcript.
+
+    Returns ``"grounded"`` (the quote is in the transcript), ``"rejected"``
+    (the evidence itself states a hard failure) or ``"unverified"`` (the quote
+    cannot be located, which is not proof that the answer is wrong).
     """
-    ev = (evidence or "").strip()
     ev_upper = ev.upper()
-
-    # Rule 1: Explicit FAIL / MISSING / NOT FOUND check
-    if (
-        ev_upper.startswith("FAIL")
-        or ev_upper.startswith("MISSING")
-        or "FAILED:" in ev_upper
-        or "NOT FOUND" in ev_upper
-    ):
-        return 0.0
-
-    if not (ev_upper.startswith("PASS") or ev_upper.startswith("PARTIAL")):
-        return 0.0
-
-    # Rule 2: Verify QUOTE substring exists in extracted_student_answer
     is_visual_or_diagram_tag = bool(
         "[diagram" in ev_upper
         or "visual:" in ev_upper
@@ -136,113 +145,192 @@ def _enforce_evidence_grounding_and_verdict(
         ev,
         flags=re.IGNORECASE,
     )
-    if not quote_match and not is_visual_or_diagram_tag:
-        # Grounding invariant: Every PASS or PARTIAL verdict must cite a direct quote or visual evidence tag
-        return 0.0
+    if not quote_match:
+        # Visual evidence tags are grounded by construction; anything else without
+        # a quote cannot be checked either way.
+        return "grounded" if is_visual_or_diagram_tag else "unverified"
 
-    if quote_match:
-        raw_quote = (quote_match.group(1) or quote_match.group(2) or quote_match.group(3) or "").strip()
-        norm_quote = " ".join(_normalize_newlines(raw_quote).lower().split())
-        norm_transcript = " ".join(_normalize_newlines(extracted_student_answer or "").lower().split())
+    raw_quote = (quote_match.group(1) or quote_match.group(2) or quote_match.group(3) or "").strip()
+    norm_quote = " ".join(_normalize_newlines(raw_quote).lower().split())
+    norm_transcript = " ".join(_normalize_newlines(extracted_student_answer or "").lower().split())
 
-        if norm_quote in {"", "none", "missing", "n/a", "null"}:
-            return 0.0
+    if norm_quote in {"none", "missing", "n/a", "null"}:
+        return "rejected"
+    if not norm_quote:
+        return "unverified"
 
-        # Allow visual diagram evidence verified from attached crop or [DIAGRAM: ...] tags
-        is_visual_or_diagram = (
-            norm_quote.startswith("[diagram")
-            or norm_quote.startswith("visual:")
-            or norm_quote.startswith("[visual")
+    # Allow visual diagram evidence verified from attached crop or [DIAGRAM: ...] tags
+    is_visual_or_diagram = (
+        norm_quote.startswith("[diagram")
+        or norm_quote.startswith("visual:")
+        or norm_quote.startswith("[visual")
+    )
+
+    if is_visual_or_diagram:
+        # Deterministic Diagram Audit: enforce quality and labelling invariants
+        if 'labels_present: "none"' in norm_quote or 'labels_present: none' in norm_quote or 'labels_present: []' in norm_quote:
+            # If evidence or student transcript explicitly states no labels were drawn
+            if "label" in ev_upper:
+                return "rejected"
+        if 'sketch_quality: "crude_outline"' in norm_quote or 'sketch_quality: "bare_minimal"' in norm_quote or 'sketch_quality: "illegible"' in norm_quote:
+            if "neat" in ev_upper or "detailed" in ev_upper or "correct sketch" in ev_upper:
+                return "rejected"
+        return "grounded"
+
+    # If quote is > 6 chars and not a literal substring of the transcript, check
+    # alphanumeric & segment matches
+    if len(norm_quote) <= 6 or norm_quote in norm_transcript:
+        return "grounded"
+
+    clean_quote_str = _clean_math_and_latex(raw_quote)
+    clean_transcript_str = _clean_math_and_latex(extracted_student_answer or "")
+
+    clean_t = re.sub(r'[^a-z0-9]', '', clean_transcript_str.lower())
+    clean_q = re.sub(r'[^a-z0-9]', '', clean_quote_str.lower())
+    if not clean_t:
+        return "unverified"
+
+    # Check 1: direct alphanumeric match
+    is_grounded = bool(clean_q and clean_q in clean_t)
+
+    # Check 2: Multi-Segment Matching (equations separated by commas, semicolons, newlines, 'and', arrows, etc.)
+    if not is_grounded:
+        segments = [
+            s.strip()
+            for s in re.split(
+                r'[,;\n\r\|]|\band\b|\.{3,}|\u2026|\\rightarrow|->',
+                clean_quote_str,
+                flags=re.IGNORECASE
+            )
+            if s.strip()
+        ]
+        if len(segments) > 1:
+            valid_segs = 0
+            matched_segs = 0
+            for seg in segments:
+                clean_seg = re.sub(r'[^a-z0-9]', '', seg.lower())
+                if len(clean_seg) >= 2:
+                    valid_segs += 1
+                    if clean_seg in clean_t:
+                        matched_segs += 1
+                    else:
+                        words = seg.split()
+                        if len(words) >= 2:
+                            sub_clean = re.sub(r'[^a-z0-9]', '', ' '.join(words[:4]).lower())
+                            if sub_clean and sub_clean in clean_t:
+                                matched_segs += 1
+            if valid_segs > 0:
+                if matched_segs == valid_segs or (valid_segs >= 3 and matched_segs >= int(valid_segs * 0.66)):
+                    is_grounded = True
+
+    # Check 3: Token-Bag Matching for multi-variable / multi-equation quotes
+    if not is_grounded:
+        tokens = [w for w in re.findall(r'[a-z0-9]+', clean_quote_str.lower()) if len(w) >= 2]
+        if len(tokens) >= 3:
+            matched_tokens = sum(1 for tok in tokens if tok in clean_t)
+            if matched_tokens / len(tokens) >= 0.70:
+                is_grounded = True
+
+    # Check 4: anchor prefix (at least 3-4 consecutive words or 8 chars from start of quote)
+    if not is_grounded:
+        words = clean_quote_str.split()
+        if len(words) >= 3:
+            head_clean = re.sub(r'[^a-z0-9]', '', ' '.join(words[:4]).lower())
+            if len(head_clean) >= 8 and head_clean in clean_t:
+                is_grounded = True
+
+    # Check 5: ordered token subsequence, so an elided equation still grounds
+    # ("n1 = 2n" against "n1 = v/l = 2n").
+    if not is_grounded:
+        is_grounded = _is_token_subsequence(
+            _sequence_tokens(clean_quote_str), _sequence_tokens(clean_transcript_str)
         )
 
-        if is_visual_or_diagram:
-            # Deterministic Diagram Audit: enforce quality and labelling invariants
-            if 'labels_present: "none"' in norm_quote or 'labels_present: none' in norm_quote or 'labels_present: []' in norm_quote:
-                # If evidence or student transcript explicitly states no labels were drawn
-                if "label" in ev_upper:
-                    return 0.0
-            if 'sketch_quality: "crude_outline"' in norm_quote or 'sketch_quality: "bare_minimal"' in norm_quote or 'sketch_quality: "illegible"' in norm_quote:
-                if "neat" in ev_upper or "detailed" in ev_upper or "correct sketch" in ev_upper:
-                    return 0.0
-        else:
-            # If quote is > 6 chars and not a literal substring of the transcript, check alphanumeric & segment matches
-            if len(norm_quote) > 6 and norm_quote not in norm_transcript:
-                clean_quote_str = _clean_math_and_latex(raw_quote)
-                clean_transcript_str = _clean_math_and_latex(extracted_student_answer or "")
+    return "grounded" if is_grounded else "unverified"
 
-                clean_t = re.sub(r'[^a-z0-9]', '', clean_transcript_str.lower())
-                clean_q = re.sub(r'[^a-z0-9]', '', clean_quote_str.lower())
-                if not clean_t:
-                    return 0.0
 
-                # Check 1: direct alphanumeric match
-                is_grounded = bool(clean_q and clean_q in clean_t)
+def _evaluate_criterion(
+    awarded_marks: float,
+    max_marks: float,
+    evidence: str,
+    extracted_student_answer: str,
+    grading_rationale: Optional[str] = None,
+) -> Tuple[float, str, bool]:
+    """Score one criterion, returning ``(marks, evidence_for_storage, needs_review)``.
 
-                # Check 2: Multi-Segment Matching (equations separated by commas, semicolons, newlines, 'and', arrows, etc.)
-                if not is_grounded:
-                    segments = [
-                        s.strip()
-                        for s in re.split(
-                            r'[,;\n\r\|]|\band\b|\.{3,}|\u2026|\\rightarrow|->',
-                            clean_quote_str,
-                            flags=re.IGNORECASE
-                        )
-                        if s.strip()
-                    ]
-                    if len(segments) > 1:
-                        valid_segs = 0
-                        matched_segs = 0
-                        for seg in segments:
-                            clean_seg = re.sub(r'[^a-z0-9]', '', seg.lower())
-                            if len(clean_seg) >= 2:
-                                valid_segs += 1
-                                if clean_seg in clean_t:
-                                    matched_segs += 1
-                                else:
-                                    words = seg.split()
-                                    if len(words) >= 2:
-                                        sub_clean = re.sub(r'[^a-z0-9]', '', ' '.join(words[:4]).lower())
-                                        if sub_clean and sub_clean in clean_t:
-                                            matched_segs += 1
-                        if valid_segs > 0:
-                            if matched_segs == valid_segs or (valid_segs >= 3 and matched_segs >= int(valid_segs * 0.66)):
-                                is_grounded = True
+    1. Explicit FAIL / MISSING / NOT FOUND evidence pays 0.0 and needs no review.
+    2. A grounded PASS pays the criterion's full marks; a grounded PARTIAL is
+       clamped to [0.0, max_marks] and snapped to 0.5 steps.
+    3. A quote that cannot be located no longer zeroes the criterion silently:
+       the model's marks are kept, the stored evidence is prefixed
+       ``UNVERIFIED:`` and the answer is flagged for teacher review. A grounding
+       failure is not evidence that the answer is wrong.
+    """
+    ev = (evidence or "").strip()
+    ev_upper = ev.upper()
+    max_m = float(max_marks or 0.0)
 
-                # Check 3: Token-Bag Matching for multi-variable / multi-equation quotes
-                if not is_grounded:
-                    tokens = [w for w in re.findall(r'[a-z0-9]+', clean_quote_str.lower()) if len(w) >= 2]
-                    if len(tokens) >= 3:
-                        matched_tokens = sum(1 for tok in tokens if tok in clean_t)
-                        if matched_tokens / len(tokens) >= 0.70:
-                            is_grounded = True
+    model_marks = max(0.0, min(float(awarded_marks or 0.0), max_m))
 
-                # Check 4: anchor prefix (at least 3-4 consecutive words or 8 chars from start of quote)
-                if not is_grounded:
-                    words = clean_quote_str.split()
-                    if len(words) >= 3:
-                        head_clean = re.sub(r'[^a-z0-9]', '', ' '.join(words[:4]).lower())
-                        if len(head_clean) >= 8 and head_clean in clean_t:
-                            is_grounded = True
+    # Rule 1: Explicit FAIL / MISSING / NOT FOUND check
+    if (
+        ev_upper.startswith("FAIL")
+        or ev_upper.startswith("MISSING")
+        or "FAILED:" in ev_upper
+        or "NOT FOUND" in ev_upper
+    ):
+        return 0.0, ev, False
 
-                if not is_grounded:
-                    return 0.0
+    status = _quote_grounding_status(ev, extracted_student_answer)
+    if status == "rejected":
+        return 0.0, ev, False
+    if status == "unverified":
+        return (
+            round(model_marks * 2.0) / 2.0,
+            UNVERIFIED_EVIDENCE_PREFIX + ev,
+            True,
+        )
+
+    # Rule 2: A malformed verdict that still cites a locatable quote cannot be
+    # paid as PASS, but it is not silently zeroed either.
+    if not (ev_upper.startswith("PASS") or ev_upper.startswith("PARTIAL")):
+        return round(model_marks * 2.0) / 2.0, ev, True
 
     # Rule 3: A grounded PASS verdict means the criterion was fully met, so it always
     # pays the criterion's full marks. Models previously returned PASS with half marks.
     if ev_upper.startswith("PASS"):
-        clamped = float(max_marks)
+        clamped = max_m
     else:
         # PARTIAL: clamp to [0.0, max_marks] and snap to discrete 0.5 increments
-        clamped = max(0.0, min(float(awarded_marks), float(max_marks)))
-        if clamped >= float(max_marks) and float(max_marks) >= 1.0:
-            clamped = float(max_marks) - 0.5
-        elif clamped <= 0.0 and float(max_marks) >= 0.5:
+        clamped = model_marks
+        if clamped >= max_m and max_m >= 1.0:
+            clamped = max_m - 0.5
+        elif clamped <= 0.0 and max_m >= 0.5:
             clamped = 0.5
-    return round(clamped * 2.0) / 2.0
+    return round(clamped * 2.0) / 2.0, ev, False
+
+
+def _enforce_evidence_grounding_and_verdict(
+    awarded_marks: float,
+    max_marks: float,
+    evidence: str,
+    extracted_student_answer: str,
+    grading_rationale: Optional[str] = None,
+) -> float:
+    """Marks-only view of :func:`_evaluate_criterion` (kept for existing callers)."""
+    marks, _evidence, _needs_review = _evaluate_criterion(
+        awarded_marks=awarded_marks,
+        max_marks=max_marks,
+        evidence=evidence,
+        extracted_student_answer=extracted_student_answer,
+        grading_rationale=grading_rationale,
+    )
+    return marks
 
 
 class GradingService:
     _enforce_evidence_grounding_and_verdict = staticmethod(_enforce_evidence_grounding_and_verdict)
+    _evaluate_criterion = staticmethod(_evaluate_criterion)
 
     @staticmethod
     def apply_best_of_n_and_compute_totals(
@@ -468,27 +556,44 @@ class GradingService:
                 raw_awarded = ans.awarded_marks
                 validated_awarded = max(0.0, min(float(raw_awarded), max_m))
 
-                # Invariant 2: Criterion-level validation with deterministic kill-switch
+                # Invariant 2: Criterion-level validation. An unverifiable quote no
+                # longer zeroes the criterion silently: the marks are kept and the
+                # answer is flagged, so the card can never show PASS next to 0.
                 validated_crit_scores = []
+                unverified_criteria: List[str] = []
                 if ans.is_missing:
                     validated_awarded = 0.0
                 elif ans.criterion_scores:
                     crit_sum = 0.0
                     for c in ans.criterion_scores:
                         c_max = float(c.max_marks)
-                        c_awarded = _enforce_evidence_grounding_and_verdict(
+                        c_awarded, c_evidence, c_unverified = _evaluate_criterion(
                             awarded_marks=c.awarded_marks,
                             max_marks=c_max,
                             evidence=c.evidence,
                             extracted_student_answer=ans.extracted_student_answer,
                             grading_rationale=ans.grading_rationale
                         )
+                        if c_unverified:
+                            unverified_criteria.append(str(c.criterion_id))
                         crit_sum += c_awarded
-                        validated_crit_scores.append((c.criterion_id, c.description, c_max, c_awarded, c.evidence))
+                        validated_crit_scores.append((c.criterion_id, c.description, c_max, c_awarded, c_evidence))
                     validated_awarded = max(0.0, min(crit_sum, max_m))
 
+                answer_needs_review = bool(ans.needs_review)
+                answer_review_reason = ans.review_reason
+                if unverified_criteria:
+                    answer_needs_review = True
+                    note = (
+                        f"Unverified evidence for criterion(s) {', '.join(unverified_criteria)}: "
+                        "quote not found in transcription, model marks kept."
+                    )
+                    answer_review_reason = (
+                        f"{answer_review_reason}; {note}" if answer_review_reason else note
+                    )
+
                 total_awarded_submission += validated_awarded
-                if ans.needs_review:
+                if answer_needs_review:
                     has_needs_review = True
 
                 def _clean_str(val):
@@ -509,8 +614,8 @@ class GradingService:
                     grading_rationale=_clean_str(ans.grading_rationale),
                     transcription_uncertainty=ans.transcription_uncertainty,
                     grading_uncertainty=ans.grading_uncertainty,
-                    needs_review=1 if ans.needs_review else 0,
-                    review_reason=_clean_str(ans.review_reason),
+                    needs_review=1 if answer_needs_review else 0,
+                    review_reason=_clean_str(answer_review_reason),
                     is_missing=1 if ans.is_missing else 0,
                     is_manual_override=0,
                     created_at=now,
