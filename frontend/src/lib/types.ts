@@ -120,6 +120,7 @@ export interface GradedAnswer {
   max_marks: number;
   awarded_marks: number;
   grading_rationale: string;
+  revaluation_note?: string;
   transcription_uncertainty: number;
   grading_uncertainty: number;
   needs_review: boolean;

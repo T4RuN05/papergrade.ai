@@ -219,13 +219,27 @@ class SingleAnswerReevaluationResult(BaseModel):
     refined_student_text: str = Field(description="Corrected/clarified transcription of student handwriting in the cropped region")
     criteria_scores: List[ReevaluatedCriterionScore] = Field(description="Updated criteria scores and evidence for this question")
     total_awarded_marks: float = Field(ge=0.0, description="Total awarded marks for this question")
-    updated_rationale: str = Field(description="Clear explanation of how the teacher guidance was applied and why marks were awarded")
+    updated_rationale: str = Field(
+        description=(
+            "General academic explanation of why these marks were awarded, written from scratch "
+            "and independent of any teacher request: what the student did and which criteria it satisfies"
+        )
+    )
+    guidance_explanation: str = Field(
+        default="",
+        description=(
+            "How the teacher's guidance/correction request was interpreted and what it changed "
+            "(e.g. handwriting re-read, a criterion moved from PARTIAL to PASS). Empty when no "
+            "teacher guidance was supplied. Never part of updated_rationale."
+        )
+    )
     adjustment_summary: str = Field(description="One-sentence concise summary of the re-evaluation adjustment")
 
 class ManualEditAnswerRequest(BaseModel):
     awarded_marks: Optional[float] = None
     extracted_text: Optional[str] = None
     grading_rationale: Optional[str] = None
+    revaluation_note: Optional[str] = None
     question_id: Optional[str] = None
     subquestion_id: Optional[str] = None
     needs_review: Optional[bool] = None

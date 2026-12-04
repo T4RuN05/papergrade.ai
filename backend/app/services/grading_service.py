@@ -1062,6 +1062,7 @@ class GradingService:
                 "max_marks": a.max_marks,
                 "awarded_marks": a.awarded_marks,
                 "grading_rationale": a.grading_rationale,
+                "revaluation_note": a.revaluation_note or "",
                 "transcription_uncertainty": a.transcription_uncertainty,
                 "grading_uncertainty": a.grading_uncertainty,
                 "needs_review": bool(a.needs_review),
@@ -1217,6 +1218,30 @@ class GradingService:
                     created_at=now
                 ))
 
+            if edit_req.revaluation_note is not None and edit_req.revaluation_note != (old_ans.revaluation_note or ""):
+                audit_entries.append(AuditLog(
+                    id=str(uuid.uuid4()),
+                    user_id=reviewer_id,
+                    submission_id=submission_id,
+                    answer_id=answer_id,
+                    field_name="revaluation_note",
+                    old_value=old_ans.revaluation_note or "",
+                    new_value=edit_req.revaluation_note,
+                    reason=edit_req.reason,
+                    edited_by=reviewer_id,
+                    action="MANUAL_EDIT",
+                    resource_type="ANSWER",
+                    resource_id=submission_id,
+                    details_json=json.dumps({
+                        "answer_id": answer_id,
+                        "field_name": "revaluation_note",
+                        "old_value": old_ans.revaluation_note or "",
+                        "new_value": edit_req.revaluation_note,
+                        "reason": edit_req.reason
+                    }),
+                    created_at=now
+                ))
+
             if edit_req.question_id is not None and edit_req.question_id != old_ans.question_id:
                 audit_entries.append(AuditLog(
                     id=str(uuid.uuid4()),
@@ -1255,6 +1280,8 @@ class GradingService:
             old_ans.awarded_marks = new_awarded
             old_ans.extracted_text = new_text
             old_ans.grading_rationale = new_rationale
+            if edit_req.revaluation_note is not None:
+                old_ans.revaluation_note = edit_req.revaluation_note
             old_ans.question_id = new_qid
             old_ans.needs_review = new_needs_review
             old_ans.is_manual_override = 1
@@ -1450,7 +1477,21 @@ class GradingService:
 
         # Re-export annotated PDF asynchronously in background
         GradingService.trigger_background_export_pdf(submission_id)
-        return GradingService.get_submission_details(submission_id)
+        # Compact payload: the caller already has the submission and only needs the
+        # saved box. Serializing the whole submission here cost ~0.4s per drag on a
+        # remote Postgres and pushed ~100 KB back to the browser for every drop.
+        return {
+            "submission_id": submission_id,
+            "answer_id": ans_id,
+            "region": {
+                "id": actual_region_id,
+                "page_number": edit_req.page_number,
+                "x": edit_req.x,
+                "y": edit_req.y,
+                "width": edit_req.width,
+                "height": edit_req.height,
+            },
+        }
 
     @staticmethod
     def delete_region(submission_id: str, region_id: str, reviewer_id: str = "teacher") -> Dict[str, Any]:
@@ -1532,7 +1573,11 @@ class GradingService:
             session.commit()
 
         GradingService.trigger_background_export_pdf(submission_id)
-        return GradingService.get_submission_details(submission_id)
+        return {
+            "submission_id": submission_id,
+            "answer_id": ans_id,
+            "deleted_region_id": region_id,
+        }
 
     @staticmethod
     def clear_all_review_flags(submission_id: str, reviewer: str = "teacher") -> Dict[str, Any]:
@@ -1855,6 +1900,7 @@ class GradingService:
             "proposed_extracted_text": result.refined_student_text,
             "previous_rationale": old_ans_grading_rationale,
             "proposed_rationale": result.updated_rationale,
+            "proposed_guidance_explanation": result.guidance_explanation,
             "adjustment_summary": result.adjustment_summary,
             "proposed_criteria_scores": [
                 {

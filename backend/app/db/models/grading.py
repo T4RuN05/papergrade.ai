@@ -80,6 +80,9 @@ class Answer(Base, UpdatedTimestampMixin):
     max_marks: Mapped[float] = mapped_column(REAL, nullable=False, default=0.0)
     awarded_marks: Mapped[float] = mapped_column(REAL, nullable=False, default=0.0)
     grading_rationale: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # Note from a secondary re-evaluation about how the teacher's request was applied.
+    # Kept separate from grading_rationale, which stays the general explanation.
+    revaluation_note: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
     transcription_uncertainty: Mapped[float] = mapped_column(REAL, nullable=False, default=0.0)
     grading_uncertainty: Mapped[float] = mapped_column(REAL, nullable=False, default=0.0)
     needs_review: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

@@ -140,15 +140,28 @@ export default function GradingPage() {
   ) => {
     if (!submission) return;
     try {
-      const updatedSub = await api.editRegion(submission.id, regionId, coords);
-      if (updatedSub && updatedSub.answers) {
-        handleUpdated(updatedSub);
+      const result = await api.editRegion(submission.id, regionId, coords);
+      if (result && result.answers) {
+        handleUpdated(result);
       } else {
-        await queryClient.invalidateQueries({
+        // Region edits answer with just the saved box; paint it locally so the
+        // canvas settles immediately, then refresh the full submission behind.
+        applyLocalAnswersPatch((answers) =>
+          answers.map((ans) => {
+            const regions = ans.regions || [];
+            const owns = regions.some((r) => r.id === regionId) || ans.id === result?.answer_id;
+            if (!owns) return ans;
+            const patchedRegions = regions.length
+              ? regions.map((r) => (r.id === regionId ? { ...r, ...coords } : r))
+              : [{ id: regionId, ...coords } as any];
+            return { ...ans, regions: patchedRegions, page_number: coords.page_number };
+          })
+        );
+        queryClient.invalidateQueries({
           queryKey: queryKeys.submissions.detail(submission.id),
         });
       }
-      toast.success("Bounding box updated & student crop regenerated.", {
+      toast.success("Bounding box saved.", {
         title: "Bounding Box Saved",
       });
     } catch (err: any) {
@@ -160,11 +173,23 @@ export default function GradingPage() {
   const handleDeleteRegion = async (regionId: string) => {
     if (!submission) return;
     try {
-      const updatedSub = await api.deleteRegion(submission.id, regionId);
-      if (updatedSub && updatedSub.answers) {
-        handleUpdated(updatedSub);
+      const result = await api.deleteRegion(submission.id, regionId);
+      if (result && result.answers) {
+        handleUpdated(result);
       } else {
-        await queryClient.invalidateQueries({
+        applyLocalAnswersPatch((answers) =>
+          answers.map((ans) => {
+            const regions = ans.regions || [];
+            if (!regions.some((r) => r.id === regionId)) return ans;
+            const remaining = regions.filter((r) => r.id !== regionId);
+            return {
+              ...ans,
+              regions: remaining,
+              is_missing: remaining.length === 0 ? true : ans.is_missing,
+            };
+          })
+        );
+        queryClient.invalidateQueries({
           queryKey: queryKeys.submissions.detail(submission.id),
         });
       }
@@ -191,6 +216,20 @@ export default function GradingPage() {
           _lastUpdated: (freshAns as any)._lastUpdated || Date.now(),
         });
       }
+    }
+  };
+
+  // Merge a local answer mutation into the submission without re-downloading it.
+  const applyLocalAnswersPatch = (mutate: (answers: GradedAnswer[]) => GradedAnswer[]) => {
+    if (!submission) return;
+    const stamp = Date.now();
+    const answers = mutate(submission.answers || []);
+    const patched = { ...submission, answers } as Submission;
+    setLocalSubmission(patched);
+    queryClient.setQueryData(queryKeys.submissions.detail(submissionId), patched);
+    if (selectedAnswer) {
+      const fresh = answers.find((a) => a.id === selectedAnswer.id);
+      if (fresh) setSelectedAnswer({ ...fresh, _lastUpdated: stamp });
     }
   };
 

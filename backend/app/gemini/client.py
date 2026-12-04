@@ -1570,7 +1570,8 @@ Emit exactly one compact answer object per rubric entry listed above, using the 
                 refined_student_text=previous_extracted_text or "Sample student response",
                 criteria_scores=mock_crit,
                 total_awarded_marks=total_m,
-                updated_rationale=f"Offline mock re-evaluation with teacher guidance: {teacher_prompt or 'None'}",
+                updated_rationale=f"Offline mock general reasoning: awarded {total_m}/{max_marks} marks against the approved criteria.",
+                guidance_explanation=f"Offline mock guidance note: {teacher_prompt or 'none supplied'}",
                 adjustment_summary=f"Re-evaluated via mock: awarded {total_m}/{max_marks} marks."
             )
             event_id = self._record_usage_event(

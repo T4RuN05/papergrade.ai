@@ -49,6 +49,7 @@ export function GradingModal({
   const [awardedMarks, setAwardedMarks] = useState<number>(answer?.awarded_marks || 0);
   const [extractedText, setExtractedText] = useState<string>(answer?.extracted_text || "");
   const [rationale, setRationale] = useState<string>(answer?.grading_rationale || "");
+  const [revaluationNote, setRevaluationNote] = useState<string>(answer?.revaluation_note || "");
   const [needsReview, setNeedsReview] = useState<boolean>(answer?.needs_review || false);
   const [editReason, setEditReason] = useState<string>("");
   const [showTranscriptionMath, setShowTranscriptionMath] = useState<boolean>(true);
@@ -160,6 +161,7 @@ export function GradingModal({
       setAwardedMarks(answer.awarded_marks || 0);
       setExtractedText(answer.extracted_text || "");
       setRationale(answer.grading_rationale || "");
+      setRevaluationNote(answer.revaluation_note || "");
       setNeedsReview(Boolean(answer.needs_review));
       setCriterionScores(answer.criterion_scores || []);
       setEditReason("");
@@ -212,6 +214,7 @@ export function GradingModal({
         awarded_marks: Number(awardedMarks),
         extracted_text: extractedText,
         grading_rationale: rationale,
+        revaluation_note: revaluationNote,
         needs_review: needsReview,
         reason: editReason || "Teacher manual correction in grading modal",
         criterion_scores: criterionScores,
@@ -259,6 +262,7 @@ export function GradingModal({
     setAwardedMarks(Number(reevalResult.proposed_awarded_marks));
     setExtractedText(reevalResult.proposed_extracted_text || extractedText);
     setRationale(reevalResult.proposed_rationale || rationale);
+    setRevaluationNote(reevalResult.proposed_guidance_explanation || revaluationNote);
     setEditReason(
       `AI Second Opinion (Gemini 3.5 Flash Lite): ${reevalResult.adjustment_summary || "Adjusted with teacher guidance"}`
     );
@@ -755,6 +759,26 @@ export function GradingModal({
                 )}
               </div>
 
+              {/* Re-evaluation note: what the teacher's request changed, kept out of the rationale */}
+              {(revaluationNote || reevalResult?.proposed_guidance_explanation) && (
+                <div className="notion-card p-4 space-y-2">
+                  <span className="notion-section-title text-sm text-ink flex items-center gap-2">
+                    <HelpCircle className="h-4 w-4 text-primary" />
+                    Re-evaluation Note (Teacher Request)
+                  </span>
+                  <p className="text-[11px] text-ink-muted leading-relaxed">
+                    How the guidance request was interpreted and what it changed. This is kept separate from the general grading explanation above.
+                  </p>
+                  <textarea
+                    rows={3}
+                    value={revaluationNote}
+                    onChange={(e) => setRevaluationNote(e.target.value)}
+                    placeholder="e.g. Handwriting re-read; criterion C2 moved from PARTIAL to PASS..."
+                    className="w-full rounded-xs border border-hairline bg-canvas-soft focus:bg-surface p-3 text-xs text-ink focus:border-primary focus:outline-none leading-relaxed transition-colors font-sans"
+                  />
+                </div>
+              )}
+
               {/* Uncertainty Gauges */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="notion-card p-3.5">
@@ -1002,6 +1026,19 @@ export function GradingModal({
                       </span>
                       <div className="p-3 rounded-xs border border-hairline bg-canvas-soft text-xs text-ink leading-relaxed">
                         <MathText text={reevalResult.proposed_rationale} />
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Teacher Guidance Applied */}
+                  {reevalResult.proposed_guidance_explanation && (
+                    <div className="space-y-1.5">
+                      <span className="text-xs font-semibold text-ink flex items-center gap-1.5">
+                        <HelpCircle className="h-3.5 w-3.5 text-primary" />
+                        Teacher Guidance Applied
+                      </span>
+                      <div className="p-3 rounded-xs border border-hairline bg-canvas-soft text-xs text-ink leading-relaxed">
+                        <MathText text={reevalResult.proposed_guidance_explanation} />
                       </div>
                     </div>
                   )}

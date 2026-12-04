@@ -283,7 +283,7 @@ export default function RevaluationDeskPage() {
         ...coords,
         reason: "Evaluator adjusted bounding box during revaluation review",
       });
-      toast.success("Bounding box updated and student crop regenerated!", { title: "Region Saved" });
+      toast.success("Bounding box saved.", { title: "Region Saved" });
 
       const timestamp = Date.now();
       const baseSub = updatedSub && updatedSub.answers ? updatedSub : submission;
