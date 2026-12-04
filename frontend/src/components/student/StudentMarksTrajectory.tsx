@@ -197,29 +197,14 @@ export function StudentMarksTrajectory({ submissions }: StudentMarksTrajectoryPr
     [maxY, plotH, padTop]
   );
 
-  const timeDomain = useMemo(() => {
-    if (count < 2) return null;
-    const times = points.map((p) => p.timeMs).filter((t) => Number.isFinite(t));
-    if (times.length < 2) return null;
-    const min = Math.min(...times);
-    const max = Math.max(...times);
-    if (max - min < 6 * 60 * 60 * 1000) return null;
-    return { min, max };
-  }, [points, count]);
-
+  // Always use evenly-spaced index positions — time gaps between exams should
+  // never affect horizontal spacing; dates are shown as labels only.
   const getX = useCallback(
     (idx: number) => {
       if (count <= 1) return padLeft + plotW / 2;
-      if (timeDomain) {
-        const t = points[idx]?.timeMs ?? Number.NaN;
-        if (Number.isFinite(t)) {
-          const frac = (t - timeDomain.min) / (timeDomain.max - timeDomain.min);
-          return padLeft + Math.max(0, Math.min(1, frac)) * plotW;
-        }
-      }
       return padLeft + (idx / (count - 1)) * plotW;
     },
-    [count, timeDomain, points, plotW, padLeft]
+    [count, plotW, padLeft]
   );
 
   const getPointDelay = useCallback(
