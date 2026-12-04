@@ -24,7 +24,19 @@ export function RouteGuard({ children }: RouteGuardProps) {
 
   useEffect(() => {
     setMounted(true);
+    // Rehydrate persisted collapse state after mount to avoid SSR mismatch
+    try {
+      setSidebarCollapsed(localStorage.getItem("pg_sidebar_collapsed") === "1");
+    } catch {}
   }, []);
+
+  const handleToggleCollapse = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try { localStorage.setItem("pg_sidebar_collapsed", next ? "1" : "0"); } catch {}
+      return next;
+    });
+  };
 
   // User & token resolution gated on mounted so SSR and initial hydration match cleanly
   const syncUser = useMemo(() => {
@@ -241,7 +253,7 @@ export function RouteGuard({ children }: RouteGuardProps) {
           mobileOpen={mobileSidebarOpen}
           onCloseMobile={() => setMobileSidebarOpen(false)}
           collapsed={sidebarCollapsed}
-          onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
+          onToggleCollapse={handleToggleCollapse}
         />
 
         <div className="flex-1 flex flex-col min-w-0">
