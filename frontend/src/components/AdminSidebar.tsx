@@ -28,6 +28,7 @@ import {
   Loader2,
   PanelLeftClose,
   PanelLeftOpen,
+  Mail,
 } from "lucide-react";
 import { api, getAuthToken, setStoredUser } from "@/lib/api";
 import { Skeleton } from "./ui";
@@ -93,6 +94,13 @@ export function AdminSidebar({ mobileOpen = false, onCloseMobile, collapsed = fa
           label: "Issue Reports",
           icon: LifeBuoy,
           badge: "Support",
+          show: isRootAdmin,
+        },
+        {
+          href: "/admin/email-logs",
+          label: "Email Audit Log",
+          icon: Mail,
+          badge: null,
           show: isRootAdmin,
         },
       ],

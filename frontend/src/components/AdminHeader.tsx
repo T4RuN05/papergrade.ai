@@ -37,6 +37,9 @@ export function AdminHeader({ onOpenMobileSidebar }: AdminHeaderProps) {
     if (pathname.startsWith("/admin/tenancy")) {
       return { group: "Workspace", segments: [{ label: "Institutes & Branches" }] };
     }
+    if (pathname.startsWith("/admin/email-logs")) {
+      return { group: "Workspace", segments: [{ label: "Email Audit Log" }] };
+    }
     if (pathname.startsWith("/branch/batches")) {
       return { group: "Academic Operations", segments: [{ label: "Batches & Roster" }] };
     }

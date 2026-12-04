@@ -283,3 +283,29 @@ export function useBenchmarks(examId: string) {
     staleTime: 30 * 1000,
   });
 }
+
+// ============================================================================
+// EMAIL AUDIT LOG
+// ============================================================================
+
+export function useEmailLogs(params: {
+  direction?: string;
+  email_type?: string;
+  status?: string;
+  search?: string;
+  page?: number;
+  page_size?: number;
+} = {}) {
+  return useQuery({
+    queryKey: queryKeys.emailLogs.list(
+      params.direction,
+      params.email_type,
+      params.status,
+      params.search,
+      params.page,
+    ),
+    queryFn: () => api.getEmailLogs(params),
+    placeholderData: keepPreviousData,
+    staleTime: 15 * 1000,
+  });
+}

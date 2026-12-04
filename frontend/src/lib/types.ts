@@ -389,3 +389,54 @@ export interface BenchmarkSummary {
   manual_intervention_rate_pct: number;
   records: any[];
 }
+
+export type EmailDirection = "OUTGOING" | "INCOMING";
+export type EmailStatus = "SENT" | "FAILED" | "SKIPPED" | "MOCK";
+export type EmailType =
+  | "OTP"
+  | "ADMIN_ISSUE_ALERT"
+  | "ISSUE_RESOLVED"
+  | "SECURITY_LINK"
+  | "PILOT_INQUIRY"
+  | "PILOT_ACK"
+  | "CONTACT_ADMIN"
+  | "CONTACT_ACK"
+  | "OTHER";
+
+export interface EmailLogEntry {
+  id: string;
+  direction: EmailDirection;
+  email_type: EmailType;
+  to_email: string;
+  to_name?: string | null;
+  from_email?: string | null;
+  subject: string;
+  status: EmailStatus;
+  brevo_status_code?: number | null;
+  error_detail?: string | null;
+  related_user_id?: string | null;
+  related_resource_type?: string | null;
+  related_resource_id?: string | null;
+  institute_name?: string | null;
+  branch_name?: string | null;
+  created_at: string;
+}
+
+export interface EmailLogSummary {
+  total: number;
+  today_sent: number;
+  today_failed: number;
+  by_type: Record<string, number>;
+  by_status: Record<string, number>;
+}
+
+export interface EmailLogResponse {
+  summary: EmailLogSummary;
+  pagination: {
+    page: number;
+    page_size: number;
+    total: number;
+    total_pages: number;
+  };
+  logs: EmailLogEntry[];
+}

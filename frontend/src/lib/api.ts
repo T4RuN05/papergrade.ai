@@ -1914,4 +1914,29 @@ export const api = {
     });
     return safeJson(res, "Failed to send pilot request");
   },
+
+  // -------------------------------------------------------------
+  // Email Audit Log
+  // -------------------------------------------------------------
+  async getEmailLogs(params: {
+    direction?: string;
+    email_type?: string;
+    status?: string;
+    search?: string;
+    page?: number;
+    page_size?: number;
+  } = {}): Promise<import("./types").EmailLogResponse> {
+    const qs = new URLSearchParams();
+    if (params.direction && params.direction !== "ALL") qs.set("direction", params.direction);
+    if (params.email_type && params.email_type !== "ALL") qs.set("email_type", params.email_type);
+    if (params.status && params.status !== "ALL") qs.set("status", params.status);
+    if (params.search) qs.set("search", params.search);
+    if (params.page) qs.set("page", String(params.page));
+    if (params.page_size) qs.set("page_size", String(params.page_size));
+    const query = qs.toString();
+    const url = `${API_BASE}/api/email-logs${query ? "?" + query : ""}`;
+    const resp = await fetch(url, { headers: getAuthHeaders() });
+    if (!resp.ok) throw new Error(`Failed to fetch email logs: ${resp.status}`);
+    return resp.json();
+  },
 };

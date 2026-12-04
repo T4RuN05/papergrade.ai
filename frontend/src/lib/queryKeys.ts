@@ -107,4 +107,11 @@ export const queryKeys = {
     technical: (statusFilter?: string, roleFilter?: string, branchId?: string) =>
       ["reports", "technical", statusFilter || "ALL", roleFilter || "ALL", branchId || "all"] as const,
   },
+
+  // 12. Email Audit Log
+  emailLogs: {
+    all: () => ["emailLogs"] as const,
+    list: (direction?: string, emailType?: string, status?: string, search?: string, page?: number) =>
+      ["emailLogs", "list", direction || "ALL", emailType || "ALL", status || "ALL", search || "", page || 1] as const,
+  },
 } as const;

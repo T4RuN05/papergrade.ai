@@ -33,6 +33,73 @@ _LAST_RESET_DATE = time.strftime("%Y-%m-%d")
 _MAX_DAILY_SAFETY_CEILING = 280  # Safety cushion below 300 limit
 _QUOTA_LOCK = threading.Lock()
 
+
+def _infer_email_type(subject: str) -> str:
+    """Infer email_type from subject line for audit logging."""
+    s = (subject or "").lower()
+    if "verification code" in s or "otp" in s:
+        return "OTP"
+    if "issue #" in s or "issue alert" in s or "[issue" in s:
+        return "ADMIN_ISSUE_ALERT"
+    if "resolved #" in s or "[resolved" in s:
+        return "ISSUE_RESOLVED"
+    if "google" in s and ("linked" in s or "connected" in s or "sign-in" in s):
+        return "SECURITY_LINK"
+    if "pilot" in s:
+        return "PILOT_INQUIRY"
+    if "contact" in s or "enquiry" in s or "inquiry" in s:
+        return "CONTACT_ADMIN"
+    return "OTHER"
+
+
+def log_email_event(
+    *,
+    direction: str = "OUTGOING",
+    email_type: str,
+    to_email: str,
+    to_name: Optional[str] = None,
+    from_email: Optional[str] = None,
+    subject: str,
+    status: str,
+    brevo_status_code: Optional[int] = None,
+    error_detail: Optional[str] = None,
+    related_user_id: Optional[str] = None,
+    related_resource_type: Optional[str] = None,
+    related_resource_id: Optional[str] = None,
+    institute_name: Optional[str] = None,
+    branch_name: Optional[str] = None,
+) -> None:
+    """Write an email audit row in a background thread — never blocks the caller."""
+    def _write():
+        try:
+            from backend.app.db.session import get_session
+            from backend.app.db.models.telemetry import EmailLog
+            from backend.app.db.base import get_iso_now
+            with get_session() as db:
+                row = EmailLog(
+                    direction=direction,
+                    email_type=email_type,
+                    to_email=(to_email or "").strip().lower(),
+                    to_name=to_name,
+                    from_email=from_email,
+                    subject=subject,
+                    status=status,
+                    brevo_status_code=brevo_status_code,
+                    error_detail=error_detail,
+                    related_user_id=related_user_id,
+                    related_resource_type=related_resource_type,
+                    related_resource_id=related_resource_id,
+                    institute_name=institute_name,
+                    branch_name=branch_name,
+                    created_at=get_iso_now(),
+                )
+                db.add(row)
+                db.commit()
+        except Exception as exc:
+            logger.debug("email_log write failed (non-fatal): %s", exc)
+    threading.Thread(target=_write, daemon=True).start()
+
+
 EMAIL_EXTRACT_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 
 
@@ -150,6 +217,13 @@ async def send_transactional_email(
     """Send a single transactional email via Brevo REST API v3."""
     if _is_test_runtime():
         logger.info("[MOCK EMAIL TEST] Would send to: %s | Subject: %s", to_email, subject)
+        log_email_event(
+            email_type=_infer_email_type(subject),
+            to_email=to_email,
+            to_name=to_name,
+            subject=subject,
+            status="MOCK",
+        )
         return bool(to_email and "@" in to_email)
 
     req = _build_brevo_request(
@@ -172,11 +246,38 @@ async def send_transactional_email(
             resp = await client.post(BREVO_API_URL, json=payload, headers=headers)
             if resp.status_code in (200, 201, 202):
                 logger.info("Successfully dispatched email to %s via Brevo (status: %d)", clean_to, resp.status_code)
+                log_email_event(
+                    email_type=_infer_email_type(subject),
+                    to_email=clean_to,
+                    to_name=to_name,
+                    from_email=payload.get("sender", {}).get("email"),
+                    subject=subject,
+                    status="SENT",
+                    brevo_status_code=resp.status_code,
+                )
                 return True
             logger.error("Brevo API returned error %d for %s: %s", resp.status_code, clean_to, resp.text)
+            log_email_event(
+                email_type=_infer_email_type(subject),
+                to_email=clean_to,
+                to_name=to_name,
+                from_email=payload.get("sender", {}).get("email"),
+                subject=subject,
+                status="FAILED",
+                brevo_status_code=resp.status_code,
+                error_detail=resp.text[:500],
+            )
             return False
     except Exception as exc:
         logger.error("Exception during Brevo email dispatch to %s: %s", clean_to, exc)
+        log_email_event(
+            email_type=_infer_email_type(subject),
+            to_email=clean_to,
+            to_name=to_name,
+            subject=subject,
+            status="FAILED",
+            error_detail=str(exc)[:500],
+        )
         return False
 
 
@@ -194,6 +295,13 @@ def send_transactional_email_sync(
     """Synchronous wrapper for background thread contexts."""
     if _is_test_runtime():
         logger.info("[MOCK EMAIL SYNC] To: %s | Subject: %s", to_email, subject)
+        log_email_event(
+            email_type=_infer_email_type(subject),
+            to_email=to_email,
+            to_name=to_name,
+            subject=subject,
+            status="MOCK",
+        )
         return bool(to_email and "@" in to_email)
 
     req = _build_brevo_request(
@@ -216,11 +324,38 @@ def send_transactional_email_sync(
             resp = client.post(BREVO_API_URL, json=payload, headers=headers)
             if resp.status_code in (200, 201, 202):
                 logger.info("Sync dispatched email to %s via Brevo (%d)", clean_to, resp.status_code)
+                log_email_event(
+                    email_type=_infer_email_type(subject),
+                    to_email=clean_to,
+                    to_name=to_name,
+                    from_email=payload.get("sender", {}).get("email"),
+                    subject=subject,
+                    status="SENT",
+                    brevo_status_code=resp.status_code,
+                )
                 return True
             logger.error("Brevo sync error %d: %s", resp.status_code, resp.text)
+            log_email_event(
+                email_type=_infer_email_type(subject),
+                to_email=clean_to,
+                to_name=to_name,
+                from_email=payload.get("sender", {}).get("email"),
+                subject=subject,
+                status="FAILED",
+                brevo_status_code=resp.status_code,
+                error_detail=resp.text[:500],
+            )
             return False
     except Exception as exc:
         logger.error("Exception during Brevo sync email dispatch: %s", exc)
+        log_email_event(
+            email_type=_infer_email_type(subject),
+            to_email=clean_to,
+            to_name=to_name,
+            subject=subject,
+            status="FAILED",
+            error_detail=str(exc)[:500],
+        )
         return False
 
 

@@ -49,6 +49,7 @@ from backend.app.db.models.telemetry import (
     ApiUsageEvent,
     UserQuotaSetting,
     ExperimentBenchmark,
+    EmailLog,
 )
 
 # BYOS & Storage Domain
@@ -97,5 +98,6 @@ __all__ = [
     "ApiUsageEvent",
     "UserQuotaSetting",
     "ExperimentBenchmark",
+    "EmailLog",
 ]
 

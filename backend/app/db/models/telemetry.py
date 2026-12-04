@@ -184,6 +184,36 @@ class ExperimentBenchmark(Base, TimestampMixin):
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
 
+class EmailLog(Base):
+    """Audit trail for every transactional email dispatched through Brevo (outgoing)
+    and every contact/pilot-inquiry form submission received (incoming)."""
+    __tablename__ = "email_logs"
+    __table_args__ = (
+        Index("idx_email_log_direction", "direction"),
+        Index("idx_email_log_type", "email_type"),
+        Index("idx_email_log_status", "status"),
+        Index("idx_email_log_created", "created_at"),
+        Index("idx_email_log_to_email", "to_email"),
+    )
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True, default=lambda: f"email_{uuid.uuid4().hex[:12]}")
+    direction: Mapped[str] = mapped_column(Text, nullable=False)          # OUTGOING | INCOMING
+    email_type: Mapped[str] = mapped_column(Text, nullable=False)         # OTP | ADMIN_ISSUE_ALERT | ISSUE_RESOLVED | SECURITY_LINK | PILOT_INQUIRY | PILOT_ACK | CONTACT_ADMIN | CONTACT_ACK
+    to_email: Mapped[str] = mapped_column(Text, nullable=False)
+    to_name: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    from_email: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    subject: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False)             # SENT | FAILED | SKIPPED | MOCK
+    brevo_status_code: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    error_detail: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    related_user_id: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    related_resource_type: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    related_resource_id: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    institute_name: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    branch_name: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[str] = mapped_column(Text, nullable=False, default=get_iso_now)
+
+
 __all__ = [
     "Notification",
     "PushSubscription",
@@ -192,4 +222,5 @@ __all__ = [
     "ApiUsageEvent",
     "UserQuotaSetting",
     "ExperimentBenchmark",
+    "EmailLog",
 ]
