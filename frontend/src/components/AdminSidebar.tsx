@@ -311,83 +311,103 @@ export function AdminSidebar({ mobileOpen = false, onCloseMobile, collapsed = fa
 
   const sidebarContent = (
     <div className="flex flex-col h-full bg-surface text-ink border-r border-hairline select-none overflow-hidden">
-      {/* Brand Header — hover reveals collapse/expand toggle merged into logo area */}
-      <div className="flex items-center justify-between px-3 h-14 border-b border-hairline shrink-0">
-        {/* Logo + name block — hoverable area that shows the toggle icon */}
-        <button
-          type="button"
-          onMouseEnter={() => setLogoHovered(true)}
-          onMouseLeave={() => setLogoHovered(false)}
-          onClick={onToggleCollapse}
-          className={`group relative flex items-center gap-2.5 rounded-md transition-colors min-w-0 cursor-pointer ${
-            collapsed ? "px-1.5 py-1.5 justify-center w-full" : "px-2 py-1.5 hover:bg-canvas-soft w-full"
-          }`}
-          aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-          title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-        >
-          {/* Logo icon — fades out when logo is hovered, replaced by toggle icon */}
-          <div className="relative flex h-7 w-7 items-center justify-center rounded-md overflow-visible shrink-0">
-            <Image
-              src="/logo-icon.png"
-              alt="PaperGrade AI"
-              width={28}
-              height={28}
-              priority
-              className={`h-7 w-7 object-contain rounded-md transition-opacity duration-150 ${
-                logoHovered ? "opacity-0" : "opacity-100"
-              }`}
-            />
-            {/* Toggle icon overlaid on the logo position */}
-            <span
-              className={`absolute inset-0 flex items-center justify-center transition-opacity duration-150 text-ink-muted ${
-                logoHovered ? "opacity-100" : "opacity-0"
-              }`}
-            >
-              {collapsed ? (
-                <PanelLeftOpen className="h-4 w-4" />
-              ) : (
-                <PanelLeftClose className="h-4 w-4" />
-              )}
-            </span>
-          </div>
-
-          {/* Text labels — hidden when collapsed */}
-          {!collapsed && (
-            <div
-              className={`flex flex-col min-w-0 transition-opacity duration-200 ${
-                logoHovered ? "opacity-50" : "opacity-100"
-              }`}
-            >
-              <span className="text-xs font-bold tracking-tight text-ink leading-tight">
-                PaperGrade <span className="text-primary font-semibold">AI</span>
-              </span>
+      {/* Brand Header */}
+      <div
+        className="group/header flex items-center justify-between px-3 h-14 border-b border-hairline shrink-0"
+        onMouseEnter={() => setLogoHovered(true)}
+        onMouseLeave={() => setLogoHovered(false)}
+      >
+        {/* Logo + name — clicking this on collapsed state expands; on expanded it's just a nav link */}
+        {collapsed ? (
+          <button
+            type="button"
+            onClick={onToggleCollapse}
+            className="flex items-center justify-center w-full p-1.5 rounded-md hover:bg-canvas-soft transition-colors cursor-pointer"
+            aria-label="Expand sidebar"
+            title="Expand sidebar"
+          >
+            <div className="relative flex h-7 w-7 items-center justify-center shrink-0">
+              <Image
+                src="/logo-icon.png"
+                alt="PaperGrade AI"
+                width={28}
+                height={28}
+                priority
+                className={`h-7 w-7 object-contain rounded-md transition-opacity duration-150 ${
+                  logoHovered ? "opacity-0" : "opacity-100"
+                }`}
+              />
               <span
-                suppressHydrationWarning
-                className="text-[10px] text-ink-faint truncate max-w-[130px] leading-tight"
+                className={`absolute inset-0 flex items-center justify-center transition-opacity duration-150 text-ink-muted ${
+                  logoHovered ? "opacity-100" : "opacity-0"
+                }`}
               >
-                {currentUser?.role === "ROOT_ADMIN"
-                  ? "Root Enterprise Desk"
-                  : currentUser?.role === "INSTITUTE_DIRECTOR"
-                  ? `${selectedBranch?.name ? selectedBranch.name + " • " : ""}Director Console`
-                  : selectedBranch?.name
-                  ? `${selectedBranch.name} Console`
-                  : "Branch Console"}
+                <PanelLeftOpen className="h-4 w-4" />
               </span>
             </div>
-          )}
-        </button>
-
-        {/* Mobile close button */}
-        {onCloseMobile && (
-          <div className="flex items-center md:hidden ml-auto">
-            <button
-              onClick={onCloseMobile}
-              className="p-1.5 rounded-md text-ink-muted hover:text-ink hover:bg-canvas-soft"
-              aria-label="Close menu"
+          </button>
+        ) : (
+          <>
+            {/* Left: logo + wordmark */}
+            <Link
+              href={isRootAdmin ? "/overview" : "/branch/batches"}
+              className="flex items-center gap-2.5 px-1 py-1 rounded-md min-w-0 flex-1"
             >
-              <X className="h-4 w-4" />
+              <div className="relative flex h-7 w-7 items-center justify-center shrink-0">
+                <Image
+                  src="/logo-icon.png"
+                  alt="PaperGrade AI"
+                  width={28}
+                  height={28}
+                  priority
+                  className={`h-7 w-7 object-contain rounded-md transition-opacity duration-150 ${
+                    logoHovered ? "opacity-40" : "opacity-100"
+                  }`}
+                />
+              </div>
+              <div className={`flex flex-col min-w-0 transition-opacity duration-150 ${logoHovered ? "opacity-40" : "opacity-100"}`}>
+                <span className="text-xs font-bold tracking-tight text-ink leading-tight">
+                  PaperGrade <span className="text-primary font-semibold">AI</span>
+                </span>
+                <span
+                  suppressHydrationWarning
+                  className="text-[10px] text-ink-faint truncate max-w-[130px] leading-tight"
+                >
+                  {currentUser?.role === "ROOT_ADMIN"
+                    ? "Root Enterprise Desk"
+                    : currentUser?.role === "INSTITUTE_DIRECTOR"
+                    ? `${selectedBranch?.name ? selectedBranch.name + " • " : ""}Director Console`
+                    : selectedBranch?.name
+                    ? `${selectedBranch.name} Console`
+                    : "Branch Console"}
+                </span>
+              </div>
+            </Link>
+
+            {/* Right: collapse button — fades in on header hover */}
+            <button
+              type="button"
+              onClick={onToggleCollapse}
+              className={`ml-1 shrink-0 p-1.5 rounded-md text-ink-muted hover:text-ink hover:bg-canvas-soft transition-all duration-150 cursor-pointer ${
+                logoHovered ? "opacity-100 translate-x-0" : "opacity-0 pointer-events-none"
+              }`}
+              aria-label="Collapse sidebar"
+              title="Collapse sidebar"
+            >
+              <PanelLeftClose className="h-4 w-4" />
             </button>
-          </div>
+
+            {/* Mobile close button */}
+            {onCloseMobile && (
+              <button
+                onClick={onCloseMobile}
+                className="ml-1 shrink-0 p-1.5 rounded-md text-ink-muted hover:text-ink hover:bg-canvas-soft md:hidden"
+                aria-label="Close menu"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
+          </>
         )}
       </div>
 
