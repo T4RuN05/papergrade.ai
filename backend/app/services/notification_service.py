@@ -177,7 +177,7 @@ def _send_single_webpush(sub_id: str, endpoint: str, p256dh: str, auth: str, pay
             return None
 
 
-def dispatch_webpush_for_users(user_ids: List[str], title: str, message: str, link_url: Optional[str] = None):
+def dispatch_webpush_for_users(user_ids: List[str], title: str, message: str, link_url: Optional[str] = None, image: Optional[str] = None):
     """Batch-fetch push subscriptions in 1 single DB query and dispatch in background with bounded concurrency."""
     if not settings.VAPID_PRIVATE_KEY or not user_ids:
         return
@@ -199,11 +199,14 @@ def dispatch_webpush_for_users(user_ids: List[str], title: str, message: str, li
                 if not subs:
                     return
 
-                payload = json.dumps({
+                payload_data = {
                     "title": title,
                     "body": message,
                     "url": link_url or "/overview",
-                })
+                }
+                if image:
+                    payload_data["image"] = image
+                payload = json.dumps(payload_data)
 
                 sub_data = [(s.id, s.endpoint, s.p256dh, s.auth) for s in subs]
 
@@ -240,10 +243,10 @@ def dispatch_webpush_for_users(user_ids: List[str], title: str, message: str, li
     threading.Thread(target=_worker, daemon=True).start()
 
 
-def dispatch_webpush_for_user(user_id: str, title: str, message: str, link_url: Optional[str] = None):
+def dispatch_webpush_for_user(user_id: str, title: str, message: str, link_url: Optional[str] = None, image: Optional[str] = None):
     """Trigger webpush for a single user."""
     if user_id:
-        dispatch_webpush_for_users([user_id], title, message, link_url)
+        dispatch_webpush_for_users([user_id], title, message, link_url, image=image)
 
 
 def prune_user_notifications(cursor_or_session, user_id: str, keep_limit: int = 50) -> int:
@@ -371,7 +374,8 @@ def send_notification(
     notif_type: str,
     title: str,
     message: str,
-    link_url: Optional[str] = None
+    link_url: Optional[str] = None,
+    image: Optional[str] = None
 ) -> str:
     """Insert a single notification into notifications table using active cursor or ORM session and dispatch WebPush."""
     if not user_id:
@@ -401,7 +405,7 @@ def send_notification(
     # Offload table pruning via debounced global cleanup so upload bursts never spawn DB prune storms
     dispatch_async_prune_all(keep_limit=50)
 
-    dispatch_webpush_for_user(user_id, title, message, link_url)
+    dispatch_webpush_for_user(user_id, title, message, link_url, image=image)
     return notif_id
 
 
@@ -410,11 +414,12 @@ def notify_user_direct(
     notif_type: str,
     title: str,
     message: str,
-    link_url: Optional[str] = None
+    link_url: Optional[str] = None,
+    image: Optional[str] = None
 ) -> str:
     """Send a notification in an isolated DB connection."""
     with get_session() as session:
-        notif_id = send_notification(session, user_id, notif_type, title, message, link_url)
+        notif_id = send_notification(session, user_id, notif_type, title, message, link_url, image=image)
         session.commit()
         return notif_id
 
@@ -427,7 +432,8 @@ def notify_branch_students(
     message: str,
     link_url: Optional[str] = None,
     exam_id: Optional[str] = None,
-    batch_ids: Optional[List[str]] = None
+    batch_ids: Optional[List[str]] = None,
+    image: Optional[str] = None
 ) -> int:
     """
     Dispatch notifications strictly to students enrolled in a specific branch, exam, or batch(es).
@@ -508,7 +514,7 @@ def notify_branch_students(
             ))
 
         dispatch_async_prune_all(keep_limit=50)
-        dispatch_webpush_for_users(uids, title, message, link_url)
+        dispatch_webpush_for_users(uids, title, message, link_url, image=image)
         return len(uids)
 
     # Legacy raw cursor fallback
@@ -581,7 +587,7 @@ def notify_branch_students(
     """, records)
 
     prune_all_notifications(cursor, keep_limit=50)
-    dispatch_webpush_for_users(uids, title, message, link_url)
+    dispatch_webpush_for_users(uids, title, message, link_url, image=image)
     return len(uids)
 
 

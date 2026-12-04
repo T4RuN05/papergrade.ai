@@ -88,6 +88,7 @@ self.addEventListener("push", (event) => {
     body: data.body,
     icon: new URL("/icon-192.png", origin).href,
     badge: new URL("/badge.png", origin).href,
+    ...(data.image ? { image: new URL(data.image, origin).href } : {}),
     vibrate: [200, 100, 200],
     tag: `papergrade-push-${Date.now()}`,
     renotify: true,
