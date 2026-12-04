@@ -77,8 +77,11 @@ export function RouteGuard({ children }: RouteGuardProps) {
     if (!mounted || isLoggingOut) return null;
     if (typeof window === "undefined") return null;
 
+    // Preserve both the query string and hash so deep links like
+    // /settings#google-drive survive the login round-trip.
     const fullCurrentPath =
-      pathname + (typeof window !== "undefined" ? window.location.search : "");
+      pathname +
+      (typeof window !== "undefined" ? window.location.search + window.location.hash : "");
 
     // 1. Unauthenticated barrier on protected routes
     if (!hasToken) {
@@ -128,7 +131,8 @@ export function RouteGuard({ children }: RouteGuardProps) {
       const liveUser = getStoredUser() || getStoredUserPayload();
       const liveRole = liveUser?.role;
       const fullPath =
-        pathname + (typeof window !== "undefined" ? window.location.search : "");
+        pathname +
+        (typeof window !== "undefined" ? window.location.search + window.location.hash : "");
 
       if (!liveToken && (isAdminRoute || isStudentRoute || isSettingsRoute || isHelpRoute)) {
         window.location.replace(

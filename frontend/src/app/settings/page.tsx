@@ -36,7 +36,7 @@ import {
 } from "@/lib/queries";
 import { useTenant } from "@/lib/TenantContext";
 import { useToast } from "@/lib/ToastContext";
-import { Skeleton, useConfirm, PageBackBar } from "@/components/ui";
+import { Skeleton, useConfirm, PageBackBar, ModalCard } from "@/components/ui";
 import { ChangePasswordModal } from "@/components/ChangePasswordModal";
 
 function GoogleDriveIcon({ className = "w-4 h-4" }: { className?: string }) {
@@ -157,6 +157,7 @@ function SettingsContent() {
   const [revokingSessionId, setRevokingSessionId] = useState<string | null>(null);
   const [revokingOthers, setRevokingOthers] = useState(false);
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
+  const [googleLinkedModalOpen, setGoogleLinkedModalOpen] = useState(false);
 
   const queriesEnabled = isMounted && !isLoggingOut && !signingOut;
 
@@ -221,10 +222,7 @@ function SettingsContent() {
     const conflictEmail = searchParams.get("email");
 
     if (byos === "connected") {
-      toast.success(
-        "Google Drive connected! Your graded exam papers will automatically sync to My Drive / PaperGrade AI.",
-        { title: "Google Drive Linked", duration: 5000 }
-      );
+      setGoogleLinkedModalOpen(true);
       window.history.replaceState({}, document.title, window.location.pathname);
       refreshAccountStatus();
     } else if (googleLinked === "1") {
@@ -253,6 +251,29 @@ function SettingsContent() {
       window.history.replaceState({}, document.title, window.location.pathname);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isMounted]);
+
+  // Deep-link support for /settings#google-drive (used by web-push notifications).
+  // Next.js client navigation does not reliably scroll to hashes, so do it manually
+  // and keep listening for in-page hash changes.
+  useEffect(() => {
+    if (!isMounted) return;
+
+    const scrollToDrive = () => {
+      if (window.location.hash !== "#google-drive") return;
+      const target = document.getElementById("google-drive");
+      if (target) {
+        target.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    };
+
+    // Let the card paint before measuring its position.
+    const timer = window.setTimeout(scrollToDrive, 200);
+    window.addEventListener("hashchange", scrollToDrive);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("hashchange", scrollToDrive);
+    };
   }, [isMounted]);
 
   const copyToClipboard = (text: string, label: string) => {
@@ -551,7 +572,7 @@ function SettingsContent() {
       </section>
 
       {/* 2. Google Account & Cloud Archival Card */}
-      <section className="notion-card p-5 sm:p-6 space-y-4">
+      <section id="google-drive" className="notion-card p-5 sm:p-6 space-y-4 scroll-mt-24">
         <div className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
@@ -1019,6 +1040,43 @@ function SettingsContent() {
           </div>
         )}
       </section>
+
+      {/* Temporary success modal after linking Google */}
+      <ModalCard
+        isOpen={googleLinkedModalOpen}
+        onClose={() => setGoogleLinkedModalOpen(false)}
+        title="Google account connected"
+        maxWidth="max-w-md"
+      >
+        <div className="space-y-4">
+          <div className="flex items-start gap-3">
+            <div className="h-9 w-9 rounded-full bg-accent-green/10 border border-accent-green/20 flex items-center justify-center text-accent-green shrink-0">
+              <Check className="h-4 w-4" />
+            </div>
+            <div className="space-y-1.5 min-w-0">
+              <p className="text-sm font-semibold text-ink">
+                You can now sign in with Google as well.
+              </p>
+              <p className="text-xs text-ink-muted leading-relaxed">
+                Your Google account is linked to this PaperGrade account. Graded answer
+                sheets will sync to your Google Drive, and next time you can use
+                &ldquo;Continue with Google&rdquo; on the login screen instead of entering
+                your password.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex justify-end pt-1">
+            <button
+              type="button"
+              onClick={() => setGoogleLinkedModalOpen(false)}
+              className="notion-btn-primary text-xs w-full sm:w-auto justify-center"
+            >
+              Got it
+            </button>
+          </div>
+        </div>
+      </ModalCard>
 
       {/* Initial Password Change Modal */}
       <ChangePasswordModal

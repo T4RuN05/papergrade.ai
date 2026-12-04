@@ -27,6 +27,42 @@ import { startNavigationProgress } from "@/components/NavigationProgressBar";
 type AuthViewMode = "LOGIN" | "FORGOT_REQUEST" | "VERIFY_OTP" | "AWAITING_APPROVAL" | "RESET_PASSWORD";
 type AuthRole = "STUDENT" | "STAFF" | "CLAIM";
 
+// Resolve the post-login landing page from a ?redirect= value.
+// Hash fragments (e.g. /settings#google-drive) are preserved because the
+// redirect string is passed straight through to window.location.replace().
+function resolvePostLoginDest(
+  role: string | undefined,
+  redirectParam: string | null,
+  fallback = "/overview"
+): string {
+  const valid = Boolean(redirectParam && !redirectParam.startsWith("/auth"));
+  if (!valid || !redirectParam) return fallback;
+
+  if (role === "STUDENT") {
+    return redirectParam.startsWith("/student") ||
+      redirectParam.startsWith("/results") ||
+      redirectParam.startsWith("/settings")
+      ? redirectParam
+      : "/student/portal";
+  }
+  if (role === "BRANCH_MANAGER") {
+    return !redirectParam.startsWith("/student") &&
+      !redirectParam.startsWith("/admin/reports") &&
+      !redirectParam.startsWith("/admin/tenancy") &&
+      redirectParam !== "/overview"
+      ? redirectParam
+      : "/branch/batches";
+  }
+  if (role === "INSTITUTE_DIRECTOR") {
+    return !redirectParam.startsWith("/student") &&
+      !redirectParam.startsWith("/admin/tenancy") &&
+      redirectParam !== "/overview"
+      ? redirectParam
+      : "/branch/batches";
+  }
+  return !redirectParam.startsWith("/student") ? redirectParam : fallback;
+}
+
 function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -384,9 +420,11 @@ function LoginForm() {
           duration: 4500,
         });
 
-        let dest = "/overview";
-        if (role === "STUDENT") dest = "/student/portal";
-        else if (role === "BRANCH_MANAGER" || role === "INSTITUTE_DIRECTOR") dest = "/branch/batches";
+        const oauthRedirect =
+          typeof window !== "undefined"
+            ? new URLSearchParams(window.location.search).get("redirect")
+            : null;
+        const dest = resolvePostLoginDest(role, oauthRedirect);
         startNavigationProgress();
         window.location.replace(dest);
       } else if (event.data?.type === "PG_OAUTH_ERROR") {
@@ -448,9 +486,11 @@ function LoginForm() {
         duration: 4500,
       });
 
-      let dest = "/overview";
-      if (roleParam === "STUDENT") dest = "/student/portal";
-      else if (roleParam === "BRANCH_MANAGER" || roleParam === "INSTITUTE_DIRECTOR") dest = "/branch/batches";
+      const oauthRedirect =
+        typeof window !== "undefined"
+          ? new URLSearchParams(window.location.search).get("redirect")
+          : null;
+      const dest = resolvePostLoginDest(roleParam, oauthRedirect);
 
       startNavigationProgress();
       window.location.replace(dest);
@@ -510,23 +550,7 @@ function LoginForm() {
     const storedUser = getStoredUser();
     if (token && storedUser) {
       const redirectParam = searchParams.get("redirect");
-      const isValidRedirect = Boolean(redirectParam && !redirectParam.startsWith("/auth"));
-      let dest = "/overview";
-      if (storedUser.role === "STUDENT") {
-        dest = isValidRedirect && (redirectParam!.startsWith("/student") || redirectParam!.startsWith("/results"))
-          ? redirectParam!
-          : "/student/portal";
-      } else if (storedUser.role === "BRANCH_MANAGER") {
-        dest = isValidRedirect && !redirectParam!.startsWith("/student") && !redirectParam!.startsWith("/admin/reports") && !redirectParam!.startsWith("/admin/tenancy") && redirectParam !== "/overview"
-          ? redirectParam!
-          : "/branch/batches";
-      } else if (storedUser.role === "INSTITUTE_DIRECTOR") {
-        dest = isValidRedirect && !redirectParam!.startsWith("/student") && !redirectParam!.startsWith("/admin/tenancy") && redirectParam !== "/overview"
-          ? redirectParam!
-          : "/branch/batches";
-      } else {
-        dest = isValidRedirect && !redirectParam!.startsWith("/student") ? redirectParam! : "/overview";
-      }
+      const dest = resolvePostLoginDest(storedUser.role, redirectParam);
       window.location.replace(dest);
       return;
     }
@@ -625,7 +649,11 @@ function LoginForm() {
     try {
       setGoogleLoading(true);
       setError(null);
-      const res = await api.getGoogleAuthUrl("login");
+      const res = await api.getGoogleAuthUrl(
+        "login",
+        undefined,
+        searchParams.get("redirect") || undefined
+      );
       if (res?.authorization_url) {
         window.location.href = res.authorization_url;
       } else {
@@ -675,26 +703,13 @@ function LoginForm() {
       const enteredEmail = email.trim();
       let roleTitle = "Welcome Administrator";
       const redirectParam = searchParams.get("redirect");
-      const isValidRedirect = Boolean(redirectParam && !redirectParam.startsWith("/auth"));
-      let dest = "/overview";
-
+      const dest = resolvePostLoginDest(user.role, redirectParam);
       if (user.role === "STUDENT") {
         roleTitle = "Welcome Student";
-        dest = isValidRedirect && (redirectParam!.startsWith("/student") || redirectParam!.startsWith("/results"))
-          ? redirectParam!
-          : "/student/portal";
       } else if (user.role === "BRANCH_MANAGER") {
         roleTitle = "Welcome Branch Manager";
-        dest = isValidRedirect && !redirectParam!.startsWith("/student") && !redirectParam!.startsWith("/admin/reports") && !redirectParam!.startsWith("/admin/tenancy") && redirectParam !== "/overview"
-          ? redirectParam!
-          : "/branch/batches";
       } else if (user.role === "INSTITUTE_DIRECTOR") {
         roleTitle = "Welcome Institute Director";
-        dest = isValidRedirect && !redirectParam!.startsWith("/student") && !redirectParam!.startsWith("/admin/tenancy") && redirectParam !== "/overview"
-          ? redirectParam!
-          : "/branch/batches";
-      } else {
-        dest = isValidRedirect && !redirectParam!.startsWith("/student") ? redirectParam! : "/overview";
       }
 
       const welcomeMsg = `Signed in as ${user.full_name || enteredEmail}.`;

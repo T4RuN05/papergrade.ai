@@ -561,7 +561,7 @@ async def google_oauth_callback(
 
         # Redirect user back to their exact frontend origin with user metadata
         from urllib.parse import urlencode
-        query_params = urlencode({
+        query_params = {
             "oauth_token": token,
             "role": user.role,
             "name": user.full_name or "User",
@@ -569,9 +569,14 @@ async def google_oauth_callback(
             "institute_id": user.institute_id or "",
             "google_email": google_email,
             "google_picture": google_picture or "",
-        })
+        }
+        # Preserve a deep-link destination (e.g. /settings#google-drive) through
+        # the full-redirect Google sign-in fallback.
+        login_return_to = (state_data.get("return_to") or "").strip()
+        if mode == "login" and login_return_to:
+            query_params["redirect"] = login_return_to
         return RedirectResponse(
-            url=f"{frontend_base}/auth/login?{query_params}"
+            url=f"{frontend_base}/auth/login?{urlencode(query_params)}"
         )
 
     except Exception as e:
