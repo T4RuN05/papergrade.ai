@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect, useRef } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import {
@@ -20,6 +20,16 @@ const ExamRankedTable = dynamic(
   () => import("@/components/ExamRankedTable").then((m) => m.ExamRankedTable),
   { ssr: false }
 );
+
+type SubmissionViewMode = "roster" | "ranked";
+
+// The exam page unmounts when a candidate sheet is inspected, so the selected
+// ledger tab lives in sessionStorage (per exam, per tab) and is restored on return.
+const VIEW_MODE_STORAGE_KEY = "papergrade:exam-submissions-view";
+
+function isSubmissionViewMode(value: string | null): value is SubmissionViewMode {
+  return value === "roster" || value === "ranked";
+}
 
 interface SubmissionRow {
   id: string;
@@ -68,7 +78,29 @@ export function ExamSubmissionsGrid({
   onClearAllReviews,
   isBulkClearing = false,
 }: ExamSubmissionsGridProps) {
-  const [submissionViewMode, setSubmissionViewMode] = useState<"roster" | "ranked">("roster");
+  const [submissionViewMode, setSubmissionViewMode] = useState<SubmissionViewMode>("roster");
+  const viewModeStorageKey = `${VIEW_MODE_STORAGE_KEY}:${examId}`;
+  const viewModeHydrated = useRef(false);
+
+  useEffect(() => {
+    if (!viewModeHydrated.current) {
+      viewModeHydrated.current = true;
+      try {
+        const stored = window.sessionStorage.getItem(viewModeStorageKey);
+        if (isSubmissionViewMode(stored) && stored !== submissionViewMode) {
+          setSubmissionViewMode(stored);
+          return;
+        }
+      } catch {
+        /* storage unavailable: keep the in-memory tab */
+      }
+    }
+    try {
+      window.sessionStorage.setItem(viewModeStorageKey, submissionViewMode);
+    } catch {
+      /* private mode / quota: tab still works for this mount */
+    }
+  }, [viewModeStorageKey, submissionViewMode]);
   const [searchTerm, setSearchTerm] = useState("");
   const [scoreFilter, setScoreFilter] = useState<"ALL" | "TOP" | "MID" | "LOW">("ALL");
   const [rankedBracket, setRankedBracket] = useState<"ALL" | "TOP10" | "DISTINCTION" | "PASS">("ALL");
