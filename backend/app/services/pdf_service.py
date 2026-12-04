@@ -1,6 +1,8 @@
 import shutil
 import io
 import gc
+import json
+import os
 from pathlib import Path
 from typing import List, Tuple, Optional
 import fitz  # PyMuPDF
@@ -109,26 +111,110 @@ class PDFService:
             return png_path
         return jpg_path
 
+    # Identity of the PDF revision + render settings a directory's JPEGs came from.
+    # Kept beside the page images so a rebuilt PDF (new mtime/size/page count) or a
+    # changed DPI can never be served stale pixels out of the reuse cache.
+    RENDER_MANIFEST_NAME = ".render_meta.json"
+
     @staticmethod
-    def render_pdf_pages_to_images(pdf_path: Path, submission_id: str, dpi: int = 120) -> List[Path]:
+    def _render_manifest_path(dest_dir: Path) -> Path:
+        return dest_dir / PDFService.RENDER_MANIFEST_NAME
+
+    @staticmethod
+    def _read_render_manifest(dest_dir: Path) -> Optional[dict]:
+        try:
+            with open(PDFService._render_manifest_path(dest_dir), "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+            return data if isinstance(data, dict) else None
+        except Exception:
+            return None
+
+    @staticmethod
+    def _write_render_manifest(dest_dir: Path, manifest: dict) -> None:
+        target = PDFService._render_manifest_path(dest_dir)
+        tmp = dest_dir / (PDFService.RENDER_MANIFEST_NAME + ".tmp")
+        try:
+            tmp.write_text(json.dumps(manifest), encoding="utf-8")
+            os.replace(tmp, target)
+        except Exception:
+            try:
+                tmp.unlink(missing_ok=True)
+            except Exception:
+                pass
+
+    @staticmethod
+    def discard_page_images(renders_dir: Path) -> int:
         """
-        Renders each PDF page into a high-res JPEG (quality=80, 120 DPI) for fast web canvas display and cropping.
+        Removes page rasters (and their freshness manifest) from a render directory.
+        Page JPEGs are an in-run cache for the model call; the review UI renders the
+        PDF client-side and every crop path re-rasterizes on demand, so nothing is
+        supposed to outlive the grading run that produced them.
+        """
+        if not renders_dir.is_dir():
+            return 0
+        removed = 0
+        for pattern in ("page_*.jpg", "page_*.png"):
+            for path in renders_dir.glob(pattern):
+                try:
+                    path.unlink()
+                    removed += 1
+                except OSError:
+                    pass
+        try:
+            PDFService._render_manifest_path(renders_dir).unlink(missing_ok=True)
+        except OSError:
+            pass
+        return removed
+
+    @staticmethod
+    def render_pdf_pages_to_images(
+        pdf_path: Path,
+        submission_id: str,
+        dpi: int = 120,
+        reuse_if_fresh: bool = False,
+    ) -> List[Path]:
+        """
+        Renders each PDF page into a high-res JPEG (quality=80, 120 DPI) used by the
+        multimodal grading call and by on-demand crop generation.
         Safeguards against server disk exhaustion with 2GB disk space guard.
+
+        ``reuse_if_fresh`` returns the existing JPEGs when they were rendered from
+        this exact PDF revision (mtime_ns + size + page count) at this exact DPI,
+        and re-renders otherwise. Never keyed on file existence alone.
         """
         if not pdf_path.exists():
             return []
         dest_dir = settings.RENDERS_DIR / submission_id
         dest_dir.mkdir(parents=True, exist_ok=True)
 
-        # Disk space guard: ensure at least 2 GB free space
-        if shutil.disk_usage(dest_dir).free < 2 * 1024 * 1024 * 1024:
-            raise RuntimeError(f"Low disk space on server: < 2GB free space in {dest_dir}")
-
-        rendered_paths = []
-
         doc = fitz.open(str(pdf_path))
         try:
-            for page_num in range(len(doc)):
+            page_count = len(doc)
+            stat = pdf_path.stat()
+            manifest = {
+                "pdf_path": str(pdf_path),
+                "pdf_mtime_ns": stat.st_mtime_ns,
+                "pdf_size": stat.st_size,
+                "page_count": page_count,
+                "dpi": int(dpi),
+            }
+
+            if reuse_if_fresh:
+                cached = PDFService._read_render_manifest(dest_dir)
+                if cached and all(
+                    cached.get(key) == manifest[key]
+                    for key in ("pdf_mtime_ns", "pdf_size", "page_count", "dpi")
+                ):
+                    expected = [dest_dir / f"page_{i + 1}.jpg" for i in range(page_count)]
+                    if all(p.exists() and p.stat().st_size > 0 for p in expected):
+                        return expected
+
+            # Disk space guard: ensure at least 2 GB free space
+            if shutil.disk_usage(dest_dir).free < 2 * 1024 * 1024 * 1024:
+                raise RuntimeError(f"Low disk space on server: < 2GB free space in {dest_dir}")
+
+            rendered_paths = []
+            for page_num in range(page_count):
                 page = doc[page_num]
                 pix = page.get_pixmap(dpi=dpi)
                 if pix.alpha:
@@ -137,11 +223,12 @@ class PDFService:
                 pix.pil_save(str(page_img_path), format="JPEG", quality=80)
                 rendered_paths.append(page_img_path)
                 del pix
+
+            PDFService._write_render_manifest(dest_dir, manifest)
+            return rendered_paths
         finally:
             doc.close()
             gc.collect()
-
-        return rendered_paths
 
     @staticmethod
     def crop_answer_region(

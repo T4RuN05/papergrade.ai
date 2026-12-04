@@ -10,8 +10,8 @@ Capability constraints measured against the live gateway (2026-12-02):
   * ``alibaba/qwen3.8-flash`` is listed with ``pdf`` input, but the upstream
     provider only accepts image parts and returns
     ``'Only image file parts are supported'`` for every ``file`` / PDF data-URI
-    encoding. Pages are therefore rasterized with the same PyMuPDF renderer the
-    teacher review canvas uses (120 DPI, JPEG quality 80).
+    encoding. Pages are therefore rasterized with the local PyMuPDF renderer
+    (120 DPI, JPEG quality 80) and reused across calls for one PDF revision.
   * Reasoning tokens are billed inside ``completion_tokens``. The gateway
     reports ``usage.cost`` in USD, so that figure is recorded verbatim instead
     of being re-derived from a rate card.
@@ -252,7 +252,9 @@ class AiGatewayClient:
         if not self.is_configured:
             raise AiGatewayNotConfiguredError("AI_GATEWAY_API_KEY / AI_GATEWAY_MODEL are not set")
 
-        pages = PDFService.render_pdf_pages_to_images(Path(pdf_path), submission_id, dpi=self.dpi)
+        pages = PDFService.render_pdf_pages_to_images(
+            Path(pdf_path), submission_id, dpi=self.dpi, reuse_if_fresh=True
+        )
         if not pages:
             raise AiGatewayUnavailableError(f"Could not rasterize pages for {pdf_path}")
         pages = pages[: self.max_pages]

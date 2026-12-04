@@ -1263,15 +1263,6 @@ export const api = {
     return safeJson(res, "Failed to fetch document metadata");
   },
 
-  getExamArtifactPageUrl(
-    examId: string,
-    artifactType: "question-paper" | "answer-key",
-    pageNum: number
-  ): string {
-    const token = getAuthToken();
-    return `${API_BASE}/api/exams/${examId}/${artifactType}/pages/${pageNum}${token ? `?token=${encodeURIComponent(token)}` : ""}`;
-  },
-
   getExamArtifactPdfUrl(
     examId: string,
     artifactType: "question-paper" | "answer-key",

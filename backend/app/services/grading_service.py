@@ -737,66 +737,16 @@ class GradingService:
 
             session.commit()
 
-        # Generate cropped preview images for each answer's primary region
-        GradingService.generate_answer_crops_for_submission(submission_id)
-
         # Generate PyMuPDF annotated export PDF
         GradingService.generate_export_pdf_for_submission(submission_id)
 
+        # Page rasters and per-answer crop snapshots are server-side scratch: the
+        # review canvas renders the PDF client-side and crop paths rasterize on
+        # demand. Drop them so a graded paper doesn't leave its pages on the VPS
+        # until the 15-day retention purge.
+        pdf_service.discard_page_images(settings.RENDERS_DIR / submission_id)
+
         return GradingService.get_submission_details(submission_id)
-
-    @staticmethod
-    def generate_answer_crops_for_submission(submission_id: str):
-        renders_dir = settings.RENDERS_DIR / submission_id
-        crops_dir = renders_dir / "crops"
-        crops_dir.mkdir(parents=True, exist_ok=True)
-
-        with get_session() as session:
-            rows = session.execute(
-                select(
-                    Answer.id.label("ans_id"),
-                    Answer.question_id,
-                    AnswerRegion.id.label("reg_id"),
-                    AnswerRegion.page_number,
-                    AnswerRegion.x,
-                    AnswerRegion.y,
-                    AnswerRegion.width,
-                    AnswerRegion.height
-                )
-                .join(AnswerRegion, Answer.id == AnswerRegion.answer_id)
-                .where(Answer.submission_id == submission_id)
-                .order_by(AnswerRegion.page_number.asc(), AnswerRegion.y.asc())
-            ).all()
-
-            for row in rows:
-                ans_id = row.ans_id
-                reg_id = row.reg_id
-                page_num = row.page_number
-                page_img = pdf_service.get_page_image_path(renders_dir, page_num)
-                
-                # Region-specific crop (cached locally on server disk)
-                reg_crop_path = crops_dir / f"crop_{ans_id}_{reg_id}.png"
-                if page_img.exists() and not reg_crop_path.exists():
-                    pdf_service.crop_answer_region(
-                        page_img_path=page_img,
-                        x=row.x,
-                        y=row.y,
-                        width=row.width,
-                        height=row.height,
-                        output_crop_path=reg_crop_path,
-                    )
-
-                # Primary answer crop (first region, cached locally on server disk)
-                primary_crop_path = crops_dir / f"crop_{ans_id}.png"
-                if page_img.exists() and not primary_crop_path.exists():
-                    pdf_service.crop_answer_region(
-                        page_img_path=page_img,
-                        x=row.x,
-                        y=row.y,
-                        width=row.width,
-                        height=row.height,
-                        output_crop_path=primary_crop_path,
-                    )
 
     @staticmethod
     def is_export_dirty(submission_id: str) -> bool:
@@ -1100,14 +1050,6 @@ class GradingService:
             }
             criteria_by_ans.setdefault(c.answer_id, []).append(cd)
 
-        crops_dir = settings.RENDERS_DIR / submission_id / "crops"
-        existing_crops = set()
-        if crops_dir.is_dir():
-            try:
-                existing_crops = {f.name for f in crops_dir.iterdir() if f.is_file()}
-            except Exception:
-                pass
-
         answers = []
         for a in answers_raw:
             a_dict = {
@@ -1136,21 +1078,18 @@ class GradingService:
             a_dict["question_text"] = q_info.get("question_text", "")
             a_dict["rubric_criteria"] = q_info.get("criteria", [])
 
-            # Regions with per-region crop URLs
+            # Regions with per-region crop URLs (the endpoint crops lazily from the PDF)
             ans_regs = regions_by_ans.get(a.id, [])
             for r in ans_regs:
-                reg_crop_name = f"crop_{a.id}_{r['id']}.png"
-                r["crop_url"] = f"/api/grading/crop/{submission_id}/{a.id}?region_id={r['id']}" if reg_crop_name in existing_crops else None
+                r["crop_url"] = f"/api/grading/crop/{submission_id}/{a.id}?region_id={r['id']}"
             a_dict["regions"] = ans_regs
 
             # Criterion scores
             a_dict["criterion_scores"] = criteria_by_ans.get(a.id, [])
 
-            # Primary crop
-            primary_crop_name = f"crop_{a.id}.png"
-            has_crop = primary_crop_name in existing_crops
-            a_dict["has_crop"] = has_crop
-            a_dict["crop_url"] = f"/api/grading/crop/{submission_id}/{a.id}" if has_crop else None
+            # Primary crop (materialised on first request, not stored per grade)
+            a_dict["has_crop"] = bool(ans_regs)
+            a_dict["crop_url"] = f"/api/grading/crop/{submission_id}/{a.id}"
 
             # Revaluation matching
             qid = str(a.question_id or "")

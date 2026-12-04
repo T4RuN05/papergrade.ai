@@ -1,4 +1,5 @@
 import os
+import shutil
 from pathlib import Path
 from PIL import Image
 import fitz
@@ -60,6 +61,44 @@ def test_pdf_service_operations(tmp_path):
     doc_ann = fitz.open(str(annotated_pdf))
     assert len(doc_ann) == 1
     doc_ann.close()
+
+def test_render_cache_invalidates_on_dpi_and_pdf_rebuild(tmp_path):
+    img_path = tmp_path / "cache_page.png"
+    Image.new("RGB", (600, 800), color=(255, 255, 255)).save(img_path)
+    pdf_path = tmp_path / "cache_doc.pdf"
+    pdf_service.images_to_pdf([img_path], pdf_path)
+
+    sub_id = "test_render_cache_sub"
+    renders_dir = settings.RENDERS_DIR / sub_id
+    try:
+        first = pdf_service.render_pdf_pages_to_images(
+            pdf_path, sub_id, dpi=120, reuse_if_fresh=True
+        )
+        assert len(first) == 1
+        size_120 = first[0].stat().st_size
+
+        # Same PDF revision + same DPI -> served from cache, byte identical.
+        again = pdf_service.render_pdf_pages_to_images(
+            pdf_path, sub_id, dpi=120, reuse_if_fresh=True
+        )
+        assert again == first
+        assert again[0].stat().st_size == size_120
+
+        # Changed DPI must re-rasterize (different pixel dimensions on disk).
+        low_dpi = pdf_service.render_pdf_pages_to_images(
+            pdf_path, sub_id, dpi=72, reuse_if_fresh=True
+        )
+        assert low_dpi[0].stat().st_size != size_120
+
+        # A rebuilt PDF (new mtime/size/page count) must not serve old pixels.
+        pdf_service.images_to_pdf([img_path, img_path], pdf_path)
+        rebuilt = pdf_service.render_pdf_pages_to_images(
+            pdf_path, sub_id, dpi=72, reuse_if_fresh=True
+        )
+        assert len(rebuilt) == 2
+    finally:
+        shutil.rmtree(renders_dir, ignore_errors=True)
+
 
 def test_files_to_canonical_pdf_multiple_images(tmp_path):
     # Create 3 synthetic page images

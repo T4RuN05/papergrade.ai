@@ -1890,62 +1890,6 @@ def get_exam_artifact_meta(
     }
 
 
-@router.get("/{exam_id}/{artifact_type}/pages/{page_num}")
-def get_exam_artifact_page_image(
-    exam_id: str,
-    artifact_type: str,
-    page_num: int,
-    current_user: Dict[str, Any] = Depends(get_current_user)
-):
-    clean_art = artifact_type.lower().replace("_", "-")
-    if clean_art not in ["question-paper", "answer-key"]:
-        raise HTTPException(status_code=400, detail="Invalid artifact type.")
-
-    exam = exam_service.get_exam(exam_id)
-    if not exam:
-        raise HTTPException(status_code=404, detail="Exam not found")
-
-    if current_user.get("role") != "STUDENT":
-        verify_staff_exam_scope(
-            current_user,
-            exam.get("institute_id"),
-            exam.get("branch_id"),
-            exam_id=exam_id,
-            allow_sample_read=True,
-        )
-
-    if exam.get("is_document_purged"):
-        raise HTTPException(
-            status_code=status.HTTP_410_GONE,
-            detail="Document page unavailable: Permanently purged after 15 days."
-        )
-
-    if current_user.get("role") == "STUDENT" and not exam.get("is_published"):
-        raise HTTPException(status_code=403, detail="Official examination documents are confidential until results are published.")
-
-    render_key = f"exam_{exam_id}_{clean_art}"
-    render_dir = settings.RENDERS_DIR / render_key
-    img_path = pdf_service.get_page_image_path(render_dir, page_num)
-    cache_headers = {"Cache-Control": "private, max-age=604800, immutable"}
-
-    if not img_path.exists():
-        pdf_path = _resolve_exam_artifact_pdf(exam_id, clean_art)
-        if not pdf_path or not pdf_path.exists():
-            raise HTTPException(status_code=404, detail="Document not found.")
-        pdf_service.render_pdf_pages_to_images(pdf_path, render_key)
-        img_path = pdf_service.get_page_image_path(render_dir, page_num)
-
-    if not img_path.exists():
-        raise HTTPException(status_code=404, detail=f"Page {page_num} not found.")
-
-    media_type = "image/jpeg" if img_path.suffix.lower() in (".jpg", ".jpeg") else "image/png"
-    return FileResponse(
-        str(img_path),
-        media_type=media_type,
-        headers=cache_headers
-    )
-
-
 @router.delete("/{exam_id}")
 def delete_exam(
     exam_id: str,
