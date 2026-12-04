@@ -226,7 +226,6 @@ class SingleAnswerReevaluationResult(BaseModel):
         )
     )
     guidance_explanation: str = Field(
-        default="",
         description=(
             "How the teacher's guidance/correction request was interpreted and what it changed "
             "(e.g. handwriting re-read, a criterion moved from PARTIAL to PASS). Empty when no "

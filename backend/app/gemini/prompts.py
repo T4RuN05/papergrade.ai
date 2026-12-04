@@ -166,7 +166,7 @@ CORE PRINCIPLES:
 
 4. RATIONALE SEPARATION (STRICT - two different fields, never mixed):
    - `updated_rationale`: the general academic reasoning for the marks. Describe what the student's work shows and which criteria it satisfies, as if marking the answer fresh. NEVER mention the teacher, a request, a re-examination, or that anything "changed", "was updated", or "after further clarification".
-   - `guidance_explanation`: only how the Teacher/Admin guidance was interpreted and what it altered, e.g. "Handwriting re-read as 7 x 10^-2 H; criterion C2 moved from PARTIAL to PASS because the unit slip no longer applies." Use an empty string when no teacher guidance was supplied.
+   - `guidance_explanation`: ALWAYS populate this field. When a Teacher Guidance note is present, state in 1-2 sentences how you interpreted it and what it altered, e.g. "Handwriting re-read as 7 x 10^-2 H; criterion C2 moved from PARTIAL to PASS because the unit slip no longer applies." If the guidance was considered but the marks held, say what you re-checked and why it stands, e.g. "Re-examined the crop for the missing unit; the unit is genuinely absent, so C4 stays at 0." Use an empty string ONLY when no teacher guidance note was supplied at all.
    - `adjustment_summary`: one sentence describing the adjustment for the audit log.
 """
 
