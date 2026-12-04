@@ -360,12 +360,10 @@ export function AdminSidebar({ mobileOpen = false, onCloseMobile, collapsed = fa
                   width={28}
                   height={28}
                   priority
-                  className={`h-7 w-7 object-contain rounded-md transition-opacity duration-150 ${
-                    logoHovered ? "opacity-40" : "opacity-100"
-                  }`}
+                  className="h-7 w-7 object-contain rounded-md"
                 />
               </div>
-              <div className={`flex flex-col min-w-0 transition-opacity duration-150 ${logoHovered ? "opacity-40" : "opacity-100"}`}>
+              <div className="flex flex-col min-w-0">
                 <span className="text-xs font-bold tracking-tight text-ink leading-tight">
                   PaperGrade <span className="text-primary font-semibold">AI</span>
                 </span>
@@ -384,13 +382,11 @@ export function AdminSidebar({ mobileOpen = false, onCloseMobile, collapsed = fa
               </div>
             </Link>
 
-            {/* Right: collapse button — fades in on header hover */}
+            {/* Right: collapse button — always visible when expanded */}
             <button
               type="button"
               onClick={onToggleCollapse}
-              className={`ml-1 shrink-0 p-1.5 rounded-md text-ink-muted hover:text-ink hover:bg-canvas-soft transition-all duration-150 cursor-pointer ${
-                logoHovered ? "opacity-100 translate-x-0" : "opacity-0 pointer-events-none"
-              }`}
+              className="ml-1 shrink-0 p-1.5 rounded-md text-ink-muted hover:text-ink hover:bg-canvas-soft transition-colors duration-150 cursor-pointer"
               aria-label="Collapse sidebar"
               title="Collapse sidebar"
             >
