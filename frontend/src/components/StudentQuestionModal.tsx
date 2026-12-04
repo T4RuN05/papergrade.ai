@@ -12,12 +12,14 @@ import {
   Sliders,
   Cpu,
   Clock,
+  Lock,
 } from "lucide-react";
 import { GradedAnswer } from "@/lib/types";
 import { api } from "@/lib/api";
 import { BadgePill, ModalCard, StickerColor, MathText } from "./ui";
 import { ClippedAnswerCrop } from "./ClippedAnswerCrop";
 import { useToast } from "@/lib/ToastContext";
+import { RevaluationWindowPill } from "./student/RevaluationWindowPill";
 
 interface StudentQuestionModalProps {
   submissionId: string;
@@ -25,6 +27,9 @@ interface StudentQuestionModalProps {
   isOpen: boolean;
   onClose: () => void;
   onRevaluationSubmitted?: (answerId: string, revalData: any) => void;
+  revaluationWindowOpen?: boolean | null;
+  revaluationClosesAt?: string | null;
+  revaluationSecondsRemaining?: number | null;
 }
 
 export function StudentQuestionModal({
@@ -33,6 +38,9 @@ export function StudentQuestionModal({
   isOpen,
   onClose,
   onRevaluationSubmitted,
+  revaluationWindowOpen,
+  revaluationClosesAt,
+  revaluationSecondsRemaining,
 }: StudentQuestionModalProps) {
   const { toast } = useToast();
   const [revalReason, setRevalReason] = useState("");
@@ -97,6 +105,12 @@ export function StudentQuestionModal({
   const reval = answer.revaluation;
   const hasActiveReval = reval && (reval.status === "SUBMITTED" || reval.status === "UNDER_REVIEW");
   const isRevalResolved = reval && reval.status === "RESOLVED";
+  const revalClosesAtMs = revaluationClosesAt ? Date.parse(revaluationClosesAt) : NaN;
+  const revalHasClosesAt = !Number.isNaN(revalClosesAtMs);
+  const revalWindowClosed =
+    revaluationWindowOpen === false ||
+    (revalHasClosesAt && revalClosesAtMs <= Date.now()) ||
+    (typeof revaluationSecondsRemaining === "number" && revaluationSecondsRemaining <= 0);
 
   const handleAppealSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -403,13 +417,38 @@ export function StudentQuestionModal({
         {/* Revaluation Appeal Action Section */}
         {!hasActiveReval && !isRevalResolved && (
           <div className="pt-2 border-t border-hairline space-y-2">
-            {!showAppealForm ? (
+            {revalWindowClosed ? (
+              <div className="p-3 rounded-lg bg-canvas-soft border border-hairline space-y-1.5">
+                <div className="flex items-center gap-2 font-semibold text-ink text-xs">
+                  <Lock className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
+                  <span>Revaluation window for this exam was closed</span>
+                </div>
+                <p className="text-[11px] text-ink-muted leading-relaxed">
+                  {revalHasClosesAt
+                    ? `Appeals for this paper closed on ${new Date(revalClosesAtMs).toLocaleString()}. `
+                    : "The appeal window for this paper has ended. "}
+                  Your marks stay available, but a new revaluation request can no longer be raised for this
+                  exam.
+                </p>
+                <RevaluationWindowPill
+                  closesAt={revaluationClosesAt}
+                  secondsRemaining={revaluationSecondsRemaining}
+                  isOpen={false}
+                />
+              </div>
+            ) : !showAppealForm ? (
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 rounded-lg bg-surface border border-hairline">
                 <div className="space-y-0.5">
                   <div className="font-semibold text-ink text-xs">Challenging this question?</div>
                   <div className="text-[11px] text-ink-muted">
                     Request manual review by senior faculty examiner.
                   </div>
+                  <RevaluationWindowPill
+                    closesAt={revaluationClosesAt}
+                    secondsRemaining={revaluationSecondsRemaining}
+                    isOpen={true}
+                    className="mt-1"
+                  />
                 </div>
                 <button
                   type="button"

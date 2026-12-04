@@ -123,17 +123,23 @@ class RetentionService:
             days_remaining = 0.0
             seconds_remaining = 0
 
-        # Also calculate revaluation days remaining (7-day window from publication/grading)
-        pub_iso = _get("published_at") or graded_at or _get("created_at")
+        # Also calculate revaluation days remaining (7-day window from publication/grading).
+        # The exam's publication timestamp is the window start enforced by the
+        # revaluation endpoint, so it wins over the submission's own timestamps.
+        pub_iso = _get("exam_published_at") or _get("published_at") or graded_at or _get("created_at")
         reval_days_left = 0.0
+        reval_sec_left = 0
+        reval_closes_at = None
         reval_open = False
         if pub_iso:
             try:
                 pub_dt = datetime.fromisoformat(pub_iso.replace("Z", "+00:00"))
                 reval_exp = pub_dt + timedelta(days=settings.REVALUATION_WINDOW_DAYS)
+                reval_closes_at = reval_exp.isoformat()
                 reval_sec = int((reval_exp - now_dt).total_seconds())
                 if reval_sec > 0:
                     reval_open = True
+                    reval_sec_left = reval_sec
                     reval_days_left = round(reval_sec / 86400.0, 1)
             except Exception:
                 pass
@@ -156,6 +162,8 @@ class RetentionService:
             "seconds_remaining": seconds_remaining,
             "is_expired": is_expired,
             "revaluation_days_remaining": reval_days_left,
+            "revaluation_seconds_remaining": reval_sec_left,
+            "revaluation_closes_at": reval_closes_at,
             "revaluation_window_open": reval_open,
             "storage_notice": storage_notice,
         }

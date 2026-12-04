@@ -200,6 +200,7 @@ def _fetch_portal_state_sync(user_id: str, user_role: str) -> Dict[str, Any]:
                 "status": ex.status,
                 "lifecycle_status": ex.lifecycle_status,
                 "is_published": ex.is_published,
+                "published_at": ex.published_at,
                 "branch_id": ex.branch_id,
                 "batch_scope": ex.batch_scope,
                 "batch_ids": ex.batch_ids,
@@ -424,6 +425,7 @@ def _fetch_portal_state_sync(user_id: str, user_role: str) -> Dict[str, Any]:
             is_pub = bool(sub.get("publication_status") == "PUBLISHED" or sub["exam_is_published"] == 1)
             sub["is_published"] = is_pub
             exam_purged = bool(ex.is_document_purged)
+            sub["exam_published_at"] = ex.published_at
             sub["has_question_paper"] = bool(is_pub and ex.question_paper_path and not exam_purged)
             sub["has_answer_key"] = bool(is_pub and ex.answer_key_path and not exam_purged)
             sub["exam_is_document_purged"] = exam_purged

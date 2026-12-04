@@ -22,6 +22,7 @@ import { FeatureCard } from "@/components/ui";
 import { api } from "@/lib/api";
 import { formatExamDate, resolveExamDate } from "@/lib/dateFormat";
 import { useToast } from "@/lib/ToastContext";
+import { RevaluationWindowPill } from "@/components/student/RevaluationWindowPill";
 
 export function GoogleDriveIcon({ className = "w-3.5 h-3.5" }: { className?: string }) {
   return (
@@ -102,6 +103,14 @@ export const PastExamCard = React.memo(function PastExamCard({
   const hasOpenReval =
     reval && (reval.status === "SUBMITTED" || reval.status === "UNDER_REVIEW");
   const isRevalResolved = reval && reval.status === "RESOLVED";
+  const revalWindowOpen = sub.retention?.revaluation_window_open ?? sub.revaluation_window_open;
+  const revalClosesAt = sub.retention?.revaluation_closes_at ?? sub.revaluation_closes_at ?? null;
+  const revalSecondsRemaining =
+    sub.retention?.revaluation_seconds_remaining ?? sub.revaluation_seconds_remaining;
+  const revalWindowClosed =
+    revalWindowOpen === false ||
+    (typeof revalSecondsRemaining === "number" && revalSecondsRemaining <= 0) ||
+    (revalClosesAt ? Date.parse(revalClosesAt) <= Date.now() : false);
 
   const [syncing, setSyncing] = React.useState(false);
   const [driveArchive, setDriveArchive] = React.useState(sub.drive_archive);
@@ -502,11 +511,25 @@ export const PastExamCard = React.memo(function PastExamCard({
                   <button
                     type="button"
                     onClick={() => onOpenReval(sub)}
-                    className="notion-btn-utility"
+                    className={`notion-btn-utility ${revalWindowClosed ? "text-ink-muted" : ""}`}
+                    title={
+                      revalWindowClosed
+                        ? "Revaluation window for this exam was closed"
+                        : "Request a manual revaluation of your answers"
+                    }
                   >
                     <RotateCcw className="h-3.5 w-3.5 text-ink-muted shrink-0" />
-                    <span>Revaluation</span>
+                    <span>{revalWindowClosed ? "Revaluation Closed" : "Revaluation"}</span>
                   </button>
+                )}
+
+                {isPublished && !hasOpenReval && !isRevalResolved && (
+                  <RevaluationWindowPill
+                    closesAt={revalClosesAt}
+                    secondsRemaining={revalSecondsRemaining}
+                    isOpen={revalWindowOpen}
+                    className="w-full sm:w-auto justify-center"
+                  />
                 )}
               </div>
             </div>

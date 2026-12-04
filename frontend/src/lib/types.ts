@@ -185,6 +185,8 @@ export interface Submission {
   days_remaining?: number;
   seconds_remaining?: number;
   revaluation_days_remaining?: number;
+  revaluation_seconds_remaining?: number;
+  revaluation_closes_at?: string | null;
   revaluation_window_open?: boolean;
   storage_notice?: string;
   annotated_pdf_url?: string | null;

@@ -1,10 +1,11 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { CheckSquare, Square } from "lucide-react";
+import { CheckSquare, Square, Lock } from "lucide-react";
 import { ModalCard, ButtonUtility, ButtonPrimary } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useToast } from "@/lib/ToastContext";
+import { RevaluationWindowPill } from "@/components/student/RevaluationWindowPill";
 
 export interface StudentRevaluationModalProps {
   isOpen: boolean;
@@ -24,6 +25,14 @@ export function StudentRevaluationModal({
   const [revalReason, setRevalReason] = useState("");
   const [revalLoading, setRevalLoading] = useState(false);
   const [revalMsg, setRevalMsg] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setNow(Date.now());
+    const id = window.setInterval(() => setNow(Date.now()), 30000);
+    return () => window.clearInterval(id);
+  }, [isOpen]);
 
   useEffect(() => {
     if (isOpen) {
@@ -34,6 +43,25 @@ export function StudentRevaluationModal({
   }, [isOpen, submission?.id]);
 
   if (!submission) return null;
+
+  const retention = submission.retention || {};
+  const revalClosesAt: string | null =
+    retention.revaluation_closes_at ?? submission.revaluation_closes_at ?? null;
+  const revalSecondsRemaining: number | null =
+    retention.revaluation_seconds_remaining ?? submission.revaluation_seconds_remaining ?? null;
+  const revalWindowOpen: boolean | null | undefined =
+    retention.revaluation_window_open ?? submission.revaluation_window_open;
+  const closesAtMs = revalClosesAt ? Date.parse(revalClosesAt) : NaN;
+  const hasClosesAt = !Number.isNaN(closesAtMs);
+  const secondsLeft = hasClosesAt
+    ? Math.max(0, Math.floor((closesAtMs - now) / 1000))
+    : typeof revalSecondsRemaining === "number"
+      ? Math.max(0, Math.floor(revalSecondsRemaining))
+      : null;
+  // The window is closed as soon as the deadline passes, even if the cached
+  // submission payload still claims it is open.
+  const windowClosed =
+    revalWindowOpen === false || (secondsLeft !== null && secondsLeft <= 0);
 
   const handleRevalSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -82,7 +110,45 @@ export function StudentRevaluationModal({
       title={`Submit Revaluation Request • ${submission.exam_title || "Examination"}`}
       maxWidth="max-w-lg"
     >
+      {windowClosed ? (
+        <div className="space-y-4 text-xs">
+          <div className="rounded-md border border-hairline bg-canvas-soft p-4 space-y-2">
+            <div className="flex items-center gap-2 text-sm font-semibold text-ink">
+              <Lock className="h-4 w-4 shrink-0 text-ink-muted" />
+              <span>Revaluation window for this exam was closed</span>
+            </div>
+            <p className="text-ink-muted leading-relaxed">
+              {hasClosesAt
+                ? `Appeals for this paper closed on ${new Date(closesAtMs).toLocaleString()}. `
+                : "The appeal window for this paper has ended. "}
+              Your marks and detailed breakdown stay available, but a new revaluation request can no longer be
+              raised for this exam.
+            </p>
+            <RevaluationWindowPill
+              closesAt={revalClosesAt}
+              secondsRemaining={revalSecondsRemaining}
+              isOpen={false}
+            />
+          </div>
+          <div className="flex justify-end pt-3 border-t border-hairline">
+            <ButtonUtility type="button" onClick={onClose}>
+              Close
+            </ButtonUtility>
+          </div>
+        </div>
+      ) : (
       <form onSubmit={handleRevalSubmit} className="space-y-4 text-xs">
+        <div className="flex items-center justify-between gap-2">
+          <RevaluationWindowPill
+            closesAt={revalClosesAt}
+            secondsRemaining={revalSecondsRemaining}
+            isOpen={true}
+          />
+          <span className="text-[11px] text-ink-muted">
+            Reviewed manually by senior faculty
+          </span>
+        </div>
+
         {/* Questions to Challenge */}
         <div className="space-y-2">
           <div className="flex items-center justify-between">
@@ -209,6 +275,7 @@ export function StudentRevaluationModal({
           </div>
         </div>
       </form>
+      )}
     </ModalCard>
   );
 }

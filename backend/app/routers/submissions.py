@@ -1345,6 +1345,17 @@ def get_submission_details(
         raise HTTPException(status_code=404, detail="Submission not found")
 
     is_published = sub.get("publication_status") == "PUBLISHED"
+
+    # The revaluation window is measured from the exam's publication timestamp,
+    # so resolve it here before computing the retention/revaluation payload.
+    if is_published and sub.get("exam_id") and not sub.get("exam_published_at"):
+        with get_session() as db:
+            sub["exam_published_at"] = db.scalar(
+                select(Exam.published_at).where(Exam.id == sub["exam_id"])
+            )
+
+    retention_info = RetentionService.get_retention_info(sub)
+
     if current_user.get("role") == "STUDENT":
 
         if not is_published:
@@ -1393,12 +1404,15 @@ def get_submission_details(
                 "purged_at": sub.get("purged_at"),
                 "graded_at": sub.get("graded_at"),
                 "ttl_days": sub.get("ttl_days") or 15,
-                "retention_expires_at": sub.get("retention_expires_at"),
-                "days_remaining": sub.get("days_remaining"),
-                "seconds_remaining": sub.get("seconds_remaining"),
-                "revaluation_days_remaining": sub.get("revaluation_days_remaining"),
-                "revaluation_window_open": sub.get("revaluation_window_open"),
-                "storage_notice": sub.get("storage_notice"),
+                "retention_expires_at": retention_info.get("retention_expires_at") or sub.get("retention_expires_at"),
+                "days_remaining": retention_info.get("days_remaining"),
+                "seconds_remaining": retention_info.get("seconds_remaining"),
+                "is_expired": retention_info.get("is_expired"),
+                "revaluation_days_remaining": retention_info.get("revaluation_days_remaining"),
+                "revaluation_seconds_remaining": retention_info.get("revaluation_seconds_remaining"),
+                "revaluation_closes_at": retention_info.get("revaluation_closes_at"),
+                "revaluation_window_open": retention_info.get("revaluation_window_open"),
+                "storage_notice": retention_info.get("storage_notice"),
                 "drive_archive": drive_archive_data,
                 "pdf_url": f"/api/submissions/{sub['id']}/pdf",
                 "submitted_at": sub.get("submitted_at") or sub.get("created_at")

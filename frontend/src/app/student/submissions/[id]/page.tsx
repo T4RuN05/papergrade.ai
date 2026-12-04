@@ -671,6 +671,20 @@ export default function StudentSubmissionViewerPage() {
           answer={selectedAnswer}
           submissionId={submissionId}
           onRevaluationSubmitted={handleRevaluationSubmitted}
+          revaluationWindowOpen={
+            (submission as any)?.retention?.revaluation_window_open ??
+            (submission as any)?.revaluation_window_open
+          }
+          revaluationClosesAt={
+            (submission as any)?.retention?.revaluation_closes_at ??
+            (submission as any)?.revaluation_closes_at ??
+            null
+          }
+          revaluationSecondsRemaining={
+            (submission as any)?.retention?.revaluation_seconds_remaining ??
+            (submission as any)?.revaluation_seconds_remaining ??
+            null
+          }
         />
       )}
 
