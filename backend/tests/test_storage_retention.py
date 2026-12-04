@@ -31,7 +31,7 @@ def test_15_day_storage_retention_lifecycle():
     4. Paper is downloadable and viewable during the 15 days.
     5. After 15 days, storage purge deletes PDFs and answer_regions (bounding boxes).
     6. All question marks and evaluation scores remain permanently preserved.
-    7. PDF and page-image endpoints return 410 Gone once purged.
+    7. The PDF export endpoint returns 410 Gone once purged.
     """
     init_test_schema()
 
@@ -172,11 +172,6 @@ def test_15_day_storage_retention_lifecycle():
         pdf_export_res = client.get(f"/api/exports/pdf/{sub_id}", headers=admin_headers)
         assert pdf_export_res.status_code == 410
         assert "retention policy" in pdf_export_res.json()["detail"].lower()
-
-        # 12. Verify HTTP endpoints: Page image request returns 410 Gone (Authenticated)
-        page_img_res = client.get(f"/api/grading/page-image/{sub_id}/1", headers=admin_headers)
-        assert page_img_res.status_code == 410
-        assert "retention policy" in page_img_res.json()["detail"].lower()
 
         # 13. Verify: Submission details API returns clean purged document structure
         sub_purged_view = client.get(f"/api/v1/submissions/{sub_id}", headers=admin_headers).json()

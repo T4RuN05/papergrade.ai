@@ -320,23 +320,7 @@ def test_all_endpoints_offload_to_remote_storage_without_proxying(monkeypatch, t
         assert "attachment=1" in r.headers["location"]
         assert "filename=Custom_Graded.pdf" in r.headers["location"]
 
-        # 4. /api/grading/page-image & /api/grading/crop -> served locally as 200 FileResponse (never offloaded to remote CDN)
-        local_render = settings.RENDERS_DIR / sub_id / "page_1.png"
-        local_render.parent.mkdir(parents=True, exist_ok=True)
-        local_render.write_bytes(png_bytes)
-        local_crop = settings.RENDERS_DIR / sub_id / "crops" / f"crop_{ans_id}_{reg_id}.png"
-        local_crop.parent.mkdir(parents=True, exist_ok=True)
-        local_crop.write_bytes(png_bytes)
-
-        r_page = client.get(f"/api/grading/page-image/{sub_id}/1", headers=headers, follow_redirects=False)
-        assert r_page.status_code == 200
-        assert r_page.headers["content-type"] == "image/png"
-
-        r_crop = client.get(f"/api/grading/crop/{sub_id}/{ans_id}?region_id={reg_id}&v=42", headers=headers, follow_redirects=False)
-        assert r_crop.status_code == 200
-        assert r_crop.headers["content-type"] == "image/png"
-
-        # Verify zero backend byte downloads occurred across all remote storage requests!
+        # 4. Verify zero backend byte downloads occurred across all remote storage requests!
         assert mock_storage.download_calls == []
 
         # 6. /api/exports/batch-zip -> downloads individual annotated PDF to assemble ZIP, then offloads ZIP via 307

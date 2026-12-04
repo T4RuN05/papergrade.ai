@@ -231,6 +231,50 @@ class PDFService:
             gc.collect()
 
     @staticmethod
+    def render_answer_region_bytes(
+        pdf_path: Path,
+        page_number: int,
+        region: Optional[dict] = None,
+        dpi: int = 120,
+        quality: int = 85,
+    ) -> Tuple[bytes, str]:
+        """
+        Rasterizes one page (or one normalized region of it) straight to JPEG bytes.
+
+        Used by secondary re-evaluation, which only needs the pixels for a single model
+        call: writing a page or crop to disk would leave scratch files behind for a
+        request that is already finished.
+        """
+        if not pdf_path.exists():
+            raise ValueError(f"PDF not found: {pdf_path}")
+        doc = fitz.open(str(pdf_path))
+        try:
+            index = max(0, min(len(doc) - 1, int(page_number) - 1))
+            page = doc[index]
+            clip = None
+            if region:
+                rect = page.rect
+                clip = fitz.Rect(
+                    float(region["x"]) * rect.width,
+                    float(region["y"]) * rect.height,
+                    (float(region["x"]) + float(region["width"])) * rect.width,
+                    (float(region["y"]) + float(region["height"])) * rect.height,
+                )
+                if clip.is_empty or clip.width < 2 or clip.height < 2:
+                    clip = None
+            pix = page.get_pixmap(dpi=dpi, clip=clip)
+            if pix.alpha:
+                pix = fitz.Pixmap(fitz.csRGB, pix)
+            img = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=quality)
+            del img, pix
+            return buf.getvalue(), "image/jpeg"
+        finally:
+            doc.close()
+            gc.collect()
+
+    @staticmethod
     def crop_answer_region(
         page_img_path: Path,
         x: float,

@@ -290,15 +290,10 @@ export function GradingModal({
     (log) => log.answer_id === answer.id
   );
 
-  const cropUrl = api.getCropImageUrl(submission.id, answer.id);
-
   if (!isRendered || !answer || !mounted) return null;
 
   const allRegions = answer.regions || [];
   const activeRegion = allRegions[selectedRegionIndex] || allRegions[0];
-  const activeCropUrl = activeRegion
-    ? api.getAnswerCropUrl(submission.id, answer, activeRegion.id)
-    : api.getAnswerCropUrl(submission.id, answer);
   const activePage =
     activeRegion?.page_number ||
     (allRegions.length > 0 ? answer.page_number : undefined);
@@ -449,9 +444,6 @@ export function GradingModal({
                   {(() => {
                     const allRegions = answer.regions || [];
                     const activeRegion = allRegions[selectedRegionIndex] || allRegions[0];
-                    const activeCropUrl = activeRegion
-                      ? api.getAnswerCropUrl(submission.id, answer, activeRegion.id)
-                      : api.getAnswerCropUrl(submission.id, answer);
                     const activePage =
                       activeRegion?.page_number ||
                       (allRegions.length > 0 ? answer.page_number : undefined);
@@ -562,12 +554,11 @@ export function GradingModal({
                         )}
 
                         <div className="flex-1 flex flex-col items-center justify-center rounded-md bg-canvas-soft border border-hairline p-1.5 sm:p-2 overflow-hidden">
-                          {activeCropUrl && !answer.is_missing ? (
+                          {!answer.is_missing ? (
                             <ClippedAnswerCrop
                               submissionId={submission.id}
                               pageNumber={activePage || 1}
                               region={activeRegion}
-                              fallbackCropUrl={activeCropUrl}
                               alt="Student Handwriting Crop"
                               maxContainerHeight="280px"
                             />

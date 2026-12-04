@@ -96,13 +96,6 @@ export function AdminRevaluationModal({
   const activeRegion = allRegions[selectedRegionIndex] || allRegions[0] || null;
   const activePage = activeRegion?.page_number || answer?.page_number || 1;
 
-  const cropUrl = useMemo(() => {
-    if (!answer) return "";
-    return activeRegion?.id
-      ? api.getAnswerCropUrl(submissionId, answer, activeRegion.id)
-      : api.getAnswerCropUrl(submissionId, answer);
-  }, [answer, submissionId, activeRegion?.id]);
-
   if (!isOpen || !answer) return null;
 
   const reval = answer.revaluation || revaluationRequest;
@@ -332,7 +325,6 @@ export function AdminRevaluationModal({
               submissionId={submissionId}
               pageNumber={activePage}
               region={activeRegion}
-              fallbackCropUrl={cropUrl}
               alt={`Crop of Question ${answer.question_id}${allRegions.length > 1 ? ` - Part ${selectedRegionIndex + 1}` : ""}`}
               maxContainerHeight="200px"
             />

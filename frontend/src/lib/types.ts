@@ -95,7 +95,6 @@ export interface AnswerRegion {
   width: number;
   height: number;
   is_manual_override?: boolean;
-  crop_url?: string;
   _lastUpdated?: number;
 }
 
@@ -132,8 +131,6 @@ export interface GradedAnswer {
   rubric_criteria?: RubricCriterion[];
   regions: AnswerRegion[];
   criterion_scores: CriterionScore[];
-  has_crop?: boolean;
-  crop_url?: string;
   feedback?: string;
   override_reason?: string;
   updated_at?: string;

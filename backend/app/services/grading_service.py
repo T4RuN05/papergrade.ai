@@ -1,7 +1,6 @@
 import uuid
 import json
 import re
-import shutil
 import threading
 from pathlib import Path
 from typing import Dict, Any, List, Optional, Tuple
@@ -1078,18 +1077,12 @@ class GradingService:
             a_dict["question_text"] = q_info.get("question_text", "")
             a_dict["rubric_criteria"] = q_info.get("criteria", [])
 
-            # Regions with per-region crop URLs (the endpoint crops lazily from the PDF)
+            # Regions carry normalized bounding boxes; the browser cuts the crop from the PDF.
             ans_regs = regions_by_ans.get(a.id, [])
-            for r in ans_regs:
-                r["crop_url"] = f"/api/grading/crop/{submission_id}/{a.id}?region_id={r['id']}"
             a_dict["regions"] = ans_regs
 
             # Criterion scores
             a_dict["criterion_scores"] = criteria_by_ans.get(a.id, [])
-
-            # Primary crop (materialised on first request, not stored per grade)
-            a_dict["has_crop"] = bool(ans_regs)
-            a_dict["crop_url"] = f"/api/grading/crop/{submission_id}/{a.id}"
 
             # Revaluation matching
             qid = str(a.question_id or "")
@@ -1455,55 +1448,6 @@ class GradingService:
 
             session.commit()
 
-        # Re-crop answer image
-        renders_dir = settings.RENDERS_DIR / submission_id
-        crops_dir = renders_dir / "crops"
-        crops_dir.mkdir(parents=True, exist_ok=True)
-        page_img = pdf_service.get_page_image_path(renders_dir, edit_req.page_number)
-        crop_path = crops_dir / f"crop_{ans_id}.png"
-        reg_crop_path = crops_dir / f"crop_{ans_id}_{actual_region_id}.png"
-
-        if not page_img.exists():
-            key = None
-            with get_session() as session:
-                sub = session.scalar(select(Submission).where(Submission.id == submission_id))
-                if sub:
-                    key = sub.canonical_pdf_path or sub.original_file_path
-            if key:
-                try:
-                    storage = get_storage_service()
-                    local_pdf = storage.get_local_path_or_download(key)
-                    pdf_service.render_pdf_pages_to_images(local_pdf, submission_id)
-                    page_img = pdf_service.get_page_image_path(renders_dir, edit_req.page_number)
-                except Exception:
-                    pass
-
-        if page_img.exists():
-            pdf_service.crop_answer_region(
-                page_img,
-                edit_req.x,
-                edit_req.y,
-                edit_req.width,
-                edit_req.height,
-                reg_crop_path,
-            )
-            with get_session() as session:
-                first_reg = session.scalar(
-                    select(AnswerRegion)
-                    .where(AnswerRegion.answer_id == ans_id)
-                    .order_by(AnswerRegion.page_number.asc(), AnswerRegion.y.asc())
-                    .limit(1)
-                )
-                if (first_reg and first_reg.id == actual_region_id) or not crop_path.exists():
-                    pdf_service.crop_answer_region(
-                        page_img,
-                        edit_req.x,
-                        edit_req.y,
-                        edit_req.width,
-                        edit_req.height,
-                        crop_path,
-                    )
-
         # Re-export annotated PDF asynchronously in background
         GradingService.trigger_background_export_pdf(submission_id)
         return GradingService.get_submission_details(submission_id)
@@ -1586,59 +1530,6 @@ class GradingService:
                 sub.updated_at = now
 
             session.commit()
-
-        # Clean up crop files
-        storage = get_storage_service()
-        remote_storage = is_remote_storage(storage)
-        renders_dir = settings.RENDERS_DIR / submission_id
-        crops_dir = renders_dir / "crops"
-        reg_crop = crops_dir / f"crop_{ans_id}_{region_id}.png"
-        if reg_crop.exists():
-            try:
-                reg_crop.unlink()
-            except Exception:
-                pass
-        if remote_storage:
-            try:
-                storage.delete_file(f"renders/{submission_id}/crops/crop_{ans_id}_{region_id}.png")
-            except Exception:
-                pass
-
-        primary_crop = crops_dir / f"crop_{ans_id}.png"
-        primary_crop_key = f"renders/{submission_id}/crops/crop_{ans_id}.png"
-        if not remaining_regions:
-            if primary_crop.exists():
-                try:
-                    primary_crop.unlink()
-                except Exception:
-                    pass
-            if remote_storage:
-                try:
-                    storage.delete_file(primary_crop_key)
-                except Exception:
-                    pass
-        else:
-            first_rem = remaining_regions[0]
-            first_rem_crop = crops_dir / f"crop_{ans_id}_{first_rem.id}.png"
-            if first_rem_crop.exists():
-                try:
-                    shutil.copy2(first_rem_crop, primary_crop)
-                except Exception:
-                    pass
-            else:
-                page_img = pdf_service.get_page_image_path(renders_dir, first_rem.page_number)
-                if page_img.exists():
-                    try:
-                        pdf_service.crop_answer_region(
-                            page_img,
-                            first_rem.x,
-                            first_rem.y,
-                            first_rem.width,
-                            first_rem.height,
-                            primary_crop,
-                        )
-                    except Exception:
-                        pass
 
         GradingService.trigger_background_export_pdf(submission_id)
         return GradingService.get_submission_details(submission_id)
@@ -1914,65 +1805,26 @@ class GradingService:
                     "height": float(target_reg.height),
                 }
 
-        # 2. Database connection released! All crop generation and Gemini calls execute with 0 DB holds.
-        crops_dir = settings.RENDERS_DIR / submission_id / "crops"
-        crops_dir.mkdir(parents=True, exist_ok=True)
+        # 2. Database connection released! Rasterization and Gemini calls execute with 0 DB holds.
+        # The crop is scratch for this single request: render the region straight to JPEG
+        # bytes so no page or crop file is left behind once the call returns.
+        storage = get_storage_service()
+        local_pdf = None
+        for k in candidate_keys:
+            if k and storage.file_exists(k):
+                local_pdf = storage.get_local_path_or_download(k)
+                if local_pdf and local_pdf.exists():
+                    break
+                local_pdf = None
 
-        target_crop_path = None
-        if region_id:
-            reg_crop = crops_dir / f"crop_{answer_id}_{region_id}.png"
-            if reg_crop.exists():
-                target_crop_path = reg_crop
+        if not local_pdf or not local_pdf.exists():
+            raise ValueError("Could not locate or rasterize the answer region for re-evaluation.")
 
-        if not target_crop_path or not target_crop_path.exists():
-            primary_crop = crops_dir / f"crop_{answer_id}.png"
-            if primary_crop.exists():
-                target_crop_path = primary_crop
-
-        # If crop missing from disk, generate dynamically
-        if not target_crop_path or not target_crop_path.exists():
-            if target_reg_coords:
-                page_num = target_reg_coords["page_number"]
-                renders_dir = settings.RENDERS_DIR / submission_id
-                page_img = pdf_service.get_page_image_path(renders_dir, page_num)
-                if not page_img.exists():
-                    storage = get_storage_service()
-                    for k in candidate_keys:
-                        if k and storage.file_exists(k):
-                            local_pdf = storage.get_local_path_or_download(k)
-                            if local_pdf and local_pdf.exists():
-                                pdf_service.render_pdf_pages_to_images(local_pdf, submission_id)
-                                page_img = pdf_service.get_page_image_path(renders_dir, page_num)
-                                if page_img.exists():
-                                    break
-                if page_img.exists():
-                    out_path = crops_dir / f"crop_{answer_id}.png"
-                    try:
-                        pdf_service.crop_answer_region(
-                            page_img,
-                            target_reg_coords["x"],
-                            target_reg_coords["y"],
-                            target_reg_coords["width"],
-                            target_reg_coords["height"],
-                            out_path,
-                        )
-                        target_crop_path = out_path
-                    except Exception:
-                        pass
-
-        if not target_crop_path or not target_crop_path.exists():
-            page_img = pdf_service.get_page_image_path(settings.RENDERS_DIR / submission_id, old_ans_page_number)
-            if page_img.exists():
-                target_crop_path = page_img
-
-        if not target_crop_path or not target_crop_path.exists():
-            raise ValueError("Could not locate or generate crop image for this answer region.")
-
-        with open(target_crop_path, "rb") as f:
-            crop_bytes = f.read()
-
-        crop_suffix = target_crop_path.suffix.lower()
-        crop_mime = "image/jpeg" if crop_suffix in (".jpg", ".jpeg") else "image/png"
+        crop_bytes, crop_mime = pdf_service.render_answer_region_bytes(
+            local_pdf,
+            target_reg_coords["page_number"] if target_reg_coords else old_ans_page_number,
+            region=target_reg_coords,
+        )
 
         from backend.app.gemini.client import gemini_client
         result, event_id = gemini_client.reevaluate_single_answer(

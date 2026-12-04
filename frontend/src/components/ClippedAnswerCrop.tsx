@@ -18,7 +18,6 @@ interface ClippedAnswerCropProps {
   submissionId: string;
   pageNumber?: number;
   region?: RegionCoords | null;
-  fallbackCropUrl?: string;
   alt?: string;
   className?: string;
   maxContainerHeight?: string;
@@ -35,13 +34,12 @@ interface ClippedAnswerCropProps {
  * - 0ms instant rendering with zero network delay or spinners.
  * - Zero extra files uploaded to Cloudinary storage.
  * - 0 Cloudinary transformation credits consumed.
- * - Retains CSS/Image fallback for graceful degradation.
+ * - No server-side page or crop assets: everything is cut in the browser.
  */
 export function ClippedAnswerCrop({
   submissionId,
   pageNumber = 1,
   region,
-  fallbackCropUrl,
   alt = "Student handwriting crop",
   className = "",
   maxContainerHeight = "260px",
@@ -144,53 +142,7 @@ export function ClippedAnswerCrop({
     );
   }
 
-  // Graceful CSS clipping fallback
-  if (hasValidRegion && useFallback) {
-    const { x, y, width, height } = region!;
-    const aspectRatioPct = Math.min(100, Math.max(15, (height / width) * 100));
-    const pageImageUrl = api.getPageImageUrl(submissionId, targetPage);
-
-    return (
-      <div
-        className={`relative w-full overflow-hidden rounded-md border border-hairline bg-white dark:bg-zinc-900 shadow-xs ${className}`}
-        style={{ maxHeight: maxContainerHeight }}
-      >
-        <div
-          className="relative w-full"
-          style={{ paddingBottom: `${aspectRatioPct}%` }}
-        >
-          <img
-            src={pageImageUrl}
-            alt={alt}
-            className="absolute select-none pointer-events-none"
-            style={{
-              position: "absolute",
-              left: `-${(x / width) * 100}%`,
-              top: `-${(y / height) * 100}%`,
-              width: `${(1 / width) * 100}%`,
-              height: `${(1 / height) * 100}%`,
-              maxWidth: "none",
-              maxHeight: "none",
-            }}
-          />
-        </div>
-      </div>
-    );
-  }
-
-  // Fallback to legacy static crop URL if present
-  if (fallbackCropUrl) {
-    return (
-      <img
-        src={fallbackCropUrl}
-        alt={alt}
-        className={`w-auto object-contain rounded shadow-xs ${className}`}
-        style={{ maxHeight: maxContainerHeight }}
-      />
-    );
-  }
-
-  // Empty state when no bounding box is available
+  // Empty state: no bounding box, or this browser could not render the PDF page.
   return (
     <div className="text-center py-6 px-4">
       <FileText className="h-8 w-8 text-ink-muted mx-auto mb-1.5 opacity-60" />
@@ -198,7 +150,9 @@ export function ClippedAnswerCrop({
         Handwriting crop not available
       </span>
       <span className="text-[11px] text-ink-muted">
-        No detected region on Page {targetPage}
+        {useFallback
+          ? `Could not render Page ${targetPage} in this browser`
+          : `No detected region on Page ${targetPage}`}
       </span>
     </div>
   );

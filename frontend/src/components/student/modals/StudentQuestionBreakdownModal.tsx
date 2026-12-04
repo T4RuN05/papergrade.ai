@@ -9,7 +9,6 @@ import {
   CheckSquare,
   Cpu,
   CheckCircle2,
-  Eye,
 } from "lucide-react";
 import { ModalCard, ButtonUtility, MathText } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -381,20 +380,6 @@ export function StudentQuestionBreakdownModal({
                           </div>
                         )}
 
-                        {/* 4. Handwriting Crop Link */}
-                        {ans.crop_url && (
-                          <div className="pt-0.5 flex items-center justify-end text-[11px]">
-                            <a
-                              href={ans.crop_url}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-1 font-semibold text-primary hover:underline"
-                            >
-                              <Eye className="h-3 w-3" />
-                              <span>Inspect Handwriting Crop Image →</span>
-                            </a>
-                          </div>
-                        )}
                       </div>
                     </div>
                   </div>

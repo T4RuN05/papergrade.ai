@@ -84,13 +84,6 @@ export function StudentQuestionModal({
   const activeRegion = allRegions[selectedRegionIndex] || allRegions[0] || null;
   const activePage = activeRegion?.page_number || answer?.page_number || 1;
 
-  const cropUrl = useMemo(() => {
-    if (!answer) return "";
-    return activeRegion?.id
-      ? api.getAnswerCropUrl(submissionId, answer, activeRegion.id)
-      : api.getAnswerCropUrl(submissionId, answer);
-  }, [answer, submissionId, activeRegion?.id]);
-
   if (!isOpen || !answer) return null;
 
   const scorePct =
@@ -292,7 +285,6 @@ export function StudentQuestionModal({
               submissionId={submissionId}
               pageNumber={activePage}
               region={activeRegion}
-              fallbackCropUrl={cropUrl}
               alt={`Answer Crop ${answer.question_id}${allRegions.length > 1 ? ` - Part ${selectedRegionIndex + 1}` : ""}`}
               maxContainerHeight={showFullCrop ? "280px" : "140px"}
             />
