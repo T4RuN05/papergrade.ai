@@ -26,6 +26,8 @@ import {
   KeyRound,
   LogOut,
   Loader2,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from "lucide-react";
 import { api, getAuthToken, setStoredUser } from "@/lib/api";
 import { Skeleton } from "./ui";
@@ -43,9 +45,11 @@ const ReportIssueModal = dynamic(
 interface AdminSidebarProps {
   mobileOpen?: boolean;
   onCloseMobile?: () => void;
+  collapsed?: boolean;
+  onToggleCollapse?: () => void;
 }
 
-export function AdminSidebar({ mobileOpen = false, onCloseMobile }: AdminSidebarProps) {
+export function AdminSidebar({ mobileOpen = false, onCloseMobile, collapsed = false, onToggleCollapse }: AdminSidebarProps) {
   const pathname = usePathname();
   const { toast } = useToast();
   const { currentUser, isRootAdmin, isInstituteDirector, isBranchManager, selectedBranch, logout, refreshTenancy } = useTenant();
@@ -53,6 +57,7 @@ export function AdminSidebar({ mobileOpen = false, onCloseMobile }: AdminSidebar
   const [reportModalOpen, setReportModalOpen] = useState(false);
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const [logoHovered, setLogoHovered] = useState(false);
   const { isRendered: drawerRendered, isVisible: drawerVisible } = useSlideDrawer(mobileOpen, 360);
 
   const handleLogout = () => {
@@ -165,7 +170,7 @@ export function AdminSidebar({ mobileOpen = false, onCloseMobile }: AdminSidebar
 
   if (!mounted) {
     return (
-      <aside className="hidden md:flex flex-col w-60 h-screen sticky top-0 shrink-0 z-30 bg-surface text-ink border-r border-hairline select-none">
+      <aside className="hidden md:flex flex-col h-screen sticky top-0 shrink-0 z-30 bg-surface text-ink border-r border-hairline select-none w-60">
         {/* Brand Header */}
         <div className="flex items-center justify-between px-5 h-14 border-b border-hairline shrink-0">
           <div className="flex items-center gap-2.5">
@@ -305,44 +310,76 @@ export function AdminSidebar({ mobileOpen = false, onCloseMobile }: AdminSidebar
   }
 
   const sidebarContent = (
-    <div className="flex flex-col h-full bg-surface text-ink border-r border-hairline select-none">
-      {/* Brand Header */}
-      <div className="flex items-center justify-between px-5 h-14 border-b border-hairline shrink-0">
-        <Link href={isRootAdmin ? "/overview" : "/branch/batches"} className="flex items-center gap-2.5">
-          <div className="relative flex h-7 w-7 items-center justify-center rounded-md overflow-hidden shrink-0">
+    <div className="flex flex-col h-full bg-surface text-ink border-r border-hairline select-none overflow-hidden">
+      {/* Brand Header — hover reveals collapse/expand toggle merged into logo area */}
+      <div className="flex items-center justify-between px-3 h-14 border-b border-hairline shrink-0">
+        {/* Logo + name block — hoverable area that shows the toggle icon */}
+        <button
+          type="button"
+          onMouseEnter={() => setLogoHovered(true)}
+          onMouseLeave={() => setLogoHovered(false)}
+          onClick={onToggleCollapse}
+          className={`group relative flex items-center gap-2.5 rounded-md transition-colors min-w-0 cursor-pointer ${
+            collapsed ? "px-1.5 py-1.5 justify-center w-full" : "px-2 py-1.5 hover:bg-canvas-soft w-full"
+          }`}
+          aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+        >
+          {/* Logo icon — fades out when logo is hovered, replaced by toggle icon */}
+          <div className="relative flex h-7 w-7 items-center justify-center rounded-md overflow-visible shrink-0">
             <Image
               src="/logo-icon.png"
               alt="PaperGrade AI"
               width={28}
               height={28}
-              className="h-7 w-7 object-contain"
               priority
+              className={`h-7 w-7 object-contain rounded-md transition-opacity duration-150 ${
+                logoHovered ? "opacity-0" : "opacity-100"
+              }`}
             />
-          </div>
-          <div className="flex flex-col">
-            <div className="flex items-center gap-1.5">
-              <span className="text-xs font-bold tracking-tight text-ink">
-                PaperGrade <span className="text-primary font-semibold">AI</span>
-              </span>
-            </div>
+            {/* Toggle icon overlaid on the logo position */}
             <span
-              suppressHydrationWarning
-              className="text-[10px] text-ink-faint truncate max-w-[130px]"
+              className={`absolute inset-0 flex items-center justify-center transition-opacity duration-150 text-ink-muted ${
+                logoHovered ? "opacity-100" : "opacity-0"
+              }`}
             >
-              {currentUser?.role === "ROOT_ADMIN"
-                ? "Root Enterprise Desk"
-                : currentUser?.role === "INSTITUTE_DIRECTOR"
-                ? `${selectedBranch?.name ? selectedBranch.name + " • " : ""}Director Console`
-                : selectedBranch?.name
-                ? `${selectedBranch.name} Console`
-                : "Branch Console"}
+              {collapsed ? (
+                <PanelLeftOpen className="h-4 w-4" />
+              ) : (
+                <PanelLeftClose className="h-4 w-4" />
+              )}
             </span>
           </div>
-        </Link>
 
-        {/* Mobile controls */}
+          {/* Text labels — hidden when collapsed */}
+          {!collapsed && (
+            <div
+              className={`flex flex-col min-w-0 transition-opacity duration-200 ${
+                logoHovered ? "opacity-50" : "opacity-100"
+              }`}
+            >
+              <span className="text-xs font-bold tracking-tight text-ink leading-tight">
+                PaperGrade <span className="text-primary font-semibold">AI</span>
+              </span>
+              <span
+                suppressHydrationWarning
+                className="text-[10px] text-ink-faint truncate max-w-[130px] leading-tight"
+              >
+                {currentUser?.role === "ROOT_ADMIN"
+                  ? "Root Enterprise Desk"
+                  : currentUser?.role === "INSTITUTE_DIRECTOR"
+                  ? `${selectedBranch?.name ? selectedBranch.name + " • " : ""}Director Console`
+                  : selectedBranch?.name
+                  ? `${selectedBranch.name} Console`
+                  : "Branch Console"}
+              </span>
+            </div>
+          )}
+        </button>
+
+        {/* Mobile close button */}
         {onCloseMobile && (
-          <div className="flex items-center md:hidden">
+          <div className="flex items-center md:hidden ml-auto">
             <button
               onClick={onCloseMobile}
               className="p-1.5 rounded-md text-ink-muted hover:text-ink hover:bg-canvas-soft"
@@ -362,9 +399,16 @@ export function AdminSidebar({ mobileOpen = false, onCloseMobile }: AdminSidebar
 
           return (
             <div key={group.group} className="space-y-1">
-              <div className="px-2 pb-1 text-[10px] font-semibold tracking-wider text-ink-faint uppercase">
-                {group.group}
-              </div>
+              {/* Group label — hidden when collapsed */}
+              {!collapsed && (
+                <div className="px-2 pb-1 text-[10px] font-semibold tracking-wider text-ink-faint uppercase">
+                  {group.group}
+                </div>
+              )}
+              {/* Thin divider between groups when collapsed */}
+              {collapsed && (
+                <div className="pb-1 border-t border-hairline mx-1 opacity-60" />
+              )}
               <div className="space-y-0.5">
                 {visibleItems.map((item) => {
                   const Icon = item.icon;
@@ -378,22 +422,27 @@ export function AdminSidebar({ mobileOpen = false, onCloseMobile }: AdminSidebar
                       key={item.href}
                       href={item.href}
                       onClick={() => onCloseMobile?.()}
-                      className={`group flex items-center justify-between rounded-md px-2.5 py-2 text-xs font-medium transition-colors ${
+                      title={collapsed ? item.label : undefined}
+                      className={`group flex items-center rounded-md text-xs font-medium transition-colors ${
+                        collapsed
+                          ? "justify-center px-2 py-2"
+                          : "justify-between px-2.5 py-2"
+                      } ${
                         isActive
                           ? "bg-canvas-soft text-ink font-semibold border border-hairline"
                           : "text-ink-secondary hover:text-ink hover:bg-canvas-soft/70 border border-transparent"
                       }`}
                     >
-                      <div className="flex items-center gap-2.5 min-w-0">
+                      <div className={`flex items-center min-w-0 ${collapsed ? "" : "gap-2.5"}`}>
                         <Icon
                           className={`h-4 w-4 shrink-0 transition-colors ${
                             isActive ? "text-primary" : "text-ink-muted group-hover:text-ink"
                           }`}
                         />
-                        <span className="truncate">{item.label}</span>
+                        {!collapsed && <span className="truncate">{item.label}</span>}
                       </div>
 
-                      {item.badge && (
+                      {!collapsed && item.badge && (
                         <span className="text-[9px] font-medium text-ink-muted bg-canvas-soft px-1.5 py-0.5 rounded-xs border border-hairline">
                           {item.badge}
                         </span>
@@ -411,7 +460,7 @@ export function AdminSidebar({ mobileOpen = false, onCloseMobile }: AdminSidebar
       {/* Bottom Drawer Utilities (Zero duplicate account block — Profile Avatar sits in AdminHeader) */}
       <div className="p-3 border-t border-hairline bg-canvas-soft/50 shrink-0 space-y-2">
         {/* Quick Report Issue Action (Only for Branch Managers and Staff, not Root Admin) */}
-        {!isRootAdmin && (
+        {!isRootAdmin && !collapsed && (
           <button
             type="button"
             onClick={() => setReportModalOpen(true)}
@@ -424,9 +473,19 @@ export function AdminSidebar({ mobileOpen = false, onCloseMobile }: AdminSidebar
             <span className="text-[10px] text-primary font-semibold">Help</span>
           </button>
         )}
+        {!isRootAdmin && collapsed && (
+          <button
+            type="button"
+            onClick={() => setReportModalOpen(true)}
+            className="w-full flex items-center justify-center p-1.5 rounded-md text-ink-secondary hover:text-ink hover:bg-surface border border-hairline transition-colors cursor-pointer"
+            title="Report Technical Issue"
+          >
+            <AlertTriangle className="h-3.5 w-3.5 text-primary" />
+          </button>
+        )}
 
         {/* Initial Password Setup (Moved out of Header into Drawer) */}
-        {currentUser && currentUser.role !== "STUDENT" && currentUser.role !== "ROOT_ADMIN" && !currentUser.has_changed_password && (
+        {currentUser && currentUser.role !== "STUDENT" && currentUser.role !== "ROOT_ADMIN" && !currentUser.has_changed_password && !collapsed && (
           <button
             type="button"
             onClick={() => setChangePasswordOpen(true)}
@@ -438,42 +497,68 @@ export function AdminSidebar({ mobileOpen = false, onCloseMobile }: AdminSidebar
         )}
 
         {/* Visual Theme + Public Link */}
-        <div className="flex items-center justify-between px-1.5 py-1 text-[11px] text-ink-muted">
-          <Link
-            href="/"
-            className="flex items-center gap-1.5 text-ink-muted hover:text-primary transition-colors"
-          >
-            <Home className="h-3.5 w-3.5" />
-            <span>Public Site</span>
-          </Link>
-          <div className="flex items-center gap-2">
-            <ThemeToggle size="sm" />
-            <span className="text-[10px] text-ink-faint">v2.4</span>
+        {!collapsed ? (
+          <div className="flex items-center justify-between px-1.5 py-1 text-[11px] text-ink-muted">
+            <Link
+              href="/"
+              className="flex items-center gap-1.5 text-ink-muted hover:text-primary transition-colors"
+            >
+              <Home className="h-3.5 w-3.5" />
+              <span>Public Site</span>
+            </Link>
+            <div className="flex items-center gap-2">
+              <ThemeToggle size="sm" />
+              <span className="text-[10px] text-ink-faint">v2.4</span>
+            </div>
           </div>
-        </div>
+        ) : (
+          <div className="flex flex-col items-center gap-1.5 py-1">
+            <ThemeToggle size="sm" />
+          </div>
+        )}
 
         {/* Sign Out with Loading State */}
-        <button
-          type="button"
-          onClick={handleLogout}
-          disabled={signingOut}
-          className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-md notion-btn-danger text-xs font-medium transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-wait"
-        >
-          {signingOut ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          ) : (
-            <LogOut className="h-3.5 w-3.5" />
-          )}
-          <span>{signingOut ? "Signing Out..." : "Sign Out"}</span>
-        </button>
+        {!collapsed ? (
+          <button
+            type="button"
+            onClick={handleLogout}
+            disabled={signingOut}
+            className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-md notion-btn-danger text-xs font-medium transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-wait"
+          >
+            {signingOut ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <LogOut className="h-3.5 w-3.5" />
+            )}
+            <span>{signingOut ? "Signing Out..." : "Sign Out"}</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={handleLogout}
+            disabled={signingOut}
+            title="Sign Out"
+            className="w-full flex items-center justify-center p-2 rounded-md notion-btn-danger text-xs font-medium transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-wait"
+          >
+            {signingOut ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <LogOut className="h-3.5 w-3.5" />
+            )}
+          </button>
+        )}
       </div>
     </div>
   );
 
   return (
     <>
-      {/* Desktop Sticky Left Sidebar */}
-      <aside className="hidden md:flex flex-col w-60 h-screen sticky top-0 shrink-0 z-30">
+      {/* Desktop Sticky Left Sidebar — animates between expanded (w-60) and collapsed (w-14) */}
+      <aside
+        className={`hidden md:flex flex-col h-screen sticky top-0 shrink-0 z-30 transition-[width] duration-200 ease-in-out overflow-hidden ${
+          collapsed ? "w-14" : "w-60"
+        }`}
+      >
         {sidebarContent}
       </aside>
 
