@@ -305,6 +305,15 @@ def get_current_user_optional(
     except Exception:
         return None
 
+def forbid_parent_mutation(current_user: Dict[str, Any]) -> None:
+    """Parents hold strictly read-only access to academic records."""
+    if current_user.get("role") == "PARENT":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: Parent accounts have read-only access.",
+        )
+
+
 def require_role(allowed_roles: list[str]):
     """Guard dependency factory that enforces allowed roles."""
     def role_checker(current_user: Dict[str, Any] = Depends(get_current_user)) -> Dict[str, Any]:
@@ -323,3 +332,4 @@ require_institute_director = require_role(["ROOT_ADMIN", "INSTITUTE_DIRECTOR"])
 require_branch_manager = require_role(["ROOT_ADMIN", "INSTITUTE_DIRECTOR", "BRANCH_MANAGER"])
 require_staff = require_role(["ROOT_ADMIN", "INSTITUTE_DIRECTOR", "BRANCH_MANAGER", "TEACHER"])
 require_student = require_role(["STUDENT"])
+require_parent = require_role(["PARENT"])

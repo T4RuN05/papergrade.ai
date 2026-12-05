@@ -12,6 +12,7 @@ from backend.app.db.models.tenancy import (
     Subject,
     Batch,
     Student,
+    ParentStudent,
 )
 
 # Auth Domain
@@ -73,6 +74,7 @@ __all__ = [
     "Subject",
     "Batch",
     "Student",
+    "ParentStudent",
     # Auth
     "User",
     "PasswordResetRequest",

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import {
   Users,
   Plus,
@@ -10,6 +10,8 @@ import {
   ShieldCheck,
   X,
   Loader2,
+  FileDown,
+  Copy,
 } from "lucide-react";
 import { Skeleton } from "@/components/ui";
 
@@ -20,6 +22,9 @@ interface StudentItem {
   student_name?: string;
   account_claimed?: boolean | number;
   student_id_num?: string;
+  parent_phone?: string | null;
+  parent_registered?: boolean;
+  parent_last_active_at?: string | null;
 }
 
 interface BatchRosterTableProps {
@@ -34,6 +39,9 @@ interface BatchRosterTableProps {
   onDeleteStudent: (studentId: string, studentName: string) => void;
   deletingBatch?: boolean;
   deletingStudentId?: string | null;
+  onUpdateParentPhone?: (studentId: string, phone: string) => Promise<void>;
+  onDownloadInvitesPdf?: () => void;
+  onCopyInvitesCaption?: () => void;
 }
 
 export function BatchRosterTable({
@@ -48,7 +56,12 @@ export function BatchRosterTable({
   onDeleteStudent,
   deletingBatch = false,
   deletingStudentId = null,
+  onUpdateParentPhone,
+  onDownloadInvitesPdf,
+  onCopyInvitesCaption,
 }: BatchRosterTableProps) {
+  const [parentPhoneDrafts, setParentPhoneDrafts] = useState<Record<string, string>>({});
+  const [savingParentId, setSavingParentId] = useState<string | null>(null);
   const filteredStudents = useMemo(() => {
     if (!studentSearch.trim()) return students;
     const q = studentSearch.toLowerCase();
@@ -64,6 +77,28 @@ export function BatchRosterTable({
   const claimedCount = useMemo(() => {
     return students.filter((s) => s.account_claimed).length;
   }, [students]);
+
+  const parentLinkedCount = useMemo(
+    () => students.filter((s) => s.parent_registered).length,
+    [students]
+  );
+
+  const commitParentPhone = async (studentId: string) => {
+    const draft = parentPhoneDrafts[studentId];
+    if (draft === undefined || !onUpdateParentPhone) return;
+    const clean = draft.replace(/\D/g, "").slice(0, 10);
+    setSavingParentId(studentId);
+    try {
+      await onUpdateParentPhone(studentId, clean);
+      setParentPhoneDrafts((prev) => {
+        const next = { ...prev };
+        delete next[studentId];
+        return next;
+      });
+    } finally {
+      setSavingParentId(null);
+    }
+  };
 
   if (!selectedBatch) {
     return (
@@ -113,6 +148,30 @@ export function BatchRosterTable({
             <FileSpreadsheet className="h-3.5 w-3.5 text-ink-secondary shrink-0" />
             <span>Import Excel</span>
           </button>
+
+          {onDownloadInvitesPdf && (
+            <button
+              type="button"
+              onClick={onDownloadInvitesPdf}
+              className="notion-btn-utility justify-center text-xs"
+              title="Download parent invite PDF for WhatsApp"
+            >
+              <FileDown className="h-3.5 w-3.5 text-primary shrink-0" />
+              <span>Parent Invites PDF</span>
+            </button>
+          )}
+
+          {onCopyInvitesCaption && (
+            <button
+              type="button"
+              onClick={onCopyInvitesCaption}
+              className="notion-btn-utility justify-center text-xs"
+              title="Copy WhatsApp caption"
+            >
+              <Copy className="h-3.5 w-3.5 text-ink-secondary shrink-0" />
+              <span>Copy Caption</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -221,10 +280,14 @@ export function BatchRosterTable({
                         {stu.full_name || stu.student_name}
                       </span>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-canvas-soft border border-hairline text-ink-secondary">
                         <span className={`w-1.5 h-1.5 rounded-full ${isClaimed ? "bg-emerald-500" : "bg-ink-faint"}`} />
                         {isClaimed ? "Claimed" : "Unclaimed"}
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-canvas-soft border border-hairline text-ink-secondary">
+                        <span className={`w-1.5 h-1.5 rounded-full ${stu.parent_registered ? "bg-emerald-500" : "bg-ink-faint"}`} />
+                        {stu.parent_registered ? "Parent linked" : stu.parent_phone ? `Parent ${stu.parent_phone}` : "No parent phone"}
                       </span>
                     </div>
                   </div>
@@ -258,6 +321,8 @@ export function BatchRosterTable({
                 <th className="px-4 py-3 bg-canvas-soft">Roll Number</th>
                 <th className="px-4 py-3 bg-canvas-soft">Student Name</th>
                 <th className="px-4 py-3 bg-canvas-soft">PWA Status</th>
+                <th className="px-4 py-3 bg-canvas-soft">Parent Phone</th>
+                <th className="px-4 py-3 bg-canvas-soft">Parent Portal</th>
                 <th className="px-4 py-3 text-right bg-canvas-soft">Action</th>
               </tr>
             </thead>
@@ -274,6 +339,12 @@ export function BatchRosterTable({
                     <td className="px-4 py-3">
                       <Skeleton className="h-5 w-24 rounded-full" />
                     </td>
+                    <td className="px-4 py-3">
+                      <Skeleton className="h-3.5 w-24" />
+                    </td>
+                    <td className="px-4 py-3">
+                      <Skeleton className="h-5 w-20 rounded-full" />
+                    </td>
                     <td className="px-4 py-3 text-right">
                       <Skeleton className="h-6 w-12 rounded ml-auto" />
                     </td>
@@ -282,7 +353,7 @@ export function BatchRosterTable({
               ) : filteredStudents.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={4}
+                    colSpan={6}
                     className="px-4 py-12 text-center text-ink-muted space-y-1"
                   >
                     <p className="font-semibold text-ink">No students found.</p>
@@ -312,6 +383,49 @@ export function BatchRosterTable({
                           <span className={`w-1.5 h-1.5 rounded-full ${isClaimed ? "bg-emerald-500" : "bg-ink-faint"}`} />
                           {isClaimed ? "Claimed" : "Unclaimed"}
                         </span>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            value={
+                              parentPhoneDrafts[stu.id] !== undefined
+                                ? parentPhoneDrafts[stu.id]
+                                : stu.parent_phone || ""
+                            }
+                            onChange={(e) =>
+                              setParentPhoneDrafts((prev) => ({
+                                ...prev,
+                                [stu.id]: e.target.value.replace(/\D/g, "").slice(0, 10),
+                              }))
+                            }
+                            onBlur={() => commitParentPhone(stu.id)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+                            }}
+                            disabled={!onUpdateParentPhone || savingParentId === stu.id}
+                            type="tel"
+                            inputMode="numeric"
+                            maxLength={10}
+                            placeholder="Add number"
+                            className="w-28 rounded-md border border-hairline bg-surface px-2 py-1 font-mono text-[11px] text-ink placeholder:text-ink-faint focus:outline-none focus:ring-2 focus:ring-primary/30 disabled:opacity-60"
+                          />
+                          {savingParentId === stu.id && (
+                            <Loader2 className="h-3 w-3 animate-spin text-ink-muted" />
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3">
+                        {stu.parent_registered ? (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50/60 dark:bg-[#10241a] border border-hairline text-emerald-700 dark:text-emerald-300">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                            Active
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-canvas-soft border border-hairline text-ink-muted">
+                            <span className="w-1.5 h-1.5 rounded-full bg-ink-faint" />
+                            Not joined
+                          </span>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-right">
                         <button
@@ -346,7 +460,7 @@ export function BatchRosterTable({
           <div className="px-4 py-2.5 bg-canvas-soft border-t border-hairline flex items-center justify-between text-xs text-ink-muted tabular-nums">
             <span>Total {filteredStudents.length} enrolled students</span>
             <span className="font-medium text-ink-secondary">
-              {claimedCount} / {filteredStudents.length} claimed
+              {claimedCount} / {filteredStudents.length} claimed · {parentLinkedCount} parents linked
             </span>
           </div>
         )}

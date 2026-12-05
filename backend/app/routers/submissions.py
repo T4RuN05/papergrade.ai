@@ -38,14 +38,17 @@ from backend.app.services.storage import get_storage_service
 from backend.app.services.portal_cache import PortalStateEpochManager
 from backend.app.services.grading_service import grading_service
 from backend.app.services.auth import (
+    forbid_parent_mutation,
     get_current_user,
     require_root_admin,
     require_branch_manager,
     BoundedTTLCache,
 )
 from backend.app.services.authorization import (
+    is_exam_published,
     parse_iso_utc,
     verify_exam_tenancy,
+    verify_parent_submission_access,
     verify_staff_exam_scope,
     verify_submission_tenancy,
 )
@@ -530,7 +533,9 @@ def get_submission_pdf_stream(
             )
 
         user_role = current_user.get("role")
-        if user_role == "STUDENT":
+        if user_role == "PARENT":
+            verify_parent_submission_access(db, current_user, sub.student_id, sub.roll_number, exam)
+        elif user_role == "STUDENT":
             user_roll = (current_user.get("roll_number") or "").strip().upper()
             user_stu_id = current_user.get("student_id")
             user_sub_id = current_user.get("sub")
@@ -745,6 +750,7 @@ def request_presigned_upload(
     Step 1 of Direct-to-Storage Upload:
     Validates submission window, creates upload session, and generates pre-signed S3/R2 PUT URL.
     """
+    forbid_parent_mutation(current_user)
     clean_roll = req.roll_number.strip().upper()
 
     # BOLA / Student ownership enforcement
@@ -809,6 +815,7 @@ def confirm_presigned_upload(
     background_tasks: BackgroundTasks,
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
+    forbid_parent_mutation(current_user)
     clean_roll = req.roll_number.strip().upper()
 
     # Double-submit debounce & idempotency fast path (15s sliding TTL)
@@ -1204,6 +1211,7 @@ async def upload_single_multipart(
     files: Optional[List[UploadFile]] = File(None),
     current_user: Dict[str, Any] = Depends(get_current_user)
 ):
+    forbid_parent_mutation(current_user)
     clean_roll = roll_number.strip().upper()
 
     # BOLA / Student ownership enforcement
@@ -1303,7 +1311,16 @@ def get_submission_details(
         user_role = current_user.get("role")
         is_student = user_role == "STUDENT"
 
-        if not is_student:
+        if user_role == "PARENT":
+            row = db.execute(
+                select(Submission.student_id, Submission.roll_number, Exam)
+                .outerjoin(Exam, Submission.exam_id == Exam.id)
+                .where(Submission.id == submission_id)
+            ).first()
+            if not row:
+                raise HTTPException(status_code=404, detail="Submission not found")
+            verify_parent_submission_access(db, current_user, row[0], row[1], row[2])
+        elif not is_student:
             verify_submission_tenancy(submission_id, current_user, db)
         else:
             row = db.execute(
@@ -1417,6 +1434,22 @@ def get_submission_details(
                 "pdf_url": f"/api/submissions/{sub['id']}/pdf",
                 "submitted_at": sub.get("submitted_at") or sub.get("created_at")
             }
+
+    if current_user.get("role") == "PARENT":
+        # Parents read the same detail payload as staff, plus retention/revaluation window facts.
+        sub.update(
+            {
+                "retention_expires_at": retention_info.get("retention_expires_at") or sub.get("retention_expires_at"),
+                "days_remaining": retention_info.get("days_remaining"),
+                "seconds_remaining": retention_info.get("seconds_remaining"),
+                "is_expired": retention_info.get("is_expired"),
+                "revaluation_closes_at": retention_info.get("revaluation_closes_at"),
+                "revaluation_seconds_remaining": retention_info.get("revaluation_seconds_remaining"),
+                "revaluation_window_open": retention_info.get("revaluation_window_open"),
+                "is_published": is_published,
+                "is_document_purged": bool(sub.get("is_document_purged")),
+            }
+        )
 
     sub["pdf_url"] = f"/api/submissions/{sub['id']}/pdf"
     if is_published:

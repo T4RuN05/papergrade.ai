@@ -9,7 +9,7 @@ interface StudentAddModalProps {
   onClose: () => void;
   batchName?: string;
   branchCode?: string;
-  onSubmit: (data: { full_name: string; email?: string }) => Promise<string | null>;
+  onSubmit: (data: { full_name: string; email?: string; parent_phone?: string }) => Promise<string | null>;
   isSubmitting?: boolean;
 }
 
@@ -23,6 +23,7 @@ export function StudentAddModal({
 }: StudentAddModalProps) {
   const [stuName, setStuName] = useState("");
   const [stuEmail, setStuEmail] = useState("");
+  const [parentPhone, setParentPhone] = useState("");
   const [assignedRoll, setAssignedRoll] = useState<string | null>(null);
 
   React.useEffect(() => {
@@ -30,6 +31,7 @@ export function StudentAddModal({
       setAssignedRoll(null);
       setStuName("");
       setStuEmail("");
+      setParentPhone("");
     }
   }, [isOpen]);
 
@@ -39,11 +41,13 @@ export function StudentAddModal({
     const roll = await onSubmit({
       full_name: stuName.trim(),
       email: stuEmail.trim() || undefined,
+      parent_phone: parentPhone.trim() || undefined,
     });
     if (roll) {
       setAssignedRoll(roll);
       setStuName("");
       setStuEmail("");
+      setParentPhone("");
     }
   };
 
@@ -51,6 +55,7 @@ export function StudentAddModal({
     setAssignedRoll(null);
     setStuName("");
     setStuEmail("");
+    setParentPhone("");
     onClose();
   };
 
@@ -109,6 +114,13 @@ export function StudentAddModal({
             placeholder="student@example.com"
             value={stuEmail}
             onChange={(e) => setStuEmail(e.target.value)}
+          />
+          <FormInput
+            label="Parent Mobile (Optional)"
+            type="tel"
+            placeholder="10-digit number for the parent portal"
+            value={parentPhone}
+            onChange={(e) => setParentPhone(e.target.value.replace(/\D/g, "").slice(0, 10))}
           />
           <div className="grid grid-cols-2 sm:flex sm:justify-end gap-2 pt-3 border-t border-hairline">
             <button

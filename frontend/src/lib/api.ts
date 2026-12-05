@@ -347,6 +347,61 @@ export const api = {
     return resData;
   },
 
+  // -------------------------------------------------------------
+  // Parent Portal (read-only)
+  // -------------------------------------------------------------
+  async parentLookup(data: { roll_number: string; phone_number: string }): Promise<{
+    confirm_token: string;
+    primary_student: any;
+    linked_students: any[];
+  }> {
+    const res = await fetch(`${API_BASE}/api/auth/parent-lookup`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    });
+    return safeJson(res, "No student found matching this roll number and mobile number.");
+  },
+
+  async parentConfirm(confirmToken: string): Promise<any> {
+    const res = await fetch(`${API_BASE}/api/auth/parent-confirm`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ confirm_token: confirmToken }),
+    });
+    const data = await safeJson(res, "Could not complete parent sign-in.");
+    setAuthToken(data.access_token, data.user);
+    clearApiCache();
+    return data;
+  },
+
+  async getParentPortalState(studentId?: string): Promise<any> {
+    const qs = studentId ? `?student_id=${encodeURIComponent(studentId)}` : "";
+    const res = await fetch(`${API_BASE}/api/parent/portal-state${qs}`, {
+      headers: { ...getAuthHeaders() },
+      cache: "no-store",
+    });
+    return safeJson(res, "Failed to load parent portal.");
+  },
+
+  async getParentPastSubmissions(params: { studentId?: string; page?: number; limit?: number }): Promise<any> {
+    const search = new URLSearchParams();
+    if (params.studentId) search.set("student_id", params.studentId);
+    search.set("page", String(params.page || 1));
+    search.set("limit", String(params.limit || 10));
+    const res = await fetch(`${API_BASE}/api/parent/past-submissions?${search.toString()}`, {
+      headers: { ...getAuthHeaders() },
+      cache: "no-store",
+    });
+    return safeJson(res, "Failed to load past exams.");
+  },
+
+  getParentInvitesPdfUrl(batchId: string) {
+    const token = getAuthToken();
+    const qs = token ? `?token=${encodeURIComponent(token)}` : "";
+    return `${API_BASE}/api/exports/parent-invites-pdf/${batchId}${qs}`;
+  },
+
   async getMe(forceRefresh: boolean = false): Promise<{
     id: string;
     email: string;
@@ -873,7 +928,7 @@ export const api = {
     return resData;
   },
 
-  async addStudent(batchId: string, data: { roll_number?: string; full_name: string; email?: string; phone?: string }): Promise<any> {
+  async addStudent(batchId: string, data: { roll_number?: string; full_name: string; email?: string; phone?: string; parent_phone?: string }): Promise<any> {
     const res = await fetch(`${API_BASE}/api/tenancy/batches/${batchId}/students`, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...getAuthHeaders() },
@@ -907,6 +962,17 @@ export const api = {
     const resData = await safeJson(res, "Failed to delete batch");
     clearApiCache("tenancy:batches");
 
+    return resData;
+  },
+
+  async updateStudent(studentId: string, data: { full_name?: string; email?: string; phone?: string; parent_phone?: string }): Promise<any> {
+    const res = await fetch(`${API_BASE}/api/tenancy/students/${studentId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...getAuthHeaders() },
+      body: JSON.stringify(data),
+    });
+    const resData = await safeJson(res, "Failed to update student");
+    clearApiCache("tenancy:batches");
     return resData;
   },
 

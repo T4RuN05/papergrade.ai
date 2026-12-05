@@ -46,6 +46,7 @@ from backend.app.services.auth import (
     invalidate_user_auth_cache,
 )
 from backend.app.services.authorization import PROD_INSTITUTE_ID
+from backend.app.utils.phone import normalize_phone_number
 from backend.app.services.storage import get_storage_service
 
 logger = logging.getLogger(__name__)
@@ -82,6 +83,15 @@ class CreateStudentRequest(BaseModel):
     roll_number: Optional[str] = None
     email: Optional[str] = None
     phone: Optional[str] = None
+    parent_phone: Optional[str] = None
+
+
+class UpdateStudentRequest(BaseModel):
+    full_name: Optional[str] = None
+    email: Optional[str] = None
+    phone: Optional[str] = None
+    parent_phone: Optional[str] = None
+    unlink_previous_parent: bool = True
 
 
 def allocate_next_roll_numbers(db: Session, branch_id: str, count: int = 1) -> List[str]:
@@ -229,6 +239,7 @@ def _format_student_dict(student: Student) -> Dict[str, Any]:
         "full_name": student.full_name,
         "email": student.email,
         "phone": student.phone,
+        "parent_phone": student.parent_phone,
         "account_claimed": student.account_claimed,
         "claimed_at": student.claimed_at,
         "created_at": student.created_at,
@@ -588,7 +599,37 @@ def list_students_in_batch(
     students = db.scalars(
         select(Student).where(Student.batch_id == batch_id).order_by(Student.roll_number.asc())
     ).all()
-    return [_format_student_dict(s) for s in students]
+
+    # PTM support: bulk-load parent links and their latest session activity (no N+1).
+    from backend.app.db.models import ParentStudent, UserSession
+
+    student_ids = [s.id for s in students]
+    links = db.execute(
+        select(ParentStudent.student_id, ParentStudent.parent_user_id, ParentStudent.is_active)
+        .where(ParentStudent.student_id.in_(student_ids), ParentStudent.is_active == 1)
+    ).all() if student_ids else []
+    parent_user_by_student: Dict[str, str] = {}
+    for student_id, parent_user_id, _active in links:
+        parent_user_by_student.setdefault(student_id, parent_user_id)
+
+    last_active_by_user: Dict[str, str] = {}
+    parent_user_ids = list(set(parent_user_by_student.values()))
+    if parent_user_ids:
+        session_rows = db.execute(
+            select(UserSession.user_id, func.max(UserSession.last_active_at))
+            .where(UserSession.user_id.in_(parent_user_ids))
+            .group_by(UserSession.user_id)
+        ).all()
+        last_active_by_user = {uid: last for uid, last in session_rows if last}
+
+    formatted = []
+    for s in students:
+        item = _format_student_dict(s)
+        parent_user_id = parent_user_by_student.get(s.id)
+        item["parent_registered"] = bool(parent_user_id)
+        item["parent_last_active_at"] = last_active_by_user.get(parent_user_id) if parent_user_id else None
+        formatted.append(item)
+    return formatted
 
 
 @router.post("/batches/{batch_id}/students")
@@ -621,6 +662,7 @@ def add_single_student(
         full_name=req.full_name.strip(),
         email=req.email,
         phone=req.phone,
+        parent_phone=normalize_phone_number(req.parent_phone),
         account_claimed=0,
         created_at=now,
     )
@@ -637,6 +679,48 @@ def add_single_student(
         "roll_number": clean_roll,
         "full_name": req.full_name,
     }
+
+
+@router.patch("/students/{student_id}")
+def update_student(
+    student_id: str,
+    req: UpdateStudentRequest,
+    current_user: Dict[str, Any] = Depends(require_branch_manager),
+    db: Session = Depends(get_db)
+):
+    """Update roster identity fields, including the guardian mobile used by the parent portal."""
+    from backend.app.db.models import ParentStudent
+
+    student = db.scalar(select(Student).where(Student.id == student_id))
+    if not student:
+        raise HTTPException(status_code=404, detail="Student not found")
+    batch = db.scalar(select(Batch).where(Batch.id == student.batch_id)) if student.batch_id else None
+    if not batch or not _verify_batch_access(db, current_user, batch):
+        raise HTTPException(status_code=403, detail="Forbidden: student belongs to another branch/institute.")
+
+    if req.full_name is not None and req.full_name.strip():
+        student.full_name = req.full_name.strip()
+    if req.email is not None:
+        student.email = req.email.strip() or None
+    if req.phone is not None:
+        student.phone = req.phone.strip() or None
+
+    if req.parent_phone is not None:
+        raw = req.parent_phone.strip()
+        clean_phone = normalize_phone_number(raw) if raw else None
+        if raw and clean_phone is None:
+            raise HTTPException(status_code=422, detail="Parent mobile must be a valid 10-digit number.")
+        if clean_phone != student.parent_phone and req.unlink_previous_parent:
+            # An outdated number must immediately lose read-only access.
+            db.execute(
+                update(ParentStudent)
+                .where(ParentStudent.student_id == student.id)
+                .values(is_active=0)
+            )
+        student.parent_phone = clean_phone
+
+    db.commit()
+    return {"status": "success", **_format_student_dict(student)}
 
 
 def _parse_excel_sheet_rows(content: bytes) -> List[tuple]:
@@ -673,7 +757,7 @@ async def import_students_excel(
 
     # Locate the actual header row (scan top 5 rows) requiring an explicit Name / Student column
     header_row_idx = None
-    roll_idx = name_idx = email_idx = phone_idx = None
+    roll_idx = name_idx = email_idx = phone_idx = parent_phone_idx = None
     for idx in range(min(5, len(rows))):
         cand_header = [str(c).strip().lower() if c is not None else "" for c in rows[idx]]
         cand_name_idx = next((i for i, h in enumerate(cand_header) if "name" in h or "student" in h), None)
@@ -682,7 +766,19 @@ async def import_students_excel(
             name_idx = cand_name_idx
             roll_idx = next((i for i, h in enumerate(cand_header) if "roll" in h or "id" in h), None)
             email_idx = next((i for i, h in enumerate(cand_header) if "email" in h or "mail" in h), None)
-            phone_idx = next((i for i, h in enumerate(cand_header) if "phone" in h or "mobile" in h), None)
+            parent_phone_idx = next(
+                (i for i, h in enumerate(cand_header) if "parent" in h or "guardian" in h), None
+            )
+            phone_idx = next(
+                (
+                    i
+                    for i, h in enumerate(cand_header)
+                    if ("phone" in h or "mobile" in h)
+                    and "parent" not in h
+                    and "guardian" not in h
+                ),
+                None,
+            )
             break
 
     if header_row_idx is None or name_idx is None:
@@ -718,7 +814,18 @@ async def import_students_excel(
 
         email = str(row[email_idx]).strip() if email_idx is not None and email_idx < len(row) and row[email_idx] is not None else None
         phone = str(row[phone_idx]).strip() if phone_idx is not None and phone_idx < len(row) and row[phone_idx] is not None else None
-        raw_rows.append({"full_name": full_name, "email": email, "phone": phone, "roll_number": provided_roll})
+        parent_phone_raw = (
+            str(row[parent_phone_idx]).strip()
+            if parent_phone_idx is not None and parent_phone_idx < len(row) and row[parent_phone_idx] is not None
+            else None
+        )
+        raw_rows.append({
+            "full_name": full_name,
+            "email": email,
+            "phone": phone,
+            "parent_phone": normalize_phone_number(parent_phone_raw),
+            "roll_number": provided_roll,
+        })
 
     if not raw_rows:
         raise HTTPException(status_code=400, detail="Excel file has no valid student rows.")
@@ -819,6 +926,7 @@ async def import_students_excel(
                 full_name=row_data["full_name"],
                 email=row_data.get("email"),
                 phone=row_data.get("phone"),
+                parent_phone=row_data.get("parent_phone"),
                 account_claimed=0,
                 created_at=now,
             )

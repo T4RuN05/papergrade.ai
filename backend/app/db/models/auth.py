@@ -12,6 +12,8 @@ class User(Base, TimestampMixin):
         Index("idx_users_email", "email"),
         Index("idx_users_role", "role"),
         Index("idx_users_branch_inst", "branch_id", "institute_id"),
+        Index("idx_users_phone_number", "phone_number"),
+        Index("idx_users_inst_phone", "institute_id", "phone_number"),
     )
 
     id: Mapped[str] = mapped_column(Text, primary_key=True, default=lambda: f"usr_{uuid.uuid4().hex[:12]}")
@@ -19,7 +21,9 @@ class User(Base, TimestampMixin):
     branch_id: Mapped[Optional[str]] = mapped_column(Text, ForeignKey("branches.id", ondelete="SET NULL"), nullable=True)
     email: Mapped[Optional[str]] = mapped_column(Text, unique=True, nullable=True)
     role: Mapped[str] = mapped_column(Text, nullable=False)
-    password_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    # PARENT accounts authenticate by phone + child roll number, so they carry no password.
+    password_hash: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    phone_number: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     full_name: Mapped[str] = mapped_column(Text, nullable=False)
     is_active: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     has_changed_password: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

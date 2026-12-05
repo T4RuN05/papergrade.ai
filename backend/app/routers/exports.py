@@ -20,6 +20,7 @@ from backend.app.services.authorization import (
     is_exam_published,
     student_owns_submission,
     verify_exam_tenancy,
+    verify_parent_submission_access,
     verify_staff_exam_scope,
 )
 
@@ -60,7 +61,9 @@ def _resolve_pdf_response(
             )
 
         is_student = bool(current_user and current_user.get("role") == "STUDENT")
-        if is_student:
+        if current_user and current_user.get("role") == "PARENT":
+            verify_parent_submission_access(db, current_user, sub.student_id, sub.roll_number, exam)
+        elif is_student:
             # Older Google sign-in JWTs did not include roster identity claims. Resolve
             # the authenticated user's linked roster record so those valid sessions
             # can still pass the same ownership check without trusting request input.

@@ -21,6 +21,7 @@ from backend.app.db.models import (
     Exam,
     ExamBatch,
     Submission,
+    ParentStudent,
 )
 
 logger = logging.getLogger(__name__)
@@ -958,6 +959,10 @@ def background_dispatch_window_event(
                 exam_id=exam_id
             )
 
+            if action == "CLOSE":
+                _notify_parents_of_missed_exam(session, exam_id, exam_title, branch_id)
+                session.commit()
+
             if opened_by_role == "ROOT_ADMIN" and branch_id:
                 notify_branch_managers(
                     cursor=session,
@@ -990,6 +995,57 @@ def background_dispatch_window_opened(
         opened_by_id=opened_by_id,
         action="OPEN"
     )
+
+
+def _parent_user_ids_by_student(session, student_ids: List[str]) -> Dict[str, List[str]]:
+    """Active parent-user ids keyed by linked student id (bulk, no N+1)."""
+    if not student_ids:
+        return {}
+    rows = session.execute(
+        select(ParentStudent.student_id, ParentStudent.parent_user_id).where(
+            ParentStudent.student_id.in_(student_ids),
+            ParentStudent.is_active == 1,
+        )
+    ).all()
+    result: Dict[str, List[str]] = {}
+    for student_id, parent_user_id in rows:
+        result.setdefault(student_id, []).append(parent_user_id)
+    return result
+
+
+def _notify_parents_of_missed_exam(session, exam_id: str, exam_title: str, branch_id: Optional[str]) -> None:
+    """Alert parents whose child was enrolled but never submitted this exam."""
+    if not branch_id:
+        return
+    enrolled = session.execute(
+        select(Student.id, Student.full_name, Student.roll_number)
+        .join(Batch, Student.batch_id == Batch.id)
+        .where(Batch.branch_id == branch_id)
+    ).all()
+    if not enrolled:
+        return
+
+    submitted_rows = session.execute(
+        select(Submission.student_id, func.upper(Submission.roll_number)).where(Submission.exam_id == exam_id)
+    ).all()
+    submitted_ids = {row[0] for row in submitted_rows if row[0]}
+    submitted_rolls = {row[1] for row in submitted_rows if row[1]}
+
+    missed = [row for row in enrolled if row[0] not in submitted_ids and (row[2] or "").upper() not in submitted_rolls]
+    if not missed:
+        return
+
+    links = _parent_user_ids_by_student(session, [row[0] for row in missed])
+    for student_id, student_name, _roll in missed:
+        for parent_user_id in links.get(student_id, []):
+            send_notification(
+                cursor=session,
+                user_id=parent_user_id,
+                notif_type="SUBMISSION_MISSED",
+                title="Submission Missed",
+                message=f"The upload window for '{exam_title}' closed without a submission from {student_name}.",
+                link_url="/parent/portal",
+            )
 
 
 def background_dispatch_results_published(
@@ -1086,6 +1142,54 @@ def background_dispatch_results_published(
                         if expired_sub_ids:
                             session.execute(delete(PushSubscription).where(PushSubscription.id.in_(expired_sub_ids)))
                             session.commit()
+
+                # Fan out a read-only portal alert to every linked parent.
+                try:
+                    sub_rows = session.execute(
+                        select(
+                            Submission.id,
+                            Submission.student_id,
+                            Submission.roll_number,
+                            Submission.student_name,
+                            Submission.total_awarded_marks,
+                            Submission.max_marks,
+                            Submission.percentage,
+                        ).where(Submission.id.in_([sid for sid, _ in students_to_notify]))
+                    ).all()
+                    student_id_by_roll = {
+                        (row[1] or "").upper(): row[0]
+                        for row in session.execute(
+                            select(Student.id, Student.roll_number).where(
+                                func.upper(Student.roll_number).in_([(r[2] or "").upper() for r in sub_rows if r[2]])
+                            )
+                        ).all()
+                    } if sub_rows else {}
+                    link_map = _parent_user_ids_by_student(
+                        session,
+                        [r[1] for r in sub_rows if r[1]] + list(student_id_by_roll.values()),
+                    )
+                    for sub_id, student_row_id, roll, student_name, awarded, max_marks, pct in sub_rows:
+                        resolved_student_id = student_row_id or student_id_by_roll.get((roll or "").upper())
+                        for parent_user_id in link_map.get(resolved_student_id, []):
+                            score_part = (
+                                f"scored {awarded}/{max_marks} ({round(float(pct), 1)}%)"
+                                if pct is not None
+                                else "results are ready"
+                            )
+                            send_notification(
+                                cursor=session,
+                                user_id=parent_user_id,
+                                notif_type="RESULT_PUBLISHED",
+                                title="Results Published",
+                                message=(
+                                    f"Results Published: {student_name} {score_part} in {exam_title}. "
+                                    "Tap to view the checked answer sheet."
+                                ),
+                                link_url=f"/parent/submissions/{sub_id}",
+                            )
+                    session.commit()
+                except Exception as parent_err:
+                    logger.warning(f"Parent result fan-out skipped: {parent_err}")
 
                 # Trigger BYOS Google Drive Archiving (asynchronous sync for connected accounts)
                 try:

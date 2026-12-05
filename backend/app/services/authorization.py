@@ -7,7 +7,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from backend.app.db.models import Batch, Exam, Submission
+from backend.app.db.models import Batch, Exam, ParentStudent, Student, Submission
 
 PROD_INSTITUTE_ID = "inst_e1eeda3473c3"
 PROD_BRANCH_ID = "br_c25_acbdd4d8"
@@ -174,6 +174,45 @@ def verify_submission_tenancy(
         exam_id=exam_id,
     )
     return exam_id
+
+
+def verify_parent_submission_access(
+    db: Session,
+    current_user: Dict[str, Any],
+    sub_student_id: Optional[str],
+    sub_roll_number: Optional[str],
+    exam: Any,
+) -> None:
+    """Fail-closed read-only check: the submission must belong to one of the
+    parent's active linked children and the exam must be officially published."""
+    if not is_exam_published(exam):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: Results for this examination have not been published yet.",
+        )
+
+    linked = db.execute(
+        select(Student.id, Student.roll_number)
+        .join(ParentStudent, ParentStudent.student_id == Student.id)
+        .where(
+            ParentStudent.parent_user_id == current_user.get("sub"),
+            ParentStudent.is_active == 1,
+            ParentStudent.institute_id == current_user.get("institute_id"),
+        )
+    ).all()
+
+    target_id = str(sub_student_id or "").strip()
+    target_roll = str(sub_roll_number or "").strip().upper()
+    for linked_id, linked_roll in linked:
+        if target_id and target_id == linked_id:
+            return
+        if target_roll and linked_roll and target_roll == str(linked_roll).strip().upper():
+            return
+
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Forbidden: This submission does not belong to a student linked to your account.",
+    )
 
 
 def student_owns_submission(

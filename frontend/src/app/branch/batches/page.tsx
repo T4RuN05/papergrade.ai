@@ -110,6 +110,41 @@ export default function BranchBatchesPage() {
   }, [students]);
 
   // Handlers
+  const handleUpdateParentPhone = async (studentId: string, parentPhone: string) => {
+    try {
+      await api.updateStudent(studentId, { parent_phone: parentPhone });
+      toast.success(parentPhone ? "Parent mobile number saved." : "Parent mobile number cleared.", {
+        title: "Parent Portal",
+      });
+      if (selectedBatch?.id) {
+        queryClient.invalidateQueries({ queryKey: queryKeys.batches.students(selectedBatch.id) });
+      }
+    } catch (err: any) {
+      toast.error(err?.message || "Could not save parent mobile number.", { title: "Update Failed" });
+      if (selectedBatch?.id) {
+        queryClient.invalidateQueries({ queryKey: queryKeys.batches.students(selectedBatch.id) });
+      }
+    }
+  };
+
+  const handleDownloadParentInvites = () => {
+    if (!selectedBatch?.id) return;
+    window.open(api.getParentInvitesPdfUrl(selectedBatch.id), "_blank", "noopener");
+  };
+
+  const handleCopyInvitesCaption = async () => {
+    const caption =
+      "Dear Parents, your child's checked answer sheets and marks are available on the PaperGrade Parent Portal. " +
+      "Open the attached PDF, tap your child's name and enter your registered mobile number. " +
+      "If the link doesn't open, visit www.papergradeai.in/parent/login and enter the Roll Number + Mobile Number.";
+    try {
+      await navigator.clipboard.writeText(caption);
+      toast.success("WhatsApp caption copied. Paste it with the invite PDF.", { title: "Caption Copied" });
+    } catch {
+      toast.error("Could not copy the caption. Please copy it manually.", { title: "Copy Failed" });
+    }
+  };
+
   const handleApproveReset = async (id: string, name: string) => {
     setActionLoadingId(id);
     try {
@@ -164,7 +199,7 @@ export default function BranchBatchesPage() {
     }
   };
 
-  const handleAddStudent = async (data: { full_name: string; email?: string }): Promise<string | null> => {
+  const handleAddStudent = async (data: { full_name: string; email?: string; parent_phone?: string }): Promise<string | null> => {
     if (!selectedBatch) return null;
     setIsSubmittingStudent(true);
     try {
@@ -480,6 +515,9 @@ export default function BranchBatchesPage() {
               onDeleteStudent={handleDeleteStudent}
               deletingBatch={Boolean(selectedBatch && deletingBatchId === selectedBatch.id)}
               deletingStudentId={deletingStudentId}
+              onUpdateParentPhone={handleUpdateParentPhone}
+              onDownloadInvitesPdf={handleDownloadParentInvites}
+              onCopyInvitesCaption={handleCopyInvitesCaption}
             />
           </div>
         </div>

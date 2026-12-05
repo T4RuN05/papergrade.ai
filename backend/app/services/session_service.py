@@ -104,6 +104,7 @@ def create_user_session(
     user: User,
     auth_method: str = "PASSWORD",
     request: Optional[Request] = None,
+    expires_minutes: Optional[int] = None,
 ) -> UserSession:
     """
     Create a persistent active session row, enforce the max-10 concurrent sessions cap
@@ -111,7 +112,7 @@ def create_user_session(
     """
     now_dt = datetime.now(timezone.utc)
     now_iso = now_dt.isoformat()
-    expires_iso = (now_dt + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)).isoformat()
+    expires_iso = (now_dt + timedelta(minutes=expires_minutes or settings.ACCESS_TOKEN_EXPIRE_MINUTES)).isoformat()
 
     raw_ua = (request.headers.get("user-agent") or "").strip()[:512] if request is not None else None
     client_ip = extract_client_ip(request)

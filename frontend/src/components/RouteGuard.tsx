@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useTenant } from "@/lib/TenantContext";
 import { getAuthToken, getStoredUser, getStoredUserPayload } from "@/lib/api";
+import { getRoleHomePath } from "@/lib/roleHome";
 import { GraduationCap, ShieldCheck, Lock, RefreshCw } from "lucide-react";
 import { AdminSidebar } from "@/components/AdminSidebar";
 import { AdminHeader } from "@/components/AdminHeader";
@@ -72,6 +73,10 @@ export function RouteGuard({ children }: RouteGuardProps) {
     return pathname.startsWith("/student") || pathname.startsWith("/results");
   }, [pathname]);
 
+  const isParentRoute = useMemo(() => {
+    return pathname.startsWith("/parent/portal") || pathname.startsWith("/parent/submissions");
+  }, [pathname]);
+
   const isSettingsRoute = useMemo(() => {
     return pathname.startsWith("/settings");
   }, [pathname]);
@@ -101,6 +106,9 @@ export function RouteGuard({ children }: RouteGuardProps) {
       if (isAdminRoute) {
         return `/auth/login?role=staff&redirect=${encodeURIComponent(fullCurrentPath)}`;
       }
+      if (isParentRoute) {
+        return `/parent/login`;
+      }
       if (isStudentRoute) {
         return `/auth/login?role=student&redirect=${encodeURIComponent(fullCurrentPath)}`;
       }
@@ -118,8 +126,18 @@ export function RouteGuard({ children }: RouteGuardProps) {
       return "/student/portal";
     }
 
+    // 2b. Parents are read-only and belong only in the parent portal
+    if (role === "PARENT" && (isAdminRoute || isStudentRoute)) {
+      return "/parent/portal";
+    }
+
+    // 2c. Non-parent sessions cannot open parent-only pages
+    if (role && role !== "PARENT" && isParentRoute) {
+      return role === "STUDENT" ? "/student/portal" : getRoleHomePath(role);
+    }
+
     // 3. Staff / Faculty attempting to access Student workspace
-    if (role && role !== "STUDENT" && isStudentRoute) {
+    if (role && role !== "STUDENT" && role !== "PARENT" && isStudentRoute) {
       return role === "ROOT_ADMIN" ? "/overview" : "/branch/batches";
     }
 
@@ -135,7 +153,7 @@ export function RouteGuard({ children }: RouteGuardProps) {
     }
 
     return null;
-  }, [mounted, hasToken, role, isAdminRoute, isStudentRoute, isSettingsRoute, isHelpRoute, pathname, isLoggingOut]);
+  }, [mounted, hasToken, role, isAdminRoute, isStudentRoute, isParentRoute, isSettingsRoute, isHelpRoute, pathname, isLoggingOut]);
 
   // Handle browser back/forward (popstate), mobile bfcache restoration (pageshow), and cross-tab logout (storage)
   useEffect(() => {
@@ -147,9 +165,11 @@ export function RouteGuard({ children }: RouteGuardProps) {
         pathname +
         (typeof window !== "undefined" ? window.location.search + window.location.hash : "");
 
-      if (!liveToken && (isAdminRoute || isStudentRoute || isSettingsRoute || isHelpRoute)) {
+      if (!liveToken && (isAdminRoute || isStudentRoute || isParentRoute || isSettingsRoute || isHelpRoute)) {
         window.location.replace(
-          isAdminRoute
+          isParentRoute
+            ? "/parent/login"
+            : isAdminRoute
             ? `/auth/login?role=staff&redirect=${encodeURIComponent(fullPath)}`
             : isStudentRoute
             ? `/auth/login?role=student&redirect=${encodeURIComponent(fullPath)}`
@@ -160,6 +180,16 @@ export function RouteGuard({ children }: RouteGuardProps) {
 
       if (liveRole === "STUDENT" && isAdminRoute) {
         window.location.replace("/student/portal");
+        return;
+      }
+
+      if (liveRole === "PARENT" && (isAdminRoute || isStudentRoute)) {
+        window.location.replace("/parent/portal");
+        return;
+      }
+
+      if (liveRole && liveRole !== "PARENT" && isParentRoute) {
+        window.location.replace(liveRole === "STUDENT" ? "/student/portal" : getRoleHomePath(liveRole));
         return;
       }
 
@@ -187,7 +217,7 @@ export function RouteGuard({ children }: RouteGuardProps) {
       window.removeEventListener("popstate", handleNavigationSync);
       window.removeEventListener("storage", handleNavigationSync);
     };
-  }, [isAdminRoute, isStudentRoute, isSettingsRoute, isHelpRoute, pathname]);
+  }, [isAdminRoute, isStudentRoute, isParentRoute, isSettingsRoute, isHelpRoute, pathname]);
 
   // Execute top-level replacement when redirection target is active
   useEffect(() => {

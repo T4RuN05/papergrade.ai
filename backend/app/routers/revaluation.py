@@ -22,6 +22,7 @@ from backend.app.db.models import (
     RubricVersion,
 )
 from backend.app.services.auth import (
+    forbid_parent_mutation,
     get_current_user,
     require_branch_manager,
 )
@@ -67,6 +68,7 @@ def request_revaluation(
     Student submits a revaluation request within the 7-calendar-day window from publication.
     Enforces time bounds, student ownership, and single-open-request invariants via ORM.
     """
+    forbid_parent_mutation(current_user)
     clean_reason = req.student_reason.strip()
     if not clean_reason:
         raise HTTPException(status_code=400, detail="A justification reason is required for revaluation.")

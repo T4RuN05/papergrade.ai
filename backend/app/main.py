@@ -33,6 +33,9 @@ from backend.app.routers import (
     email_logs,
     campaigns,
     campaign_media,
+    parents,
+    parent_auth,
+    parent_invites,
 )
 
 @asynccontextmanager
@@ -117,6 +120,8 @@ async def v1_compatibility_middleware(request: Request, call_next):
 
 # Standardized unified /api routers (D-04)
 app.include_router(auth.router)
+app.include_router(parent_auth.router)
+app.include_router(parents.router)
 app.include_router(tenancy.router)
 app.include_router(windows.router)
 app.include_router(storage.router)
@@ -134,6 +139,7 @@ app.include_router(email_logs.router, prefix="/api/email-logs")
 app.include_router(grading.router)
 app.include_router(analytics.router, prefix="/api/analytics")
 app.include_router(exports.router)
+app.include_router(parent_invites.router)
 
 @app.get("/api/batches")
 def get_batches_shortcut(

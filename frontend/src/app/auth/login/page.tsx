@@ -45,6 +45,9 @@ function resolvePostLoginDest(
       ? redirectParam
       : "/student/portal";
   }
+  if (role === "PARENT") {
+    return redirectParam.startsWith("/parent") ? redirectParam : "/parent/portal";
+  }
   if (role === "BRANCH_MANAGER") {
     return !redirectParam.startsWith("/student") &&
       !redirectParam.startsWith("/admin/reports") &&
@@ -689,7 +692,7 @@ function LoginForm() {
         return;
       }
 
-      if (loginRole === "STAFF" && user.role === "STUDENT") {
+      if (loginRole === "STAFF" && (user.role === "STUDENT" || user.role === "PARENT")) {
         api.logout();
         const roleErr = "Invalid faculty email or password.";
         setError(roleErr);
@@ -1605,6 +1608,18 @@ function LoginForm() {
                   </button>
                 </>
               )}
+            </div>
+          )}
+
+          {viewMode === "LOGIN" && (
+            <div className="mt-2 text-center text-[11px] text-ink-muted">
+              Are you a parent?{" "}
+              <a
+                href="/parent/login"
+                className="font-medium text-primary hover:underline"
+              >
+                View your child&apos;s results &rarr;
+              </a>
             </div>
           )}
         </div>

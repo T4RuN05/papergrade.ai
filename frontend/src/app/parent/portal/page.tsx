@@ -1,0 +1,347 @@
+"use client";
+
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import {
+  AlertTriangle,
+  BellRing,
+  ChevronRight,
+  Download,
+  GraduationCap,
+  Loader2,
+  LogOut,
+  RefreshCw,
+  X,
+} from "lucide-react";
+import { api, getAuthToken, getStoredUser } from "@/lib/api";
+import { useNotifications } from "@/lib/NotificationContext";
+import { formatExamDate } from "@/lib/dateFormat";
+
+function ScoreBar({ value, max, tone = "primary" }: { value?: number | null; max?: number | null; tone?: "primary" | "muted" }) {
+  const pct = max && value != null ? Math.max(0, Math.min(100, (Number(value) / Number(max)) * 100)) : 0;
+  return (
+    <div className="h-1.5 w-full rounded-full bg-canvas-soft border border-hairline overflow-hidden">
+      <div
+        className={`h-full rounded-full ${tone === "primary" ? "bg-primary" : "bg-ink-faint"}`}
+        style={{ width: `${pct}%` }}
+      />
+    </div>
+  );
+}
+
+export default function ParentPortalPage() {
+  const [data, setData] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [studentId, setStudentId] = useState<string | undefined>(undefined);
+  const [showInstallCard, setShowInstallCard] = useState(true);
+  const [userName, setUserName] = useState<string>("");
+
+  const { permission, requestPermission } = useNotifications();
+
+  useEffect(() => {
+    if (!getAuthToken()) {
+      window.location.replace("/parent/login");
+      return;
+    }
+    const stored = getStoredUser();
+    if (stored?.role && stored.role !== "PARENT") {
+      window.location.replace(stored.role === "STUDENT" ? "/student/portal" : "/overview");
+      return;
+    }
+    setUserName(stored?.full_name || "");
+  }, []);
+
+  const load = useCallback(async (sid?: string) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await api.getParentPortalState(sid);
+      setData(res);
+      const activeId = res?.active_student?.id;
+      if (activeId) setStudentId(activeId);
+    } catch (err: any) {
+      const msg = err?.message || "Could not load the parent portal.";
+      if (err?.status === 401 || /unauthor/i.test(msg)) {
+        window.location.replace("/parent/login");
+        return;
+      }
+      setError(msg);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    load(studentId);
+    // Run once on mount; switching children reloads explicitly.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const kpis = data?.summary_kpis || {};
+  const linked: any[] = data?.linked_students || [];
+  const recent: any[] = data?.recent_exams || [];
+  const trends: any[] = data?.subject_trends || [];
+
+  const averageText = useMemo(
+    () => (kpis.overall_average_pct != null ? `${Number(kpis.overall_average_pct).toFixed(1)}%` : "—"),
+    [kpis.overall_average_pct]
+  );
+  const batchAverageText = useMemo(
+    () => (kpis.batch_average_pct != null ? `${Number(kpis.batch_average_pct).toFixed(1)}%` : "—"),
+    [kpis.batch_average_pct]
+  );
+
+  const handleSignOut = () => {
+    api.logout();
+    window.location.replace("/parent/login");
+  };
+
+  const handleChildChange = (value: string) => {
+    setStudentId(value);
+    load(value);
+  };
+
+  return (
+    <div className="max-w-4xl mx-auto px-4 sm:px-6 py-6 sm:py-9 space-y-5">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 text-[11px] font-mono uppercase tracking-wider text-ink-muted font-semibold">
+            <GraduationCap className="h-3.5 w-3.5" />
+            <span>Parent Portal</span>
+          </div>
+          <h1 className="notion-heading-2 text-xl sm:text-2xl text-ink mt-1 truncate">
+            {data?.active_student?.full_name || "Your child's results"}
+          </h1>
+          <p className="text-xs text-ink-muted mt-0.5">
+            {[data?.active_student?.batch_name, data?.active_student?.branch_name].filter(Boolean).join(" · ") ||
+              "Read-only academic view"}
+            {userName ? ` · ${userName}` : ""}
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {linked.length > 1 && (
+            <select
+              value={studentId || ""}
+              onChange={(e) => handleChildChange(e.target.value)}
+              className="rounded-md border border-hairline bg-surface px-2.5 py-1.5 text-xs text-ink focus:outline-none focus:ring-2 focus:ring-primary/30"
+              aria-label="Switch child"
+            >
+              {linked.map((s: any) => (
+                <option key={s.id} value={s.id}>
+                  {s.full_name}
+                </option>
+              ))}
+            </select>
+          )}
+          <button type="button" onClick={() => load(studentId)} className="notion-btn-utility !min-h-8 h-8 px-3 text-xs" title="Refresh">
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+          </button>
+          <button type="button" onClick={handleSignOut} className="notion-btn-utility !min-h-8 h-8 px-3 text-xs">
+            <LogOut className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Sign out</span>
+          </button>
+        </div>
+      </div>
+
+      {/* PWA / alert banner */}
+      {showInstallCard && permission !== "granted" && (
+        <div className="rounded-lg border border-hairline bg-surface p-3.5 flex items-start gap-3">
+          <div className="h-8 w-8 rounded-full bg-primary/10 border border-primary/20 flex items-center justify-center text-primary shrink-0">
+            <BellRing className="h-4 w-4" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-semibold text-ink">Get instant marks on your phone</p>
+            <p className="text-[11px] text-ink-muted leading-relaxed mt-0.5">
+              Install PaperGrade on your home screen and enable alerts so you know the moment a result is published.
+            </p>
+            <button
+              type="button"
+              onClick={() => requestPermission()}
+              className="mt-2 text-[11px] font-semibold text-primary hover:underline"
+            >
+              Enable alerts
+            </button>
+          </div>
+          <button type="button" onClick={() => setShowInstallCard(false)} className="p-1 text-ink-faint hover:text-ink" aria-label="Dismiss">
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {error && (
+        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700 dark:border-[#4a2222] dark:bg-[#2a1313] dark:text-[#f28b82] flex items-center gap-2">
+          <AlertTriangle className="h-4 w-4 shrink-0" />
+          <span className="flex-1">{error}</span>
+          <button type="button" onClick={() => load(studentId)} className="font-semibold hover:underline">
+            Retry
+          </button>
+        </div>
+      )}
+
+      {/* KPI strip */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+        <div className="notion-card rounded-lg p-3.5">
+          <p className="text-[11px] text-ink-muted font-medium">Overall average</p>
+          <p className="font-mono tabular-nums text-lg font-semibold text-ink mt-1">{averageText}</p>
+          <p className="text-[10.5px] text-ink-muted mt-0.5">Batch {batchAverageText}</p>
+        </div>
+        <div className="notion-card rounded-lg p-3.5">
+          <p className="text-[11px] text-ink-muted font-medium">Tests submitted</p>
+          <p className="font-mono tabular-nums text-lg font-semibold text-ink mt-1">
+            {loading && !data ? "—" : kpis.exams_submitted ?? 0}
+          </p>
+          <p className="text-[10.5px] text-ink-muted mt-0.5">of {kpis.exams_conducted ?? 0} conducted</p>
+        </div>
+        <div className="notion-card rounded-lg p-3.5">
+          <p className="text-[11px] text-ink-muted font-medium">Tests missed</p>
+          <p
+            className={`font-mono tabular-nums text-lg font-semibold mt-1 ${
+              (kpis.exams_missed || 0) > 0 ? "text-rose-600 dark:text-rose-400" : "text-ink"
+            }`}
+          >
+            {loading && !data ? "—" : kpis.exams_missed ?? 0}
+          </p>
+          <p className="text-[10.5px] text-ink-muted mt-0.5">within published exams</p>
+        </div>
+        <div className="notion-card rounded-lg p-3.5">
+          <p className="text-[11px] text-ink-muted font-medium">Subjects tracked</p>
+          <p className="font-mono tabular-nums text-lg font-semibold text-ink mt-1">{trends.length}</p>
+          <p className="text-[10.5px] text-ink-muted mt-0.5">published so far</p>
+        </div>
+      </div>
+
+      {/* Subject trends */}
+      {trends.length > 0 && (
+        <div className="notion-card rounded-lg p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-semibold text-ink">Subject-wise performance</h2>
+            <span className="text-[10.5px] text-ink-muted">Child vs batch average</span>
+          </div>
+          <div className="space-y-2.5">
+            {trends.map((trend: any) => {
+              const latest = [...(trend.points || [])].reverse().find((p: any) => p.student_pct != null);
+              return (
+                <div key={trend.subject} className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-ink font-medium truncate">{trend.subject}</span>
+                    <span className="font-mono tabular-nums text-ink-secondary shrink-0">
+                      {latest?.student_pct != null ? `${Number(latest.student_pct).toFixed(1)}%` : "—"}
+                      {latest?.batch_avg_pct != null && (
+                        <span className="text-ink-faint"> · batch {Number(latest.batch_avg_pct).toFixed(1)}%</span>
+                      )}
+                    </span>
+                  </div>
+                  <ScoreBar value={latest?.student_pct} max={100} />
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Published exams */}
+      <div className="notion-card rounded-lg p-4 space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-xs font-semibold text-ink">Published exams</h2>
+          {loading && <Loader2 className="h-3.5 w-3.5 animate-spin text-ink-muted" />}
+        </div>
+
+        {loading && !data ? (
+          <div className="space-y-2">
+            {[1, 2, 3].map((i) => (
+              <div key={i} className="h-16 rounded-md border border-hairline bg-canvas-soft animate-pulse" />
+            ))}
+          </div>
+        ) : recent.length === 0 ? (
+          <div className="py-8 text-center space-y-1">
+            <p className="text-xs font-semibold text-ink">No published results yet</p>
+            <p className="text-[11px] text-ink-muted">
+              Marks appear here as soon as the branch publishes an exam.
+            </p>
+          </div>
+        ) : (
+          <div className="divide-y divide-hairline">
+            {recent.map((exam: any) => {
+              const clickable = Boolean(exam.submission_id) && exam.status === "GRADED";
+              const pct = exam.percentage != null ? Number(exam.percentage) : null;
+              const days = exam.retention_expires_at
+                ? Math.max(
+                    0,
+                    Math.ceil((new Date(exam.retention_expires_at).getTime() - Date.now()) / 86_400_000)
+                  )
+                : null;
+
+              const body = (
+                <div className="flex items-center justify-between gap-3 py-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-xs font-semibold text-ink truncate">{exam.title}</span>
+                      <span
+                        className={`text-[10px] font-medium px-1.5 py-0.5 rounded-full border border-hairline ${
+                          exam.status === "GRADED"
+                            ? "text-emerald-700 dark:text-emerald-300 bg-emerald-50/60 dark:bg-[#10241a]"
+                            : exam.status === "MISSED"
+                            ? "text-rose-700 dark:text-rose-300 bg-rose-50/60 dark:bg-[#2a1313]"
+                            : "text-ink-secondary bg-canvas-soft"
+                        }`}
+                      >
+                        {exam.status === "GRADED" ? "Graded" : exam.status === "MISSED" ? "Missed" : "Pending"}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-ink-muted mt-0.5 truncate">
+                      {exam.subject}
+                      {formatExamDate(exam.exam_date) ? ` · ${formatExamDate(exam.exam_date)}` : ""}
+                    </p>
+                    {days != null && !exam.is_document_purged && (
+                      <p className="text-[10.5px] text-amber-700 dark:text-amber-400 mt-0.5">
+                        Checked paper available for {days} more {days === 1 ? "day" : "days"}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="text-right shrink-0">
+                    {pct != null ? (
+                      <>
+                        <div className="font-mono tabular-nums text-sm font-semibold text-ink">
+                          {exam.awarded_marks != null ? Number(exam.awarded_marks).toFixed(1) : "—"}
+                          <span className="text-ink-muted font-normal text-[11px]"> / {exam.total_marks}</span>
+                        </div>
+                        <div className="font-mono tabular-nums text-[11px] text-ink-muted">{pct.toFixed(1)}%</div>
+                        {exam.batch_average_pct != null && (
+                          <div className="text-[10.5px] text-ink-faint">batch {Number(exam.batch_average_pct).toFixed(1)}%</div>
+                        )}
+                      </>
+                    ) : (
+                      <span className="text-[11px] text-ink-muted">—</span>
+                    )}
+                  </div>
+
+                  {clickable && <ChevronRight className="h-4 w-4 text-ink-faint shrink-0" />}
+                </div>
+              );
+
+              return clickable ? (
+                <Link key={exam.exam_id} href={`/parent/submissions/${exam.submission_id}`} className="block hover:bg-canvas-soft/60 transition-colors -mx-2 px-2 rounded-md">
+                  {body}
+                </Link>
+              ) : (
+                <div key={exam.exam_id}>{body}</div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      <div className="rounded-lg border border-hairline bg-canvas-soft p-3.5 text-[11px] text-ink-muted flex items-start gap-2">
+        <Download className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+        <p className="leading-relaxed">
+          Parent access is read-only. Revaluation requests and uploads remain with the student account.
+          Checked papers are removed 15 days after publication; marks stay in the academic record.
+        </p>
+      </div>
+    </div>
+  );
+}
