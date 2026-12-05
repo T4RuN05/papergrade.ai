@@ -4,7 +4,7 @@ import uuid
 import json
 import logging
 import threading
-from typing import Optional, List, Dict
+from typing import Optional, List, Dict, Any
 from sqlalchemy.orm import Session
 from sqlalchemy import select, or_, func
 
@@ -247,6 +247,116 @@ def dispatch_webpush_for_user(user_id: str, title: str, message: str, link_url: 
     """Trigger webpush for a single user."""
     if user_id:
         dispatch_webpush_for_users([user_id], title, message, link_url, image=image)
+
+
+def _send_single_webpush_result(endpoint: str, p256dh: str, auth: str, payload_str: str) -> str:
+    """Blocking single delivery that distinguishes success from a dead endpoint.
+
+    Returns 'sent', 'expired' (404/410 -> prune), or 'failed' (retryable/network).
+    """
+    try:
+        from pywebpush import webpush
+        webpush(
+            subscription_info={"endpoint": endpoint, "keys": {"p256dh": p256dh, "auth": auth}},
+            data=payload_str,
+            vapid_private_key=settings.VAPID_PRIVATE_KEY,
+            vapid_claims={"sub": settings.VAPID_CLAIMS_EMAIL},
+            ttl=86400,
+            timeout=5.0,
+        )
+        return "sent"
+    except Exception as ex:
+        response = getattr(ex, "response", None)
+        status_code = getattr(response, "status_code", None)
+        if status_code in (404, 410):
+            return "expired"
+        logger.debug("Campaign WebPush delivery failed: %s", ex)
+        return "failed"
+
+
+def dispatch_webpush_for_campaign(
+    user_ids: List[str],
+    title: str,
+    message: str,
+    link_url: Optional[str] = None,
+    image: Optional[str] = None,
+    max_workers: int = 8,
+) -> Dict[str, Any]:
+    """Synchronous, batched webpush for a campaign chunk.
+
+    Unlike the fire-and-forget transactional path, this returns real delivery
+    counts so the campaign ledger can record sent / failed / pruned per chunk.
+    Intended to be called from the campaign worker thread, never per-user.
+    """
+    stats: Dict[str, Any] = {"targeted": 0, "sent": 0, "failed": 0, "expired": 0, "no_subscription": 0, "per_user": {}}
+    if not settings.VAPID_PRIVATE_KEY or not user_ids:
+        return stats
+
+    clean_uids = list({str(u).strip() for u in user_ids if u and str(u).strip()})
+    if not clean_uids:
+        return stats
+
+    target_uids = _filter_non_c25_users_in_test(None, clean_uids)
+    if not target_uids:
+        return stats
+    stats["targeted"] = len(target_uids)
+
+    with get_session() as session:
+        subs = session.scalars(
+            select(PushSubscription).where(PushSubscription.user_id.in_(target_uids))
+        ).all()
+
+    if not subs:
+        stats["no_subscription"] = len(target_uids)
+        return stats
+
+    payload_data: Dict[str, Any] = {"title": title, "body": message, "url": link_url or "/overview"}
+    if image:
+        payload_data["image"] = image
+    payload = json.dumps(payload_data)
+
+    sub_data = [(s.id, s.user_id, s.endpoint, s.p256dh, s.auth) for s in subs]
+    stats["no_subscription"] = max(0, len(target_uids) - len({s.user_id for s in subs}))
+    expired_sub_ids: List[str] = []
+    per_user: Dict[str, str] = {uid: "failed" for uid in target_uids}
+
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    with ThreadPoolExecutor(max_workers=min(max_workers, len(sub_data))) as executor:
+        futures = {
+            executor.submit(_send_single_webpush_result, ep, p256, auth, payload): (s_id, user_id)
+            for (s_id, user_id, ep, p256, auth) in sub_data
+        }
+        for future in as_completed(futures):
+            s_id, user_id = futures[future]
+            try:
+                result = future.result()
+            except Exception:
+                result = "failed"
+            if result == "sent":
+                stats["sent"] += 1
+                per_user[user_id] = "sent"
+            elif result == "expired":
+                stats["expired"] += 1
+                expired_sub_ids.append(s_id)
+                if per_user.get(user_id) != "sent":
+                    per_user[user_id] = "expired"
+            else:
+                stats["failed"] += 1
+
+    stats["per_user"] = per_user
+
+    if expired_sub_ids:
+        try:
+            from sqlalchemy import delete
+            with get_session() as session:
+                session.execute(delete(PushSubscription).where(PushSubscription.id.in_(expired_sub_ids)))
+                session.commit()
+            logger.info("Pruned %d expired campaign push subscriptions (404/410)", len(expired_sub_ids))
+        except Exception as del_err:
+            logger.debug("Failed to prune expired campaign subscriptions: %s", del_err)
+
+    return stats
 
 
 def prune_user_notifications(cursor_or_session, user_id: str, keep_limit: int = 50) -> int:

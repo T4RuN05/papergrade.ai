@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 from typing import TYPE_CHECKING, Optional
-from sqlalchemy import Text, Integer, ForeignKey, Index, REAL, desc
+from sqlalchemy import Text, Integer, ForeignKey, Index, REAL, UniqueConstraint, desc
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from backend.app.db.base import Base, TimestampMixin, UpdatedTimestampMixin, get_iso_now
 
@@ -29,6 +29,9 @@ class Notification(Base, TimestampMixin):
     message: Mapped[str] = mapped_column(Text, nullable=False)
     link_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     is_read: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # Campaign projection: set only when the row was written by a campaign fan-out.
+    campaign_id: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    category: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     # Relationships
     user: Mapped["User"] = relationship("User", back_populates="notifications")
@@ -214,9 +217,77 @@ class EmailLog(Base):
     created_at: Mapped[str] = mapped_column(Text, nullable=False, default=get_iso_now)
 
 
+class NotificationCampaign(Base, UpdatedTimestampMixin):
+    """Root-admin authored broadcast campaign targeting a frozen audience snapshot.
+
+    Status machine:
+        DRAFT -> SCHEDULED -> SENDING -> SENT
+        DRAFT -> CANCELLED, SCHEDULED -> CANCELLED, SENDING -> PAUSED -> SENDING
+    """
+    __tablename__ = "notification_campaigns"
+    __table_args__ = (
+        Index("idx_campaign_status_schedule", "status", "schedule_at"),
+        Index("idx_campaign_institute", "institute_id"),
+        Index("idx_campaign_created", desc("created_at")),
+    )
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True, default=lambda: f"cmp_{uuid.uuid4().hex[:12]}")
+    institute_id: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    branch_id: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    category: Mapped[str] = mapped_column(Text, nullable=False)
+    tier: Mapped[str] = mapped_column(Text, nullable=False, default="BROADCAST")
+    channels_json: Mapped[str] = mapped_column(Text, nullable=False, default='["inapp", "push"]')
+    title: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    body: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    image_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    link_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    audience_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    audience_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    status: Mapped[str] = mapped_column(Text, nullable=False, default="DRAFT")
+    schedule_at: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    timezone: Mapped[str] = mapped_column(Text, nullable=False, default="Asia/Kolkata")
+    idempotency_key: Mapped[Optional[str]] = mapped_column(Text, nullable=True, unique=True)
+    created_by: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    approved_by: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    approved_at: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    started_at: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    completed_at: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    locked_by: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    locked_until: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    sent_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    skipped_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    failed_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class CampaignRecipient(Base, TimestampMixin):
+    """Per-recipient delivery ledger. The system of record for 'did X get it?'."""
+    __tablename__ = "campaign_recipients"
+    __table_args__ = (
+        UniqueConstraint("campaign_id", "user_id", name="uq_campaign_recipient"),
+        Index("idx_recipient_campaign_status", "campaign_id", "status"),
+        Index("idx_recipient_user_sent", "user_id", "sent_at"),
+    )
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True, default=lambda: f"cr_{uuid.uuid4().hex[:12]}")
+    campaign_id: Mapped[str] = mapped_column(
+        Text, ForeignKey("notification_campaigns.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False, default="PENDING")
+    skip_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    push_status: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    notification_id: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    sent_at: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+
 __all__ = [
     "Notification",
     "PushSubscription",
+    "NotificationCampaign",
+    "CampaignRecipient",
     "TechnicalReport",
     "AuditLog",
     "ApiUsageEvent",

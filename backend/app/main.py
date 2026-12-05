@@ -12,6 +12,7 @@ from backend.app.services.auth import get_current_user
 from sqlalchemy import select, func
 from backend.app.worker.queue_worker import queue_worker
 from backend.app.worker.vertex_batch_worker import vertex_batch_worker
+from backend.app.worker.campaign_worker import campaign_worker
 from backend.app.services.retention_service import retention_daemon
 from backend.app.routers import (
     exams,
@@ -30,6 +31,7 @@ from backend.app.routers import (
     oauth,
     contact,
     email_logs,
+    campaigns,
 )
 
 @asynccontextmanager
@@ -53,8 +55,10 @@ async def lifespan(app: FastAPI):
     queue_worker.start_safety_heartbeat()
 
     retention_daemon.start()
+    campaign_worker.start()
     yield
     # Shutdown: stop daemons cleanly
+    campaign_worker.stop()
     retention_daemon.stop()
     queue_worker.stop()
 
@@ -119,6 +123,7 @@ app.include_router(exams.router, prefix="/api/exams")
 app.include_router(submissions.router, prefix="/api/submissions")
 app.include_router(revaluation.router)
 app.include_router(notifications.router)
+app.include_router(campaigns.router)
 app.include_router(students.router)
 app.include_router(reports.router, prefix="/api/reports")
 app.include_router(oauth.router)

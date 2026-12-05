@@ -44,6 +44,8 @@ from backend.app.db.models.grading import (
 from backend.app.db.models.telemetry import (
     Notification,
     PushSubscription,
+    NotificationCampaign,
+    CampaignRecipient,
     TechnicalReport,
     AuditLog,
     ApiUsageEvent,
@@ -93,6 +95,8 @@ __all__ = [
     # Telemetry
     "Notification",
     "PushSubscription",
+    "NotificationCampaign",
+    "CampaignRecipient",
     "TechnicalReport",
     "AuditLog",
     "ApiUsageEvent",
