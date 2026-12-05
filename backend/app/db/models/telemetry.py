@@ -283,11 +283,29 @@ class CampaignRecipient(Base, TimestampMixin):
     sent_at: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
 
+class CampaignMedia(Base, TimestampMixin):
+    """Reusable banner image uploaded to R2 for notification campaigns."""
+    __tablename__ = "campaign_media"
+    __table_args__ = (
+        Index("idx_campaign_media_created", desc("created_at")),
+    )
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True, default=lambda: f"cm_{uuid.uuid4().hex[:12]}")
+    storage_key: Mapped[str] = mapped_column(Text, nullable=False)
+    filename: Mapped[str] = mapped_column(Text, nullable=False)
+    content_type: Mapped[str] = mapped_column(Text, nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    width: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    height: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    uploaded_by: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+
 __all__ = [
     "Notification",
     "PushSubscription",
     "NotificationCampaign",
     "CampaignRecipient",
+    "CampaignMedia",
     "TechnicalReport",
     "AuditLog",
     "ApiUsageEvent",

@@ -21,6 +21,17 @@ class Settings:
     HOST: str = "127.0.0.1"
     PORT: int = 8000
     FRONTEND_URL: str = os.getenv("FRONTEND_URL", "https://www.papergradeai.in").strip()
+    # Absolute base used to build durable public URLs for campaign banner images.
+    # Production defaults to the API host; development defaults to local uvicorn.
+    PUBLIC_API_BASE_URL: str = os.getenv(
+        "PUBLIC_API_BASE_URL",
+        "https://api.papergradeai.in"
+        if (
+            os.getenv("ENVIRONMENT", os.getenv("ENV", "development")).strip().lower()
+            == "production"
+        )
+        else "http://localhost:8000",
+    ).strip().rstrip("/")
 
     # Gemini API settings (Single-Pass Flash-Only Architecture: 3.8 -> 3.6 -> 3.5)
     GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip()

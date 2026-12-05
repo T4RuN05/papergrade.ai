@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Megaphone,
   Plus,
@@ -91,6 +91,17 @@ type Funnel = {
 type BranchRow = { id: string; name: string; code?: string };
 type BatchRow = { id: string; name: string; branch_id: string };
 
+type MediaItem = {
+  id: string;
+  url: string;
+  filename: string;
+  content_type: string;
+  size_bytes: number;
+  width: number | null;
+  height: number | null;
+  created_at: string;
+};
+
 type Draft = {
   id?: string;
   name: string;
@@ -135,6 +146,15 @@ const SKIP_LABEL: Record<string, string> = {
   NO_SUBSCRIPTION: "No push device",
   QUIET_HOURS: "Quiet hours",
 };
+
+const IMAGE_SPECS = [
+  { platform: "Android (Chrome)", size: "1024 × 512", ratio: "2:1", note: "Large image" },
+  { platform: "Desktop (Chrome / Edge / Firefox)", size: "1024 × 512", ratio: "2:1", note: "Large image" },
+  { platform: "macOS (Safari)", size: "1024 × 512", ratio: "2:1", note: "Large image" },
+  { platform: "iPhone / iPad (Safari)", size: "Not shown", ratio: "—", note: "Title + body only" },
+];
+
+const MAX_IMAGE_BYTES = 3 * 1024 * 1024;
 
 function emptyDraft(): Draft {
   return {
@@ -226,6 +246,308 @@ function Checkbox({
     </button>
   );
 }
+
+// ---------------------------------------------------------------------------
+// Banner image picker + gallery (R2-backed)
+// ---------------------------------------------------------------------------
+
+function MediaPicker({ value, onChange }: { value: string; onChange: (url: string) => void }) {
+  const { toast } = useToast();
+  const [items, setItems] = useState<MediaItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [uploading, setUploading] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [dims, setDims] = useState<{ w: number; h: number } | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement | null>(null);
+
+  const loadGallery = useCallback(async () => {
+    try {
+      const data = await apiFetch<MediaItem[]>("/api/campaigns/media");
+      setItems(Array.isArray(data) ? data : []);
+    } catch (err) {
+      toast.error(parseErrorDetail(err, "Could not load the image gallery"));
+    } finally {
+      setLoading(false);
+    }
+  }, [toast]);
+
+  useEffect(() => {
+    loadGallery();
+  }, [loadGallery]);
+
+  useEffect(() => {
+    const match = items.find((i) => i.url === value);
+    if (match?.width && match?.height) setDims({ w: match.width, h: match.height });
+  }, [value, items]);
+
+  const selected = items.find((i) => i.url === value) || null;
+
+  const handleUpload = async (file: File) => {
+    if (!file.type.startsWith("image/")) {
+      toast.error("Please choose a PNG, JPEG or WEBP image.");
+      return;
+    }
+    if (file.size > MAX_IMAGE_BYTES) {
+      toast.error("Image is larger than 3 MB. Compress it before uploading.");
+      return;
+    }
+    setUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await fetch(`${API_BASE}/api/campaigns/media`, {
+        method: "POST",
+        headers: getAuthHeaders(),
+        body: fd,
+      });
+      const item = await safeJson<MediaItem>(res, "Upload failed");
+      setItems((prev) => [item, ...prev]);
+      if (item.width && item.height) setDims({ w: item.width, h: item.height });
+      onChange(item.url);
+      toast.success("Image uploaded to the gallery");
+    } catch (err) {
+      toast.error(parseErrorDetail(err, "Could not upload the image"));
+    } finally {
+      setUploading(false);
+      if (fileRef.current) fileRef.current.value = "";
+    }
+  };
+
+  const handleDelete = async (item: MediaItem) => {
+    if (!window.confirm(`Remove "${item.filename}" from the banner gallery?`)) return;
+    setDeletingId(item.id);
+    try {
+      const res = await fetch(`${API_BASE}/api/campaigns/media/${item.id}`, {
+        method: "DELETE",
+        headers: getAuthHeaders(),
+      });
+      await safeJson(res, "Delete failed");
+      setItems((prev) => prev.filter((i) => i.id !== item.id));
+      if (value === item.url) onChange("");
+      toast.success("Image removed");
+    } catch (err) {
+      toast.error(parseErrorDetail(err, "Could not delete the image"));
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const ratio = dims ? dims.w / dims.h : null;
+  const offRatio = ratio !== null && Math.abs(ratio - 2) > 0.05;
+
+  return (
+    <div className="space-y-3">
+      <FieldLabel hint="PNG / JPEG / WEBP · under 300 KB recommended">Banner image</FieldLabel>
+
+      <div className="rounded-lg border border-hairline bg-canvas-soft/30 p-3 space-y-3">
+        {value ? (
+          <div className="space-y-2">
+            <div className="rounded-md overflow-hidden border border-hairline bg-black/5">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={value}
+                alt="Selected banner"
+                className="w-full max-h-52 object-cover"
+                onLoad={(e) => {
+                  const el = e.currentTarget;
+                  if (!selected && el.naturalWidth && el.naturalHeight) {
+                    setDims({ w: el.naturalWidth, h: el.naturalHeight });
+                  }
+                }}
+              />
+            </div>
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
+                {dims ? (
+                  <span
+                    className={`px-2 py-0.5 rounded-full border ${
+                      offRatio
+                        ? "bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-500/25"
+                        : "bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/25"
+                    }`}
+                  >
+                    {dims.w} × {dims.h} ({ratio ? ratio.toFixed(2) : "?"}:1)
+                  </span>
+                ) : null}
+                {selected ? (
+                  <span className="text-ink-faint">{(selected.size_bytes / 1024).toFixed(0)} KB</span>
+                ) : null}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => fileRef.current?.click()}
+                  disabled={uploading}
+                  className="notion-btn-utility text-xs disabled:opacity-50"
+                >
+                  {uploading ? <Loader2 className="h-3 w-3 animate-spin" /> : <ImageIcon className="h-3 w-3" />}
+                  Replace
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChange("")}
+                  className="notion-btn-utility text-xs"
+                >
+                  <X className="h-3 w-3" /> Remove
+                </button>
+              </div>
+            </div>
+            {offRatio ? (
+              <p className="text-[11px] text-amber-700 dark:text-amber-300 leading-relaxed">
+                This image is not 2:1. Android and desktop push crop it to 2:1 — use 1024 × 512 for a
+                clean fit.
+              </p>
+            ) : null}
+          </div>
+        ) : (
+          <div className="flex flex-col items-center justify-center py-6 text-center gap-2">
+            <span className="h-10 w-10 rounded-lg bg-surface border border-hairline flex items-center justify-center">
+              <ImageIcon className="h-4 w-4 text-ink-muted" />
+            </span>
+            <p className="text-xs text-ink-muted">No banner selected. Upload one or reuse from the gallery.</p>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => fileRef.current?.click()}
+                disabled={uploading}
+                className="notion-btn-primary text-xs disabled:opacity-50"
+              >
+                {uploading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
+                Upload image
+              </button>
+              <button
+                type="button"
+                onClick={() => setPickerOpen((v) => !v)}
+                className="notion-btn-utility text-xs"
+              >
+                <ImageIcon className="h-3.5 w-3.5" /> Gallery ({items.length})
+              </button>
+            </div>
+          </div>
+        )}
+
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/png,image/jpeg,image/webp"
+          className="hidden"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) handleUpload(f);
+          }}
+        />
+
+        <div className="flex items-center justify-between gap-2 border-t border-hairline pt-2">
+          <button
+            type="button"
+            onClick={() => setPickerOpen((v) => !v)}
+            className="text-[11px] font-medium text-ink-secondary hover:text-ink inline-flex items-center gap-1"
+          >
+            {pickerOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+            {pickerOpen ? "Hide gallery" : `Choose from gallery (${items.length})`}
+          </button>
+          <button
+            type="button"
+            onClick={() => fileRef.current?.click()}
+            disabled={uploading}
+            className="text-[11px] font-medium text-primary hover:underline disabled:opacity-50"
+          >
+            + Add new
+          </button>
+        </div>
+
+        {pickerOpen ? (
+          <div>
+            {loading ? (
+              <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                {[0, 1, 2, 3].map((i) => (
+                  <Skeleton key={i} className="aspect-[2/1] w-full rounded-md" />
+                ))}
+              </div>
+            ) : items.length === 0 ? (
+              <p className="text-[11px] text-ink-faint py-2">
+                The gallery is empty. Upload a banner and it will appear here for future campaigns.
+              </p>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
+                {items.map((item) => {
+                  const active = item.url === value;
+                  return (
+                    <div key={item.id} className="group relative">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onChange(item.url);
+                          if (item.width && item.height) setDims({ w: item.width, h: item.height });
+                        }}
+                        className={`w-full rounded-md overflow-hidden border-2 transition-colors ${
+                          active ? "border-primary" : "border-transparent hover:border-hairline"
+                        }`}
+                        title={`${item.filename}${item.width ? ` · ${item.width}×${item.height}` : ""}`}
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={item.url}
+                          alt={item.filename}
+                          className="aspect-[2/1] w-full object-cover bg-canvas-soft"
+                          loading="lazy"
+                        />
+                        {active ? (
+                          <span className="absolute top-1 left-1 h-4 w-4 rounded-full bg-primary text-on-primary flex items-center justify-center">
+                            <Check className="h-2.5 w-2.5" />
+                          </span>
+                        ) : null}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(item)}
+                        disabled={deletingId === item.id}
+                        className="absolute top-1 right-1 h-5 w-5 rounded-md bg-black/55 text-white opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center disabled:opacity-50"
+                        title="Delete image"
+                      >
+                        {deletingId === item.id ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <Trash2 className="h-3 w-3" />
+                        )}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        ) : null}
+      </div>
+
+      <div className="rounded-lg border border-hairline overflow-hidden">
+        <div className="px-3 py-2 bg-canvas-soft/40 flex items-center gap-1.5">
+          <ImageIcon className="h-3.5 w-3.5 text-ink-muted" />
+          <span className="text-[11px] font-semibold text-ink-secondary">Recommended dimensions</span>
+        </div>
+        <table className="w-full text-[11px]">
+          <tbody>
+            {IMAGE_SPECS.map((s) => (
+              <tr key={s.platform} className="border-t border-hairline">
+                <td className="px-3 py-1.5 text-ink-secondary">{s.platform}</td>
+                <td className="px-3 py-1.5 text-ink font-medium tabular-nums whitespace-nowrap">{s.size}</td>
+                <td className="px-3 py-1.5 text-ink-muted whitespace-nowrap">{s.ratio}</td>
+                <td className="px-3 py-1.5 text-ink-faint">{s.note}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p className="px-3 py-2 text-[11px] text-ink-muted leading-relaxed border-t border-hairline bg-canvas-soft/20">
+          Use one 2:1 image (1024 × 512 px) for every platform. iPhone/iPad Safari does not render a
+          large banner, so keep the title and body meaningful on their own. Keep files under 300 KB for
+          fast delivery.
+        </p>
+      </div>
+    </div>
+  );
+}
+
 
 // ---------------------------------------------------------------------------
 // Push / inbox preview
@@ -1147,25 +1469,19 @@ function Composer({
                 />
               </div>
 
-              <div className="grid sm:grid-cols-2 gap-3">
-                <div>
-                  <FieldLabel hint="Optional">Image URL</FieldLabel>
-                  <input
-                    className={inputCls}
-                    value={draft.image_url}
-                    placeholder="https://…"
-                    onChange={(e) => setDraft((d) => ({ ...d, image_url: e.target.value }))}
-                  />
-                </div>
-                <div>
-                  <FieldLabel hint="Internal path">Deep link</FieldLabel>
-                  <input
-                    className={inputCls}
-                    value={draft.link_url}
-                    placeholder="/settings#google-drive"
-                    onChange={(e) => setDraft((d) => ({ ...d, link_url: e.target.value }))}
-                  />
-                </div>
+              <MediaPicker
+                value={draft.image_url}
+                onChange={(url) => setDraft((d) => ({ ...d, image_url: url }))}
+              />
+
+              <div>
+                <FieldLabel hint="Internal path">Deep link</FieldLabel>
+                <input
+                  className={inputCls}
+                  value={draft.link_url}
+                  placeholder="/settings#google-drive"
+                  onChange={(e) => setDraft((d) => ({ ...d, link_url: e.target.value }))}
+                />
               </div>
 
               <div className="flex items-center gap-2 pt-1">
