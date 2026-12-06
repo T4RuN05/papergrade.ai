@@ -57,7 +57,24 @@ export default function ParentPortalPage() {
     setUserName(stored?.full_name || "");
   }, []);
 
-  const [portalTab, setPortalTab] = useState<"overview" | "results" | "analytics">("overview");
+  const [portalTab, setPortalTab] = useState<"overview" | "results" | "analytics">(() => {
+    if (typeof window !== "undefined") {
+      const q = new URLSearchParams(window.location.search).get("tab");
+      if (q === "overview" || q === "results" || q === "analytics") return q;
+      const saved = sessionStorage.getItem("parent_portal_tab");
+      if (saved === "overview" || saved === "results" || saved === "analytics") return saved;
+    }
+    return "overview";
+  });
+  const selectTab = useCallback((next: "overview" | "results" | "analytics") => {
+    setPortalTab(next);
+    if (typeof window !== "undefined") {
+      sessionStorage.setItem("parent_portal_tab", next);
+      const url = new URL(window.location.href);
+      url.searchParams.set("tab", next);
+      window.history.replaceState({}, "", url.toString());
+    }
+  }, []);
   const [parentAnalytics, setParentAnalytics] = useState<any>(null);
   const touchStartRef = React.useRef<{ x: number; y: number } | null>(null);
 
@@ -76,7 +93,7 @@ export default function ParentPortalPage() {
     if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.2) return;
     const order: Array<"overview" | "results" | "analytics"> = ["overview", "results", "analytics"];
     const nextIdx = dx < 0 ? Math.min(2, tabIndex + 1) : Math.max(0, tabIndex - 1);
-    setPortalTab(order[nextIdx]);
+    selectTab(order[nextIdx]);
   };
 
   const load = useCallback(async (sid?: string) => {
@@ -234,7 +251,7 @@ export default function ParentPortalPage() {
           <button
             key={t.id}
             type="button"
-            onClick={() => setPortalTab(t.id)}
+            onClick={() => selectTab(t.id)}
             className={`relative z-10 py-1.5 text-xs font-medium text-center transition-colors ${
               portalTab === t.id ? "text-ink font-semibold" : "text-ink-muted hover:text-ink"
             }`}
@@ -255,7 +272,7 @@ export default function ParentPortalPage() {
           style={{ transform: `translate3d(-${tabIndex * 33.333333}%, 0, 0)` }}
         >
           {/* PANE 1: OVERVIEW */}
-          <div className="w-1/3 shrink-0 space-y-4 pr-1">
+          <div className={`w-1/3 shrink-0 space-y-4 pr-1 ${portalTab !== "overview" ? "max-h-0 overflow-hidden" : ""}`}>
 
       {/* KPI strip */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
@@ -320,7 +337,7 @@ export default function ParentPortalPage() {
 
       {/* PANE 2: RESULTS */}
       </div>
-      <div className="w-1/3 shrink-0 space-y-4 px-0.5">
+      <div className={`w-1/3 shrink-0 space-y-4 px-0.5 ${portalTab !== "results" ? "max-h-0 overflow-hidden" : ""}`}>
       {/* Published exams */}
       <div className="notion-card rounded-lg p-4 space-y-3">
         <div className="flex items-center justify-between">
@@ -424,7 +441,7 @@ export default function ParentPortalPage() {
           </div>
 
           {/* PANE 3: ANALYTICS */}
-          <div className="w-1/3 shrink-0 space-y-4 pl-1">
+          <div className={`w-1/3 shrink-0 space-y-4 pl-1 ${portalTab !== "analytics" ? "max-h-0 overflow-hidden" : ""}`}>
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               <div className="notion-card rounded-lg p-4 space-y-2">
                 <div className="flex items-center justify-between">
