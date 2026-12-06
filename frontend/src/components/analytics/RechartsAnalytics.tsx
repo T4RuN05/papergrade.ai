@@ -34,8 +34,8 @@ export function TrajectoryLineChart({
   }
 
   return (
-    <div className="h-60 w-full">
-      <ResponsiveContainer width="100%" height="100%">
+    <div className="h-60 w-full min-h-[220px]">
+      <ResponsiveContainer width="100%" height={224} minHeight={220}>
         <LineChart data={data} margin={{ top: 8, right: 16, left: -12, bottom: 4 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="var(--hairline, #e6e6e6)" />
           <XAxis
@@ -90,8 +90,8 @@ export function ScoreBandsBarChart({
   data: Array<{ band: string; count: number }>;
 }) {
   return (
-    <div className="h-56 w-full">
-      <ResponsiveContainer width="100%" height="100%">
+    <div className="h-56 w-full min-h-[210px]">
+      <ResponsiveContainer width="100%" height={216} minHeight={210}>
         <BarChart data={data} margin={{ top: 8, right: 12, left: -16, bottom: 4 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="var(--hairline, #e6e6e6)" />
           <XAxis
@@ -125,8 +125,8 @@ export function LostMarksBarChart({
   data: Array<{ bucket: string; marks: number }>;
 }) {
   return (
-    <div className="h-56 w-full">
-      <ResponsiveContainer width="100%" height="100%">
+    <div className="h-56 w-full min-h-[210px]">
+      <ResponsiveContainer width="100%" height={216} minHeight={210}>
         <BarChart data={data} margin={{ top: 8, right: 12, left: -16, bottom: 4 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="var(--hairline, #e6e6e6)" />
           <XAxis

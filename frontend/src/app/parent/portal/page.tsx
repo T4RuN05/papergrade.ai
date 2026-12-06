@@ -499,15 +499,19 @@ export default function ParentPortalPage() {
                     </span>
                   )}
                 </div>
-                <TrajectoryLineChart
-                  data={parentAnalytics?.trajectory || []}
-                  showBatchAverage
-                />
+                {portalTab === "analytics" && (
+                  <TrajectoryLineChart
+                    data={parentAnalytics?.trajectory || []}
+                    showBatchAverage
+                  />
+                )}
               </div>
 
               <div className="notion-card rounded-lg p-4 space-y-2">
                 <h2 className="text-xs font-semibold text-ink">Where Marks Were Lost</h2>
-                <LostMarksBarChart data={parentAnalytics?.root_cause_bars || []} />
+                {portalTab === "analytics" && (
+                  <LostMarksBarChart data={parentAnalytics?.root_cause_bars || []} />
+                )}
               </div>
             </div>
           </div>
