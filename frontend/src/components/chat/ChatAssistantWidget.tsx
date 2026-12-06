@@ -356,21 +356,30 @@ export function ChatAssistantWidget() {
               </div>
             </div>
 
-            {/* Past chats drawer */}
-            {showHistory && (
-              <div className="border-b border-hairline bg-canvas-soft/60 max-h-44 overflow-y-auto p-2 space-y-1">
-                <div className="text-[10px] font-medium uppercase tracking-wider text-ink-faint px-2 py-0.5">
-                  Recent Chats
+            {/* Body: either Past Chats tab or active chat */}
+            {showHistory ? (
+              <div className="flex-1 overflow-y-auto p-3 space-y-1.5">
+                <div className="flex items-center justify-between px-1 pb-1.5 border-b border-hairline">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-faint">
+                    Past Chats
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowHistory(false)}
+                    className="text-[11px] text-primary hover:underline"
+                  >
+                    Back to chat
+                  </button>
                 </div>
                 {sessions.length === 0 ? (
-                  <div className="text-[11px] text-ink-muted px-2 py-2">No past chats yet.</div>
+                  <div className="text-xs text-ink-muted px-2 py-6 text-center">No past chats yet.</div>
                 ) : (
                   sessions.map((s) => (
                     <button
                       key={s.id}
                       type="button"
                       onClick={() => openSession(s.id)}
-                      className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs truncate transition-colors ${
+                      className={`w-full text-left px-3 py-2 rounded-xl text-xs truncate transition-colors ${
                         s.id === sessionId
                           ? "bg-primary/10 text-primary font-medium"
                           : "text-ink-secondary hover:bg-canvas-soft"
@@ -381,96 +390,98 @@ export function ChatAssistantWidget() {
                   ))
                 )}
               </div>
-            )}
-
-            {/* Smart-scroll message list */}
-            <div ref={listRef} className="flex-1 overflow-y-auto p-3.5 space-y-3 text-xs">
-              {messages.map((m) => (
-                <div
-                  key={m.id}
-                  className={`flex ${m.sender === "USER" ? "justify-end" : "justify-start"}`}
-                >
-                  <div
-                    className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 leading-relaxed ${
-                      m.sender === "USER"
-                        ? "bg-canvas-soft border border-hairline text-ink"
-                        : "text-ink-secondary"
-                    }`}
-                  >
-                    {m.sender === "ASSISTANT" ? (
-                      m.id === streamingMsgId ? (
-                        <StreamingWords text={m.text} />
-                      ) : (
-                        <RichMarkdown text={m.text} />
-                      )
-                    ) : (
-                      m.text
-                    )}
-                  </div>
-                </div>
-              ))}
-              {sending && (
-                <div className="flex items-center gap-2 text-[11px] text-ink-muted px-1">
-                  <span
-                    className="h-2 w-2 rounded-full animate-pulse"
-                    style={{
-                      background: "linear-gradient(135deg, #4285F4, #9B72CB, #D96570)",
-                    }}
-                  />
-                  <span>Thinking…</span>
-                </div>
-              )}
-            </div>
-
-            {/* Gemini-style Composer */}
-            <form onSubmit={handleSend} className="p-3 border-t border-hairline">
-              <div className="rounded-3xl bg-canvas-soft border border-hairline focus-within:border-primary/60 px-3.5 py-2 transition-colors">
-                <textarea
-                  rows={1}
-                  value={input}
-                  onChange={(e) => setInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.shiftKey) {
-                      e.preventDefault();
-                      handleSend();
-                    }
-                  }}
-                  placeholder="Ask PaperGrade…"
-                  className="w-full resize-none bg-transparent text-xs text-ink placeholder:text-ink-faint focus:outline-none max-h-24 leading-relaxed"
-                />
-                <div className="flex items-center justify-between pt-1.5">
-                  <span className="text-[10px] text-ink-faint">
-                    {listening ? "Listening…" : "Gemini 3.5 Flash Lite"}
-                  </span>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={toggleVoice}
-                      className={`h-7 w-7 rounded-full flex items-center justify-center transition-colors ${
-                        listening
-                          ? "bg-red-500/15 text-red-500"
-                          : "text-ink-muted hover:text-ink hover:bg-canvas"
-                      }`}
-                      aria-label={listening ? "Stop voice input" : "Start voice input"}
-                      title="Voice input"
+            ) : (
+              <>
+                {/* Smart-scroll message list */}
+                <div ref={listRef} className="flex-1 overflow-y-auto p-3.5 space-y-3 text-xs">
+                  {messages.map((m) => (
+                    <div
+                      key={m.id}
+                      className={`flex ${m.sender === "USER" ? "justify-end" : "justify-start"}`}
                     >
-                      {listening ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={!input.trim() || sending}
-                      className="h-7 w-7 rounded-full text-white flex items-center justify-center disabled:opacity-35 transition-opacity"
-                      style={{
-                        background: "linear-gradient(135deg, #4285F4 0%, #9B72CB 55%, #D96570 100%)",
+                      <div
+                        className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 leading-relaxed ${
+                          m.sender === "USER"
+                            ? "bg-canvas-soft border border-hairline text-ink"
+                            : "text-ink-secondary"
+                        }`}
+                      >
+                        {m.sender === "ASSISTANT" ? (
+                          m.id === streamingMsgId ? (
+                            <StreamingWords text={m.text} />
+                          ) : (
+                            <RichMarkdown text={m.text} />
+                          )
+                        ) : (
+                          m.text
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                  {sending && (
+                    <div className="flex items-center gap-2 text-[11px] text-ink-muted px-1">
+                      <span
+                        className="h-2 w-2 rounded-full animate-pulse"
+                        style={{
+                          background: "linear-gradient(135deg, #4285F4, #9B72CB, #D96570)",
+                        }}
+                      />
+                      <span>Thinking…</span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Gemini-style Composer */}
+                <form onSubmit={handleSend} className="p-3 border-t border-hairline">
+                  <div className="rounded-3xl bg-canvas-soft border border-hairline focus-within:border-primary/60 px-3.5 py-2 transition-colors">
+                    <textarea
+                      rows={1}
+                      value={input}
+                      onChange={(e) => setInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && !e.shiftKey) {
+                          e.preventDefault();
+                          handleSend();
+                        }
                       }}
-                      aria-label="Send"
-                    >
-                      <Send className="h-3.5 w-3.5" />
-                    </button>
+                      placeholder="Ask PaperGrade…"
+                      className="w-full resize-none bg-transparent text-xs text-ink placeholder:text-ink-faint focus:outline-none max-h-24 leading-relaxed"
+                    />
+                    <div className="flex items-center justify-between pt-1.5">
+                      <span className="text-[10px] text-ink-faint">
+                        {listening ? "Listening…" : ""}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={toggleVoice}
+                          className={`h-7 w-7 rounded-full flex items-center justify-center transition-colors ${
+                            listening
+                              ? "bg-red-500/15 text-red-500"
+                              : "text-ink-muted hover:text-ink hover:bg-canvas"
+                          }`}
+                          aria-label={listening ? "Stop voice input" : "Start voice input"}
+                          title="Voice input"
+                        >
+                          {listening ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={!input.trim() || sending}
+                          className="h-7 w-7 rounded-full text-white flex items-center justify-center disabled:opacity-35 transition-opacity"
+                          style={{
+                            background: "linear-gradient(135deg, #4285F4 0%, #9B72CB 55%, #D96570 100%)",
+                          }}
+                          aria-label="Send"
+                        >
+                          <Send className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                </div>
-              </div>
-            </form>
+                </form>
+              </>
+            )}
           </div>
         </div>
       )}
