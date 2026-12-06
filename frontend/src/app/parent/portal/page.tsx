@@ -83,6 +83,7 @@ export default function ParentPortalPage() {
   const [visibleCount, setVisibleCount] = useState(10);
   const loadMoreRef = React.useRef<HTMLDivElement | null>(null);
   const [parentAnalytics, setParentAnalytics] = useState<any>(null);
+  const [analyticsError, setAnalyticsError] = useState<string | null>(null);
   const touchStartRef = React.useRef<{ x: number; y: number } | null>(null);
 
   const tabIndex = portalTab === "overview" ? 0 : portalTab === "results" ? 1 : 2;
@@ -112,7 +113,14 @@ export default function ParentPortalPage() {
       const activeId = res?.active_student?.id;
       if (activeId) {
         setStudentId(activeId);
-        api.getParentAnalytics(activeId).then(setParentAnalytics).catch(() => null);
+        setAnalyticsError(null);
+        api
+          .getParentAnalytics(activeId)
+          .then(setParentAnalytics)
+          .catch((e: any) => {
+            setAnalyticsError(e?.message || "Could not load analytics.");
+            return null;
+          });
       }
     } catch (err: any) {
       const msg = err?.message || "Could not load the parent portal.";
@@ -481,6 +489,11 @@ export default function ParentPortalPage() {
 
           {/* PANE 3: ANALYTICS */}
           <div className={`w-1/3 shrink-0 space-y-4 pl-1 ${portalTab !== "analytics" ? "max-h-0 overflow-hidden" : ""}`}>
+            {analyticsError && (
+              <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700 dark:border-[#4a2222] dark:bg-[#2a1313] dark:text-[#f28b82]">
+                {analyticsError}
+              </div>
+            )}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               <div className="notion-card rounded-lg p-4 space-y-2">
                 <div className="flex items-center justify-between">
