@@ -88,25 +88,25 @@ class ChatOrchestrator:
                 kb_hits = search_kb(db, inst_id, qvec, top_k=4)
                 db.add(
                     ApiUsageEvent(
-                        id=f"aue_{uuid.uuid4().hex[:12]}",
-                        institute_id=inst_id,
-                        branch_id=branch_id,
+                        id=f"use_{uuid.uuid4().hex[:12]}",
+                        timestamp=get_iso_now(),
                         exam_id=None,
                         batch_id=None,
                         submission_id=None,
-                        operation="KB_EMBED_QUERY",
+                        request_purpose="KB_EMBED_QUERY",
                         model_name="gemini-embedding-001",
-                        status="SUCCESS",
                         input_tokens=max(1, len(query.strip()) // 4),
                         output_tokens=0,
-                        created_at=get_iso_now(),
+                        duration_ms=0,
+                        success=1,
+                        pricing_version="v1",
                     )
                 )
                 db.commit()
 
         # 4. Network I/O: LLM generation (no DB session held)
         api_key = os.getenv("GEMINI_API_KEY") or getattr(settings, "GEMINI_API_KEY", None)
-        model_name = os.getenv("CHAT_MODEL", "gemini-2.5-flash-lite")
+        model_name = os.getenv("CHAT_MODEL", "gemini-3.5-flash-lite")
         reply_text = "I could not generate a response right now."
         in_tokens = 0
         out_tokens = 0
@@ -155,18 +155,18 @@ class ChatOrchestrator:
             if llm_status == "SUCCESS":
                 db.add(
                     ApiUsageEvent(
-                        id=f"aue_{uuid.uuid4().hex[:12]}",
-                        institute_id=inst_id,
-                        branch_id=branch_id,
+                        id=f"use_{uuid.uuid4().hex[:12]}",
+                        timestamp=get_iso_now(),
                         exam_id=None,
                         batch_id=None,
                         submission_id=None,
-                        operation=chat_op,
+                        request_purpose=chat_op,
                         model_name=model_name,
-                        status=llm_status,
                         input_tokens=in_tokens,
                         output_tokens=out_tokens,
-                        created_at=get_iso_now(),
+                        duration_ms=0,
+                        success=1,
+                        pricing_version="v1",
                     )
                 )
             db.commit()
