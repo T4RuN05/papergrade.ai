@@ -5,9 +5,10 @@ import Link from "next/link";
 import Image from "next/image";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowRight, CheckCircle2, GraduationCap, Loader2, Lock, ShieldCheck } from "lucide-react";
-import { api, getAuthToken, getStoredUser } from "@/lib/api";
+import { api, getAuthToken, getStoredUser, setAuthToken } from "@/lib/api";
 import { FormInput } from "@/components/ui";
 import { PersonAvatar } from "@/components/PersonAvatar";
+import { GoogleSignInButton } from "@/components/auth/GoogleSignInButton";
 
 function ParentLoginContent() {
   const router = useRouter();
@@ -151,9 +152,10 @@ function ParentLoginContent() {
             </form>
 
             <div className="mt-4 pt-3.5 border-t border-hairline space-y-2.5">
-              <button
-                type="button"
-                onClick={async () => {
+              <GoogleSignInButton
+                disabled={loading}
+                isActive={true}
+                onFallbackRedirect={async () => {
                   try {
                     const res = await api.getGoogleAuthUrl("login", "/parent/portal");
                     if (res?.authorization_url) window.location.href = res.authorization_url;
@@ -161,10 +163,21 @@ function ParentLoginContent() {
                     setError(err?.message || "Google Sign-In is not available right now.");
                   }
                 }}
-                className="notion-btn-utility w-full h-9 text-xs justify-center"
-              >
-                <span>Continue with Google</span>
-              </button>
+                onVerified={(payload: any) => {
+                  setAuthToken(payload.access_token, {
+                    id: payload.user_id,
+                    role: payload.role,
+                    full_name: payload.full_name,
+                    email: payload.email,
+                    institute_id: payload.institute_id,
+                    branch_id: payload.branch_id,
+                    google_email: payload.google_email,
+                    google_picture: payload.google_picture,
+                  });
+                  window.location.replace(payload.role === "PARENT" ? "/parent/portal" : "/overview");
+                }}
+                onError={(msg: string) => setError(msg)}
+              />
               <div className="flex items-center justify-center gap-1.5 text-xs text-ink-muted">
                 <Lock className="h-3 w-3 shrink-0" />
                 <span>Read-only access. Link Google in Settings for 1-click sign-in.</span>
