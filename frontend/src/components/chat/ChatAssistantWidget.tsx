@@ -2,8 +2,8 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
-import { Mic, MicOff, Send, Sparkles, X } from "lucide-react";
-import { api, getAuthToken } from "@/lib/api";
+import { History, Mic, MicOff, Plus, Send, Sparkles, X } from "lucide-react";
+import { api, API_BASE, getAuthToken } from "@/lib/api";
 import { useSlideDrawer } from "@/hooks/useSlideDrawer";
 import { useDrawerDrag } from "@/hooks/useDrawerDrag";
 
@@ -62,7 +62,11 @@ export function ChatAssistantWidget() {
   const [sending, setSending] = useState(false);
   const [listening, setListening] = useState(false);
   const [sessionId, setSessionId] = useState<string | undefined>(undefined);
+  const [streamingMsgId, setStreamingMsgId] = useState<string | null>(null);
+  const [showHistory, setShowHistory] = useState(false);
+  const [sessions, setSessions] = useState<Array<{ id: string; title: string; updated_at: string }>>([]);
   const recognitionRef = useRef<any>(null);
+  const voiceBaseRef = useRef<string>("");
 
   const toggleVoice = () => {
     if (typeof window === "undefined") return;
@@ -77,13 +81,17 @@ export function ChatAssistantWidget() {
 
     const rec = new SpeechRec();
     rec.lang = "en-IN";
-    rec.interimResults = false;
+    rec.interimResults = true;
+    rec.continuous = true;
     rec.maxAlternatives = 1;
+    voiceBaseRef.current = input.trim();
     rec.onresult = (event: any) => {
-      const transcript = event?.results?.[0]?.[0]?.transcript;
-      if (transcript) {
-        setInput((prev) => (prev ? `${prev.trim()} ${transcript}` : transcript));
+      let full = "";
+      for (let i = 0; i < event.results.length; i++) {
+        full += event.results[i][0]?.transcript || "";
       }
+      const prefix = voiceBaseRef.current ? `${voiceBaseRef.current} ` : "";
+      setInput(`${prefix}${full}`.trimStart());
     };
     rec.onend = () => setListening(false);
     rec.onerror = () => setListening(false);
@@ -125,31 +133,122 @@ export function ChatAssistantWidget() {
 
   if (!enabled) return null;
 
-  const handleSend = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const loadSessions = async () => {
+    try {
+      const token = getAuthToken();
+      const res = await fetch(`${API_BASE}/api/chat/sessions`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setSessions(data.sessions || []);
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  const openSession = async (sid: string) => {
+    try {
+      const token = getAuthToken();
+      const res = await fetch(`${API_BASE}/api/chat/sessions/${sid}/messages`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setSessionId(sid);
+        setMessages(
+          (data.messages || []).map((m: any) => ({
+            id: m.id,
+            sender: m.sender,
+            text: m.text,
+          }))
+        );
+        setShowHistory(false);
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  const startNewChat = () => {
+    setSessionId(undefined);
+    setMessages([
+      {
+        id: "welcome",
+        sender: "ASSISTANT",
+        text: "Hi! Ask me about exam performance, lost marks, or PaperGrade policies.",
+      },
+    ]);
+    setShowHistory(false);
+  };
+
+  const handleSend = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     const q = input.trim();
     if (!q || sending) return;
     setInput("");
-    setMessages((prev) => [...prev, { id: `u_${Date.now()}`, sender: "USER", text: q }]);
+    if (listening && recognitionRef.current) {
+      recognitionRef.current.stop();
+      setListening(false);
+    }
+    const assistantId = `a_${Date.now()}`;
+    setMessages((prev) => [
+      ...prev,
+      { id: `u_${Date.now()}`, sender: "USER", text: q },
+      { id: assistantId, sender: "ASSISTANT", text: "" },
+    ]);
     setSending(true);
+    setStreamingMsgId(assistantId);
     try {
-      const res = await api.askChatAssistant({ query: q, session_id: sessionId });
-      if (res?.session_id) setSessionId(res.session_id);
-      setMessages((prev) => [
-        ...prev,
-        { id: `a_${Date.now()}`, sender: "ASSISTANT", text: res.reply || "No response." },
-      ]);
-    } catch (err: any) {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `e_${Date.now()}`,
-          sender: "ASSISTANT",
-          text: err?.message || "Could not reach the assistant right now.",
+      const token = getAuthToken();
+      const resp = await fetch(`${API_BASE}/api/chat/stream`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
-      ]);
+        body: JSON.stringify({ query: q, session_id: sessionId }),
+      });
+
+      if (!resp.ok || !resp.body) {
+        const errData = await resp.json().catch(() => ({}));
+        throw new Error(errData?.detail || `Request failed (${resp.status})`);
+      }
+
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n\n");
+        buffer = lines.pop() || "";
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith("data:")) continue;
+          const payload = JSON.parse(trimmed.slice(5).trim());
+          if (payload.type === "meta" && payload.session_id) {
+            setSessionId(payload.session_id);
+          } else if (payload.type === "chunk" && payload.text) {
+            setMessages((prev) =>
+              prev.map((m) => (m.id === assistantId ? { ...m, text: m.text + payload.text } : m))
+            );
+          }
+        }
+      }
+    } catch (err: any) {
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === assistantId
+            ? { ...m, text: err?.message || "Could not reach the assistant right now." }
+            : m
+        )
+      );
     } finally {
       setSending(false);
+      setStreamingMsgId(null);
     }
   };
 
@@ -223,15 +322,66 @@ export function ChatAssistantWidget() {
                 </span>
                 <span className="text-xs font-semibold text-ink">PaperGrade Assistant</span>
               </div>
-              <button
-                type="button"
-                onClick={() => setOpen(false)}
-                className="p-1 text-ink-muted hover:text-ink"
-                aria-label="Close assistant"
-              >
-                <X className="h-4 w-4" />
-              </button>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !showHistory;
+                    setShowHistory(next);
+                    if (next) loadSessions();
+                  }}
+                  className="p-1.5 rounded-lg text-ink-muted hover:text-ink hover:bg-canvas-soft"
+                  aria-label="Past chats"
+                  title="Past chats"
+                >
+                  <History className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={startNewChat}
+                  className="p-1.5 rounded-lg text-ink-muted hover:text-ink hover:bg-canvas-soft"
+                  aria-label="New chat"
+                  title="New chat"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOpen(false)}
+                  className="p-1.5 rounded-lg text-ink-muted hover:text-ink hover:bg-canvas-soft"
+                  aria-label="Close assistant"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             </div>
+
+            {/* Past chats drawer */}
+            {showHistory && (
+              <div className="border-b border-hairline bg-canvas-soft/60 max-h-44 overflow-y-auto p-2 space-y-1">
+                <div className="text-[10px] font-medium uppercase tracking-wider text-ink-faint px-2 py-0.5">
+                  Recent Chats
+                </div>
+                {sessions.length === 0 ? (
+                  <div className="text-[11px] text-ink-muted px-2 py-2">No past chats yet.</div>
+                ) : (
+                  sessions.map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => openSession(s.id)}
+                      className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs truncate transition-colors ${
+                        s.id === sessionId
+                          ? "bg-primary/10 text-primary font-medium"
+                          : "text-ink-secondary hover:bg-canvas-soft"
+                      }`}
+                    >
+                      {s.title || "Untitled chat"}
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
 
             {/* Smart-scroll message list */}
             <div ref={listRef} className="flex-1 overflow-y-auto p-3.5 space-y-3 text-xs">
@@ -241,13 +391,21 @@ export function ChatAssistantWidget() {
                   className={`flex ${m.sender === "USER" ? "justify-end" : "justify-start"}`}
                 >
                   <div
-                    className={`max-w-[85%] rounded-xl px-3 py-2 leading-relaxed ${
+                    className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 leading-relaxed ${
                       m.sender === "USER"
                         ? "bg-canvas-soft border border-hairline text-ink"
                         : "text-ink-secondary"
                     }`}
                   >
-                    {m.sender === "ASSISTANT" ? <RichMarkdown text={m.text} /> : m.text}
+                    {m.sender === "ASSISTANT" ? (
+                      m.id === streamingMsgId ? (
+                        <StreamingWords text={m.text} />
+                      ) : (
+                        <RichMarkdown text={m.text} />
+                      )
+                    ) : (
+                      m.text
+                    )}
                   </div>
                 </div>
               ))}
@@ -264,36 +422,54 @@ export function ChatAssistantWidget() {
               )}
             </div>
 
-            {/* Composer */}
-            <form onSubmit={handleSend} className="p-2.5 border-t border-hairline flex items-center gap-2">
-              <input
-                type="text"
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                placeholder="Ask about marks, weak topics, or policies…"
-                className="flex-1 bg-canvas-soft border border-hairline rounded-lg px-3 py-2 text-xs text-ink placeholder:text-ink-faint focus:outline-none focus:border-primary"
-              />
-              <button
-                type="button"
-                onClick={toggleVoice}
-                className={`h-8 w-8 rounded-lg border flex items-center justify-center transition-colors ${
-                  listening
-                    ? "bg-red-500/10 border-red-500/40 text-red-500"
-                    : "bg-canvas-soft border-hairline text-ink-muted hover:text-ink"
-                }`}
-                aria-label={listening ? "Stop voice input" : "Start voice input"}
-                title="Voice input"
-              >
-                {listening ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
-              </button>
-              <button
-                type="submit"
-                disabled={!input.trim() || sending}
-                className="h-8 w-8 rounded-lg bg-primary text-white flex items-center justify-center disabled:opacity-40"
-                aria-label="Send"
-              >
-                <Send className="h-3.5 w-3.5" />
-              </button>
+            {/* Gemini-style Composer */}
+            <form onSubmit={handleSend} className="p-3 border-t border-hairline">
+              <div className="rounded-3xl bg-canvas-soft border border-hairline focus-within:border-primary/60 px-3.5 py-2 transition-colors">
+                <textarea
+                  rows={1}
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      handleSend();
+                    }
+                  }}
+                  placeholder="Ask PaperGrade…"
+                  className="w-full resize-none bg-transparent text-xs text-ink placeholder:text-ink-faint focus:outline-none max-h-24 leading-relaxed"
+                />
+                <div className="flex items-center justify-between pt-1.5">
+                  <span className="text-[10px] text-ink-faint">
+                    {listening ? "Listening…" : "Gemini 3.5 Flash Lite"}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={toggleVoice}
+                      className={`h-7 w-7 rounded-full flex items-center justify-center transition-colors ${
+                        listening
+                          ? "bg-red-500/15 text-red-500"
+                          : "text-ink-muted hover:text-ink hover:bg-canvas"
+                      }`}
+                      aria-label={listening ? "Stop voice input" : "Start voice input"}
+                      title="Voice input"
+                    >
+                      {listening ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={!input.trim() || sending}
+                      className="h-7 w-7 rounded-full text-white flex items-center justify-center disabled:opacity-35 transition-opacity"
+                      style={{
+                        background: "linear-gradient(135deg, #4285F4 0%, #9B72CB 55%, #D96570 100%)",
+                      }}
+                      aria-label="Send"
+                    >
+                      <Send className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </div>
             </form>
           </div>
         </div>

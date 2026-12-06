@@ -4,12 +4,13 @@ import os
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
-from sqlalchemy import desc, select
+from sqlalchemy import asc, desc, select
 
 from backend.app.chat.guardrails import ModeController, chat_rate_limiter
 from backend.app.chat.orchestrator import ChatOrchestrator
-from backend.app.db.models import ChatSession
+from backend.app.db.models import ChatMessage, ChatSession
 from backend.app.db.session import get_chat_session
 from backend.app.services.auth import get_current_user
 
@@ -52,6 +53,77 @@ def list_chat_sessions(current_user: Dict[str, Any] = Depends(get_current_user))
                 for r in rows
             ]
         }
+
+
+@router.get("/sessions/{session_id}/messages")
+def list_session_messages(
+    session_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    uid = current_user.get("sub") or current_user.get("user_id") or current_user.get("id")
+    with get_chat_session() as db:
+        sess = db.scalar(
+            select(ChatSession)
+            .where(ChatSession.id == session_id)
+            .where(ChatSession.user_id == uid)
+        )
+        if not sess:
+            raise HTTPException(status_code=404, detail="Chat session not found")
+        rows = db.scalars(
+            select(ChatMessage)
+            .where(ChatMessage.session_id == session_id)
+            .order_by(asc(ChatMessage.created_at))
+            .limit(100)
+        ).all()
+        return {
+            "session_id": session_id,
+            "messages": [
+                {"id": r.id, "sender": r.sender, "text": r.content, "created_at": r.created_at}
+                for r in rows
+            ],
+        }
+
+
+@router.post("/stream")
+def stream_assistant(
+    req: ChatAskRequest,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    if os.getenv("CHAT_ENABLED", "1") != "1":
+        raise HTTPException(
+            status_code=503,
+            detail="Multi-Role RAG Assistant is staged behind CHAT_ENABLED=0.",
+        )
+
+    mode, _rss_mb, grading_active = ModeController.get_mode()
+    if mode == "DEGRADED":
+        reason = "batch grading is active" if grading_active else "server memory is high"
+        raise HTTPException(
+            status_code=503,
+            detail=f"Assistant temporarily paused ({reason}). Please try again shortly.",
+        )
+
+    uid = str(current_user.get("sub") or current_user.get("user_id") or current_user.get("id") or "anon")
+    max_rpm = 5 if mode == "LIMITED" else 12
+    allowed, retry_after = chat_rate_limiter.check_and_record(uid, max_requests=max_rpm)
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Rate limit exceeded. Please wait {retry_after}s before asking again.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+    return StreamingResponse(
+        ChatOrchestrator.ask_stream(
+            current_user=current_user,
+            query=req.query,
+            session_id=req.session_id,
+            student_id=req.student_id,
+            branch_id=req.branch_id,
+        ),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.post("/ask")

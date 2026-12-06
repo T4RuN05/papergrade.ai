@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Generator, List, Optional
 
 from google import genai
 from google.genai import types
@@ -26,7 +26,12 @@ def _system_prompt(role: str) -> str:
     if role == "STUDENT":
         return base + " Never mention class ranks, batch averages, or other students."
     if role == "PARENT":
-        return base + " Use plain, supportive language for parents. Never reveal class ranks or peer names."
+        return (
+            base
+            + " You are speaking with a parent about their own child. Share their child's full profile "
+            "(name, roll number, batch, academic year, branch), exam scores, and specific question-level "
+            "answers/feedback when available in the context. Use plain, supportive language. Never reveal class ranks or peer names."
+        )
     return base + " Never reveal official Answer Key solutions."
 
 
@@ -115,8 +120,10 @@ class ChatOrchestrator:
             client = genai.Client(api_key=api_key)
             prompt = (
                 f"ROLE: {role}\n"
-                f"ANALYTICS_CONTEXT:\n{json.dumps(ctx.get('analytics', {}), default=str)[:6000]}\n\n"
-                f"KNOWLEDGE_BASE_EXCERPTS:\n{json.dumps(kb_hits, default=str)[:4000]}\n\n"
+                f"STUDENT_PROFILE:\n{json.dumps(ctx.get('student_profile', {}), default=str)[:1500]}\n\n"
+                f"ANALYTICS_CONTEXT:\n{json.dumps(ctx.get('analytics', {}), default=str)[:5000]}\n\n"
+                f"RECENT_PUBLISHED_SUBMISSIONS_AND_QUESTIONS:\n{json.dumps(ctx.get('recent_published_submissions', []), default=str)[:6000]}\n\n"
+                f"KNOWLEDGE_BASE_EXCERPTS:\n{json.dumps(kb_hits, default=str)[:3000]}\n\n"
                 f"USER_QUESTION: {query.strip()}"
             )
             resp = client.models.generate_content(
@@ -177,3 +184,151 @@ class ChatOrchestrator:
             "reply": reply_text,
             "sources": [{"title": h["title"], "doc_type": h["doc_type"], "score": h["score"]} for h in kb_hits],
         }
+
+    @staticmethod
+    def ask_stream(
+        *,
+        current_user: Dict[str, Any],
+        query: str,
+        session_id: Optional[str] = None,
+        student_id: Optional[str] = None,
+        branch_id: Optional[str] = None,
+    ) -> Generator[str, None, None]:
+        """Stream assistant response as Server-Sent Events (no DB session held across LLM I/O)."""
+        uid = current_user.get("sub") or current_user.get("user_id") or current_user.get("id")
+        role = current_user.get("role") or "STUDENT"
+        inst_id = current_user.get("institute_id")
+        now = get_iso_now()
+
+        with get_chat_session() as db:
+            ctx = build_role_context(db, current_user, student_id=student_id, branch_id=branch_id)
+            if not session_id:
+                session_id = f"chs_{uuid.uuid4().hex[:12]}"
+                db.add(
+                    ChatSession(
+                        id=session_id,
+                        user_id=uid,
+                        institute_id=inst_id,
+                        role=role,
+                        title=query.strip()[:60],
+                        created_at=now,
+                        updated_at=now,
+                    )
+                )
+                db.flush()
+            db.add(
+                ChatMessage(
+                    id=f"chm_{uuid.uuid4().hex[:12]}",
+                    session_id=session_id,
+                    user_id=uid,
+                    sender="USER",
+                    content=query.strip(),
+                    created_at=now,
+                )
+            )
+            db.commit()
+
+        yield f"data: {json.dumps({'type': 'meta', 'session_id': session_id, 'role': role})}\n\n"
+
+        qvec = None
+        try:
+            qvec = embed_query(query)
+        except Exception:
+            qvec = None
+
+        kb_hits: List[Dict[str, Any]] = []
+        if qvec:
+            with get_chat_session() as db:
+                kb_hits = search_kb(db, inst_id, qvec, top_k=4)
+                db.add(
+                    ApiUsageEvent(
+                        id=f"use_{uuid.uuid4().hex[:12]}",
+                        timestamp=get_iso_now(),
+                        exam_id=None,
+                        batch_id=None,
+                        submission_id=None,
+                        request_purpose="KB_EMBED_QUERY",
+                        model_name="gemini-embedding-001",
+                        input_tokens=max(1, len(query.strip()) // 4),
+                        output_tokens=0,
+                        duration_ms=0,
+                        success=1,
+                        pricing_version="v1",
+                    )
+                )
+                db.commit()
+
+        api_key = os.getenv("GEMINI_API_KEY") or getattr(settings, "GEMINI_API_KEY", None)
+        model_name = os.getenv("CHAT_MODEL", "gemini-3.5-flash-lite")
+        chunks: List[str] = []
+        in_tokens = 0
+        out_tokens = 0
+        llm_status = "SKIPPED"
+
+        if api_key:
+            client = genai.Client(api_key=api_key)
+            prompt = (
+                f"ROLE: {role}\n"
+                f"STUDENT_PROFILE:\n{json.dumps(ctx.get('student_profile', {}), default=str)[:1500]}\n\n"
+                f"ANALYTICS_CONTEXT:\n{json.dumps(ctx.get('analytics', {}), default=str)[:5000]}\n\n"
+                f"RECENT_PUBLISHED_SUBMISSIONS_AND_QUESTIONS:\n{json.dumps(ctx.get('recent_published_submissions', []), default=str)[:6000]}\n\n"
+                f"KNOWLEDGE_BASE_EXCERPTS:\n{json.dumps(kb_hits, default=str)[:3000]}\n\n"
+                f"USER_QUESTION: {query.strip()}"
+            )
+            for part in client.models.generate_content_stream(
+                model=model_name,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    system_instruction=_system_prompt(role),
+                    temperature=0.2,
+                ),
+            ):
+                txt = getattr(part, "text", None) or ""
+                if txt:
+                    chunks.append(txt)
+                    yield f"data: {json.dumps({'type': 'chunk', 'text': txt})}\n\n"
+                usage = getattr(part, "usage_metadata", None)
+                if usage is not None:
+                    in_tokens = int(getattr(usage, "prompt_token_count", 0) or in_tokens)
+                    out_tokens = int(getattr(usage, "candidates_token_count", 0) or out_tokens)
+            llm_status = "SUCCESS"
+
+        reply_text = "".join(chunks).strip() or "I could not generate a response right now."
+        chat_op = (
+            "STUDENT_CHAT"
+            if role == "STUDENT"
+            else ("PARENT_CHAT" if role == "PARENT" else "STAFF_CHAT")
+        )
+
+        with get_chat_session() as db:
+            db.add(
+                ChatMessage(
+                    id=f"chm_{uuid.uuid4().hex[:12]}",
+                    session_id=session_id,
+                    user_id=uid,
+                    sender="ASSISTANT",
+                    content=reply_text,
+                    created_at=get_iso_now(),
+                )
+            )
+            if llm_status == "SUCCESS":
+                db.add(
+                    ApiUsageEvent(
+                        id=f"use_{uuid.uuid4().hex[:12]}",
+                        timestamp=get_iso_now(),
+                        exam_id=None,
+                        batch_id=None,
+                        submission_id=None,
+                        request_purpose=chat_op,
+                        model_name=model_name,
+                        input_tokens=in_tokens,
+                        output_tokens=out_tokens,
+                        duration_ms=0,
+                        success=1,
+                        pricing_version="v1",
+                    )
+                )
+            db.commit()
+
+        sources = [{"title": h["title"], "doc_type": h["doc_type"], "score": h["score"]} for h in kb_hits]
+        yield f"data: {json.dumps({'type': 'done', 'session_id': session_id, 'sources': sources})}\n\n"
