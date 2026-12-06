@@ -157,7 +157,7 @@ export function AdminSidebar({ mobileOpen = false, onCloseMobile, collapsed = fa
       group: "INTELLIGENCE & QUOTA",
       items: [
         {
-          href: "/analytics",
+          href: "/telemetry",
           label: "Telemetry & Quota",
           icon: BarChart3,
           badge: "AI",

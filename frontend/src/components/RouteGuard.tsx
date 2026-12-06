@@ -65,6 +65,7 @@ export function RouteGuard({ children }: RouteGuardProps) {
       pathname.startsWith("/exams") ||
       pathname.startsWith("/revaluation") ||
       pathname.startsWith("/analytics") ||
+      pathname.startsWith("/telemetry") ||
       pathname.startsWith("/academic-analytics") ||
       pathname.startsWith("/grading") ||
       pathname.startsWith("/marks")
