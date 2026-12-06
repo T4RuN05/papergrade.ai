@@ -217,10 +217,10 @@ export default function ParentPortalPage() {
         </div>
       )}
 
-      {/* 3-Tab Sliding Pill Switcher */}
-      <div className="relative grid grid-cols-3 rounded-lg border border-hairline bg-surface p-1">
+      {/* 3-Tab Sliding Pill Switcher (Notion Design Theme) */}
+      <div className="relative grid grid-cols-3 rounded-lg border border-hairline bg-canvas-soft p-1">
         <div
-          className="absolute top-1 bottom-1 left-1 w-[calc((100%-0.5rem)/3)] rounded-md bg-ink transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+          className="absolute top-1 bottom-1 left-1 w-[calc((100%-0.5rem)/3)] rounded-md bg-surface border border-hairline shadow-xs transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
           style={{ transform: `translate3d(${tabIndex * 100}%, 0, 0)` }}
           aria-hidden="true"
         />
@@ -236,7 +236,7 @@ export default function ParentPortalPage() {
             type="button"
             onClick={() => setPortalTab(t.id)}
             className={`relative z-10 py-1.5 text-xs font-medium text-center transition-colors ${
-              portalTab === t.id ? "text-surface" : "text-ink-muted hover:text-ink"
+              portalTab === t.id ? "text-ink font-semibold" : "text-ink-muted hover:text-ink"
             }`}
           >
             {t.label}

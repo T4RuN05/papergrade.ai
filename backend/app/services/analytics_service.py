@@ -310,7 +310,7 @@ def get_student_analytics(db: Session, student_id: str) -> Dict[str, Any]:
             "exam_id": ex.id,
             "exam_title": ex.title,
             "subject": ex.subject,
-            "date": ex.exam_date or ex.created_at,
+            "date": ex.published_at or ex.created_at,
             "awarded_marks": awarded,
             "total_marks": total,
             "percentage": pct,
