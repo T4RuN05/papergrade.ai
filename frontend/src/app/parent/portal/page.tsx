@@ -205,7 +205,7 @@ export default function ParentPortalPage() {
               {data?.active_student?.full_name || "Your child's results"}
             </h1>
           </div>
-          <p className="text-xs text-ink-muted mt-0.5">
+          <p className="text-xs text-ink-muted mt-2">
             {[data?.active_student?.batch_name, data?.active_student?.branch_name].filter(Boolean).join(" · ") ||
               "Read-only academic view"}
             {userName ? ` · ${userName}` : ""}
