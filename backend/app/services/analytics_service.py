@@ -138,7 +138,7 @@ def _compute_stats_from_submissions(
     # Per-criterion failure rate
     c_groups: Dict[str, List[CriterionScore]] = defaultdict(list)
     for c in criteria:
-        key = f"{c.criterion_id}:{c.criterion_name or c.description or ''}"
+        key = f"{c.criterion_id}:{c.description or c.criterion_id or ''}"
         c_groups[key].append(c)
 
     criterion_stats: List[Dict[str, Any]] = []
@@ -169,7 +169,9 @@ def _compute_stats_from_submissions(
     upheld_cnt = sum(
         1
         for r in resolved_revals
-        if r.revised_marks is not None and r.original_marks is not None and r.revised_marks > r.original_marks
+        if getattr(r, "revised_marks", None) is not None
+        and getattr(r, "original_marks", None) is not None
+        and getattr(r, "revised_marks") > getattr(r, "original_marks")
     )
 
     integrity_stats = {
@@ -183,7 +185,7 @@ def _compute_stats_from_submissions(
         "exam_id": exam.id,
         "n": n,
         "scores": [(s.id, float(s.total_awarded_marks or 0.0), s.updated_at) for s in sorted_subs],
-        "revals": [(r.id, r.status, r.revised_marks) for r in revals],
+        "revals": [(r.id, r.status, getattr(r, "revised_marks", None)) for r in revals],
     }
     return {
         "enrolled_count": enrolled_count,
@@ -373,7 +375,7 @@ def get_student_analytics(db: Session, student_id: str) -> Dict[str, Any]:
         else:
             buckets["presentation"] += lost
         recovery_candidates.append({
-            "criterion": c.criterion_name or c.description or c.criterion_id,
+            "criterion": c.description or c.criterion_id,
             "lost_marks": round(lost, 1),
             "skill_tag": skill,
         })
