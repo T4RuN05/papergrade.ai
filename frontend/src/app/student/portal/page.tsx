@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState, useMemo, useRef, useCallback } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
 import {
   Layers,
@@ -68,6 +69,7 @@ export default function StudentPortalPage() {
       window.location.replace("/auth/login?role=student&redirect=/student/portal");
     }
   }, []);
+  const router = useRouter();
 
   // TanStack Query: Consolidated Student Portal State with Weak ETag 304 fast-paths
   const {
@@ -697,6 +699,8 @@ export default function StudentPortalPage() {
               <StudentSectionHeader
                 title="Performance Trajectory"
                 subtitle="Exam-by-exam score progression across evaluated subjects."
+                actionLabel="Detailed Analytics"
+                onAction={() => router.push("/student/analytics")}
               />
               <StudentMarksTrajectory submissions={localSubmissions} />
             </section>

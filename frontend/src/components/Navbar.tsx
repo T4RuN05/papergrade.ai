@@ -14,6 +14,7 @@ import {
   ArrowRight,
   Mail,
   BookOpen,
+  BarChart3,
   Home,
   ChevronRight,
   KeyRound,
@@ -62,6 +63,7 @@ export function Navbar() {
     pathname.startsWith("/student") &&
     (pathname === "/student/exams" || (pathname === "/student/portal" && activeStudentTab === "exams"));
   const isPortalTab = isMounted && pathname === "/student/portal" && activeStudentTab === "dashboard";
+  const isAnalyticsTab = isMounted && pathname === "/student/analytics";
   const isRevalTab = isMounted && pathname === "/student/revaluation";
 
   const handleStudentNavClick = (tab: "dashboard" | "exams", e: React.MouseEvent) => {
@@ -490,6 +492,24 @@ export function Navbar() {
                       <span>Revaluations & Appeals</span>
                     </div>
                     {isRevalTab && (
+                      <span className="h-1.5 w-1.5 rounded-full bg-primary" />
+                    )}
+                  </Link>
+
+                  <Link
+                    href="/student/analytics"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className={`flex items-center justify-between rounded-md px-3 py-2 text-xs font-medium transition-colors ${
+                      isAnalyticsTab
+                        ? "bg-canvas-soft text-ink font-semibold"
+                        : "text-ink-secondary hover:text-ink hover:bg-canvas-soft"
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <BarChart3 className={`h-4 w-4 ${isAnalyticsTab ? "text-primary" : "text-ink-muted"}`} />
+                      <span>Academic Analytics</span>
+                    </div>
+                    {isAnalyticsTab && (
                       <span className="h-1.5 w-1.5 rounded-full bg-primary" />
                     )}
                   </Link>

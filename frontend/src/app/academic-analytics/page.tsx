@@ -1,11 +1,12 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { AlertTriangle, Building2, Sparkles, Users } from "lucide-react";
+import { AlertTriangle, Building2, Users } from "lucide-react";
 import { api } from "@/lib/api";
 import { useTenant } from "@/lib/TenantContext";
 import { AnimatedNumber, FeatureCard, NumberFlowGroup, Skeleton } from "@/components/ui";
 import { ScoreBandsBarChart } from "@/components/analytics/RechartsAnalytics";
+import { AiBriefingCard } from "@/components/analytics/AiBriefingCard";
 
 export default function StaffAnalyticsPage() {
   const { selectedBranch, isInstituteDirector, isRootAdmin } = useTenant();
@@ -64,6 +65,13 @@ export default function StaffAnalyticsPage() {
           const res = await api.getExecutiveAnalytics();
           if (!active) return;
           setExecData(res);
+          const ai = await api
+            .getAiOverview({
+              scope_type: "INSTITUTE_WEEKLY",
+              scope_id: res?.institute_id || selectedBranch?.institute_id || "all",
+            })
+            .catch(() => null);
+          if (active) setOverview(ai);
         }
       } finally {
         if (active) setLoading(false);
@@ -88,11 +96,11 @@ export default function StaffAnalyticsPage() {
         </div>
 
         {canViewExecutive && (
-          <div className="inline-flex rounded-lg border border-hairline bg-surface p-1 gap-1">
+          <div className="grid grid-cols-2 sm:inline-flex w-full sm:w-auto rounded-lg border border-hairline bg-surface p-1 gap-1">
             <button
               type="button"
               onClick={() => selectTab("branch")}
-              className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+              className={`px-3 py-1.5 rounded-md text-xs font-medium text-center transition-colors ${
                 tab === "branch" ? "bg-ink text-surface" : "text-ink-muted hover:text-ink"
               }`}
             >
@@ -101,7 +109,7 @@ export default function StaffAnalyticsPage() {
             <button
               type="button"
               onClick={() => selectTab("executive")}
-              className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+              className={`px-3 py-1.5 rounded-md text-xs font-medium text-center transition-colors ${
                 tab === "executive" ? "bg-ink text-surface" : "text-ink-muted hover:text-ink"
               }`}
             >
@@ -124,21 +132,8 @@ export default function StaffAnalyticsPage() {
           </div>
         </div>
       ) : tab === "branch" ? (
-        <>
-          {overview && (
-            <FeatureCard className="p-4 space-y-1.5">
-              <div className="flex items-center gap-2 text-xs font-semibold text-primary">
-                <Sparkles className="h-4 w-4" />
-                <span>Branch Briefing</span>
-              </div>
-              <p className="text-sm font-semibold text-ink">{overview.headline}</p>
-              <ul className="text-xs text-ink-secondary space-y-1 list-disc pl-4">
-                {(overview.bullets || []).map((b: string, i: number) => (
-                  <li key={i}>{b}</li>
-                ))}
-              </ul>
-            </FeatureCard>
-          )}
+        <div className="cascade-group space-y-6">
+          <AiBriefingCard title="Branch Briefing" overview={overview} />
 
           <NumberFlowGroup>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -250,9 +245,11 @@ export default function StaffAnalyticsPage() {
               </div>
             </FeatureCard>
           )}
-        </>
+        </div>
       ) : (
-        <FeatureCard className="p-4 space-y-3">
+        <div className="cascade-group space-y-4">
+          <AiBriefingCard title="Executive Briefing" overview={overview} />
+          <FeatureCard className="p-4 space-y-3">
           <div className="flex items-center gap-2 text-xs font-semibold text-ink">
             <Building2 className="h-4 w-4 text-primary" />
             <span>Cross-Branch Performance Matrix</span>
@@ -283,7 +280,8 @@ export default function StaffAnalyticsPage() {
               </tbody>
             </table>
           </div>
-        </FeatureCard>
+          </FeatureCard>
+        </div>
       )}
     </div>
   );

@@ -1,16 +1,22 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import { Sparkles, Target, TrendingUp } from "lucide-react";
+import React, { useEffect, useMemo, useState } from "react";
+import { Target } from "lucide-react";
 import { api } from "@/lib/api";
-import { FeatureCard, PageBackBar, Skeleton } from "@/components/ui";
 import {
-  LostMarksBarChart,
-  TrajectoryLineChart,
-} from "@/components/analytics/RechartsAnalytics";
+  AnimatedNumber,
+  FeatureCard,
+  MathText,
+  NumberFlowGroup,
+  PageBackBar,
+  Skeleton,
+} from "@/components/ui";
+import { StudentMarksTrajectory } from "@/components/student/StudentMarksTrajectory";
+import { AiBriefingCard } from "@/components/analytics/AiBriefingCard";
 
 export default function StudentAnalyticsPage() {
   const [data, setData] = useState<any>(null);
+  const [submissions, setSubmissions] = useState<any[]>([]);
   const [overview, setOverview] = useState<any>(null);
   const [loading, setLoading] = useState(true);
 
@@ -18,9 +24,13 @@ export default function StudentAnalyticsPage() {
     let active = true;
     async function load() {
       try {
-        const res = await api.getStudentAnalytics();
+        const [res, portalRes] = await Promise.all([
+          api.getStudentAnalytics(),
+          api.getStudentPortalState().catch(() => null),
+        ]);
         if (!active) return;
         setData(res);
+        setSubmissions(portalRes?.submissions || []);
         if (res?.student_id) {
           const ai = await api
             .getAiOverview({
@@ -40,8 +50,18 @@ export default function StudentAnalyticsPage() {
     };
   }, []);
 
+  const autopsyRows = useMemo(() => {
+    const rows: Array<{ bucket: string; lost_marks: number }> = data?.lost_marks_autopsy || [];
+    const maxLost = Math.max(1, ...rows.map((r) => Number(r.lost_marks) || 0));
+    return rows.map((r) => ({
+      ...r,
+      lost_marks: Number(r.lost_marks) || 0,
+      pct: Math.round(((Number(r.lost_marks) || 0) / maxLost) * 100),
+    }));
+  }, [data]);
+
   return (
-    <div className="max-w-5xl mx-auto space-y-6 pb-16">
+    <div className="max-w-5xl mx-auto space-y-6 sm:space-y-8 pt-5 sm:pt-8 pb-20 px-4 sm:px-6 overflow-x-hidden">
       <PageBackBar backHref="/student/portal" backLabel="Back to Student Portal" />
 
       <div>
@@ -54,93 +74,104 @@ export default function StudentAnalyticsPage() {
       </div>
 
       {loading ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <Skeleton className="h-44 rounded-lg" />
-          <Skeleton className="h-44 rounded-lg" />
+        <div className="space-y-4">
+          <Skeleton className="h-24 rounded-lg" />
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            {[1, 2, 3, 4].map((i) => (
+              <Skeleton key={i} className="h-20 rounded-lg" />
+            ))}
+          </div>
+          <Skeleton className="h-64 rounded-lg" />
         </div>
       ) : (
-        <>
-          {overview && (
-            <FeatureCard className="p-4 sm:p-5 space-y-2">
-              <div className="flex items-center gap-2 text-xs font-semibold text-primary">
-                <Sparkles className="h-4 w-4" />
-                <span>AI Action Plan</span>
-              </div>
-              <p className="text-sm font-semibold text-ink">{overview.headline}</p>
-              <ul className="text-xs text-ink-secondary space-y-1 list-disc pl-4">
-                {(overview.bullets || []).map((b: string, i: number) => (
-                  <li key={i}>{b}</li>
-                ))}
-              </ul>
-            </FeatureCard>
-          )}
+        <div className="cascade-group space-y-6">
+          <AiBriefingCard title="AI Action Plan" overview={overview} />
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <FeatureCard className="p-3.5">
-              <div className="text-[11px] text-ink-muted">Average Score</div>
-              <div className="text-lg font-bold text-ink mt-1 font-mono tabular-nums">
-                {data?.average_pct ?? 0}%
-              </div>
-            </FeatureCard>
-            <FeatureCard className="p-3.5">
-              <div className="text-[11px] text-ink-muted">Consistency</div>
-              <div className="text-lg font-bold text-ink mt-1 font-mono tabular-nums">
-                {data?.consistency_score ?? 0}%
-              </div>
-            </FeatureCard>
-            <FeatureCard className="p-3.5">
-              <div className="text-[11px] text-ink-muted">Attempt Rate</div>
-              <div className="text-lg font-bold text-ink mt-1 font-mono tabular-nums">
-                {data?.attempt_rate_pct ?? 0}%
-              </div>
-            </FeatureCard>
-            <FeatureCard className="p-3.5">
-              <div className="text-[11px] text-ink-muted">Accuracy</div>
-              <div className="text-lg font-bold text-ink mt-1 font-mono tabular-nums">
-                {data?.accuracy_pct ?? 0}%
-              </div>
-            </FeatureCard>
-          </div>
+          <NumberFlowGroup>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <FeatureCard className="p-3.5">
+                <div className="text-[11px] text-ink-muted">Average Score</div>
+                <div className="text-lg font-bold text-ink mt-1 font-mono tabular-nums">
+                  <AnimatedNumber value={Number(data?.average_pct ?? 0)} format={{ maximumFractionDigits: 1 }} suffix="%" />
+                </div>
+              </FeatureCard>
+              <FeatureCard className="p-3.5">
+                <div className="text-[11px] text-ink-muted">Consistency</div>
+                <div className="text-lg font-bold text-ink mt-1 font-mono tabular-nums">
+                  <AnimatedNumber value={Number(data?.consistency_score ?? 0)} format={{ maximumFractionDigits: 1 }} suffix="%" />
+                </div>
+              </FeatureCard>
+              <FeatureCard className="p-3.5">
+                <div className="text-[11px] text-ink-muted">Attempt Rate</div>
+                <div className="text-lg font-bold text-ink mt-1 font-mono tabular-nums">
+                  <AnimatedNumber value={Number(data?.attempt_rate_pct ?? 0)} format={{ maximumFractionDigits: 1 }} suffix="%" />
+                </div>
+              </FeatureCard>
+              <FeatureCard className="p-3.5">
+                <div className="text-[11px] text-ink-muted">Accuracy</div>
+                <div className="text-lg font-bold text-ink mt-1 font-mono tabular-nums">
+                  <AnimatedNumber value={Number(data?.accuracy_pct ?? 0)} format={{ maximumFractionDigits: 1 }} suffix="%" />
+                </div>
+              </FeatureCard>
+            </div>
+          </NumberFlowGroup>
+
+          <StudentMarksTrajectory submissions={submissions} />
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <FeatureCard className="p-4 space-y-3">
+            <FeatureCard className="p-4 space-y-3 overflow-hidden">
               <div className="flex items-center gap-2 text-xs font-semibold text-ink">
-                <TrendingUp className="h-4 w-4 text-primary" />
-                <span>Score Trajectory</span>
-              </div>
-              <TrajectoryLineChart data={data?.trajectory || []} />
-            </FeatureCard>
-
-            <FeatureCard className="p-4 space-y-3">
-              <div className="flex items-center gap-2 text-xs font-semibold text-ink">
-                <Target className="h-4 w-4 text-amber-600" />
+                <Target className="h-4 w-4 text-amber-600 shrink-0" />
                 <span>Lost-Marks Autopsy</span>
               </div>
-              <LostMarksBarChart data={data?.lost_marks_autopsy || []} />
+              {autopsyRows.length === 0 ? (
+                <p className="text-xs text-ink-muted py-6 text-center">No lost-marks breakdown yet.</p>
+              ) : (
+                <div className="space-y-3 pt-1">
+                  {autopsyRows.map((row) => (
+                    <div key={row.bucket} className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-medium text-ink truncate">{row.bucket}</span>
+                        <span className="font-mono tabular-nums text-amber-600 shrink-0">
+                          −{row.lost_marks} marks
+                        </span>
+                      </div>
+                      <div className="h-2 w-full rounded-full bg-canvas-soft overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-amber-500 transition-all duration-500"
+                          style={{ width: `${row.pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </FeatureCard>
-          </div>
 
-          {(data?.top_recovery_opportunities || []).length > 0 && (
-            <FeatureCard className="p-4 space-y-2.5">
-              <h2 className="text-xs font-semibold text-ink uppercase tracking-wide">
-                Top Marks Recovery Opportunities
-              </h2>
-              <div className="space-y-1.5">
-                {data.top_recovery_opportunities.map((item: any, idx: number) => (
-                  <div
-                    key={idx}
-                    className="flex items-center justify-between gap-2 text-xs border-t border-hairline pt-2"
-                  >
-                    <span className="text-ink-secondary">{item.criterion}</span>
-                    <span className="font-mono tabular-nums font-semibold text-amber-600">
-                      −{item.lost_marks} marks
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </FeatureCard>
-          )}
-        </>
+            {(data?.top_recovery_opportunities || []).length > 0 && (
+              <FeatureCard className="p-4 space-y-2.5 overflow-hidden">
+                <h2 className="text-xs font-semibold text-ink uppercase tracking-wide">
+                  Top Marks Recovery Opportunities
+                </h2>
+                <div className="space-y-2">
+                  {data.top_recovery_opportunities.map((item: any, idx: number) => (
+                    <div
+                      key={idx}
+                      className="flex items-start justify-between gap-3 text-xs border-t border-hairline pt-2.5"
+                    >
+                      <div className="text-ink-secondary min-w-0 flex-1 break-words leading-relaxed">
+                        <MathText text={String(item.criterion || "")} />
+                      </div>
+                      <span className="font-mono tabular-nums font-semibold text-amber-600 shrink-0 whitespace-nowrap pt-0.5">
+                        −{item.lost_marks} marks
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </FeatureCard>
+            )}
+          </div>
+        </div>
       )}
     </div>
   );
