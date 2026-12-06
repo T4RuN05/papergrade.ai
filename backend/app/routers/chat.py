@@ -25,7 +25,7 @@ class ChatAskRequest(BaseModel):
 
 @router.get("/status")
 def get_chat_status(current_user: Dict[str, Any] = Depends(get_current_user)):
-    enabled = os.getenv("CHAT_ENABLED", "0") == "1"
+    enabled = os.getenv("CHAT_ENABLED", "1") == "1"
     mode, rss_mb, grading_active = ModeController.get_mode()
     return {
         "chat_enabled": enabled,
@@ -59,7 +59,7 @@ def ask_assistant(
     req: ChatAskRequest,
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    if os.getenv("CHAT_ENABLED", "0") != "1":
+    if os.getenv("CHAT_ENABLED", "1") != "1":
         raise HTTPException(
             status_code=503,
             detail="Multi-Role RAG Assistant is staged behind CHAT_ENABLED=0.",
