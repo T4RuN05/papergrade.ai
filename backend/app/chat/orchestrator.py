@@ -11,7 +11,12 @@ from google import genai
 from google.genai import types
 
 from backend.app.chat.context import build_role_context
-from backend.app.chat.guardrails import prune_user_chat_sessions
+from backend.app.chat.guardrails import (
+    check_session_and_daily_limits,
+    compute_chat_cost_usd,
+    get_role_limits,
+    prune_user_chat_sessions,
+)
 from backend.app.chat.vector_store import embed_query, search_kb
 from backend.app.config import settings
 from backend.app.db.base import get_iso_now
@@ -21,7 +26,7 @@ from backend.app.db.session import get_chat_session
 
 def _system_prompt(role: str) -> str:
     base = (
-        "You are PaperGrade AI's academic assistant. Answer concisely and accurately using ONLY "
+        "You are Mark, PaperGrade AI's academic assistant. Answer concisely and accurately using ONLY "
         "the provided analytics JSON and Knowledge Base excerpts. Never invent marks, ranks, or policies."
     )
     if role == "STUDENT":
@@ -32,6 +37,13 @@ def _system_prompt(role: str) -> str:
             + " You are speaking with a parent about their own child. Share their child's full profile "
             "(name, roll number, batch, academic year, branch), exam scores, and specific question-level "
             "answers/feedback when available in the context. Use plain, supportive language. Never reveal class ranks or peer names."
+        )
+    if role == "ROOT_ADMIN":
+        return (
+            base
+            + " You are assisting the Root Administrator with full system-wide visibility across all institutes, "
+            "branches, batches, exams, student rankings, telemetry, and evaluation queues. "
+            "When referencing exams, batches/students, or admin pages, ONLY use the exact verified routes present in admin_routes, batches, or recent_exams (e.g. [Batches & Roster](/batches), [Telemetry](/telemetry), or [3.7 Flash](/exams/exm_123)). Never guess or output a route like /students that is not in the context."
         )
     return base + " Never reveal official Answer Key solutions."
 
@@ -53,7 +65,11 @@ class ChatOrchestrator:
 
         # 1. Short DB read: load role context + persist user message, then close session
         with get_chat_session() as db:
-            ctx = build_role_context(db, current_user, student_id=student_id, branch_id=branch_id)
+            allowed, err_msg, locked = check_session_and_daily_limits(db, uid, session_id, role)
+            if not allowed:
+                yield f"data: {json.dumps({'type': 'error', 'message': err_msg, 'session_locked': locked})}\n\n"
+                return
+            ctx = build_role_context(db, current_user, student_id=student_id, branch_id=branch_id, query=query)
             if not session_id:
                 prune_user_chat_sessions(db, uid, role)
                 session_id = f"chs_{uuid.uuid4().hex[:12]}"
@@ -203,7 +219,11 @@ class ChatOrchestrator:
         now = get_iso_now()
 
         with get_chat_session() as db:
-            ctx = build_role_context(db, current_user, student_id=student_id, branch_id=branch_id)
+            allowed, err_msg, locked = check_session_and_daily_limits(db, uid, session_id, role)
+            if not allowed:
+                yield f"data: {json.dumps({'type': 'error', 'message': err_msg, 'session_locked': locked})}\n\n"
+                return
+            ctx = build_role_context(db, current_user, student_id=student_id, branch_id=branch_id, query=query)
             if not session_id:
                 prune_user_chat_sessions(db, uid, role)
                 session_id = f"chs_{uuid.uuid4().hex[:12]}"
@@ -270,20 +290,32 @@ class ChatOrchestrator:
 
         if api_key:
             client = genai.Client(api_key=api_key)
+            extra_admin = (
+                f"SYSTEM_SNAPSHOT:\n{json.dumps(ctx.get('system_snapshot', {}), default=str)[:5000]}\n\n"
+                f"MATCHED_EXAM_RANKINGS:\n{json.dumps(ctx.get('matched_exam_rankings', []), default=str)[:4000]}\n\n"
+                f"MATCHED_STUDENTS:\n{json.dumps(ctx.get('matched_students', []), default=str)[:4000]}\n\n"
+                f"MATCHED_BATCH_ROSTERS:\n{json.dumps(ctx.get('matched_batch_rosters', []), default=str)[:3000]}\n\n"
+                if role in ("ROOT_ADMIN", "INSTITUTE_DIRECTOR", "BRANCH_MANAGER")
+                else f"MISSED_OR_UPCOMING_EXAMS:\n{json.dumps(ctx.get('missed_or_upcoming_exams', []), default=str)[:1500]}\n\n"
+                     f"REVALUATION_REQUESTS:\n{json.dumps(ctx.get('revaluation_requests', []), default=str)[:1000]}\n\n"
+            )
             prompt = (
                 f"ROLE: {role}\n"
+                f"{extra_admin}"
                 f"STUDENT_PROFILE:\n{json.dumps(ctx.get('student_profile', {}), default=str)[:1500]}\n\n"
                 f"ANALYTICS_CONTEXT:\n{json.dumps(ctx.get('analytics', {}), default=str)[:5000]}\n\n"
                 f"RECENT_PUBLISHED_SUBMISSIONS_AND_QUESTIONS:\n{json.dumps(ctx.get('recent_published_submissions', []), default=str)[:6000]}\n\n"
                 f"KNOWLEDGE_BASE_EXCERPTS:\n{json.dumps(kb_hits, default=str)[:3000]}\n\n"
                 f"USER_QUESTION: {query.strip()}"
             )
+            limits = get_role_limits(role)
             for part in client.models.generate_content_stream(
                 model=model_name,
                 contents=prompt,
                 config=types.GenerateContentConfig(
                     system_instruction=_system_prompt(role),
                     temperature=0.2,
+                    max_output_tokens=limits["max_output_tokens"],
                 ),
             ):
                 txt = getattr(part, "text", None) or ""
@@ -298,9 +330,9 @@ class ChatOrchestrator:
 
         reply_text = "".join(chunks).strip() or "I could not generate a response right now."
         chat_op = (
-            "STUDENT_CHAT"
-            if role == "STUDENT"
-            else ("PARENT_CHAT" if role == "PARENT" else "STAFF_CHAT")
+            "ROOT_ADMIN_CHAT"
+            if role == "ROOT_ADMIN"
+            else ("STUDENT_CHAT" if role == "STUDENT" else ("PARENT_CHAT" if role == "PARENT" else "STAFF_CHAT"))
         )
 
         with get_chat_session() as db:
@@ -328,10 +360,18 @@ class ChatOrchestrator:
                         output_tokens=out_tokens,
                         duration_ms=0,
                         success=1,
-                        pricing_version="v1",
+                        estimated_cost_usd=compute_chat_cost_usd(model_name, in_tokens, out_tokens),
+                        pricing_version="2027-01-01",
                     )
                 )
             db.commit()
+            from sqlalchemy import func, select
+            turns_now = db.scalar(
+                select(func.count(ChatMessage.id))
+                .where(ChatMessage.session_id == session_id)
+                .where(ChatMessage.sender == "USER")
+            ) or 0
+            session_locked = turns_now >= get_role_limits(role)["max_turns_per_session"]
 
         sources = [{"title": h["title"], "doc_type": h["doc_type"], "score": h["score"]} for h in kb_hits]
-        yield f"data: {json.dumps({'type': 'done', 'session_id': session_id, 'sources': sources})}\n\n"
+        yield f"data: {json.dumps({'type': 'done', 'session_id': session_id, 'sources': sources, 'session_locked': session_locked})}\n\n"

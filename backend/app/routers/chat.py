@@ -42,6 +42,49 @@ def get_chat_status(current_user: Dict[str, Any] = Depends(get_current_user)):
     }
 
 
+@router.get("/telemetry")
+def get_chat_telemetry(current_user: Dict[str, Any] = Depends(get_current_user)):
+    role = current_user.get("role")
+    if role not in ("ROOT_ADMIN", "INSTITUTE_DIRECTOR"):
+        raise HTTPException(status_code=403, detail="Admin access required.")
+    from sqlalchemy import func
+    from backend.app.db.models import ApiUsageEvent
+
+    chat_purposes = ("KB_EMBED_QUERY", "STUDENT_CHAT", "PARENT_CHAT", "STAFF_CHAT", "ROOT_ADMIN_CHAT")
+    usd_to_inr = 85.0
+    with get_chat_session() as db:
+        rows = db.execute(
+            select(
+                ApiUsageEvent.request_purpose,
+                func.count(ApiUsageEvent.id),
+                func.coalesce(func.sum(ApiUsageEvent.input_tokens), 0),
+                func.coalesce(func.sum(ApiUsageEvent.output_tokens), 0),
+                func.coalesce(func.sum(ApiUsageEvent.estimated_cost_usd), 0.0),
+            )
+            .where(ApiUsageEvent.request_purpose.in_(chat_purposes))
+            .group_by(ApiUsageEvent.request_purpose)
+        ).all()
+        breakdown = [
+            {
+                "purpose": p,
+                "calls": int(c),
+                "input_tokens": int(it),
+                "output_tokens": int(ot),
+                "cost_usd": round(float(usd), 6),
+                "cost_inr": round(float(usd) * usd_to_inr, 4),
+            }
+            for p, c, it, ot, usd in rows
+        ]
+        total_usd = round(sum(r["cost_usd"] for r in breakdown), 6)
+        return {
+            "pricing_version": "2027-01-01",
+            "usd_to_inr": usd_to_inr,
+            "total_cost_usd": total_usd,
+            "total_cost_inr": round(total_usd * usd_to_inr, 4),
+            "breakdown": breakdown,
+        }
+
+
 @router.get("/sessions")
 def list_chat_sessions(current_user: Dict[str, Any] = Depends(get_current_user)):
     uid = current_user.get("sub") or current_user.get("user_id") or current_user.get("id")

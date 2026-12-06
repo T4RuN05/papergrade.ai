@@ -11,6 +11,7 @@ import hashlib
 import json
 import logging
 import math
+import os
 import re
 import statistics
 import uuid
@@ -669,7 +670,7 @@ def get_executive_analytics(db: Session, institute_id: Optional[str] = None) -> 
 
 
 def get_or_generate_ai_overview(
-    db: Session,
+    db: Optional[Session],
     *,
     institute_id: str,
     scope_type: str,
@@ -678,17 +679,33 @@ def get_or_generate_ai_overview(
     lang: str,
     payload: Dict[str, Any],
 ) -> Dict[str, Any]:
-    """Layer 2 hash-cached AI Overview briefing (returns cached JSON if data_hash matches)."""
+    """Layer 2 hash-cached AI Overview briefing using gemini-3.5-flash-lite (with deterministic fallback)."""
+    from backend.app.config import settings
+    from backend.app.db.models import ApiUsageEvent
+    from backend.app.db.session import get_session
+
     exam_key = exam_id or "ALL"
     data_hash = payload.get("data_hash") or _sha256_json(payload)
-    cached = db.scalar(
-        select(AnalyticsAiSummary)
-        .where(AnalyticsAiSummary.scope_type == scope_type)
-        .where(AnalyticsAiSummary.scope_id == scope_id)
-        .where(AnalyticsAiSummary.exam_key == exam_key)
-        .where(AnalyticsAiSummary.lang == lang)
-    )
-    if cached and cached.data_hash == data_hash:
+    api_key = os.getenv("GEMINI_API_KEY") or getattr(settings, "GEMINI_API_KEY", None)
+
+    def _read_cache(sess: Session):
+        return sess.scalar(
+            select(AnalyticsAiSummary)
+            .where(AnalyticsAiSummary.scope_type == scope_type)
+            .where(AnalyticsAiSummary.scope_id == scope_id)
+            .where(AnalyticsAiSummary.exam_key == exam_key)
+            .where(AnalyticsAiSummary.lang == lang)
+        )
+
+    if db is not None:
+        cached = _read_cache(db)
+    else:
+        with get_session() as read_db:
+            cached = _read_cache(read_db)
+
+    if cached and cached.data_hash == data_hash and (
+        cached.model_name != "deterministic-v1" or not api_key
+    ):
         return {
             "cached": True,
             "lang": lang,
@@ -697,68 +714,168 @@ def get_or_generate_ai_overview(
             **json.loads(cached.summary_json),
         }
 
-    # Deterministic, zero-hallucination structured summary (localized en / hi / mr)
-    avg = payload.get("average_pct") or (payload.get("latest_exam") or {}).get("mean_pct") or 0.0
-    cnt = payload.get("exams_count") or payload.get("published_exams_count") or 0
-    if lang == "hi":
-        summary = {
-            "headline": f"प्रदर्शन सारांश: {avg}% औसत",
-            "status_badge": payload.get("pulse", "STEADY"),
-            "bullets": [
-                f"{cnt} प्रकाशित परीक्षाओं के स्थायी रिकॉर्ड के आधार पर गणना।",
-                "सभी अंक और विश्लेषण सत्यापित मूल्यांकन डेटा से लिए गए हैं।",
-            ],
-            "action_items": [
-                "अगली परीक्षा में सुधार के लिए सबसे अधिक अंक कटने वाले विषयों की समीक्षा करें।",
-            ],
-        }
-    elif lang == "mr":
-        summary = {
-            "headline": f"कामगिरीचा सारांश: {avg}% सरासरी",
-            "status_badge": payload.get("pulse", "STEADY"),
-            "bullets": [
-                f"{cnt} प्रकाशित परीक्षांच्या कायमस्वरूपी नोंदींवर आधारित गणना.",
-                "सर्व गुण आणि विश्लेषण प्रमाणित मूल्यांकन डेटावरून घेतले आहेत.",
-            ],
-            "action_items": [
-                "पुढील परीक्षेत गुण वाढवण्यासाठी सर्वाधिक गुण कमी झालेल्या भागांची उजळणी करा.",
-            ],
-        }
-    else:
-        summary = {
-            "headline": f"Performance snapshot: {avg}% average",
-            "status_badge": payload.get("pulse", "STEADY"),
-            "bullets": [
-                f"Computed deterministically from {cnt} published exam(s).",
-                "All metrics are derived from permanent relational grading records.",
-            ],
-            "action_items": [
-                "Review top lost-marks criteria to target next-exam recovery.",
-            ],
-        }
+    # Try live Gemini 3.5 Flash Lite generation (no DB session held across HTTP call)
+    model_used = "deterministic-v1"
+    summary: Optional[Dict[str, Any]] = None
+    in_tokens = 0
+    out_tokens = 0
+
+    if api_key:
+        try:
+            from google import genai
+            from google.genai import types
+
+            model_name = os.getenv("CHAT_MODEL", "gemini-3.5-flash-lite")
+            lang_name = {"en": "English", "hi": "Hindi (Devanagari)", "mr": "Marathi (Devanagari)"}.get(
+                lang, "English"
+            )
+            client = genai.Client(api_key=api_key)
+            prompt = (
+                f"Generate a concise academic analytics briefing in {lang_name} for scope={scope_type}.\n"
+                f"Never cite raw database IDs like stu_test_001 or br_...; always refer to student_name / branch_name or 'your child' / 'you'.\n"
+                f"Return ONLY valid JSON with keys:\n"
+                f'- "headline": short 1-sentence summary citing exact % or marks from the data\n'
+                f'- "status_badge": one of IMPROVING | STEADY | ATTENTION_NEEDED\n'
+                f'- "bullets": array of 2-3 short, factual bullet strings strictly from the JSON numbers\n'
+                f'- "action_items": array of 1-2 actionable next steps\n\n'
+                f"ANALYTICS_DATA:\n{json.dumps(payload, default=str)[:5500]}"
+            )
+            resp = client.models.generate_content(
+                model=model_name,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    temperature=0.2,
+                    max_output_tokens=600,
+                    response_mime_type="application/json",
+                ),
+            )
+            parsed = json.loads((resp.text or "{}").strip())
+            if isinstance(parsed, dict) and parsed.get("headline") and isinstance(parsed.get("bullets"), list):
+                summary = {
+                    "headline": str(parsed["headline"]),
+                    "status_badge": str(parsed.get("status_badge") or "STEADY"),
+                    "bullets": [str(b) for b in parsed["bullets"][:4]],
+                    "action_items": [str(a) for a in (parsed.get("action_items") or [])[:3]],
+                }
+                model_used = model_name
+                usage = getattr(resp, "usage_metadata", None)
+                if usage is not None:
+                    in_tokens = int(getattr(usage, "prompt_token_count", 0) or 0)
+                    out_tokens = int(getattr(usage, "candidates_token_count", 0) or 0)
+        except Exception as exc:
+            logging.getLogger(__name__).warning("AI Overview Gemini fallback (%s): %s", scope_type, exc)
+
+    if summary is None:
+        # Deterministic fallback if API unavailable or invalid JSON
+        avg = (
+            payload.get("average_pct")
+            or (payload.get("latest_exam") or {}).get("mean_pct")
+            or (
+                round(
+                    sum(b.get("mean_pct", 0) for b in (payload.get("branches") or []))
+                    / max(1, len(payload.get("branches") or [])),
+                    1,
+                )
+                if payload.get("branches")
+                else 0.0
+            )
+            or 0.0
+        )
+        cnt = (
+            payload.get("exams_count")
+            or payload.get("published_exams_count")
+            or sum(b.get("exams_count", 0) for b in (payload.get("branches") or []))
+            or 0
+        )
+        if lang == "hi":
+            summary = {
+                "headline": f"प्रदर्शन सारांश: {avg}% औसत",
+                "status_badge": payload.get("pulse", "STEADY"),
+                "bullets": [
+                    f"{cnt} प्रकाशित परीक्षाओं के स्थायी रिकॉर्ड के आधार पर गणना।",
+                    "सभी अंक और विश्लेषण सत्यापित मूल्यांकन डेटा से लिए गए हैं।",
+                ],
+                "action_items": [
+                    "अगली परीक्षा में सुधार के लिए सबसे अधिक अंक कटने वाले विषयों की समीक्षा करें।",
+                ],
+            }
+        elif lang == "mr":
+            summary = {
+                "headline": f"कामगिरीचा सारांश: {avg}% सरासरी",
+                "status_badge": payload.get("pulse", "STEADY"),
+                "bullets": [
+                    f"{cnt} प्रकाशित परीक्षांच्या कायमस्वरूपी नोंदींवर आधारित गणना.",
+                    "सर्व गुण आणि विश्लेषण प्रमाणित मूल्यांकन डेटावरून घेतले आहेत.",
+                ],
+                "action_items": [
+                    "पुढील परीक्षेत गुण वाढवण्यासाठी सर्वाधिक गुण कमी झालेल्या भागांची उजळणी करा.",
+                ],
+            }
+        else:
+            summary = {
+                "headline": f"Performance snapshot: {avg}% average",
+                "status_badge": payload.get("pulse", "STEADY"),
+                "bullets": [
+                    f"Computed deterministically from {cnt} published exam(s).",
+                    "All metrics are derived from permanent relational grading records.",
+                ],
+                "action_items": [
+                    "Review top lost-marks criteria to target next-exam recovery.",
+                ],
+            }
 
     now = get_iso_now()
-    if not cached:
-        cached = AnalyticsAiSummary(
-            id=f"ais_{uuid.uuid4().hex[:12]}",
-            institute_id=institute_id,
-            scope_type=scope_type,
-            scope_id=scope_id,
-            exam_id=exam_id,
-            exam_key=exam_key,
-            lang=lang,
-            data_hash=data_hash,
-            summary_json=json.dumps(summary),
-            model_name="deterministic-v1",
-            generated_at=now,
-        )
-        db.add(cached)
+
+    def _write_cache(sess: Session) -> AnalyticsAiSummary:
+        row = _read_cache(sess)
+        if not row:
+            row = AnalyticsAiSummary(
+                id=f"ais_{uuid.uuid4().hex[:12]}",
+                institute_id=institute_id,
+                scope_type=scope_type,
+                scope_id=scope_id,
+                exam_id=exam_id,
+                exam_key=exam_key,
+                lang=lang,
+                data_hash=data_hash,
+                summary_json=json.dumps(summary),
+                model_name=model_used,
+                generated_at=now,
+            )
+            sess.add(row)
+        else:
+            row.data_hash = data_hash
+            row.summary_json = json.dumps(summary)
+            row.model_name = model_used
+            row.generated_at = now
+        if model_used != "deterministic-v1":
+            from backend.app.chat.guardrails import compute_chat_cost_usd
+
+            sess.add(
+                ApiUsageEvent(
+                    id=f"use_{uuid.uuid4().hex[:12]}",
+                    timestamp=now,
+                    exam_id=exam_id,
+                    batch_id=None,
+                    submission_id=None,
+                    request_purpose="AI_OVERVIEW",
+                    model_name=model_used,
+                    input_tokens=in_tokens,
+                    output_tokens=out_tokens,
+                    duration_ms=0,
+                    success=1,
+                    estimated_cost_usd=compute_chat_cost_usd(model_used, in_tokens, out_tokens),
+                    pricing_version="2027-01-01",
+                )
+            )
+        sess.commit()
+        return row
+
+    if db is not None:
+        cached = _write_cache(db)
     else:
-        cached.data_hash = data_hash
-        cached.summary_json = json.dumps(summary)
-        cached.model_name = "deterministic-v1"
-        cached.generated_at = now
-    db.commit()
+        with get_session() as write_db:
+            cached = _write_cache(write_db)
 
     return {
         "cached": False,

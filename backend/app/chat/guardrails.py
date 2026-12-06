@@ -156,3 +156,63 @@ def validate_chat_input(query: str) -> str:
     if len(cleaned) > 1500:
         cleaned = cleaned[:1500]
     return cleaned
+
+
+ROLE_CHAT_LIMITS: Dict[str, Dict[str, int]] = {
+    "STUDENT": {"max_output_tokens": 800, "max_turns_per_session": 20, "max_turns_per_24h": 40},
+    "PARENT": {"max_output_tokens": 1000, "max_turns_per_session": 25, "max_turns_per_24h": 50},
+    "BRANCH_MANAGER": {"max_output_tokens": 1500, "max_turns_per_session": 40, "max_turns_per_24h": 100},
+    "INSTITUTE_DIRECTOR": {"max_output_tokens": 1500, "max_turns_per_session": 40, "max_turns_per_24h": 100},
+    "ROOT_ADMIN": {"max_output_tokens": 2500, "max_turns_per_session": 60, "max_turns_per_24h": 250},
+}
+
+
+def get_role_limits(role: str) -> Dict[str, int]:
+    return ROLE_CHAT_LIMITS.get(role or "STUDENT", ROLE_CHAT_LIMITS["STUDENT"])
+
+
+def check_session_and_daily_limits(
+    db, user_id: str, session_id: str | None, role: str
+) -> Tuple[bool, str, bool]:
+    """Return (allowed, error_message, session_locked)."""
+    from datetime import datetime, timedelta, timezone
+    from sqlalchemy import func, select
+    from backend.app.db.models import ChatMessage
+
+    limits = get_role_limits(role)
+    cutoff_24h = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
+    daily_turns = db.scalar(
+        select(func.count(ChatMessage.id))
+        .where(ChatMessage.user_id == user_id)
+        .where(ChatMessage.sender == "USER")
+        .where(ChatMessage.created_at >= cutoff_24h)
+    ) or 0
+    if daily_turns >= limits["max_turns_per_24h"]:
+        return (
+            False,
+            f"Daily limit reached ({limits['max_turns_per_24h']} turns per 24 hours). Please try again later.",
+            False,
+        )
+
+    if session_id:
+        session_turns = db.scalar(
+            select(func.count(ChatMessage.id))
+            .where(ChatMessage.session_id == session_id)
+            .where(ChatMessage.sender == "USER")
+        ) or 0
+        if session_turns >= limits["max_turns_per_session"]:
+            return (
+                False,
+                f"This chat reached the {limits['max_turns_per_session']}-turn limit. Please start a new chat.",
+                True,
+            )
+
+    return True, "", False
+
+
+def compute_chat_cost_usd(model_name: str, input_tokens: int, output_tokens: int) -> float:
+    """2027-01-01 pricing estimate in USD for Gemini Flash Lite & Embedding."""
+    if "embedding" in (model_name or "").lower():
+        return round((input_tokens / 1_000_000.0) * 0.02, 8)
+    # gemini-3.5-flash-lite: ~$0.10 / 1M input, ~$0.40 / 1M output
+    return round((input_tokens / 1_000_000.0) * 0.10 + (output_tokens / 1_000_000.0) * 0.40, 8)
