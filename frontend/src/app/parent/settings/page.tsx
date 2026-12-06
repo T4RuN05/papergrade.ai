@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { GraduationCap, Loader2, LogOut, ShieldCheck, Smartphone } from "lucide-react";
 import { api, getAuthToken, getStoredUser } from "@/lib/api";
+import { useActiveSessions } from "@/lib/queries";
 import { useTenant } from "@/lib/TenantContext";
 import { PersonAvatar } from "@/components/PersonAvatar";
 
@@ -15,6 +16,9 @@ export default function ParentSettingsPage() {
   const [signingOut, setSigningOut] = useState(false);
   const [driveStatus, setDriveStatus] = useState<any>(null);
   const [driveBusy, setDriveBusy] = useState(false);
+  const [revokingId, setRevokingId] = useState<string | null>(null);
+  const { data: sessionsData, refetch: refetchSessions } = useActiveSessions(true);
+  const sessions: any[] = sessionsData?.sessions || [];
 
   useEffect(() => {
     if (!getAuthToken()) {
@@ -179,6 +183,79 @@ export default function ParentSettingsPage() {
           >
             Connect Google Account
           </button>
+        )}
+      </section>
+
+      <section className="notion-card rounded-lg p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h2 className="text-xs font-semibold text-ink">Active Sessions</h2>
+            <p className="text-[11px] text-ink-muted mt-0.5">
+              {sessions.length} active {sessions.length === 1 ? "device" : "devices"} signed in to this parent account.
+            </p>
+          </div>
+          {sessions.length > 1 && (
+            <button
+              type="button"
+              onClick={async () => {
+                setRevokingId("ALL");
+                try {
+                  await api.revokeOtherSessions();
+                  await refetchSessions();
+                } finally {
+                  setRevokingId(null);
+                }
+              }}
+              disabled={revokingId === "ALL"}
+              className="notion-btn-utility !min-h-7 h-7 px-2.5 text-[11px] shrink-0"
+            >
+              Sign out others
+            </button>
+          )}
+        </div>
+        {sessions.length === 0 ? (
+          <p className="text-xs text-ink-muted">No active sessions found.</p>
+        ) : (
+          <div className="divide-y divide-hairline">
+            {sessions.map((s: any) => (
+              <div key={s.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="font-medium text-ink truncate">
+                      {s.device_label || s.user_agent || "Device"}
+                    </span>
+                    {s.is_current && (
+                      <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/10 text-emerald-600">
+                        This device
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-ink-muted truncate mt-0.5">
+                    {s.ip_address || "IP hidden"}
+                    {s.last_seen_at ? ` · Last active ${new Date(s.last_seen_at).toLocaleDateString()}` : ""}
+                  </p>
+                </div>
+                {!s.is_current && (
+                  <button
+                    type="button"
+                    disabled={revokingId === s.id}
+                    onClick={async () => {
+                      setRevokingId(s.id);
+                      try {
+                        await api.revokeSession(s.id);
+                        await refetchSessions();
+                      } finally {
+                        setRevokingId(null);
+                      }
+                    }}
+                    className="notion-btn-utility !min-h-7 h-7 px-2.5 text-[11px] shrink-0"
+                  >
+                    Revoke
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
         )}
       </section>
 
