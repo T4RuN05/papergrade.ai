@@ -61,6 +61,9 @@ def _resolve_branch_institute(db: Session, batch_id: Optional[str]):
 def _student_card(db: Session, student: Student) -> Dict[str, Any]:
     batch = db.scalar(select(Batch).where(Batch.id == student.batch_id)) if student.batch_id else None
     branch = db.scalar(select(Branch).where(Branch.id == batch.branch_id)) if batch and batch.branch_id else None
+    student_user = (
+        db.scalar(select(User).where(User.id == student.user_id)) if student.user_id else None
+    )
     return {
         "student_id": student.id,
         "full_name": student.full_name,
@@ -69,6 +72,7 @@ def _student_card(db: Session, student: Student) -> Dict[str, Any]:
         "batch_name": batch.name if batch else None,
         "branch_id": branch.id if branch else (batch.branch_id if batch else None),
         "branch_name": branch.name if branch else None,
+        "avatar_url": student_user.google_picture if student_user else None,
     }
 
 

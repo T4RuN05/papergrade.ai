@@ -954,6 +954,19 @@ export const api = {
     return resData;
   },
 
+  async importParentPhones(batchId: string, file: File): Promise<any> {
+    const formData = new FormData();
+    formData.append("file", file);
+    const res = await fetch(`${API_BASE}/api/tenancy/batches/${batchId}/import-parent-phones`, {
+      method: "POST",
+      headers: { ...getAuthHeaders() },
+      body: formData,
+    });
+    const resData = await safeJson(res, "Failed to update parent mobile numbers");
+    clearApiCache("tenancy:batches");
+    return resData;
+  },
+
   async deleteBatch(batchId: string): Promise<any> {
     const res = await fetch(`${API_BASE}/api/tenancy/batches/${batchId}`, {
       method: "DELETE",

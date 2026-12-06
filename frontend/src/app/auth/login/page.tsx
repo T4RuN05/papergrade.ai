@@ -17,6 +17,8 @@ import {
   Lock,
   GraduationCap,
   Loader2,
+  Users,
+  ArrowRight,
 } from "lucide-react";
 import { api, getAuthToken, getStoredUser, setAuthToken, setStoredUser } from "@/lib/api";
 import { FormInput, Skeleton } from "@/components/ui";
@@ -1611,18 +1613,18 @@ function LoginForm() {
             </div>
           )}
 
-          {viewMode === "LOGIN" && (
-            <div className="mt-2 text-center text-[11px] text-ink-muted">
-              Are you a parent?{" "}
-              <a
-                href="/parent/login"
-                className="font-medium text-primary hover:underline"
-              >
-                View your child&apos;s results &rarr;
-              </a>
-            </div>
-          )}
         </div>
+
+        {viewMode === "LOGIN" && (
+          <Link
+            href="/parent/login"
+            className="notion-btn-utility w-full justify-center h-10 text-xs"
+          >
+            <Users className="h-3.5 w-3.5 text-primary shrink-0" />
+            <span>Parent? View your child&apos;s results</span>
+            <ArrowRight className="h-3.5 w-3.5 shrink-0" />
+          </Link>
+        )}
       </div>
     </div>
   );

@@ -24,6 +24,8 @@ import { BatchRosterTable } from "@/components/batches/BatchRosterTable";
 import { BatchCreateModal } from "@/components/batches/modals/BatchCreateModal";
 import { StudentAddModal } from "@/components/batches/modals/StudentAddModal";
 import { RosterCsvImportModal } from "@/components/batches/modals/RosterCsvImportModal";
+import { ParentPhoneModal } from "@/components/batches/modals/ParentPhoneModal";
+import { ParentPhoneImportModal } from "@/components/batches/modals/ParentPhoneImportModal";
 import { PasswordResetRequestsModal } from "@/components/batches/modals/PasswordResetRequestsModal";
 
 export default function BranchBatchesPage() {
@@ -42,6 +44,8 @@ export default function BranchBatchesPage() {
   const [addStudentOpen, setAddStudentOpen] = useState(false);
   const [isSubmittingStudent, setIsSubmittingStudent] = useState(false);
   const [importRosterOpen, setImportRosterOpen] = useState(false);
+  const [parentPhonesOpen, setParentPhonesOpen] = useState(false);
+  const [parentPhoneStudent, setParentPhoneStudent] = useState<any | null>(null);
   const [resetModalOpen, setResetModalOpen] = useState(false);
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
   const [deletingBatchId, setDeletingBatchId] = useState<string | null>(null);
@@ -110,7 +114,7 @@ export default function BranchBatchesPage() {
   }, [students]);
 
   // Handlers
-  const handleUpdateParentPhone = async (studentId: string, parentPhone: string) => {
+  const handleSaveParentPhone = async (studentId: string, parentPhone: string): Promise<boolean> => {
     try {
       await api.updateStudent(studentId, { parent_phone: parentPhone });
       toast.success(parentPhone ? "Parent mobile number saved." : "Parent mobile number cleared.", {
@@ -119,11 +123,24 @@ export default function BranchBatchesPage() {
       if (selectedBatch?.id) {
         queryClient.invalidateQueries({ queryKey: queryKeys.batches.students(selectedBatch.id) });
       }
+      setParentPhoneStudent(null);
+      return true;
     } catch (err: any) {
       toast.error(err?.message || "Could not save parent mobile number.", { title: "Update Failed" });
-      if (selectedBatch?.id) {
-        queryClient.invalidateQueries({ queryKey: queryKeys.batches.students(selectedBatch.id) });
-      }
+      return false;
+    }
+  };
+
+  const handleImportParentPhones = async (file: File) => {
+    if (!selectedBatch) return null;
+    try {
+      const res = await api.importParentPhones(selectedBatch.id, file);
+      queryClient.invalidateQueries({ queryKey: queryKeys.batches.students(selectedBatch.id) });
+      await refetchStudents();
+      return res;
+    } catch (err: any) {
+      toast.error(err.message || "Parent phone upload failed.", { title: "Upload Failed" });
+      throw err;
     }
   };
 
@@ -515,7 +532,8 @@ export default function BranchBatchesPage() {
               onDeleteStudent={handleDeleteStudent}
               deletingBatch={Boolean(selectedBatch && deletingBatchId === selectedBatch.id)}
               deletingStudentId={deletingStudentId}
-              onUpdateParentPhone={handleUpdateParentPhone}
+              onEditParentPhone={setParentPhoneStudent}
+              onBulkParentPhonesClick={() => setParentPhonesOpen(true)}
               onDownloadInvitesPdf={handleDownloadParentInvites}
               onCopyInvitesCaption={handleCopyInvitesCaption}
             />
@@ -545,6 +563,20 @@ export default function BranchBatchesPage() {
         onClose={() => setImportRosterOpen(false)}
         batchName={selectedBatch?.name}
         onSubmit={handleImportRoster}
+      />
+
+      <ParentPhoneModal
+        isOpen={Boolean(parentPhoneStudent)}
+        onClose={() => setParentPhoneStudent(null)}
+        student={parentPhoneStudent}
+        onSubmit={handleSaveParentPhone}
+      />
+
+      <ParentPhoneImportModal
+        isOpen={parentPhonesOpen}
+        onClose={() => setParentPhonesOpen(false)}
+        batchName={selectedBatch?.name}
+        onSubmit={handleImportParentPhones}
       />
 
       <PasswordResetRequestsModal

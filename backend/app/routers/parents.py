@@ -22,6 +22,7 @@ from backend.app.db.models import (
     Student,
     Submission,
     SubmissionWindow,
+    User,
 )
 from backend.app.db.session import get_db, get_session
 from backend.app.services.auth import require_parent
@@ -81,6 +82,10 @@ def _parse_allowed_batch_ids(raw_bids: Optional[str]) -> Set[str]:
 
 
 def _student_cards(db: Session, students: List[Student]) -> List[Dict[str, Any]]:
+    user_ids = [s.user_id for s in students if s.user_id]
+    users = {
+        u.id: u for u in db.scalars(select(User).where(User.id.in_(user_ids))).all()
+    } if user_ids else {}
     batch_ids = [s.batch_id for s in students if s.batch_id]
     batches = {
         b.id: b for b in db.scalars(select(Batch).where(Batch.id.in_(batch_ids))).all()
@@ -104,6 +109,11 @@ def _student_cards(db: Session, students: List[Student]) -> List[Dict[str, Any]]
                 "batch_name": batch.name if batch else None,
                 "branch_id": branch.id if branch else (batch.branch_id if batch else None),
                 "branch_name": branch.name if branch else None,
+                "avatar_url": (
+                    users[st.user_id].google_picture
+                    if st.user_id and st.user_id in users
+                    else None
+                ),
             }
         )
     return cards
@@ -290,7 +300,13 @@ def _build_portal_state(db: Session, parent_user: Dict[str, Any], student_id: Op
     ]
 
     exams_conducted = len(exams)
+    parent_row = db.scalar(select(User).where(User.id == parent_user.get("sub")))
     return {
+        "parent": {
+            "full_name": parent_row.full_name if parent_row else parent_user.get("full_name"),
+            "phone_number": parent_row.phone_number if parent_row else None,
+            "email": parent_row.email if parent_row else None,
+        },
         "linked_students": cards,
         "active_student": next((c for c in cards if c["id"] == student.id), None),
         "summary_kpis": {

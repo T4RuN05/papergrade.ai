@@ -10,6 +10,7 @@ import { GraduationCap, ShieldCheck, Lock, RefreshCw } from "lucide-react";
 import { AdminSidebar } from "@/components/AdminSidebar";
 import { AdminHeader } from "@/components/AdminHeader";
 import { Navbar } from "@/components/Navbar";
+import { ParentShell } from "@/components/ParentShell";
 import { NotificationDrawer } from "@/components/NotificationDrawer";
 
 interface RouteGuardProps {
@@ -74,8 +75,14 @@ export function RouteGuard({ children }: RouteGuardProps) {
   }, [pathname]);
 
   const isParentRoute = useMemo(() => {
-    return pathname.startsWith("/parent/portal") || pathname.startsWith("/parent/submissions");
+    return (
+      pathname.startsWith("/parent/portal") ||
+      pathname.startsWith("/parent/submissions") ||
+      pathname.startsWith("/parent/settings")
+    );
   }, [pathname]);
+
+  const isParentAuthRoute = useMemo(() => pathname.startsWith("/parent/login"), [pathname]);
 
   const isSettingsRoute = useMemo(() => {
     return pathname.startsWith("/settings");
@@ -86,7 +93,7 @@ export function RouteGuard({ children }: RouteGuardProps) {
   const isAdminLayout = useMemo(() => {
     return (
       isAdminRoute ||
-      ((isSettingsRoute || isHelpRoute) && Boolean(role && role !== "STUDENT"))
+      ((isSettingsRoute || isHelpRoute) && Boolean(role && role !== "STUDENT" && role !== "PARENT"))
     );
   }, [isAdminRoute, isSettingsRoute, isHelpRoute, role]);
 
@@ -134,6 +141,11 @@ export function RouteGuard({ children }: RouteGuardProps) {
     // 2c. Non-parent sessions cannot open parent-only pages
     if (role && role !== "PARENT" && isParentRoute) {
       return role === "STUDENT" ? "/student/portal" : getRoleHomePath(role);
+    }
+
+    // 2d. Parents have their own read-only account page
+    if (role === "PARENT" && (isSettingsRoute || isHelpRoute)) {
+      return "/parent/settings";
     }
 
     // 3. Staff / Faculty attempting to access Student workspace
@@ -185,6 +197,11 @@ export function RouteGuard({ children }: RouteGuardProps) {
 
       if (liveRole === "PARENT" && (isAdminRoute || isStudentRoute)) {
         window.location.replace("/parent/portal");
+        return;
+      }
+
+      if (liveRole === "PARENT" && (isSettingsRoute || isHelpRoute)) {
+        window.location.replace("/parent/settings");
         return;
       }
 
@@ -275,6 +292,16 @@ export function RouteGuard({ children }: RouteGuardProps) {
     return <div className="min-h-screen bg-canvas-soft" aria-hidden="true" />;
   }
 
+  // Dedicated read-only Parent workspace (sidebar + header)
+  if (isParentRoute) {
+    if (!mounted) {
+      return <div className="min-h-screen bg-canvas-soft" aria-hidden="true" />;
+    }
+    if (role === "PARENT") {
+      return <ParentShell>{children}</ParentShell>;
+    }
+  }
+
   // Render Admin Layout for authenticated admin routes & staff viewing /settings
   if (isAdminLayout) {
     return (
@@ -306,6 +333,15 @@ export function RouteGuard({ children }: RouteGuardProps) {
         </div>
 
         <NotificationDrawer />
+      </div>
+    );
+  }
+
+  // Parent sign-in is its own branded screen — never show the marketing "Sign In" header.
+  if (isParentAuthRoute) {
+    return (
+      <div className="min-h-screen bg-canvas-soft text-ink flex flex-col">
+        <main className="flex-1 w-full min-w-0">{children}</main>
       </div>
     );
   }

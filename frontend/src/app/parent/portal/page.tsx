@@ -16,6 +16,7 @@ import {
 import { api, getAuthToken, getStoredUser } from "@/lib/api";
 import { useNotifications } from "@/lib/NotificationContext";
 import { formatExamDate } from "@/lib/dateFormat";
+import { PersonAvatar } from "@/components/PersonAvatar";
 
 function ScoreBar({ value, max, tone = "primary" }: { value?: number | null; max?: number | null; tone?: "primary" | "muted" }) {
   const pct = max && value != null ? Math.max(0, Math.min(100, (Number(value) / Number(max)) * 100)) : 0;
@@ -111,9 +112,16 @@ export default function ParentPortalPage() {
             <GraduationCap className="h-3.5 w-3.5" />
             <span>Parent Portal</span>
           </div>
-          <h1 className="notion-heading-2 text-xl sm:text-2xl text-ink mt-1 truncate">
-            {data?.active_student?.full_name || "Your child's results"}
-          </h1>
+          <div className="flex items-center gap-2.5 mt-1 min-w-0">
+            <PersonAvatar
+              name={data?.active_student?.full_name}
+              src={data?.active_student?.avatar_url}
+              size={38}
+            />
+            <h1 className="notion-heading-2 text-xl sm:text-2xl text-ink truncate">
+              {data?.active_student?.full_name || "Your child's results"}
+            </h1>
+          </div>
           <p className="text-xs text-ink-muted mt-0.5">
             {[data?.active_student?.batch_name, data?.active_student?.branch_name].filter(Boolean).join(" · ") ||
               "Read-only academic view"}
@@ -122,20 +130,6 @@ export default function ParentPortalPage() {
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          {linked.length > 1 && (
-            <select
-              value={studentId || ""}
-              onChange={(e) => handleChildChange(e.target.value)}
-              className="rounded-md border border-hairline bg-surface px-2.5 py-1.5 text-xs text-ink focus:outline-none focus:ring-2 focus:ring-primary/30"
-              aria-label="Switch child"
-            >
-              {linked.map((s: any) => (
-                <option key={s.id} value={s.id}>
-                  {s.full_name}
-                </option>
-              ))}
-            </select>
-          )}
           <button type="button" onClick={() => load(studentId)} className="notion-btn-utility !min-h-8 h-8 px-3 text-xs" title="Refresh">
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
           </button>
@@ -145,6 +139,29 @@ export default function ParentPortalPage() {
           </button>
         </div>
       </div>
+
+      {linked.length > 1 && (
+        <div className="flex items-center gap-2 overflow-x-auto pb-0.5 -mx-1 px-1">
+          {linked.map((s: any) => {
+            const isActive = (studentId || data?.active_student?.id) === s.id;
+            return (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => handleChildChange(s.id)}
+                className={`inline-flex items-center gap-2 rounded-full border px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
+                  isActive
+                    ? "border-primary bg-primary/5 text-ink"
+                    : "border-hairline bg-surface text-ink-secondary hover:text-ink"
+                }`}
+              >
+                <PersonAvatar name={s.full_name} src={s.avatar_url} size={22} />
+                <span>{s.full_name}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* PWA / alert banner */}
       {showInstallCard && permission !== "granted" && (

@@ -723,6 +723,156 @@ def update_student(
     return {"status": "success", **_format_student_dict(student)}
 
 
+@router.post("/batches/{batch_id}/import-parent-phones")
+async def import_parent_phones_excel(
+    batch_id: str,
+    file: UploadFile = File(...),
+    current_user: Dict[str, Any] = Depends(require_branch_manager),
+    db: Session = Depends(get_db),
+):
+    """
+    Bulk-assign guardian mobile numbers to students already on a batch roster.
+
+    Expected columns: a roll number column ("Roll Number") and a guardian column
+    ("Parent Phone" / "Guardian Mobile"). Rows whose roll number is not on this
+    batch, or whose number is invalid, are reported back instead of silently dropped.
+    Existing students are never created or deleted by this endpoint.
+    """
+    from backend.app.db.models import ParentStudent
+
+    if not (file.filename or "").lower().endswith((".xlsx", ".xls")):
+        raise HTTPException(status_code=400, detail="Invalid file format. Please upload an Excel file (.xlsx).")
+
+    batch = db.scalar(select(Batch).where(Batch.id == batch_id))
+    if not batch:
+        raise HTTPException(status_code=404, detail="Batch not found")
+    if not _verify_batch_access(db, current_user, batch):
+        raise HTTPException(status_code=403, detail="Forbidden: batch belongs to another branch/institute.")
+
+    content = await file.read()
+    try:
+        rows = await asyncio.to_thread(_parse_excel_sheet_rows, content)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Could not parse Excel spreadsheet: {str(e)}")
+
+    header_row_idx = None
+    roll_idx = phone_idx = None
+    for idx in range(min(5, len(rows))):
+        header = [str(c).strip().lower() if c is not None else "" for c in rows[idx]]
+        cand_roll = next((i for i, h in enumerate(header) if "roll" in h or "student id" in h), None)
+        cand_phone = next((i for i, h in enumerate(header) if "parent" in h or "guardian" in h), None)
+        if cand_roll is not None and cand_phone is not None:
+            header_row_idx, roll_idx, phone_idx = idx, cand_roll, cand_phone
+            break
+
+    if header_row_idx is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid spreadsheet: expected a 'Roll Number' column and a 'Parent Phone' / 'Guardian Mobile' column.",
+        )
+
+    branch = db.scalar(select(Branch).where(Branch.id == batch.branch_id))
+    institute = db.scalar(select(Institute).where(Institute.id == branch.institute_id)) if branch else None
+    prefix = f"{(institute.code if institute else 'INST').strip().upper()}-{(branch.code if branch else 'BR').strip().upper()}-"
+
+    def _normalized_roll(raw: Any) -> Optional[str]:
+        if raw is None:
+            return None
+        value = str(raw).strip().upper()
+        if not value:
+            return None
+        # A bare sequence number (e.g. "7" or 7.0) is expanded to the branch roll format.
+        if value.endswith(".0"):
+            value = value[:-2]
+        if value.isdigit():
+            return f"{prefix}{int(value):03d}"
+        return value
+
+    updates: Dict[str, str] = {}
+    invalid_rows: List[Dict[str, Any]] = []
+    duplicate_rolls: List[Dict[str, Any]] = []
+
+    for row in rows[header_row_idx + 1:]:
+        if not row or all(c is None or str(c).strip() == "" for c in row):
+            continue
+        roll = _normalized_roll(row[roll_idx] if roll_idx < len(row) else None)
+        if not roll:
+            continue
+        raw_phone = row[phone_idx] if phone_idx < len(row) else None
+        if raw_phone is None or str(raw_phone).strip() == "":
+            # Blank cells never wipe a number that is already on file.
+            continue
+        clean_phone = normalize_phone_number(str(raw_phone))
+        if not clean_phone:
+            invalid_rows.append({
+                "roll_number": roll,
+                "value": str(raw_phone).strip(),
+                "reason": "Not a valid 10-digit mobile number",
+            })
+            continue
+        if roll in updates:
+            duplicate_rolls.append({
+                "roll_number": roll,
+                "reason": "Roll number repeated in the uploaded file",
+            })
+            continue
+        updates[roll] = clean_phone
+
+    if not updates and not invalid_rows and not duplicate_rolls:
+        raise HTTPException(status_code=400, detail="No parent mobile numbers found in this spreadsheet.")
+
+    students = db.scalars(
+        select(Student).where(Student.batch_id == batch_id, Student.roll_number.in_(list(updates.keys())))
+    ).all()
+    by_roll = {s.roll_number: s for s in students}
+
+    now = get_iso_now()
+    updated_count = 0
+    unchanged_count = 0
+    updated_students: List[Dict[str, Any]] = []
+    not_found: List[Dict[str, Any]] = []
+
+    for roll, phone in updates.items():
+        student = by_roll.get(roll)
+        if not student:
+            not_found.append({
+                "roll_number": roll,
+                "reason": "No student with this roll number in the selected batch",
+            })
+            continue
+        if student.parent_phone == phone:
+            unchanged_count += 1
+            continue
+        if student.parent_phone and student.parent_phone != phone:
+            # The outdated number must lose access immediately.
+            db.execute(
+                update(ParentStudent)
+                .where(ParentStudent.student_id == student.id)
+                .values(is_active=0)
+            )
+        student.parent_phone = phone
+        updated_count += 1
+        updated_students.append({
+            "roll_number": roll,
+            "full_name": student.full_name,
+            "parent_phone": phone,
+        })
+
+    batch.updated_at = now
+    db.commit()
+
+    return {
+        "status": "success",
+        "updated_count": updated_count,
+        "unchanged_count": unchanged_count,
+        "updated_students": updated_students,
+        "not_found": not_found,
+        "invalid": invalid_rows,
+        "duplicate_rolls": duplicate_rolls,
+        "message": f"{updated_count} parent mobile number(s) saved.",
+    }
+
+
 def _parse_excel_sheet_rows(content: bytes) -> List[tuple]:
     workbook = openpyxl.load_workbook(io.BytesIO(content), read_only=True, data_only=True)
     try:

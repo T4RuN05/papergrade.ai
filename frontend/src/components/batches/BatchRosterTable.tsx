@@ -12,6 +12,7 @@ import {
   Loader2,
   FileDown,
   Copy,
+  Upload,
 } from "lucide-react";
 import { Skeleton } from "@/components/ui";
 
@@ -39,7 +40,8 @@ interface BatchRosterTableProps {
   onDeleteStudent: (studentId: string, studentName: string) => void;
   deletingBatch?: boolean;
   deletingStudentId?: string | null;
-  onUpdateParentPhone?: (studentId: string, phone: string) => Promise<void>;
+  onEditParentPhone?: (student: StudentItem) => void;
+  onBulkParentPhonesClick?: () => void;
   onDownloadInvitesPdf?: () => void;
   onCopyInvitesCaption?: () => void;
 }
@@ -56,12 +58,11 @@ export function BatchRosterTable({
   onDeleteStudent,
   deletingBatch = false,
   deletingStudentId = null,
-  onUpdateParentPhone,
+  onEditParentPhone,
+  onBulkParentPhonesClick,
   onDownloadInvitesPdf,
   onCopyInvitesCaption,
 }: BatchRosterTableProps) {
-  const [parentPhoneDrafts, setParentPhoneDrafts] = useState<Record<string, string>>({});
-  const [savingParentId, setSavingParentId] = useState<string | null>(null);
   const filteredStudents = useMemo(() => {
     if (!studentSearch.trim()) return students;
     const q = studentSearch.toLowerCase();
@@ -82,23 +83,6 @@ export function BatchRosterTable({
     () => students.filter((s) => s.parent_registered).length,
     [students]
   );
-
-  const commitParentPhone = async (studentId: string) => {
-    const draft = parentPhoneDrafts[studentId];
-    if (draft === undefined || !onUpdateParentPhone) return;
-    const clean = draft.replace(/\D/g, "").slice(0, 10);
-    setSavingParentId(studentId);
-    try {
-      await onUpdateParentPhone(studentId, clean);
-      setParentPhoneDrafts((prev) => {
-        const next = { ...prev };
-        delete next[studentId];
-        return next;
-      });
-    } finally {
-      setSavingParentId(null);
-    }
-  };
 
   if (!selectedBatch) {
     return (
@@ -148,6 +132,18 @@ export function BatchRosterTable({
             <FileSpreadsheet className="h-3.5 w-3.5 text-ink-secondary shrink-0" />
             <span>Import Excel</span>
           </button>
+
+          {onBulkParentPhonesClick && (
+            <button
+              type="button"
+              onClick={onBulkParentPhonesClick}
+              className="notion-btn-utility justify-center text-xs"
+              title="Bulk update parent mobiles from Excel"
+            >
+              <Upload className="h-3.5 w-3.5 text-primary shrink-0" />
+              <span>Parent Phones</span>
+            </button>
+          )}
 
           {onDownloadInvitesPdf && (
             <button
@@ -285,10 +281,16 @@ export function BatchRosterTable({
                         <span className={`w-1.5 h-1.5 rounded-full ${isClaimed ? "bg-emerald-500" : "bg-ink-faint"}`} />
                         {isClaimed ? "Claimed" : "Unclaimed"}
                       </span>
-                      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-canvas-soft border border-hairline text-ink-secondary">
+                      <button
+                        type="button"
+                        onClick={() => onEditParentPhone?.(stu)}
+                        disabled={!onEditParentPhone}
+                        title="Manage parent portal access"
+                        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-canvas-soft border border-hairline text-ink-secondary hover:border-primary hover:text-ink transition-colors cursor-pointer disabled:cursor-default"
+                      >
                         <span className={`w-1.5 h-1.5 rounded-full ${stu.parent_registered ? "bg-emerald-500" : "bg-ink-faint"}`} />
                         {stu.parent_registered ? "Parent linked" : stu.parent_phone ? `Parent ${stu.parent_phone}` : "No parent phone"}
-                      </span>
+                      </button>
                     </div>
                   </div>
                   <button
@@ -321,7 +323,6 @@ export function BatchRosterTable({
                 <th className="px-4 py-3 bg-canvas-soft">Roll Number</th>
                 <th className="px-4 py-3 bg-canvas-soft">Student Name</th>
                 <th className="px-4 py-3 bg-canvas-soft">PWA Status</th>
-                <th className="px-4 py-3 bg-canvas-soft">Parent Phone</th>
                 <th className="px-4 py-3 bg-canvas-soft">Parent Portal</th>
                 <th className="px-4 py-3 text-right bg-canvas-soft">Action</th>
               </tr>
@@ -340,9 +341,6 @@ export function BatchRosterTable({
                       <Skeleton className="h-5 w-24 rounded-full" />
                     </td>
                     <td className="px-4 py-3">
-                      <Skeleton className="h-3.5 w-24" />
-                    </td>
-                    <td className="px-4 py-3">
                       <Skeleton className="h-5 w-20 rounded-full" />
                     </td>
                     <td className="px-4 py-3 text-right">
@@ -353,7 +351,7 @@ export function BatchRosterTable({
               ) : filteredStudents.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={6}
+                    colSpan={5}
                     className="px-4 py-12 text-center text-ink-muted space-y-1"
                   >
                     <p className="font-semibold text-ink">No students found.</p>
@@ -385,47 +383,24 @@ export function BatchRosterTable({
                         </span>
                       </td>
                       <td className="px-4 py-3">
-                        <div className="flex items-center gap-1.5">
-                          <input
-                            value={
-                              parentPhoneDrafts[stu.id] !== undefined
-                                ? parentPhoneDrafts[stu.id]
-                                : stu.parent_phone || ""
-                            }
-                            onChange={(e) =>
-                              setParentPhoneDrafts((prev) => ({
-                                ...prev,
-                                [stu.id]: e.target.value.replace(/\D/g, "").slice(0, 10),
-                              }))
-                            }
-                            onBlur={() => commitParentPhone(stu.id)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-                            }}
-                            disabled={!onUpdateParentPhone || savingParentId === stu.id}
-                            type="tel"
-                            inputMode="numeric"
-                            maxLength={10}
-                            placeholder="Add number"
-                            className="w-28 rounded-md border border-hairline bg-surface px-2 py-1 font-mono text-[11px] text-ink placeholder:text-ink-faint focus:outline-none focus:ring-2 focus:ring-primary/30 disabled:opacity-60"
-                          />
-                          {savingParentId === stu.id && (
-                            <Loader2 className="h-3 w-3 animate-spin text-ink-muted" />
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3">
-                        {stu.parent_registered ? (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50/60 dark:bg-[#10241a] border border-hairline text-emerald-700 dark:text-emerald-300">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                            Active
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-canvas-soft border border-hairline text-ink-muted">
-                            <span className="w-1.5 h-1.5 rounded-full bg-ink-faint" />
-                            Not joined
-                          </span>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => onEditParentPhone?.(stu)}
+                          disabled={!onEditParentPhone}
+                          title={
+                            stu.parent_phone
+                              ? `Manage parent portal access · ${stu.parent_phone}`
+                              : "Manage parent portal access"
+                          }
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium border border-hairline transition-colors cursor-pointer disabled:cursor-default ${
+                            stu.parent_registered
+                              ? "bg-emerald-50/60 dark:bg-[#10241a] text-emerald-700 dark:text-emerald-300 hover:border-emerald-400"
+                              : "bg-canvas-soft text-ink-muted hover:border-primary hover:text-ink"
+                          }`}
+                        >
+                          <span className={`w-1.5 h-1.5 rounded-full ${stu.parent_registered ? "bg-emerald-500" : "bg-ink-faint"}`} />
+                          {stu.parent_registered ? "Active" : stu.parent_phone ? "Not joined" : "Not set"}
+                        </button>
                       </td>
                       <td className="px-4 py-3 text-right">
                         <button

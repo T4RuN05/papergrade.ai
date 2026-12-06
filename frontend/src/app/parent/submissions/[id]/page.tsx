@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { AlertTriangle, ArrowLeft, CheckCircle2, Clock, Download, ShieldCheck, X } from "lucide-react";
@@ -29,12 +29,6 @@ export default function ParentSubmissionViewerPage() {
   const { data: submission, isLoading, error } = useSubmissionDetail(submissionId);
   const [selectedAnswer, setSelectedAnswer] = useState<GradedAnswer | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
-
-  useEffect(() => {
-    if (submission?.answers?.length && !selectedAnswer) {
-      setSelectedAnswer(submission.answers[0]);
-    }
-  }, [submission?.id, submission?.answers, selectedAnswer]);
 
   const answers: GradedAnswer[] = submission?.answers || [];
   const pct = Number(submission?.percentage || 0);
