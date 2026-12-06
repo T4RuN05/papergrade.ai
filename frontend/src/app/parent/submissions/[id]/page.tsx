@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { AlertTriangle, ArrowLeft, CheckCircle2, Clock, Download, ShieldCheck, X } from "lucide-react";
@@ -8,6 +8,8 @@ import dynamic from "next/dynamic";
 import { api } from "@/lib/api";
 import { formatExamDate, resolveExamDate } from "@/lib/dateFormat";
 import { useSubmissionDetail } from "@/lib/queries";
+import { useSlideDrawer } from "@/hooks/useSlideDrawer";
+import { useDrawerDrag } from "@/hooks/useDrawerDrag";
 import { GradedAnswer } from "@/lib/types";
 import {
   ButtonUtility,
@@ -28,7 +30,23 @@ export default function ParentSubmissionViewerPage() {
 
   const { data: submission, isLoading, error } = useSubmissionDetail(submissionId);
   const [selectedAnswer, setSelectedAnswer] = useState<GradedAnswer | null>(null);
+  const [displayAnswer, setDisplayAnswer] = useState<GradedAnswer | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
+
+  const { isRendered: drawerRendered, isVisible: drawerVisible } = useSlideDrawer(
+    Boolean(selectedAnswer),
+    340
+  );
+  const { sheetRef, backdropRef, handleProps, resetStyles } = useDrawerDrag({
+    onClose: () => setSelectedAnswer(null),
+  });
+
+  useEffect(() => {
+    if (selectedAnswer) {
+      setDisplayAnswer(selectedAnswer);
+      resetStyles();
+    }
+  }, [selectedAnswer, resetStyles]);
 
   const answers: GradedAnswer[] = submission?.answers || [];
   const pct = Number(submission?.percentage || 0);
@@ -230,14 +248,33 @@ export default function ParentSubmissionViewerPage() {
         </div>
       </div>
 
-      {selectedAnswer && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 p-0 sm:p-4" onClick={() => setSelectedAnswer(null)}>
+      {drawerRendered && displayAnswer && (
+        <div
+          ref={backdropRef}
+          className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 p-0 sm:p-4 transition-opacity duration-[340ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            drawerVisible ? "opacity-100" : "opacity-0 pointer-events-none"
+          }`}
+          onClick={() => setSelectedAnswer(null)}
+        >
           <div
-            className="w-full sm:max-w-lg max-h-[85vh] overflow-y-auto rounded-t-xl sm:rounded-lg bg-surface border border-hairline shadow-xl p-4 space-y-3"
+            ref={sheetRef}
+            className={`w-full sm:max-w-lg max-h-[85vh] overflow-y-auto rounded-t-xl sm:rounded-lg bg-surface border border-hairline shadow-xl p-4 space-y-3 transition-all duration-[340ms] ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform ${
+              drawerVisible
+                ? "translate-y-0 sm:scale-100 opacity-100"
+                : "translate-y-full sm:translate-y-4 sm:scale-95 opacity-0"
+            }`}
             onClick={(e) => e.stopPropagation()}
           >
+            {/* Mobile Drawer Drag Handle Pill */}
+            <div
+              {...handleProps}
+              className="sm:hidden flex justify-center pt-0.5 pb-1.5 cursor-grab active:cursor-grabbing touch-none"
+            >
+              <div className="w-10 h-1 rounded-full bg-hairline" />
+            </div>
+
             <div className="flex items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold text-ink">Question {selectedAnswer.question_id}</h3>
+              <h3 className="text-sm font-semibold text-ink">Question {displayAnswer.question_id}</h3>
               <button type="button" onClick={() => setSelectedAnswer(null)} className="p-1 text-ink-muted hover:text-ink" aria-label="Close">
                 <X className="h-4 w-4" />
               </button>
@@ -245,50 +282,83 @@ export default function ParentSubmissionViewerPage() {
 
             <div className="flex items-center gap-3 text-xs">
               <span className="font-mono tabular-nums font-semibold text-ink">
-                {Number(selectedAnswer.awarded_marks || 0).toFixed(1)} / {Number(selectedAnswer.max_marks || 0).toFixed(1)}
+                {Number(displayAnswer.awarded_marks || 0).toFixed(1)} / {Number(displayAnswer.max_marks || 0).toFixed(1)}
               </span>
-              {selectedAnswer.page_number ? (
-                <span className="text-ink-muted">Page {selectedAnswer.page_number}</span>
+              {displayAnswer.page_number ? (
+                <span className="text-ink-muted">Page {displayAnswer.page_number}</span>
               ) : null}
             </div>
 
-            {selectedAnswer.question_text && (
+            {displayAnswer.question_text && (
               <div className="text-xs text-ink-secondary">
                 <p className="text-[11px] font-semibold text-ink-muted uppercase tracking-wide mb-1">Question</p>
-                {selectedAnswer.question_text}
+                {displayAnswer.question_text}
               </div>
             )}
 
             <div className="text-xs text-ink-secondary">
               <p className="text-[11px] font-semibold text-ink-muted uppercase tracking-wide mb-1">Evaluation</p>
-              {selectedAnswer.grading_rationale || "Evaluated against the approved rubric."}
+              {displayAnswer.grading_rationale || "Evaluated against the approved rubric."}
             </div>
 
-            {selectedAnswer.criterion_scores?.length > 0 && (
-              <div className="space-y-1">
-                <p className="text-[11px] font-semibold text-ink-muted uppercase tracking-wide">Rubric breakdown</p>
-                {selectedAnswer.criterion_scores.map((c: any, idx: number) => (
-                  <div key={c.id || idx} className="flex items-center justify-between gap-2 text-xs border-t border-hairline pt-1">
-                    <span className="text-ink-secondary truncate">{c.criterion_name || c.name || c.criterion_id || `Criterion ${idx + 1}`}</span>
-                    <span className="font-mono tabular-nums text-ink shrink-0">
-                      {Number(c.awarded_marks || 0).toFixed(1)} / {Number(c.max_marks || 0).toFixed(1)}
-                    </span>
-                  </div>
-                ))}
+            {displayAnswer.criterion_scores?.length > 0 && (
+              <div className="space-y-2">
+                <p className="text-[11px] font-semibold text-ink-muted uppercase tracking-wide">
+                  Criteria-wise Evaluation
+                </p>
+                <div className="space-y-1.5">
+                  {displayAnswer.criterion_scores.map((c: any, idx: number) => {
+                    const awarded = Number(c.awarded_marks ?? 0);
+                    const max = Number(c.max_marks ?? 0);
+                    const isFull = max > 0 && awarded >= max;
+                    const label =
+                      c.criterion_name ||
+                      c.name ||
+                      c.description ||
+                      c.criterion_id ||
+                      `Criterion ${idx + 1}`;
+                    const detail =
+                      c.description && c.description !== label ? c.description : null;
+                    const evidence = c.evidence || c.feedback || null;
+                    return (
+                      <div
+                        key={c.id || idx}
+                        className="rounded-md border border-hairline bg-canvas-soft p-2.5 space-y-1 text-xs"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="font-medium text-ink leading-snug">{label}</span>
+                          <span
+                            className={`font-mono tabular-nums font-semibold shrink-0 px-1.5 py-0.5 rounded text-[11px] ${
+                              isFull
+                                ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                                : "bg-amber-500/10 text-amber-600 dark:text-amber-400"
+                            }`}
+                          >
+                            {awarded.toFixed(1)} / {max.toFixed(1)}
+                          </span>
+                        </div>
+                        {detail && <p className="text-[11px] text-ink-muted leading-snug">{detail}</p>}
+                        {evidence && (
+                          <p className="text-[11px] text-ink-secondary leading-snug">{evidence}</p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             )}
 
-            {selectedAnswer.revaluation && (
+            {displayAnswer.revaluation && (
               <div className="rounded-md border border-hairline bg-canvas-soft p-2.5 text-[11px] text-ink-secondary space-y-0.5">
                 <p className="font-semibold text-ink flex items-center gap-1.5">
-                  {selectedAnswer.revaluation.status === "RESOLVED" ? (
+                  {displayAnswer.revaluation.status === "RESOLVED" ? (
                     <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
                   ) : (
                     <Clock className="h-3.5 w-3.5 text-amber-500" />
                   )}
-                  Revaluation {selectedAnswer.revaluation.status?.replace("_", " ").toLowerCase()}
+                  Revaluation {displayAnswer.revaluation.status?.replace("_", " ").toLowerCase()}
                 </p>
-                {selectedAnswer.revaluation.reviewer_notes && <p>{selectedAnswer.revaluation.reviewer_notes}</p>}
+                {displayAnswer.revaluation.reviewer_notes && <p>{displayAnswer.revaluation.reviewer_notes}</p>}
               </div>
             )}
 

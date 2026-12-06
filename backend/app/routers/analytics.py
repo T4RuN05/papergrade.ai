@@ -154,3 +154,146 @@ def get_exam_benchmarks(
             for r in records
         ]
     }
+
+
+# ---------------------------------------------------------------------------
+# Multi-Role Academic Analytics & Cached AI Overview (Layers 1 & 2)
+# ---------------------------------------------------------------------------
+from fastapi import Query
+from sqlalchemy import select as sa_select
+from backend.app.db.session import get_session
+from backend.app.db.models import Exam as ExamModel, Student as StudentModel
+from backend.app.services import analytics_service
+from backend.app.services.auth import get_current_user
+
+
+@router.get("/student")
+def get_student_analytics_endpoint(
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    if current_user.get("role") != "STUDENT":
+        raise HTTPException(status_code=403, detail="Student access required")
+    with get_session() as db:
+        stu = db.scalar(sa_select(StudentModel).where(StudentModel.user_id == current_user["id"]))
+        if not stu:
+            raise HTTPException(status_code=404, detail="Student profile not found")
+        return analytics_service.get_student_analytics(db, stu.id)
+
+
+@router.get("/parent")
+def get_parent_analytics_endpoint(
+    student_id: str = Query(...),
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    if current_user.get("role") != "PARENT":
+        raise HTTPException(status_code=403, detail="Parent access required")
+    with get_session() as db:
+        try:
+            return analytics_service.get_parent_analytics(db, current_user["id"], student_id)
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc))
+
+
+@router.get("/branch")
+def get_branch_analytics_endpoint(
+    branch_id: Optional[str] = Query(None),
+    batch_id: Optional[str] = Query(None),
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    role = current_user.get("role")
+    if role not in ("BRANCH_MANAGER", "INSTITUTE_DIRECTOR", "ROOT_ADMIN"):
+        raise HTTPException(status_code=403, detail="Staff access required")
+    target_branch = branch_id or current_user.get("branch_id")
+    if role == "BRANCH_MANAGER" and branch_id and branch_id != current_user.get("branch_id"):
+        raise HTTPException(status_code=403, detail="Cannot access another branch")
+    if not target_branch:
+        raise HTTPException(status_code=400, detail="branch_id is required")
+    institute_id = current_user.get("institute_id")
+    with get_session() as db:
+        if not institute_id:
+            from backend.app.db.models import Branch as BranchModel
+            br = db.scalar(sa_select(BranchModel).where(BranchModel.id == target_branch))
+            institute_id = br.institute_id if br else ""
+        return analytics_service.get_branch_analytics(db, institute_id, target_branch, batch_id=batch_id)
+
+
+@router.get("/exam/{exam_id}/item-analysis")
+def get_exam_item_analysis_endpoint(
+    exam_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    role = current_user.get("role")
+    if role not in ("BRANCH_MANAGER", "INSTITUTE_DIRECTOR", "ROOT_ADMIN"):
+        raise HTTPException(status_code=403, detail="Staff access required")
+    with get_session() as db:
+        ex = db.scalar(sa_select(ExamModel).where(ExamModel.id == exam_id))
+        if not ex:
+            raise HTTPException(status_code=404, detail="Exam not found")
+        if role == "BRANCH_MANAGER" and ex.branch_id != current_user.get("branch_id"):
+            raise HTTPException(status_code=403, detail="Cannot access another branch's exam")
+        if role == "INSTITUTE_DIRECTOR" and ex.institute_id != current_user.get("institute_id"):
+            raise HTTPException(status_code=403, detail="Cannot access another institute's exam")
+        res = analytics_service.get_exam_item_analysis(db, exam_id)
+        db.commit()
+        return res
+
+
+@router.get("/executive")
+def get_executive_analytics_endpoint(
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    role = current_user.get("role")
+    if role not in ("INSTITUTE_DIRECTOR", "ROOT_ADMIN"):
+        raise HTTPException(status_code=403, detail="Director or Root Admin access required")
+    inst_id = current_user.get("institute_id")
+    if not inst_id:
+        raise HTTPException(status_code=400, detail="institute_id is required")
+    with get_session() as db:
+        return analytics_service.get_executive_analytics(db, inst_id)
+
+
+@router.get("/ai-overview")
+def get_ai_overview_endpoint(
+    scope_type: str = Query(...),
+    scope_id: str = Query(...),
+    exam_id: Optional[str] = Query(None),
+    lang: str = Query("en"),
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    role = current_user.get("role")
+    with get_session() as db:
+        inst_id = current_user.get("institute_id") or ""
+        if role == "STUDENT":
+            stu = db.scalar(sa_select(StudentModel).where(StudentModel.user_id == current_user["id"]))
+            if not stu:
+                raise HTTPException(status_code=404, detail="Student profile not found")
+            payload = analytics_service.get_student_analytics(db, stu.id)
+            inst_id = stu.institute_id
+            scope_id = stu.id
+        elif role == "PARENT":
+            try:
+                payload = analytics_service.get_parent_analytics(db, current_user["id"], scope_id)
+            except PermissionError as exc:
+                raise HTTPException(status_code=403, detail=str(exc))
+            stu = db.scalar(sa_select(StudentModel).where(StudentModel.id == scope_id))
+            inst_id = stu.institute_id if stu else inst_id
+        elif role in ("BRANCH_MANAGER", "INSTITUTE_DIRECTOR", "ROOT_ADMIN"):
+            if scope_type == "INSTITUTE_WEEKLY":
+                if role not in ("INSTITUTE_DIRECTOR", "ROOT_ADMIN"):
+                    raise HTTPException(status_code=403, detail="Director access required")
+                payload = analytics_service.get_executive_analytics(db, inst_id)
+            else:
+                target_branch = scope_id or current_user.get("branch_id") or ""
+                payload = analytics_service.get_branch_analytics(db, inst_id, target_branch)
+        else:
+            raise HTTPException(status_code=403, detail="Unauthorized role")
+
+        return analytics_service.get_or_generate_ai_overview(
+            db,
+            institute_id=inst_id,
+            scope_type=scope_type,
+            scope_id=scope_id,
+            exam_id=exam_id,
+            lang=lang,
+            payload=payload,
+        )

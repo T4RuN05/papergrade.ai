@@ -2018,4 +2018,57 @@ export const api = {
     if (!resp.ok) throw new Error(`Failed to fetch email logs: ${resp.status}`);
     return resp.json();
   },
+
+  async getStudentAnalytics(): Promise<any> {
+    const res = await fetch(`${API_BASE}/api/analytics/student`, { headers: getAuthHeaders() });
+    return safeJson(res, "Failed to load student analytics");
+  },
+
+  async getParentAnalytics(studentId: string): Promise<any> {
+    const res = await fetch(
+      `${API_BASE}/api/analytics/parent?student_id=${encodeURIComponent(studentId)}`,
+      { headers: getAuthHeaders() }
+    );
+    return safeJson(res, "Failed to load parent analytics");
+  },
+
+  async getBranchAnalytics(branchId?: string, batchId?: string): Promise<any> {
+    const qs = new URLSearchParams();
+    if (branchId) qs.set("branch_id", branchId);
+    if (batchId) qs.set("batch_id", batchId);
+    const res = await fetch(`${API_BASE}/api/analytics/branch${qs.toString() ? `?${qs}` : ""}`, {
+      headers: getAuthHeaders(),
+    });
+    return safeJson(res, "Failed to load branch analytics");
+  },
+
+  async getExamItemAnalysis(examId: string): Promise<any> {
+    const res = await fetch(`${API_BASE}/api/analytics/exam/${examId}/item-analysis`, {
+      headers: getAuthHeaders(),
+    });
+    return safeJson(res, "Failed to load exam item analysis");
+  },
+
+  async getExecutiveAnalytics(): Promise<any> {
+    const res = await fetch(`${API_BASE}/api/analytics/executive`, { headers: getAuthHeaders() });
+    return safeJson(res, "Failed to load executive analytics");
+  },
+
+  async getAiOverview(params: {
+    scope_type: string;
+    scope_id: string;
+    exam_id?: string;
+    lang?: string;
+  }): Promise<any> {
+    const qs = new URLSearchParams({
+      scope_type: params.scope_type,
+      scope_id: params.scope_id,
+      lang: params.lang || "en",
+    });
+    if (params.exam_id) qs.set("exam_id", params.exam_id);
+    const res = await fetch(`${API_BASE}/api/analytics/ai-overview?${qs}`, {
+      headers: getAuthHeaders(),
+    });
+    return safeJson(res, "Failed to load AI overview");
+  },
 };

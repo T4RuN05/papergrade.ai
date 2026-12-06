@@ -62,6 +62,11 @@ from backend.app.db.models.byos import (
     PublishedDocumentArchive,
 )
 
+from backend.app.db.models.analytics import (
+    ExamAnalyticsSnapshot,
+    AnalyticsAiSummary,
+)
+
 __all__ = [
     "Base",
     "TimestampMixin",
@@ -107,5 +112,8 @@ __all__ = [
     "UserQuotaSetting",
     "ExperimentBenchmark",
     "EmailLog",
+    # Analytics
+    "ExamAnalyticsSnapshot",
+    "AnalyticsAiSummary",
 ]
 

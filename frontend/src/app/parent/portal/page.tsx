@@ -128,16 +128,6 @@ export default function ParentPortalPage() {
             {userName ? ` · ${userName}` : ""}
           </p>
         </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          <button type="button" onClick={() => load(studentId)} className="notion-btn-utility !min-h-8 h-8 px-3 text-xs" title="Refresh">
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-          </button>
-          <button type="button" onClick={handleSignOut} className="notion-btn-utility !min-h-8 h-8 px-3 text-xs">
-            <LogOut className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Sign out</span>
-          </button>
-        </div>
       </div>
 
       {linked.length > 1 && (

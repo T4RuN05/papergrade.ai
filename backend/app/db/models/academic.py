@@ -40,6 +40,7 @@ class Exam(Base, UpdatedTimestampMixin):
     realtime_engine: Mapped[str] = mapped_column(
         Text, nullable=False, default="GEMINI_POOL", server_default="'GEMINI_POOL'"
     )
+    chapter_tags: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     # Relationships
     institute: Mapped[Optional["Institute"]] = relationship("Institute")

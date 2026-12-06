@@ -1,0 +1,684 @@
+"""Multi-Role Analytics & Cached AI Overview Service (Layers 1 & 2).
+
+Layer 1: Deterministic SQL/Python analytics (0 LLM cost) reading only permanent
+         relational tables (safe after the 15-day PDF & region purge).
+Layer 2: Hash-cached AI Overview briefings in `analytics_ai_summaries`.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import math
+import statistics
+import uuid
+from collections import defaultdict
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional, Tuple
+
+from sqlalchemy import desc, func, select
+from sqlalchemy.orm import Session
+
+from backend.app.db.base import get_iso_now
+from backend.app.db.models import (
+    Answer,
+    Batch,
+    Branch,
+    CriterionScore,
+    Exam,
+    ExamAnalyticsSnapshot,
+    ExamBatch,
+    AnalyticsAiSummary,
+    ParentStudent,
+    RevaluationRequest,
+    Student,
+    Submission,
+)
+
+logger = logging.getLogger(__name__)
+
+CONCEPT_SKILLS = {"FORMULA_RECALL", "CONCEPT_EXPLANATION", "TERMINOLOGY", "ASSUMPTIONS_GIVEN_DATA"}
+EXECUTION_SKILLS = {"SUBSTITUTION_CALC", "ALGEBRAIC_STEPS", "UNIT_HANDLING", "FINAL_ANSWER", "MCQ_SELECTION"}
+PRESENTATION_SKILLS = {"DIAGRAM_LABELING", "STRUCTURE_PRESENTATION", "OTHER"}
+
+
+def _sha256_json(payload: Any) -> str:
+    raw = json.dumps(payload, sort_keys=True, default=str, ensure_ascii=False)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _parse_iso(ts: Optional[str]) -> Optional[datetime]:
+    if not ts:
+        return None
+    try:
+        return datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    except Exception:
+        return None
+
+
+def _compute_stats_from_submissions(
+    db: Session,
+    exam: Exam,
+    submissions: List[Submission],
+    enrolled_count: int,
+) -> Dict[str, Any]:
+    n = len(submissions)
+    total_marks = float(exam.total_marks or 0.0) or 1.0
+    pcts = sorted(
+        round(min(100.0, max(0.0, (float(s.total_awarded_marks or 0.0) / total_marks) * 100.0)), 2)
+        for s in submissions
+    )
+
+    mean_pct = round(sum(pcts) / n, 2) if n else 0.0
+    median_pct = round(statistics.median(pcts), 2) if n else 0.0
+    std_dev_pct = round(statistics.pstdev(pcts), 2) if n > 1 else 0.0
+    pass_pct = round((sum(1 for p in pcts if p >= 40.0) / n) * 100.0, 2) if n else 0.0
+
+    bands = {"lt40": 0, "40_60": 0, "60_80": 0, "80_plus": 0}
+    for p in pcts:
+        if p < 40.0:
+            bands["lt40"] += 1
+        elif p < 60.0:
+            bands["40_60"] += 1
+        elif p < 80.0:
+            bands["60_80"] += 1
+        else:
+            bands["80_plus"] += 1
+
+    sub_ids = [s.id for s in submissions]
+    answers = (
+        db.scalars(select(Answer).where(Answer.submission_id.in_(sub_ids))).all()
+        if sub_ids
+        else []
+    )
+    ans_ids = [a.id for a in answers]
+    criteria = (
+        db.scalars(select(CriterionScore).where(CriterionScore.answer_id.in_(ans_ids))).all()
+        if ans_ids
+        else []
+    )
+
+    # Per-question stats: Difficulty p_q and Discrimination D_q (Kelley 27% when n >= 10)
+    sub_score_map = {s.id: float(s.total_awarded_marks or 0.0) for s in submissions}
+    sorted_subs = sorted(submissions, key=lambda s: sub_score_map[s.id], reverse=True)
+    k = max(1, math.floor(0.27 * n)) if n >= 10 else 0
+    upper_ids = {s.id for s in sorted_subs[:k]} if k else set()
+    lower_ids = {s.id for s in sorted_subs[-k:]} if k else set()
+
+    q_groups: Dict[str, List[Answer]] = defaultdict(list)
+    for a in answers:
+        q_groups[a.question_id].append(a)
+
+    question_stats: List[Dict[str, Any]] = []
+    for qid, q_ans in sorted(q_groups.items()):
+        max_m = max((float(a.max_marks or 0.0) for a in q_ans), default=0.0) or 1.0
+        sum_awarded = sum(float(a.awarded_marks or 0.0) for a in q_ans)
+        skip_cnt = sum(1 for a in q_ans if int(a.is_missing or 0) == 1)
+        p_q = round(min(1.0, max(0.0, sum_awarded / (max(1, n) * max_m))), 3)
+        skip_rate = round((skip_cnt / max(1, n)) * 100.0, 1)
+
+        d_q: Optional[float] = None
+        if n >= 10 and k > 0:
+            u_vals = [float(a.awarded_marks or 0.0) for a in q_ans if a.submission_id in upper_ids]
+            l_vals = [float(a.awarded_marks or 0.0) for a in q_ans if a.submission_id in lower_ids]
+            u_avg = (sum(u_vals) / k) if u_vals else 0.0
+            l_avg = (sum(l_vals) / k) if l_vals else 0.0
+            d_q = round(max(-1.0, min(1.0, (u_avg - l_avg) / max_m)), 3)
+
+        question_stats.append({
+            "question_id": qid,
+            "max_marks": max_m,
+            "difficulty_p": p_q,
+            "discrimination_d": d_q,
+            "skip_rate_pct": skip_rate,
+            "ambiguous_flag": bool(d_q is not None and d_q < 0.15),
+        })
+
+    # Per-criterion failure rate
+    c_groups: Dict[str, List[CriterionScore]] = defaultdict(list)
+    for c in criteria:
+        key = f"{c.criterion_id}:{c.criterion_name or c.description or ''}"
+        c_groups[key].append(c)
+
+    criterion_stats: List[Dict[str, Any]] = []
+    for key, c_list in c_groups.items():
+        cid, _, cname = key.partition(":")
+        fail_cnt = sum(
+            1
+            for c in c_list
+            if float(c.awarded_marks or 0.0) < 0.5 * float(c.max_marks or 0.0)
+        )
+        fail_rate = round((fail_cnt / max(1, n)) * 100.0, 1)
+        criterion_stats.append({
+            "criterion_id": cid,
+            "criterion_name": cname or cid,
+            "failure_rate_pct": fail_rate,
+            "attempts": len(c_list),
+        })
+    criterion_stats.sort(key=lambda x: x["failure_rate_pct"], reverse=True)
+
+    # Integrity stats
+    needs_review_cnt = sum(1 for a in answers if int(a.needs_review or 0) == 1)
+    revals = (
+        db.scalars(select(RevaluationRequest).where(RevaluationRequest.submission_id.in_(sub_ids))).all()
+        if sub_ids
+        else []
+    )
+    resolved_revals = [r for r in revals if r.status == "RESOLVED"]
+    upheld_cnt = sum(
+        1
+        for r in resolved_revals
+        if r.revised_marks is not None and r.original_marks is not None and r.revised_marks > r.original_marks
+    )
+
+    integrity_stats = {
+        "needs_review_answers": needs_review_cnt,
+        "revaluation_total": len(revals),
+        "revaluation_resolved": len(resolved_revals),
+        "revaluation_upheld_pct": round((upheld_cnt / len(resolved_revals)) * 100.0, 1) if resolved_revals else 0.0,
+    }
+
+    hash_input = {
+        "exam_id": exam.id,
+        "n": n,
+        "scores": [(s.id, float(s.total_awarded_marks or 0.0), s.updated_at) for s in sorted_subs],
+        "revals": [(r.id, r.status, r.revised_marks) for r in revals],
+    }
+    return {
+        "enrolled_count": enrolled_count,
+        "submitted_count": n,
+        "mean_pct": mean_pct,
+        "median_pct": median_pct,
+        "std_dev_pct": std_dev_pct,
+        "pass_pct": pass_pct,
+        "score_bands": bands,
+        "question_stats": question_stats,
+        "criterion_stats": criterion_stats[:20],
+        "integrity_stats": integrity_stats,
+        "data_hash": _sha256_json(hash_input),
+    }
+
+
+def compute_exam_snapshot(db: Session, exam_id: str) -> Optional[ExamAnalyticsSnapshot]:
+    """Compute and upsert the exam-wide snapshot in `exam_analytics_snapshots`."""
+    exam = db.scalar(select(Exam).where(Exam.id == exam_id))
+    if not exam:
+        return None
+
+    submissions = db.scalars(
+        select(Submission)
+        .where(Submission.exam_id == exam_id)
+        .where(Submission.status.in_(["COMPLETED", "GRADED_OK", "SUBMITTED"]))
+    ).all()
+
+    eb_batches = db.scalars(select(ExamBatch.batch_id).where(ExamBatch.exam_id == exam_id)).all()
+    if eb_batches:
+        enrolled_count = (
+            db.scalar(
+                select(func.count(Student.id))
+                .where(Student.batch_id.in_(eb_batches))
+                .where(Student.is_active == 1)
+            )
+            or 0
+        )
+    else:
+        enrolled_count = (
+            db.scalar(
+                select(func.count(Student.id))
+                .where(Student.branch_id == exam.branch_id)
+                .where(Student.is_active == 1)
+            )
+            or 0
+        )
+
+    stats = _compute_stats_from_submissions(db, exam, submissions, enrolled_count)
+    now = get_iso_now()
+
+    snap = db.scalar(
+        select(ExamAnalyticsSnapshot)
+        .where(ExamAnalyticsSnapshot.exam_id == exam_id)
+        .where(ExamAnalyticsSnapshot.scope_key == "ALL")
+    )
+    if not snap:
+        snap = ExamAnalyticsSnapshot(
+            id=f"eas_{uuid.uuid4().hex[:12]}",
+            exam_id=exam_id,
+            institute_id=exam.institute_id,
+            branch_id=exam.branch_id,
+            batch_id=None,
+            scope_key="ALL",
+            computed_at=now,
+            score_bands_json="{}",
+            question_stats_json="[]",
+            criterion_stats_json="[]",
+            integrity_stats_json="{}",
+            data_hash=stats["data_hash"],
+        )
+        db.add(snap)
+
+    snap.enrolled_count = stats["enrolled_count"]
+    snap.submitted_count = stats["submitted_count"]
+    snap.mean_pct = stats["mean_pct"]
+    snap.median_pct = stats["median_pct"]
+    snap.std_dev_pct = stats["std_dev_pct"]
+    snap.pass_pct = stats["pass_pct"]
+    snap.score_bands_json = json.dumps(stats["score_bands"])
+    snap.question_stats_json = json.dumps(stats["question_stats"])
+    snap.criterion_stats_json = json.dumps(stats["criterion_stats"])
+    snap.integrity_stats_json = json.dumps(stats["integrity_stats"])
+    snap.data_hash = stats["data_hash"]
+    snap.computed_at = now
+    db.flush()
+    return snap
+
+
+def invalidate_exam_snapshot(db: Session, exam_id: str) -> None:
+    """Recompute exam snapshot synchronously on publish/override/revaluation."""
+    try:
+        compute_exam_snapshot(db, exam_id)
+    except Exception:
+        logger.exception("Failed to recompute exam analytics snapshot for %s", exam_id)
+
+
+def get_student_analytics(db: Session, student_id: str) -> Dict[str, Any]:
+    """Layer 1 student analytics: own published data only, zero peer/rank data."""
+    subs = db.scalars(
+        select(Submission)
+        .where(Submission.student_id == student_id)
+        .where(Submission.status.in_(["COMPLETED", "GRADED_OK"]))
+        .order_by(Submission.created_at.asc())
+    ).all()
+
+    exam_ids = [s.exam_id for s in subs]
+    exams = (
+        {e.id: e for e in db.scalars(select(Exam).where(Exam.id.in_(exam_ids))).all()}
+        if exam_ids
+        else {}
+    )
+
+    trajectory: List[Dict[str, Any]] = []
+    published_subs: List[Submission] = []
+    for s in subs:
+        ex = exams.get(s.exam_id)
+        if not ex or not ex.results_published:
+            continue
+        published_subs.append(s)
+        total = float(ex.total_marks or 0.0) or 1.0
+        awarded = float(s.total_awarded_marks or 0.0)
+        pct = round(min(100.0, max(0.0, (awarded / total) * 100.0)), 1)
+        trajectory.append({
+            "exam_id": ex.id,
+            "exam_title": ex.title,
+            "subject": ex.subject,
+            "date": ex.exam_date or ex.created_at,
+            "awarded_marks": awarded,
+            "total_marks": total,
+            "percentage": pct,
+        })
+
+    pcts = [t["percentage"] for t in trajectory]
+    avg_pct = round(sum(pcts) / len(pcts), 1) if pcts else 0.0
+    consistency = round(max(0.0, 100.0 - (statistics.pstdev(pcts) if len(pcts) > 1 else 0.0)), 1) if pcts else 0.0
+
+    pub_sub_ids = [s.id for s in published_subs]
+    answers = (
+        db.scalars(select(Answer).where(Answer.submission_id.in_(pub_sub_ids))).all()
+        if pub_sub_ids
+        else []
+    )
+    ans_ids = [a.id for a in answers]
+    criteria = (
+        db.scalars(select(CriterionScore).where(CriterionScore.answer_id.in_(ans_ids))).all()
+        if ans_ids
+        else []
+    )
+
+    # Attempt rate, Accuracy, Best-of-N waste
+    total_exam_marks = sum(t["total_marks"] for t in trajectory) or 1.0
+    non_extra = [a for a in answers if int(getattr(a, "is_extra_attempt", 0) or 0) == 0]
+    attempted_non_extra = [a for a in non_extra if int(a.is_missing or 0) == 0]
+    attempted_max = sum(float(a.max_marks or 0.0) for a in attempted_non_extra)
+    attempted_awarded = sum(float(a.awarded_marks or 0.0) for a in attempted_non_extra)
+
+    attempt_rate = round(min(100.0, (attempted_max / total_exam_marks) * 100.0), 1) if trajectory else 0.0
+    accuracy = round(min(100.0, (attempted_awarded / attempted_max) * 100.0), 1) if attempted_max > 0 else 0.0
+
+    # Lost-marks autopsy (4 buckets)
+    buckets = {
+        "unattempted": 0.0,
+        "concept_gaps": 0.0,
+        "execution_slips": 0.0,
+        "presentation": 0.0,
+    }
+    unattempted_loss = sum(
+        max(0.0, float(a.max_marks or 0.0) - float(a.awarded_marks or 0.0))
+        for a in non_extra
+        if int(a.is_missing or 0) == 1
+    )
+    buckets["unattempted"] = round(unattempted_loss, 1)
+
+    non_extra_ids = {a.id for a in non_extra if int(a.is_missing or 0) == 0}
+    recovery_candidates: List[Dict[str, Any]] = []
+    for c in criteria:
+        if c.answer_id not in non_extra_ids:
+            continue
+        lost = max(0.0, float(c.max_marks or 0.0) - float(c.awarded_marks or 0.0))
+        if lost <= 0:
+            continue
+        skill = (getattr(c, "skill_tag", None) or "OTHER").upper()
+        if skill in CONCEPT_SKILLS:
+            buckets["concept_gaps"] += lost
+        elif skill in EXECUTION_SKILLS:
+            buckets["execution_slips"] += lost
+        else:
+            buckets["presentation"] += lost
+        recovery_candidates.append({
+            "criterion": c.criterion_name or c.description or c.criterion_id,
+            "lost_marks": round(lost, 1),
+            "skill_tag": skill,
+        })
+
+    for k in buckets:
+        buckets[k] = round(buckets[k], 1)
+
+    recovery_candidates.sort(key=lambda x: x["lost_marks"], reverse=True)
+    top_recovery = recovery_candidates[:3]
+
+    payload = {
+        "student_id": student_id,
+        "exams_count": len(trajectory),
+        "average_pct": avg_pct,
+        "consistency_score": consistency,
+        "attempt_rate_pct": attempt_rate,
+        "accuracy_pct": accuracy,
+        "trajectory": trajectory,
+        "lost_marks_autopsy": [
+            {"bucket": "Unattempted", "marks": buckets["unattempted"]},
+            {"bucket": "Concept Gaps", "marks": buckets["concept_gaps"]},
+            {"bucket": "Execution Slips", "marks": buckets["execution_slips"]},
+            {"bucket": "Presentation", "marks": buckets["presentation"]},
+        ],
+        "top_recovery_opportunities": top_recovery,
+    }
+    payload["data_hash"] = _sha256_json(payload)
+    return payload
+
+
+def get_parent_analytics(db: Session, parent_user_id: str, student_id: str) -> Dict[str, Any]:
+    """Layer 1 parent analytics: verified link, anonymized batch avg only when n >= 10."""
+    link = db.scalar(
+        select(ParentStudent)
+        .where(ParentStudent.parent_user_id == parent_user_id)
+        .where(ParentStudent.student_id == student_id)
+        .where(ParentStudent.is_active == 1)
+    )
+    if not link:
+        raise PermissionError("Parent is not linked to this student")
+
+    student_data = get_student_analytics(db, student_id)
+    trajectory = student_data["trajectory"]
+
+    # Enrich trajectory with anonymized batch average ONLY when submitted_count >= 10
+    for item in trajectory:
+        snap = db.scalar(
+            select(ExamAnalyticsSnapshot)
+            .where(ExamAnalyticsSnapshot.exam_id == item["exam_id"])
+            .where(ExamAnalyticsSnapshot.scope_key == "ALL")
+        )
+        if snap and snap.submitted_count >= 10:
+            item["batch_average_pct"] = round(snap.mean_pct, 1)
+        else:
+            item["batch_average_pct"] = None
+
+    # Traffic-light pulse
+    last3 = [t["percentage"] for t in trajectory[-3:]]
+    slope = (last3[-1] - last3[0]) if len(last3) >= 2 else 0.0
+    latest_pct = last3[-1] if last3 else 0.0
+    if len(last3) >= 2 and slope >= 5.0:
+        pulse = "IMPROVING"
+    elif (len(last3) >= 2 and slope <= -5.0) or (last3 and latest_pct < 40.0):
+        pulse = "NEEDS_ATTENTION"
+    else:
+        pulse = "STEADY"
+
+    payload = {
+        "student_id": student_id,
+        "pulse": pulse,
+        "average_pct": student_data["average_pct"],
+        "trajectory": trajectory,
+        "root_cause_bars": student_data["lost_marks_autopsy"],
+    }
+    payload["data_hash"] = _sha256_json(payload)
+    return payload
+
+
+def get_branch_analytics(
+    db: Session,
+    institute_id: str,
+    branch_id: str,
+    batch_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Layer 1 branch manager analytics: score bands, at-risk radar, integrity KPIs."""
+    exams = db.scalars(
+        select(Exam)
+        .where(Exam.institute_id == institute_id)
+        .where(Exam.branch_id == branch_id)
+        .where(Exam.results_published == 1)
+        .order_by(desc(Exam.created_at))
+        .limit(10)
+    ).all()
+
+    exam_ids = [e.id for e in exams]
+    snaps = (
+        db.scalars(
+            select(ExamAnalyticsSnapshot)
+            .where(ExamAnalyticsSnapshot.exam_id.in_(exam_ids))
+            .where(ExamAnalyticsSnapshot.scope_key == "ALL")
+        ).all()
+        if exam_ids
+        else []
+    )
+    snap_map = {s.exam_id: s for s in snaps}
+
+    # Aggregate score bands from latest published exam snapshot
+    latest_snap = snap_map.get(exams[0].id) if exams else None
+    bands = json.loads(latest_snap.score_bands_json) if latest_snap else {"lt40": 0, "40_60": 0, "60_80": 0, "80_plus": 0}
+
+    # At-risk student radar (rolling avg < 40%)
+    stu_query = select(Student).where(Student.branch_id == branch_id).where(Student.is_active == 1)
+    if batch_id:
+        stu_query = stu_query.where(Student.batch_id == batch_id)
+    students = db.scalars(stu_query).all()
+    stu_ids = [s.id for s in students]
+
+    subs = (
+        db.scalars(
+            select(Submission)
+            .where(Submission.student_id.in_(stu_ids))
+            .where(Submission.exam_id.in_(exam_ids))
+            .where(Submission.status.in_(["COMPLETED", "GRADED_OK"]))
+        ).all()
+        if stu_ids and exam_ids
+        else []
+    )
+    exam_map = {e.id: e for e in exams}
+    stu_pcts: Dict[str, List[float]] = defaultdict(list)
+    for s in subs:
+        ex = exam_map.get(s.exam_id)
+        if ex and ex.total_marks:
+            stu_pcts[s.student_id].append(round((float(s.total_awarded_marks or 0.0) / float(ex.total_marks)) * 100.0, 1))
+
+    at_risk: List[Dict[str, Any]] = []
+    for st in students:
+        plist = stu_pcts.get(st.id, [])
+        if not plist:
+            continue
+        avg_p = round(sum(plist) / len(plist), 1)
+        if avg_p < 40.0 or (len(plist) >= 2 and (plist[-1] - plist[0]) <= -10.0):
+            at_risk.append({
+                "student_id": st.id,
+                "full_name": st.full_name,
+                "roll_number": st.roll_number,
+                "average_pct": avg_p,
+                "parent_registered": bool(getattr(st, "parent_phone", None)),
+            })
+
+    parent_adopted = sum(1 for st in students if getattr(st, "parent_phone", None))
+    adoption_pct = round((parent_adopted / len(students)) * 100.0, 1) if students else 0.0
+
+    payload = {
+        "branch_id": branch_id,
+        "published_exams_count": len(exams),
+        "latest_exam": {
+            "exam_id": exams[0].id,
+            "title": exams[0].title,
+            "mean_pct": latest_snap.mean_pct if latest_snap else 0.0,
+            "pass_pct": latest_snap.pass_pct if latest_snap else 0.0,
+            "submitted_count": latest_snap.submitted_count if latest_snap else 0,
+        }
+        if exams
+        else None,
+        "score_bands": [
+            {"band": "<40%", "count": bands.get("lt40", 0)},
+            {"band": "40-60%", "count": bands.get("40_60", 0)},
+            {"band": "60-80%", "count": bands.get("60_80", 0)},
+            {"band": "80%+", "count": bands.get("80_plus", 0)},
+        ],
+        "at_risk_students": at_risk[:25],
+        "parent_adoption_pct": adoption_pct,
+        "total_students": len(students),
+    }
+    payload["data_hash"] = _sha256_json(payload)
+    return payload
+
+
+def get_exam_item_analysis(db: Session, exam_id: str) -> Optional[Dict[str, Any]]:
+    snap = db.scalar(
+        select(ExamAnalyticsSnapshot)
+        .where(ExamAnalyticsSnapshot.exam_id == exam_id)
+        .where(ExamAnalyticsSnapshot.scope_key == "ALL")
+    )
+    if not snap:
+        snap = compute_exam_snapshot(db, exam_id)
+    if not snap:
+        return None
+    return {
+        "exam_id": exam_id,
+        "submitted_count": snap.submitted_count,
+        "mean_pct": snap.mean_pct,
+        "median_pct": snap.median_pct,
+        "std_dev_pct": snap.std_dev_pct,
+        "pass_pct": snap.pass_pct,
+        "question_stats": json.loads(snap.question_stats_json),
+        "criterion_stats": json.loads(snap.criterion_stats_json),
+        "integrity_stats": json.loads(snap.integrity_stats_json),
+    }
+
+
+def get_executive_analytics(db: Session, institute_id: str) -> Dict[str, Any]:
+    """Layer 1 Director-only cross-branch executive rollup."""
+    branches = db.scalars(select(Branch).where(Branch.institute_id == institute_id)).all()
+    matrix: List[Dict[str, Any]] = []
+    for br in branches:
+        snaps = db.scalars(
+            select(ExamAnalyticsSnapshot)
+            .where(ExamAnalyticsSnapshot.institute_id == institute_id)
+            .where(ExamAnalyticsSnapshot.branch_id == br.id)
+            .where(ExamAnalyticsSnapshot.scope_key == "ALL")
+            .order_by(desc(ExamAnalyticsSnapshot.computed_at))
+            .limit(10)
+        ).all()
+        mean_avg = round(sum(s.mean_pct for s in snaps) / len(snaps), 1) if snaps else 0.0
+        pass_avg = round(sum(s.pass_pct for s in snaps) / len(snaps), 1) if snaps else 0.0
+        value_add = 0.0
+        if len(snaps) >= 4:
+            first2 = sum(s.mean_pct for s in snaps[-2:]) / 2.0
+            last2 = sum(s.mean_pct for s in snaps[:2]) / 2.0
+            value_add = round(last2 - first2, 1)
+        matrix.append({
+            "branch_id": br.id,
+            "branch_name": br.name,
+            "exams_count": len(snaps),
+            "mean_pct": mean_avg,
+            "pass_pct": pass_avg,
+            "value_add_pct": value_add,
+        })
+    payload = {"institute_id": institute_id, "branches": matrix}
+    payload["data_hash"] = _sha256_json(payload)
+    return payload
+
+
+def get_or_generate_ai_overview(
+    db: Session,
+    *,
+    institute_id: str,
+    scope_type: str,
+    scope_id: str,
+    exam_id: Optional[str],
+    lang: str,
+    payload: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Layer 2 hash-cached AI Overview briefing (returns cached JSON if data_hash matches)."""
+    exam_key = exam_id or "ALL"
+    data_hash = payload.get("data_hash") or _sha256_json(payload)
+    cached = db.scalar(
+        select(AnalyticsAiSummary)
+        .where(AnalyticsAiSummary.scope_type == scope_type)
+        .where(AnalyticsAiSummary.scope_id == scope_id)
+        .where(AnalyticsAiSummary.exam_key == exam_key)
+        .where(AnalyticsAiSummary.lang == lang)
+    )
+    if cached and cached.data_hash == data_hash:
+        return {
+            "cached": True,
+            "lang": lang,
+            "model_name": cached.model_name,
+            "generated_at": cached.generated_at,
+            **json.loads(cached.summary_json),
+        }
+
+    # Deterministic, zero-hallucination structured summary (fallback / instant)
+    avg = payload.get("average_pct") or (payload.get("latest_exam") or {}).get("mean_pct") or 0.0
+    summary = {
+        "headline": f"Performance snapshot: {avg}% average",
+        "status_badge": payload.get("pulse", "STEADY"),
+        "bullets": [
+            f"Computed deterministically from {payload.get('exams_count') or payload.get('published_exams_count') or 0} published exam(s).",
+            "All metrics are derived from permanent relational grading records.",
+        ],
+        "action_items": [
+            "Review top lost-marks criteria to target next-exam recovery.",
+        ],
+    }
+
+    now = get_iso_now()
+    if not cached:
+        cached = AnalyticsAiSummary(
+            id=f"ais_{uuid.uuid4().hex[:12]}",
+            institute_id=institute_id,
+            scope_type=scope_type,
+            scope_id=scope_id,
+            exam_id=exam_id,
+            exam_key=exam_key,
+            lang=lang,
+            data_hash=data_hash,
+            summary_json=json.dumps(summary),
+            model_name="deterministic-v1",
+            generated_at=now,
+        )
+        db.add(cached)
+    else:
+        cached.data_hash = data_hash
+        cached.summary_json = json.dumps(summary)
+        cached.model_name = "deterministic-v1"
+        cached.generated_at = now
+    db.commit()
+
+    return {
+        "cached": False,
+        "lang": lang,
+        "model_name": cached.model_name,
+        "generated_at": cached.generated_at,
+        **summary,
+    }
