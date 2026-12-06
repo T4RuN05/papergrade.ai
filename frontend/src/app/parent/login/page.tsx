@@ -150,9 +150,25 @@ function ParentLoginContent() {
               </button>
             </form>
 
-            <div className="mt-4 pt-3.5 border-t border-hairline flex items-center justify-center gap-1.5 text-xs text-ink-muted">
-              <Lock className="h-3 w-3 shrink-0" />
-              <span>Read-only access. No password needed.</span>
+            <div className="mt-4 pt-3.5 border-t border-hairline space-y-2.5">
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const res = await api.getGoogleAuthUrl("login", "/parent/portal");
+                    if (res?.authorization_url) window.location.href = res.authorization_url;
+                  } catch (err: any) {
+                    setError(err?.message || "Google Sign-In is not available right now.");
+                  }
+                }}
+                className="notion-btn-utility w-full h-9 text-xs justify-center"
+              >
+                <span>Continue with Google</span>
+              </button>
+              <div className="flex items-center justify-center gap-1.5 text-xs text-ink-muted">
+                <Lock className="h-3 w-3 shrink-0" />
+                <span>Read-only access. Link Google in Settings for 1-click sign-in.</span>
+              </div>
             </div>
           </div>
         ) : (

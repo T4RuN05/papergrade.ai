@@ -719,6 +719,17 @@ async def sync_single_submission_to_google_drive(
         if not student or student.user_id != uid:
             raise HTTPException(status_code=403, detail="You can only sync your own examination papers.")
         target_user_id = student.user_id
+    elif role == "PARENT":
+        from backend.app.db.models import ParentStudent
+        link = db.scalar(
+            select(ParentStudent)
+            .where(ParentStudent.parent_user_id == uid)
+            .where(ParentStudent.student_id == sub.student_id)
+            .where(ParentStudent.is_active == 1)
+        )
+        if not link:
+            raise HTTPException(status_code=403, detail="You can only sync your linked child's examination papers.")
+        target_user_id = uid
     else:
         if sub.student_id:
             st = db.scalar(select(Student).where(Student.id == sub.student_id))

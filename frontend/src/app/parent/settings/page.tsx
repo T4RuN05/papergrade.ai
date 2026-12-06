@@ -13,6 +13,8 @@ export default function ParentSettingsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
+  const [driveStatus, setDriveStatus] = useState<any>(null);
+  const [driveBusy, setDriveBusy] = useState(false);
 
   useEffect(() => {
     if (!getAuthToken()) {
@@ -29,6 +31,7 @@ export default function ParentSettingsPage() {
       try {
         const res = await api.getParentPortalState();
         if (!cancelled) setData(res);
+        api.getGoogleConnectionStatus().then((d: any) => { if (!cancelled) setDriveStatus(d); }).catch(() => null);
       } catch (err: any) {
         if (!cancelled) setError(err?.message || "Could not load your account details.");
       } finally {
@@ -130,6 +133,53 @@ export default function ParentSettingsPage() {
           Parent sessions last 90 days. Uploads, revaluation requests and paper edits stay with the student
           account and the coaching branch.
         </p>
+      </section>
+
+      <section className="notion-card rounded-lg p-4 space-y-2.5">
+        <h2 className="text-xs font-semibold text-ink">Google Account &amp; Drive</h2>
+        <p className="text-xs text-ink-muted">
+          Link your Google account to save your child&apos;s graded papers to Google Drive and enable 1-click Google Sign-In.
+        </p>
+        {driveStatus?.is_connected ? (
+          <div className="flex items-center justify-between gap-2 pt-1">
+            <span className="text-xs text-ink font-medium truncate">
+              Connected: {driveStatus.google_email || "Google Account"}
+            </span>
+            <button
+              type="button"
+              disabled={driveBusy}
+              onClick={async () => {
+                setDriveBusy(true);
+                try {
+                  await api.disconnectGoogleConnection();
+                  setDriveStatus({ is_connected: false });
+                } finally {
+                  setDriveBusy(false);
+                }
+              }}
+              className="notion-btn-utility !min-h-8 h-8 px-3 text-xs shrink-0"
+            >
+              Disconnect
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            disabled={driveBusy}
+            onClick={async () => {
+              setDriveBusy(true);
+              try {
+                const res = await api.getGoogleAuthUrl("byos", "/parent/settings");
+                if (res?.authorization_url) window.location.href = res.authorization_url;
+              } finally {
+                setDriveBusy(false);
+              }
+            }}
+            className="notion-btn-primary !min-h-8 h-8 px-3 text-xs"
+          >
+            Connect Google Account
+          </button>
+        )}
       </section>
 
       <button
