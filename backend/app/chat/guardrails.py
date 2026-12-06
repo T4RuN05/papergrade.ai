@@ -84,7 +84,7 @@ class SlidingWindowRateLimiter:
 chat_rate_limiter = SlidingWindowRateLimiter(window_seconds=60)
 
 
-def prune_user_chat_sessions(db, user_id: str, role: str, max_sessions: int = 30) -> int:
+def prune_user_chat_sessions(db, user_id: str, role: str, max_sessions: int = 10) -> int:
     """Enforce role-tiered retention (14d STUDENT/PARENT, 45d STAFF) and max_sessions cap."""
     from datetime import datetime, timedelta, timezone
     from sqlalchemy import desc, select
