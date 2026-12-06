@@ -218,7 +218,6 @@ def compute_exam_snapshot(db: Session, exam_id: str) -> Optional[ExamAnalyticsSn
             db.scalar(
                 select(func.count(Student.id))
                 .where(Student.batch_id.in_(eb_batches))
-                .where(Student.is_active == 1)
             )
             or 0
         )
@@ -226,8 +225,8 @@ def compute_exam_snapshot(db: Session, exam_id: str) -> Optional[ExamAnalyticsSn
         enrolled_count = (
             db.scalar(
                 select(func.count(Student.id))
-                .where(Student.branch_id == exam.branch_id)
-                .where(Student.is_active == 1)
+                .join(Batch, Student.batch_id == Batch.id)
+                .where(Batch.branch_id == exam.branch_id)
             )
             or 0
         )
@@ -301,7 +300,7 @@ def get_student_analytics(db: Session, student_id: str) -> Dict[str, Any]:
     published_subs: List[Submission] = []
     for s in subs:
         ex = exams.get(s.exam_id)
-        if not ex or not ex.results_published:
+        if not ex or not ex.is_published:
             continue
         published_subs.append(s)
         total = float(ex.total_marks or 0.0) or 1.0
@@ -464,7 +463,7 @@ def get_branch_analytics(
         select(Exam)
         .where(Exam.institute_id == institute_id)
         .where(Exam.branch_id == branch_id)
-        .where(Exam.results_published == 1)
+        .where(Exam.is_published == 1)
         .order_by(desc(Exam.created_at))
         .limit(10)
     ).all()
@@ -486,7 +485,11 @@ def get_branch_analytics(
     bands = json.loads(latest_snap.score_bands_json) if latest_snap else {"lt40": 0, "40_60": 0, "60_80": 0, "80_plus": 0}
 
     # At-risk student radar (rolling avg < 40%)
-    stu_query = select(Student).where(Student.branch_id == branch_id).where(Student.is_active == 1)
+    stu_query = (
+        select(Student)
+        .join(Batch, Student.batch_id == Batch.id)
+        .where(Batch.branch_id == branch_id)
+    )
     if batch_id:
         stu_query = stu_query.where(Student.batch_id == batch_id)
     students = db.scalars(stu_query).all()

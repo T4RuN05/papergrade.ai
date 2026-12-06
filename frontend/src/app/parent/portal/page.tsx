@@ -57,8 +57,27 @@ export default function ParentPortalPage() {
     setUserName(stored?.full_name || "");
   }, []);
 
-  const [portalTab, setPortalTab] = useState<"results" | "analytics">("results");
+  const [portalTab, setPortalTab] = useState<"overview" | "results" | "analytics">("overview");
   const [parentAnalytics, setParentAnalytics] = useState<any>(null);
+  const touchStartRef = React.useRef<{ x: number; y: number } | null>(null);
+
+  const tabIndex = portalTab === "overview" ? 0 : portalTab === "results" ? 1 : 2;
+  const handleTouchStart = (e: React.TouchEvent) => {
+    const t = e.touches[0];
+    if (t) touchStartRef.current = { x: t.clientX, y: t.clientY };
+  };
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    if (!touchStartRef.current) return;
+    const t = e.changedTouches[0];
+    if (!t) return;
+    const dx = t.clientX - touchStartRef.current.x;
+    const dy = t.clientY - touchStartRef.current.y;
+    touchStartRef.current = null;
+    if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.2) return;
+    const order: Array<"overview" | "results" | "analytics"> = ["overview", "results", "analytics"];
+    const nextIdx = dx < 0 ? Math.min(2, tabIndex + 1) : Math.max(0, tabIndex - 1);
+    setPortalTab(order[nextIdx]);
+  };
 
   const load = useCallback(async (sid?: string) => {
     setLoading(true);
@@ -198,61 +217,45 @@ export default function ParentPortalPage() {
         </div>
       )}
 
-      {/* Results vs Analytics Tab Switcher */}
-      <div className="inline-flex rounded-lg border border-hairline bg-surface p-1 gap-1">
-        <button
-          type="button"
-          onClick={() => setPortalTab("results")}
-          className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
-            portalTab === "results" ? "bg-ink text-surface" : "text-ink-muted hover:text-ink"
-          }`}
-        >
-          Exam Results
-        </button>
-        <button
-          type="button"
-          onClick={() => setPortalTab("analytics")}
-          className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
-            portalTab === "analytics" ? "bg-ink text-surface" : "text-ink-muted hover:text-ink"
-          }`}
-        >
-          Analytics
-        </button>
+      {/* 3-Tab Sliding Pill Switcher */}
+      <div className="relative grid grid-cols-3 rounded-lg border border-hairline bg-surface p-1">
+        <div
+          className="absolute top-1 bottom-1 left-1 w-[calc((100%-0.5rem)/3)] rounded-md bg-ink transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+          style={{ transform: `translate3d(${tabIndex * 100}%, 0, 0)` }}
+          aria-hidden="true"
+        />
+        {(
+          [
+            { id: "overview", label: "Overview" },
+            { id: "results", label: "Results" },
+            { id: "analytics", label: "Analytics" },
+          ] as const
+        ).map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setPortalTab(t.id)}
+            className={`relative z-10 py-1.5 text-xs font-medium text-center transition-colors ${
+              portalTab === t.id ? "text-surface" : "text-ink-muted hover:text-ink"
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
       </div>
 
-      {portalTab === "analytics" && (
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <div className="notion-card rounded-lg p-4 space-y-2">
-              <div className="flex items-center justify-between">
-                <h2 className="text-xs font-semibold text-ink">Child vs. Batch Average</h2>
-                {parentAnalytics?.pulse && (
-                  <span
-                    className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
-                      parentAnalytics.pulse === "IMPROVING"
-                        ? "bg-emerald-500/10 text-emerald-600"
-                        : parentAnalytics.pulse === "NEEDS_ATTENTION"
-                        ? "bg-rose-500/10 text-rose-600"
-                        : "bg-primary/10 text-primary"
-                    }`}
-                  >
-                    {parentAnalytics.pulse.replace("_", " ")}
-                  </span>
-                )}
-              </div>
-              <TrajectoryLineChart
-                data={parentAnalytics?.trajectory || []}
-                showBatchAverage
-              />
-            </div>
-
-            <div className="notion-card rounded-lg p-4 space-y-2">
-              <h2 className="text-xs font-semibold text-ink">Where Marks Were Lost</h2>
-              <LostMarksBarChart data={parentAnalytics?.root_cause_bars || []} />
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Swipeable 3-Pane Horizontal Track */}
+      <div
+        className="overflow-hidden"
+        onTouchStart={handleTouchStart}
+        onTouchEnd={handleTouchEnd}
+      >
+        <div
+          className="flex w-[300%] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform items-start"
+          style={{ transform: `translate3d(-${tabIndex * 33.333333}%, 0, 0)` }}
+        >
+          {/* PANE 1: OVERVIEW */}
+          <div className="w-1/3 shrink-0 space-y-4 pr-1">
 
       {/* KPI strip */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
@@ -315,6 +318,9 @@ export default function ParentPortalPage() {
         </div>
       )}
 
+      {/* PANE 2: RESULTS */}
+      </div>
+      <div className="w-1/3 shrink-0 space-y-4 px-0.5">
       {/* Published exams */}
       <div className="notion-card rounded-lg p-4 space-y-3">
         <div className="flex items-center justify-between">
@@ -414,6 +420,42 @@ export default function ParentPortalPage() {
           Parent access is read-only. Revaluation requests and uploads remain with the student account.
           Checked papers are removed 15 days after publication; marks stay in the academic record.
         </p>
+      </div>
+          </div>
+
+          {/* PANE 3: ANALYTICS */}
+          <div className="w-1/3 shrink-0 space-y-4 pl-1">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div className="notion-card rounded-lg p-4 space-y-2">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-xs font-semibold text-ink">Child vs. Batch Average</h2>
+                  {parentAnalytics?.pulse && (
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                        parentAnalytics.pulse === "IMPROVING"
+                          ? "bg-emerald-500/10 text-emerald-600"
+                          : parentAnalytics.pulse === "NEEDS_ATTENTION"
+                          ? "bg-rose-500/10 text-rose-600"
+                          : "bg-primary/10 text-primary"
+                      }`}
+                    >
+                      {parentAnalytics.pulse.replace("_", " ")}
+                    </span>
+                  )}
+                </div>
+                <TrajectoryLineChart
+                  data={parentAnalytics?.trajectory || []}
+                  showBatchAverage
+                />
+              </div>
+
+              <div className="notion-card rounded-lg p-4 space-y-2">
+                <h2 className="text-xs font-semibold text-ink">Where Marks Were Lost</h2>
+                <LostMarksBarChart data={parentAnalytics?.root_cause_bars || []} />
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   );
