@@ -4,14 +4,31 @@ import React, { useEffect, useState } from "react";
 import { AlertTriangle, Building2, Sparkles, Users } from "lucide-react";
 import { api } from "@/lib/api";
 import { useTenant } from "@/lib/TenantContext";
-import { FeatureCard, Skeleton } from "@/components/ui";
+import { AnimatedNumber, FeatureCard, NumberFlowGroup, Skeleton } from "@/components/ui";
 import { ScoreBandsBarChart } from "@/components/analytics/RechartsAnalytics";
 
 export default function StaffAnalyticsPage() {
   const { selectedBranch, isInstituteDirector, isRootAdmin } = useTenant();
   const canViewExecutive = isInstituteDirector || isRootAdmin;
 
-  const [tab, setTab] = useState<"branch" | "executive">("branch");
+  const [tab, setTab] = useState<"branch" | "executive">(() => {
+    if (typeof window !== "undefined") {
+      const q = new URLSearchParams(window.location.search).get("tab");
+      if (q === "branch" || q === "executive") return q;
+      const saved = sessionStorage.getItem("academic_analytics_tab");
+      if (saved === "branch" || saved === "executive") return saved;
+    }
+    return "branch";
+  });
+  const selectTab = (next: "branch" | "executive") => {
+    setTab(next);
+    if (typeof window !== "undefined") {
+      sessionStorage.setItem("academic_analytics_tab", next);
+      const url = new URL(window.location.href);
+      url.searchParams.set("tab", next);
+      window.history.replaceState({}, "", url.toString());
+    }
+  };
   const [branchData, setBranchData] = useState<any>(null);
   const [execData, setExecData] = useState<any>(null);
   const [overview, setOverview] = useState<any>(null);
@@ -66,7 +83,7 @@ export default function StaffAnalyticsPage() {
           <div className="inline-flex rounded-lg border border-hairline bg-surface p-1 gap-1">
             <button
               type="button"
-              onClick={() => setTab("branch")}
+              onClick={() => selectTab("branch")}
               className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
                 tab === "branch" ? "bg-ink text-surface" : "text-ink-muted hover:text-ink"
               }`}
@@ -75,7 +92,7 @@ export default function StaffAnalyticsPage() {
             </button>
             <button
               type="button"
-              onClick={() => setTab("executive")}
+              onClick={() => selectTab("executive")}
               className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
                 tab === "executive" ? "bg-ink text-surface" : "text-ink-muted hover:text-ink"
               }`}
@@ -87,9 +104,16 @@ export default function StaffAnalyticsPage() {
       </div>
 
       {loading ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <Skeleton className="h-52 rounded-lg" />
-          <Skeleton className="h-52 rounded-lg" />
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            {[1, 2, 3, 4].map((i) => (
+              <Skeleton key={i} className="h-20 rounded-lg" />
+            ))}
+          </div>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <Skeleton className="h-72 rounded-lg" />
+            <Skeleton className="h-72 rounded-lg" />
+          </div>
         </div>
       ) : tab === "branch" ? (
         <>
@@ -108,32 +132,34 @@ export default function StaffAnalyticsPage() {
             </FeatureCard>
           )}
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <FeatureCard className="p-3.5">
-              <div className="text-[11px] text-ink-muted">Published Exams</div>
-              <div className="text-lg font-bold text-ink mt-1 font-mono tabular-nums">
-                {branchData?.published_exams_count ?? 0}
-              </div>
-            </FeatureCard>
-            <FeatureCard className="p-3.5">
-              <div className="text-[11px] text-ink-muted">Latest Mean %</div>
-              <div className="text-lg font-bold text-ink mt-1 font-mono tabular-nums">
-                {branchData?.latest_exam?.mean_pct ?? 0}%
-              </div>
-            </FeatureCard>
-            <FeatureCard className="p-3.5">
-              <div className="text-[11px] text-ink-muted">Latest Pass %</div>
-              <div className="text-lg font-bold text-ink mt-1 font-mono tabular-nums">
-                {branchData?.latest_exam?.pass_pct ?? 0}%
-              </div>
-            </FeatureCard>
-            <FeatureCard className="p-3.5">
-              <div className="text-[11px] text-ink-muted">Parent Adoption</div>
-              <div className="text-lg font-bold text-ink mt-1 font-mono tabular-nums">
-                {branchData?.parent_adoption_pct ?? 0}%
-              </div>
-            </FeatureCard>
-          </div>
+          <NumberFlowGroup>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <FeatureCard className="p-3.5">
+                <div className="text-[11px] text-ink-muted">Published Exams</div>
+                <div className="text-lg font-bold text-ink mt-1 font-mono tabular-nums">
+                  <AnimatedNumber value={Number(branchData?.published_exams_count ?? 0)} />
+                </div>
+              </FeatureCard>
+              <FeatureCard className="p-3.5">
+                <div className="text-[11px] text-ink-muted">Latest Mean %</div>
+                <div className="text-lg font-bold text-ink mt-1 font-mono tabular-nums">
+                  <AnimatedNumber value={Number(branchData?.latest_exam?.mean_pct ?? 0)} format={{ maximumFractionDigits: 1 }} suffix="%" />
+                </div>
+              </FeatureCard>
+              <FeatureCard className="p-3.5">
+                <div className="text-[11px] text-ink-muted">Latest Pass %</div>
+                <div className="text-lg font-bold text-ink mt-1 font-mono tabular-nums">
+                  <AnimatedNumber value={Number(branchData?.latest_exam?.pass_pct ?? 0)} format={{ maximumFractionDigits: 1 }} suffix="%" />
+                </div>
+              </FeatureCard>
+              <FeatureCard className="p-3.5">
+                <div className="text-[11px] text-ink-muted">Parent Adoption</div>
+                <div className="text-lg font-bold text-ink mt-1 font-mono tabular-nums">
+                  <AnimatedNumber value={Number(branchData?.parent_adoption_pct ?? 0)} format={{ maximumFractionDigits: 1 }} suffix="%" />
+                </div>
+              </FeatureCard>
+            </div>
+          </NumberFlowGroup>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <FeatureCard className="p-4 space-y-3">

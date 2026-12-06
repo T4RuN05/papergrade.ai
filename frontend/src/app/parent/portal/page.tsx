@@ -17,6 +17,7 @@ import { api, getAuthToken, getStoredUser } from "@/lib/api";
 import { useNotifications } from "@/lib/NotificationContext";
 import { formatExamDate } from "@/lib/dateFormat";
 import { PersonAvatar } from "@/components/PersonAvatar";
+import { AnimatedNumber, NumberFlowGroup } from "@/components/ui";
 import {
   LostMarksBarChart,
   TrajectoryLineChart,
@@ -306,36 +307,46 @@ export default function ParentPortalPage() {
           <div className={`w-1/3 shrink-0 space-y-4 pr-1 ${portalTab !== "overview" ? "max-h-0 overflow-hidden" : ""}`}>
 
       {/* KPI strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-        <div className="notion-card rounded-lg p-3.5">
-          <p className="text-[11px] text-ink-muted font-medium">Overall average</p>
-          <p className="font-mono tabular-nums text-lg font-semibold text-ink mt-1">{averageText}</p>
-          <p className="text-[10.5px] text-ink-muted mt-0.5">Batch {batchAverageText}</p>
+      <NumberFlowGroup>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          <div className="notion-card rounded-lg p-3.5">
+            <p className="text-[11px] text-ink-muted font-medium">Overall average</p>
+            <p className="font-mono tabular-nums text-lg font-semibold text-ink mt-1">
+              {kpis.average_pct != null ? (
+                <AnimatedNumber value={Number(kpis.average_pct)} format={{ maximumFractionDigits: 1 }} suffix="%" />
+              ) : (
+                "—"
+              )}
+            </p>
+            <p className="text-[10.5px] text-ink-muted mt-0.5">Batch {batchAverageText}</p>
+          </div>
+          <div className="notion-card rounded-lg p-3.5">
+            <p className="text-[11px] text-ink-muted font-medium">Tests submitted</p>
+            <p className="font-mono tabular-nums text-lg font-semibold text-ink mt-1">
+              {loading && !data ? "—" : <AnimatedNumber value={Number(kpis.exams_submitted ?? 0)} />}
+            </p>
+            <p className="text-[10.5px] text-ink-muted mt-0.5">of {kpis.exams_conducted ?? 0} conducted</p>
+          </div>
+          <div className="notion-card rounded-lg p-3.5">
+            <p className="text-[11px] text-ink-muted font-medium">Tests missed</p>
+            <p
+              className={`font-mono tabular-nums text-lg font-semibold mt-1 ${
+                (kpis.exams_missed || 0) > 0 ? "text-rose-600 dark:text-rose-400" : "text-ink"
+              }`}
+            >
+              {loading && !data ? "—" : <AnimatedNumber value={Number(kpis.exams_missed ?? 0)} />}
+            </p>
+            <p className="text-[10.5px] text-ink-muted mt-0.5">within published exams</p>
+          </div>
+          <div className="notion-card rounded-lg p-3.5">
+            <p className="text-[11px] text-ink-muted font-medium">Subjects tracked</p>
+            <p className="font-mono tabular-nums text-lg font-semibold text-ink mt-1">
+              <AnimatedNumber value={trends.length} />
+            </p>
+            <p className="text-[10.5px] text-ink-muted mt-0.5">published so far</p>
+          </div>
         </div>
-        <div className="notion-card rounded-lg p-3.5">
-          <p className="text-[11px] text-ink-muted font-medium">Tests submitted</p>
-          <p className="font-mono tabular-nums text-lg font-semibold text-ink mt-1">
-            {loading && !data ? "—" : kpis.exams_submitted ?? 0}
-          </p>
-          <p className="text-[10.5px] text-ink-muted mt-0.5">of {kpis.exams_conducted ?? 0} conducted</p>
-        </div>
-        <div className="notion-card rounded-lg p-3.5">
-          <p className="text-[11px] text-ink-muted font-medium">Tests missed</p>
-          <p
-            className={`font-mono tabular-nums text-lg font-semibold mt-1 ${
-              (kpis.exams_missed || 0) > 0 ? "text-rose-600 dark:text-rose-400" : "text-ink"
-            }`}
-          >
-            {loading && !data ? "—" : kpis.exams_missed ?? 0}
-          </p>
-          <p className="text-[10.5px] text-ink-muted mt-0.5">within published exams</p>
-        </div>
-        <div className="notion-card rounded-lg p-3.5">
-          <p className="text-[11px] text-ink-muted font-medium">Subjects tracked</p>
-          <p className="font-mono tabular-nums text-lg font-semibold text-ink mt-1">{trends.length}</p>
-          <p className="text-[10.5px] text-ink-muted mt-0.5">published so far</p>
-        </div>
-      </div>
+      </NumberFlowGroup>
 
       {/* Subject trends */}
       {trends.length > 0 && (
