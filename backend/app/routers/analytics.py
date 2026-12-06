@@ -173,7 +173,7 @@ def get_student_analytics_endpoint(
 ):
     if current_user.get("role") != "STUDENT":
         raise HTTPException(status_code=403, detail="Student access required")
-    uid = current_user.get("user_id") or current_user.get("id")
+    uid = current_user.get("sub") or current_user.get("user_id") or current_user.get("id")
     with get_session() as db:
         stu = db.scalar(sa_select(StudentModel).where(StudentModel.user_id == uid))
         if not stu:
@@ -188,7 +188,7 @@ def get_parent_analytics_endpoint(
 ):
     if current_user.get("role") != "PARENT":
         raise HTTPException(status_code=403, detail="Parent access required")
-    uid = current_user.get("user_id") or current_user.get("id")
+    uid = current_user.get("sub") or current_user.get("user_id") or current_user.get("id")
     with get_session() as db:
         try:
             return analytics_service.get_parent_analytics(db, uid, student_id)
@@ -266,7 +266,7 @@ def get_ai_overview_endpoint(
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
     role = current_user.get("role")
-    uid = current_user.get("user_id") or current_user.get("id")
+    uid = current_user.get("sub") or current_user.get("user_id") or current_user.get("id")
     with get_session() as db:
         inst_id = current_user.get("institute_id") or ""
         if role == "STUDENT":
