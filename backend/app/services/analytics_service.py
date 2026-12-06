@@ -11,6 +11,7 @@ import hashlib
 import json
 import logging
 import math
+import re
 import statistics
 import uuid
 from collections import defaultdict
@@ -41,6 +42,44 @@ logger = logging.getLogger(__name__)
 CONCEPT_SKILLS = {"FORMULA_RECALL", "CONCEPT_EXPLANATION", "TERMINOLOGY", "ASSUMPTIONS_GIVEN_DATA"}
 EXECUTION_SKILLS = {"SUBSTITUTION_CALC", "ALGEBRAIC_STEPS", "UNIT_HANDLING", "FINAL_ANSWER", "MCQ_SELECTION"}
 PRESENTATION_SKILLS = {"DIAGRAM_LABELING", "STRUCTURE_PRESENTATION", "OTHER"}
+
+_CONCEPT_RE = re.compile(
+    r"\b(formula|law|theorem|principle|define|definition|concept|state|stating|statement|"
+    r"derivation|derive|property|properties|condition|rule|relation|expression|identify|"
+    r"recognition|meaning|explain|explanation|reason|why|difference|distinguish|compar)\b",
+    re.I,
+)
+_EXEC_RE = re.compile(
+    r"\b(calculat|substitut|unit|units|value|values|solve|solving|final answer|answer|"
+    r"algebra|simplif|mcq|option|correct|numeric|evaluate|compute|find|ratio|magnitude|"
+    r"sign|direction|integrat|differentiat)\b",
+    re.I,
+)
+_PRES_RE = re.compile(
+    r"\b(diagram|graph|label|labelling|labeling|figure|sketch|draw|plot|table|format|neat|structure)\b",
+    re.I,
+)
+
+
+def _classify_criterion_bucket(description: Optional[str], skill_tag: Optional[str]) -> Tuple[str, str]:
+    """Return (bucket_key, resolved_skill_tag) for a CriterionScore."""
+    raw_tag = (skill_tag or "").strip().upper()
+    if raw_tag in CONCEPT_SKILLS:
+        return "concept_gaps", raw_tag
+    if raw_tag in EXECUTION_SKILLS:
+        return "execution_slips", raw_tag
+    if raw_tag in {"DIAGRAM_LABELING", "STRUCTURE_PRESENTATION"}:
+        return "presentation", raw_tag
+
+    desc = (description or "").strip()
+    if desc:
+        if _PRES_RE.search(desc):
+            return "presentation", "DIAGRAM_LABELING"
+        if _CONCEPT_RE.search(desc):
+            return "concept_gaps", "CONCEPT_EXPLANATION"
+        if _EXEC_RE.search(desc):
+            return "execution_slips", "SUBSTITUTION_CALC"
+    return "presentation", raw_tag or "OTHER"
 
 
 def _sha256_json(payload: Any) -> str:
@@ -367,13 +406,11 @@ def get_student_analytics(db: Session, student_id: str) -> Dict[str, Any]:
         lost = max(0.0, float(c.max_marks or 0.0) - float(c.awarded_marks or 0.0))
         if lost <= 0:
             continue
-        skill = (getattr(c, "skill_tag", None) or "OTHER").upper()
-        if skill in CONCEPT_SKILLS:
-            buckets["concept_gaps"] += lost
-        elif skill in EXECUTION_SKILLS:
-            buckets["execution_slips"] += lost
-        else:
-            buckets["presentation"] += lost
+        bucket_key, skill = _classify_criterion_bucket(
+            getattr(c, "description", None),
+            getattr(c, "skill_tag", None),
+        )
+        buckets[bucket_key] += lost
         recovery_candidates.append({
             "criterion": c.description or c.criterion_id,
             "lost_marks": round(lost, 1),
