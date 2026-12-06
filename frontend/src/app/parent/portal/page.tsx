@@ -25,11 +25,16 @@ import {
 
 function ScoreBar({ value, max, tone = "primary" }: { value?: number | null; max?: number | null; tone?: "primary" | "muted" }) {
   const pct = max && value != null ? Math.max(0, Math.min(100, (Number(value) / Number(max)) * 100)) : 0;
+  const [barMounted, setBarMounted] = useState(false);
+  useEffect(() => {
+    const id = requestAnimationFrame(() => setBarMounted(true));
+    return () => cancelAnimationFrame(id);
+  }, []);
   return (
     <div className="h-1.5 w-full rounded-full bg-canvas-soft border border-hairline overflow-hidden">
       <div
-        className={`h-full rounded-full ${tone === "primary" ? "bg-primary" : "bg-ink-faint"}`}
-        style={{ width: `${pct}%` }}
+        className={`h-full rounded-full transition-[width] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] ${tone === "primary" ? "bg-primary" : "bg-ink-faint"}`}
+        style={{ width: `${barMounted ? pct : 0}%` }}
       />
     </div>
   );
