@@ -8,7 +8,12 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import asc, desc, select
 
-from backend.app.chat.guardrails import ModeController, chat_rate_limiter
+from backend.app.chat.guardrails import (
+    ModeController,
+    chat_circuit_breaker,
+    chat_rate_limiter,
+    validate_chat_input,
+)
 from backend.app.chat.orchestrator import ChatOrchestrator
 from backend.app.db.models import ChatMessage, ChatSession
 from backend.app.db.session import get_chat_session
@@ -113,10 +118,18 @@ def stream_assistant(
             headers={"Retry-After": str(retry_after)},
         )
 
+    if not chat_circuit_breaker.allow():
+        raise HTTPException(status_code=503, detail="Assistant temporarily recovering. Please retry in 30s.")
+
+    try:
+        clean_query = validate_chat_input(req.query)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
     return StreamingResponse(
         ChatOrchestrator.ask_stream(
             current_user=current_user,
-            query=req.query,
+            query=clean_query,
             session_id=req.session_id,
             student_id=req.student_id,
             branch_id=req.branch_id,

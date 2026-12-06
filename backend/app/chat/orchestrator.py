@@ -11,6 +11,7 @@ from google import genai
 from google.genai import types
 
 from backend.app.chat.context import build_role_context
+from backend.app.chat.guardrails import prune_user_chat_sessions
 from backend.app.chat.vector_store import embed_query, search_kb
 from backend.app.config import settings
 from backend.app.db.base import get_iso_now
@@ -54,6 +55,7 @@ class ChatOrchestrator:
         with get_chat_session() as db:
             ctx = build_role_context(db, current_user, student_id=student_id, branch_id=branch_id)
             if not session_id:
+                prune_user_chat_sessions(db, uid, role)
                 session_id = f"chs_{uuid.uuid4().hex[:12]}"
                 db.add(
                     ChatSession(
@@ -203,6 +205,7 @@ class ChatOrchestrator:
         with get_chat_session() as db:
             ctx = build_role_context(db, current_user, student_id=student_id, branch_id=branch_id)
             if not session_id:
+                prune_user_chat_sessions(db, uid, role)
                 session_id = f"chs_{uuid.uuid4().hex[:12]}"
                 db.add(
                     ChatSession(

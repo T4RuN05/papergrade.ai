@@ -82,3 +82,77 @@ class SlidingWindowRateLimiter:
 
 
 chat_rate_limiter = SlidingWindowRateLimiter(window_seconds=60)
+
+
+def prune_user_chat_sessions(db, user_id: str, role: str, max_sessions: int = 30) -> int:
+    """Enforce role-tiered retention (14d STUDENT/PARENT, 45d STAFF) and max_sessions cap."""
+    from datetime import datetime, timedelta, timezone
+    from sqlalchemy import desc, select
+    from backend.app.db.models import ChatSession
+
+    days = 14 if role in ("STUDENT", "PARENT") else 45
+    cutoff_iso = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    deleted = 0
+
+    expired = db.scalars(
+        select(ChatSession)
+        .where(ChatSession.user_id == user_id)
+        .where(ChatSession.updated_at < cutoff_iso)
+    ).all()
+    for s in expired:
+        db.delete(s)
+        deleted += 1
+
+    remaining = db.scalars(
+        select(ChatSession)
+        .where(ChatSession.user_id == user_id)
+        .order_by(desc(ChatSession.updated_at))
+    ).all()
+    if len(remaining) > max_sessions:
+        for s in remaining[max_sessions:]:
+            db.delete(s)
+            deleted += 1
+    return deleted
+
+
+class CircuitBreaker:
+    """Simple thread-safe circuit breaker for LLM calls."""
+
+    def __init__(self, failure_threshold: int = 5, recovery_seconds: int = 30) -> None:
+        self.failure_threshold = failure_threshold
+        self.recovery_seconds = recovery_seconds
+        self._failures = 0
+        self._opened_at: float = 0.0
+        self._lock = threading.Lock()
+
+    def allow(self) -> bool:
+        with self._lock:
+            if self._failures < self.failure_threshold:
+                return True
+            if (time.monotonic() - self._opened_at) >= self.recovery_seconds:
+                self._failures = 0
+                return True
+            return False
+
+    def record_success(self) -> None:
+        with self._lock:
+            self._failures = 0
+
+    def record_failure(self) -> None:
+        with self._lock:
+            self._failures += 1
+            if self._failures >= self.failure_threshold:
+                self._opened_at = time.monotonic()
+
+
+chat_circuit_breaker = CircuitBreaker()
+
+
+def validate_chat_input(query: str) -> str:
+    """Sanitize and bound user chat input."""
+    cleaned = (query or "").strip()
+    if not cleaned:
+        raise ValueError("Query cannot be empty.")
+    if len(cleaned) > 1500:
+        cleaned = cleaned[:1500]
+    return cleaned
