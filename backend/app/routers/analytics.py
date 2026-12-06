@@ -283,6 +283,7 @@ def get_ai_overview_endpoint(
             payload = analytics_service.get_student_analytics(db, stu.id)
             if isinstance(payload, dict):
                 payload["student_name"] = stu.full_name
+                payload.pop("data_hash", None)
             if not inst_id and stu.batch_id:
                 inst_id = db.scalar(
                     sa_select(BranchModel.institute_id)
@@ -299,6 +300,7 @@ def get_ai_overview_endpoint(
             stu = db.scalar(sa_select(StudentModel).where(StudentModel.id == scope_id))
             if stu and isinstance(payload, dict):
                 payload["student_name"] = stu.full_name
+                payload.pop("data_hash", None)
             if not inst_id and stu and stu.batch_id:
                 inst_id = db.scalar(
                     sa_select(BranchModel.institute_id)

@@ -445,6 +445,14 @@ export function ChatAssistantWidget() {
             transform: translate3d(0, 0, 0) scale(1);
           }
         }
+        @keyframes markThinkingShimmer {
+          0% {
+            background-position: 150% 0;
+          }
+          100% {
+            background-position: -150% 0;
+          }
+        }
       `}</style>
 
       {/* Ever-floating bottom-right Mark Liquid Glass trigger */}
@@ -610,9 +618,19 @@ export function ChatAssistantWidget() {
                       </div>
                     ))}
                     {isWaitingForFirstToken && (
-                      <div className="flex items-center gap-2 text-[11px] text-ink-muted px-1">
-                        <span className="h-2 w-2 rounded-full bg-primary animate-pulse" />
-                        <span>Thinking…</span>
+                      <div className="flex items-center gap-2 text-xs px-1">
+                        <span className="h-2 w-2 rounded-full bg-primary animate-pulse shrink-0" />
+                        <span
+                          className="font-medium bg-clip-text text-transparent"
+                          style={{
+                            backgroundImage:
+                              "linear-gradient(90deg, rgba(140,140,150,0.65) 0%, rgba(140,140,150,0.65) 35%, #2383E2 50%, rgba(140,140,150,0.65) 65%, rgba(140,140,150,0.65) 100%)",
+                            backgroundSize: "200% 100%",
+                            animation: "markThinkingShimmer 1.6s linear infinite",
+                          }}
+                        >
+                          Thinking…
+                        </span>
                       </div>
                     )}
                   </div>

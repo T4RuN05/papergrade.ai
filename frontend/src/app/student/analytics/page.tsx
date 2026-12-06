@@ -61,17 +61,19 @@ export default function StudentAnalyticsPage() {
   }, [data]);
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6 sm:space-y-8 pt-5 sm:pt-8 pb-20 px-4 sm:px-6 overflow-x-hidden">
-      <PageBackBar backHref="/student/portal" backLabel="Back to Student Portal" />
+    <div className="min-h-screen bg-canvas-soft text-ink pb-20 relative">
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-5 sm:pt-8 space-y-6">
+        <PageBackBar backHref="/student/portal" backLabel="Back to Student Portal" />
 
-      <div>
-        <h1 className="notion-heading-2 text-xl sm:text-2xl text-ink">
-          My Academic Analytics
-        </h1>
-        <p className="text-xs text-ink-muted mt-1">
-          Personal score trajectory, lost-marks autopsy, and marks recovery opportunities.
-        </p>
-      </div>
+        <header className="space-y-1.5">
+          <p className="notion-eyebrow">Performance Intelligence</p>
+          <h1 className="notion-heading-2 text-ink">
+            My Academic Analytics
+          </h1>
+          <p className="text-xs sm:text-sm text-ink-muted max-w-2xl leading-relaxed">
+            Personal score trajectory, lost-marks autopsy, and marks recovery opportunities.
+          </p>
+        </header>
 
       {loading ? (
         <div className="space-y-4">
@@ -173,6 +175,7 @@ export default function StudentAnalyticsPage() {
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 }
