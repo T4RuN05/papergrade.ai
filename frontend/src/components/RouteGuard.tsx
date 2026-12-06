@@ -339,15 +339,6 @@ export function RouteGuard({ children }: RouteGuardProps) {
     );
   }
 
-  // Parent sign-in is its own branded screen — never show the marketing "Sign In" header.
-  if (isParentAuthRoute) {
-    return (
-      <div className="min-h-screen bg-canvas-soft text-ink flex flex-col">
-        <main className="flex-1 w-full min-w-0">{children}</main>
-      </div>
-    );
-  }
-
   // Render Public / Student Layout for all other routes
   return (
     <div className="min-h-screen bg-canvas-soft text-ink flex flex-col font-sans selection:bg-primary selection:text-white">
