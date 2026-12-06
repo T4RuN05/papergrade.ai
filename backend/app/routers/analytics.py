@@ -159,7 +159,7 @@ def get_exam_benchmarks(
 # ---------------------------------------------------------------------------
 # Multi-Role Academic Analytics & Cached AI Overview (Layers 1 & 2)
 # ---------------------------------------------------------------------------
-from fastapi import Query
+from fastapi import HTTPException, Query
 from sqlalchemy import select as sa_select
 from backend.app.db.session import get_session
 from backend.app.db.models import Exam as ExamModel, Student as StudentModel
