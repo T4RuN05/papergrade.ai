@@ -87,7 +87,7 @@ export function ParentPhoneModal({ isOpen, onClose, student, onSubmit }: ParentP
             placeholder="10-digit mobile number"
             value={phone}
             maxLength={10}
-            autoFocus
+            autoFocus={typeof window !== "undefined" && window.innerWidth >= 640}
             onChange={(e) => {
               setPhone(e.target.value.replace(/\D/g, "").slice(0, 10));
               setError(null);

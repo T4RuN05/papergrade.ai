@@ -1,11 +1,16 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import dynamic from "next/dynamic";
-import { History, Mic, MicOff, Plus, Send, Sparkles, X } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { History, Lock, Mic, MicOff, Plus, Send, Sparkles, X } from "lucide-react";
 import { api, API_BASE, getAuthToken } from "@/lib/api";
 import { useSlideDrawer } from "@/hooks/useSlideDrawer";
 import { useDrawerDrag } from "@/hooks/useDrawerDrag";
+import { LiquidGlass } from "@/components/ui/liquid-glass";
+import { Skeleton } from "@/components/ui";
 
 const RichMarkdown = dynamic(
   async () => {
@@ -16,10 +21,40 @@ const RichMarkdown = dynamic(
         import("remark-math"),
         import("rehype-katex"),
       ]);
-    return function MarkdownRenderer({ text }: { text: string }) {
+    return function MarkdownRenderer({
+      text,
+      onNavigate,
+    }: {
+      text: string;
+      onNavigate?: (href: string) => void;
+    }) {
       return (
         <div className="prose prose-xs max-w-none text-ink-secondary prose-p:my-1 prose-ul:my-1 prose-li:my-0.5 prose-code:text-[11px]">
-          <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]}>
+          <ReactMarkdown
+            remarkPlugins={[remarkGfm, remarkMath]}
+            rehypePlugins={[rehypeKatex]}
+            components={{
+              a: ({ href, children }) => {
+                const isInternal = Boolean(href && href.startsWith("/"));
+                if (isInternal && href && onNavigate) {
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => onNavigate(href)}
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 rounded-md bg-primary/10 text-primary hover:bg-primary/20 font-medium text-[11px] transition-colors"
+                    >
+                      {children}
+                    </button>
+                  );
+                }
+                return (
+                  <a href={href} target="_blank" rel="noreferrer" className="text-primary underline">
+                    {children}
+                  </a>
+                );
+              },
+            }}
+          >
             {text}
           </ReactMarkdown>
         </div>
@@ -56,17 +91,94 @@ function StreamingWords({ text }: { text: string }) {
 }
 
 export function ChatAssistantWidget() {
+  const router = useRouter();
+  const pathname = usePathname() || "";
+  const [mounted, setMounted] = useState(false);
   const [enabled, setEnabled] = useState(false);
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+  const [sessionLocked, setSessionLocked] = useState(false);
   const [open, setOpen] = useState(false);
+  const [peekCollapsed, setPeekCollapsed] = useState(false);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [listening, setListening] = useState(false);
+  const [voiceLevel, setVoiceLevel] = useState(0);
   const [sessionId, setSessionId] = useState<string | undefined>(undefined);
   const [streamingMsgId, setStreamingMsgId] = useState<string | null>(null);
   const [showHistory, setShowHistory] = useState(false);
-  const [sessions, setSessions] = useState<Array<{ id: string; title: string; updated_at: string }>>([]);
+  const queryClient = useQueryClient();
+  const { data: sessions = [], isLoading: sessionsLoading } = useQuery<
+    Array<{ id: string; title: string; updated_at: string }>
+  >({
+    queryKey: ["chat-sessions"],
+    queryFn: async () => {
+      const token = getAuthToken();
+      const res = await fetch(`${API_BASE}/api/chat/sessions`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!res.ok) return [];
+      const data = await res.json();
+      return data.sessions || [];
+    },
+    enabled: enabled && open && showHistory,
+    staleTime: 30_000,
+  });
   const recognitionRef = useRef<any>(null);
   const voiceBaseRef = useRef<string>("");
+  const audioCleanupRef = useRef<(() => void) | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 112)}px`;
+  }, [input]);
+
+  const stopVoiceAudio = () => {
+    if (audioCleanupRef.current) {
+      audioCleanupRef.current();
+      audioCleanupRef.current = null;
+    }
+    setVoiceLevel(0);
+  };
+
+  const startVoiceAudio = async () => {
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) return;
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      const ctx = new AudioCtx();
+      const src = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0.6;
+      src.connect(analyser);
+      const data = new Uint8Array(analyser.fftSize);
+      let rafId = 0;
+      const tick = () => {
+        analyser.getByteTimeDomainData(data);
+        let sumSq = 0;
+        for (let i = 0; i < data.length; i++) {
+          const norm = (data[i] - 128) / 128;
+          sumSq += norm * norm;
+        }
+        const rms = Math.sqrt(sumSq / data.length);
+        setVoiceLevel(Math.min(1, rms * 6.5));
+        rafId = requestAnimationFrame(tick);
+      };
+      rafId = requestAnimationFrame(tick);
+      audioCleanupRef.current = () => {
+        cancelAnimationFrame(rafId);
+        stream.getTracks().forEach((t) => t.stop());
+        ctx.close().catch(() => {});
+      };
+    } catch {
+      // mic permission or audio context unavailable
+    }
+  };
 
   const toggleVoice = () => {
     if (typeof window === "undefined") return;
@@ -75,6 +187,7 @@ export function ChatAssistantWidget() {
 
     if (listening && recognitionRef.current) {
       recognitionRef.current.stop();
+      stopVoiceAudio();
       setListening(false);
       return;
     }
@@ -93,60 +206,104 @@ export function ChatAssistantWidget() {
       const prefix = voiceBaseRef.current ? `${voiceBaseRef.current} ` : "";
       setInput(`${prefix}${full}`.trimStart());
     };
-    rec.onend = () => setListening(false);
-    rec.onerror = () => setListening(false);
+    rec.onend = () => {
+      stopVoiceAudio();
+      setListening(false);
+    };
+    rec.onerror = () => {
+      stopVoiceAudio();
+      setListening(false);
+    };
     recognitionRef.current = rec;
     setListening(true);
+    startVoiceAudio();
     rec.start();
   };
   const [messages, setMessages] = useState<ChatMsg[]>([
     {
       id: "welcome",
       sender: "ASSISTANT",
-      text: "Hi! Ask me about exam performance, lost marks, or PaperGrade policies.",
+      text: "Hi, I'm Mark! Ask me about exam performance, lost marks, or PaperGrade policies.",
     },
   ]);
 
   const listRef = useRef<HTMLDivElement | null>(null);
+  const peekDragYRef = useRef<number | null>(null);
   const { isRendered, isVisible } = useSlideDrawer(open, 340);
   const { sheetRef, backdropRef, handleProps, resetStyles } = useDrawerDrag({
     onClose: () => setOpen(false),
+    disabled: peekCollapsed,
   });
 
   useEffect(() => {
-    if (!getAuthToken()) return;
+    const isPublicRoute =
+      pathname === "/" ||
+      pathname.startsWith("/auth/") ||
+      pathname === "/parent/login" ||
+      pathname === "/about" ||
+      pathname === "/contact" ||
+      pathname === "/privacy" ||
+      pathname === "/terms" ||
+      pathname === "/faq";
+    if (isPublicRoute || !getAuthToken()) {
+      setEnabled(false);
+      setOpen(false);
+      if (!getAuthToken()) {
+        setSessionId(undefined);
+        setSessionLocked(false);
+        setShowHistory(false);
+        setMessages([
+          {
+            id: "welcome",
+            sender: "ASSISTANT",
+            text: "Hi, I'm Mark! Ask me about exam performance, lost marks, or PaperGrade policies.",
+          },
+        ]);
+        queryClient.removeQueries({ queryKey: ["chat-sessions"] });
+      }
+      return;
+    }
+    if (enabled) return;
     api
       .getChatStatus()
       .then((res) => setEnabled(Boolean(res?.chat_enabled)))
       .catch(() => setEnabled(false));
-  }, []);
+  }, [pathname, enabled]);
 
   useEffect(() => {
     if (open) resetStyles();
-  }, [open, resetStyles]);
+    if (!open) {
+      setPeekCollapsed(false);
+      return;
+    }
+    if (peekCollapsed || typeof window === "undefined") return;
+    if (window.innerWidth >= 640) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [open, peekCollapsed, resetStyles]);
 
   useEffect(() => {
-    if (listRef.current) {
-      listRef.current.scrollTop = listRef.current.scrollHeight;
-    }
-  }, [messages, sending, open]);
-
-  if (!enabled) return null;
-
-  const loadSessions = async () => {
-    try {
-      const token = getAuthToken();
-      const res = await fetch(`${API_BASE}/api/chat/sessions`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setSessions(data.sessions || []);
+    const scrollToBottom = () => {
+      if (listRef.current) {
+        listRef.current.scrollTop = listRef.current.scrollHeight;
       }
-    } catch {
-      // ignore
-    }
-  };
+    };
+    scrollToBottom();
+    const raf = requestAnimationFrame(scrollToBottom);
+    const t = setTimeout(scrollToBottom, 120);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(t);
+    };
+  }, [messages, sending, open, showHistory]);
+
+  if (!enabled || !mounted) return null;
+
+  const isWaitingForFirstToken =
+    sending && Boolean(streamingMsgId) && messages.some((m) => m.id === streamingMsgId && m.text === "");
 
   const openSession = async (sid: string) => {
     try {
@@ -173,11 +330,12 @@ export function ChatAssistantWidget() {
 
   const startNewChat = () => {
     setSessionId(undefined);
+    setSessionLocked(false);
     setMessages([
       {
         id: "welcome",
         sender: "ASSISTANT",
-        text: "Hi! Ask me about exam performance, lost marks, or PaperGrade policies.",
+        text: "Hi, I'm Mark! Ask me about exam performance, lost marks, or PaperGrade policies.",
       },
     ]);
     setShowHistory(false);
@@ -235,6 +393,15 @@ export function ChatAssistantWidget() {
             setMessages((prev) =>
               prev.map((m) => (m.id === assistantId ? { ...m, text: m.text + payload.text } : m))
             );
+          } else if (payload.type === "done" && payload.session_locked) {
+            setSessionLocked(true);
+          } else if (payload.type === "error") {
+            if (payload.session_locked) setSessionLocked(true);
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId ? { ...m, text: payload.message || "Limit reached." } : m
+              )
+            );
           }
         }
       }
@@ -249,10 +416,11 @@ export function ChatAssistantWidget() {
     } finally {
       setSending(false);
       setStreamingMsgId(null);
+      queryClient.invalidateQueries({ queryKey: ["chat-sessions"] });
     }
   };
 
-  return (
+  return createPortal(
     <>
       <style jsx global>{`
         @keyframes geminiWordIn {
@@ -267,224 +435,305 @@ export function ChatAssistantWidget() {
             transform: translateY(0);
           }
         }
+        @keyframes chatBubbleRise {
+          0% {
+            opacity: 0;
+            transform: translate3d(0, 28px, 0) scale(0.94);
+          }
+          100% {
+            opacity: 1;
+            transform: translate3d(0, 0, 0) scale(1);
+          }
+        }
       `}</style>
 
-      {/* Ever-floating bottom-right Gemini-spark trigger */}
-      {!open && (
-        <button
-          type="button"
+      {/* Ever-floating bottom-right Mark Liquid Glass trigger */}
+      <div
+        className={`fixed bottom-5 right-5 z-40 transition-all duration-[340ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:scale-105 active:scale-90 ${
+          open ? "scale-0 opacity-0 pointer-events-none" : "scale-100 opacity-100"
+        }`}
+        style={{ isolation: "isolate" }}
+      >
+        <LiquidGlass
           onClick={() => setOpen(true)}
-          aria-label="Open PaperGrade AI Assistant"
-          className="fixed bottom-5 right-5 z-40 h-12 w-12 rounded-full shadow-lg flex items-center justify-center text-white transition-transform hover:scale-105 active:scale-95"
-          style={{
-            background: "linear-gradient(135deg, #4285F4 0%, #9B72CB 55%, #D96570 100%)",
-          }}
+          ariaLabel="Open Mark"
+          width="54px"
+          height="54px"
+          borderRadius="50%"
+          bevel={0.18}
+          refraction={0.4}
+          frost={1.5}
+          shadowIntensity="md"
+          glowIntensity="lg"
+          className="flex items-center justify-center"
         >
-          <Sparkles className="h-5 w-5" />
-        </button>
-      )}
+          <img
+            src="/mark-logo.png"
+            alt="Mark"
+            className="relative z-10 h-8 w-8 object-contain pointer-events-none"
+          />
+        </LiquidGlass>
+      </div>
 
       {isRendered && (
-        <div
-          ref={backdropRef}
-          className={`fixed inset-0 z-50 sm:inset-auto sm:bottom-5 sm:right-5 flex items-end sm:items-end justify-center bg-black/40 sm:bg-transparent transition-opacity duration-[340ms] ${
-            isVisible ? "opacity-100" : "opacity-0 pointer-events-none"
-          }`}
-          onClick={() => setOpen(false)}
-        >
+        <div className="fixed inset-0 z-50 sm:inset-auto sm:bottom-5 sm:right-5 flex items-end sm:items-end justify-center pointer-events-none">
+          <div
+            ref={backdropRef}
+            className={`fixed inset-0 bg-black/40 sm:hidden transition-opacity duration-[340ms] ${
+              isVisible && !peekCollapsed ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none"
+            }`}
+            onClick={() => setOpen(false)}
+            aria-hidden="true"
+          />
           <div
             ref={sheetRef}
+            onPointerDown={(e) => {
+              if (peekCollapsed) peekDragYRef.current = e.clientY;
+            }}
+            onPointerUp={(e) => {
+              if (peekCollapsed && peekDragYRef.current !== null) {
+                const dy = e.clientY - peekDragYRef.current;
+                peekDragYRef.current = null;
+                if (dy > 45) {
+                  setOpen(false);
+                } else if (dy < -20 || Math.abs(dy) <= 8) {
+                  setPeekCollapsed(false);
+                }
+              }
+            }}
             onClick={(e) => e.stopPropagation()}
-            className={`w-full sm:w-[380px] h-[82vh] sm:h-[520px] flex flex-col rounded-t-2xl sm:rounded-xl bg-surface border border-hairline shadow-notion-modal overflow-hidden transition-all duration-[340ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            className={`relative pointer-events-auto sm:w-[380px] sm:h-[520px] flex flex-col bg-surface border border-hairline shadow-2xl sm:shadow-notion-modal overflow-hidden origin-bottom-right transition-all duration-[340ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              peekCollapsed
+                ? "w-[calc(100%-20px)] h-[24vh] mx-2.5 mb-2.5 rounded-[28px] sm:w-[380px] sm:mx-0 sm:mb-0 sm:rounded-xl cursor-grab touch-none"
+                : "w-full h-[82vh] rounded-t-2xl sm:rounded-xl"
+            } ${
               isVisible
                 ? "translate-y-0 sm:scale-100 opacity-100"
-                : "translate-y-full sm:translate-y-4 sm:scale-95 opacity-0"
+                : "translate-y-full sm:translate-y-0 sm:scale-0 sm:rounded-full opacity-100 sm:opacity-0"
             }`}
           >
-            {/* Mobile Drag Handle */}
-            <div
-              {...handleProps}
-              className="sm:hidden flex justify-center pt-2 pb-1 cursor-grab active:cursor-grabbing touch-none"
-            >
-              <div className="w-10 h-1 rounded-full bg-hairline" />
-            </div>
-
-            {/* Header */}
-            <div className="flex items-center justify-between px-4 py-3 border-b border-hairline">
-              <div className="flex items-center gap-2">
-                <span
-                  className="h-6 w-6 rounded-full flex items-center justify-center text-white"
-                  style={{
-                    background: "linear-gradient(135deg, #4285F4 0%, #9B72CB 55%, #D96570 100%)",
-                  }}
-                >
-                  <Sparkles className="h-3.5 w-3.5" />
-                </span>
-                <span className="text-xs font-semibold text-ink">PaperGrade Assistant</span>
+            {/* Mobile Drag Handle + Header (combined drag zone on mobile) */}
+            <div {...handleProps} className="sm:cursor-default cursor-grab active:cursor-grabbing touch-none select-none shrink-0">
+              <div className="sm:hidden flex justify-center pt-2.5 pb-1">
+                <div className="w-10 h-1 rounded-full bg-ink-muted/30" />
               </div>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next = !showHistory;
-                    setShowHistory(next);
-                    if (next) loadSessions();
-                  }}
-                  className="p-1.5 rounded-lg text-ink-muted hover:text-ink hover:bg-canvas-soft"
-                  aria-label="Past chats"
-                  title="Past chats"
-                >
-                  <History className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={startNewChat}
-                  className="p-1.5 rounded-lg text-ink-muted hover:text-ink hover:bg-canvas-soft"
-                  aria-label="New chat"
-                  title="New chat"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setOpen(false)}
-                  className="p-1.5 rounded-lg text-ink-muted hover:text-ink hover:bg-canvas-soft"
-                  aria-label="Close assistant"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
 
-            {/* Body: either Past Chats tab or active chat */}
-            {showHistory ? (
-              <div className="flex-1 overflow-y-auto p-3 space-y-1.5">
-                <div className="flex items-center justify-between px-1 pb-1.5 border-b border-hairline">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-faint">
-                    Past Chats
-                  </span>
+              {/* Header */}
+              <div className="flex items-center justify-between px-4 py-2.5 border-b border-hairline">
+                <div className="flex items-center gap-2">
+                  <img src="/mark-logo.png" alt="Mark" className="h-5 w-5 object-contain shrink-0 block -translate-y-[1px]" />
+                  <span className="text-sm font-semibold text-ink leading-none">Mark</span>
+                </div>
+                <div className="flex items-center gap-1" onPointerDown={(e) => e.stopPropagation()}>
                   <button
                     type="button"
-                    onClick={() => setShowHistory(false)}
-                    className="text-[11px] text-primary hover:underline"
+                    onClick={() => setShowHistory((prev) => !prev)}
+                    className="p-2 rounded-lg text-ink-muted hover:text-ink hover:bg-canvas-soft"
+                    aria-label="Past chats"
+                    title="Past chats"
                   >
-                    Back to chat
+                    <History className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={startNewChat}
+                    className="p-2 rounded-lg text-ink-muted hover:text-ink hover:bg-canvas-soft"
+                    aria-label="New chat"
+                    title="New chat"
+                  >
+                    <Plus className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setOpen(false);
+                    }}
+                    className="p-2 rounded-lg text-ink-muted hover:text-ink hover:bg-canvas-soft"
+                    aria-label="Close assistant"
+                  >
+                    <X className="h-[18px] w-[18px]" />
                   </button>
                 </div>
-                {sessions.length === 0 ? (
-                  <div className="text-xs text-ink-muted px-2 py-6 text-center">No past chats yet.</div>
-                ) : (
-                  sessions.map((s) => (
-                    <button
-                      key={s.id}
-                      type="button"
-                      onClick={() => openSession(s.id)}
-                      className={`w-full text-left px-3 py-2 rounded-xl text-xs truncate transition-colors ${
-                        s.id === sessionId
-                          ? "bg-primary/10 text-primary font-medium"
-                          : "text-ink-secondary hover:bg-canvas-soft"
-                      }`}
-                    >
-                      {s.title || "Untitled chat"}
-                    </button>
-                  ))
-                )}
               </div>
-            ) : (
-              <>
-                {/* Smart-scroll message list */}
-                <div ref={listRef} className="flex-1 overflow-y-auto p-3.5 space-y-3 text-xs">
-                  {messages.map((m) => (
-                    <div
-                      key={m.id}
-                      className={`flex ${m.sender === "USER" ? "justify-end" : "justify-start"}`}
-                    >
+            </div>
+
+            {/* Horizontal slider: Active Chat (left) <-> Past Chats (right) */}
+            <div className="relative flex-1 min-h-0 overflow-hidden">
+              <div
+                className={`flex w-[200%] h-full transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                  showHistory ? "-translate-x-1/2" : "translate-x-0"
+                }`}
+              >
+                {/* Left pane: Active Chat */}
+                <div className="w-1/2 h-full flex flex-col min-h-0">
+                  {/* Smart-scroll message list */}
+                  <div ref={listRef} className="flex-1 overflow-y-auto overscroll-contain p-3.5 space-y-3 text-xs">
+                    {messages
+                      .filter((m) => m.text !== "" || m.sender === "USER")
+                      .map((m) => (
                       <div
-                        className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 leading-relaxed ${
-                          m.sender === "USER"
-                            ? "bg-canvas-soft border border-hairline text-ink"
-                            : "text-ink-secondary"
-                        }`}
+                        key={m.id}
+                        className={`flex ${m.sender === "USER" ? "justify-end origin-bottom-right" : "justify-start"}`}
+                        style={{
+                          animation:
+                            m.sender === "USER"
+                              ? "chatBubbleRise 0.36s cubic-bezier(0.22, 1, 0.36, 1)"
+                              : "geminiWordIn 0.28s cubic-bezier(0.16, 1, 0.3, 1)",
+                        }}
                       >
-                        {m.sender === "ASSISTANT" ? (
-                          m.id === streamingMsgId ? (
-                            <StreamingWords text={m.text} />
+                        <div
+                          className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 leading-relaxed ${
+                            m.sender === "USER"
+                              ? "bg-canvas-soft border border-hairline text-ink"
+                              : "text-ink-secondary"
+                          }`}
+                        >
+                          {m.sender === "ASSISTANT" ? (
+                            m.id === streamingMsgId ? (
+                              <StreamingWords text={m.text} />
+                            ) : (
+                              <RichMarkdown
+                                text={m.text}
+                                onNavigate={(href) => {
+                                  if (typeof window !== "undefined" && window.innerWidth < 640) {
+                                    setPeekCollapsed(true);
+                                  }
+                                  router.push(href);
+                                }}
+                              />
+                            )
                           ) : (
-                            <RichMarkdown text={m.text} />
-                          )
-                        ) : (
-                          m.text
-                        )}
+                            m.text
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                    {isWaitingForFirstToken && (
+                      <div className="flex items-center gap-2 text-[11px] text-ink-muted px-1">
+                        <span className="h-2 w-2 rounded-full bg-primary animate-pulse" />
+                        <span>Thinking…</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Gemini-style inline Composer or Session Lock Blob */}
+                  {sessionLocked ? (
+                    <div className="p-3 border-t border-hairline">
+                      <div className="flex items-center justify-between gap-2 rounded-2xl bg-canvas-soft border border-hairline px-3.5 py-2.5 text-xs">
+                        <div className="flex items-center gap-2 text-ink-muted">
+                          <Lock className="h-3.5 w-3.5 shrink-0" />
+                          <span>Chat limit reached. Start a new chat to continue.</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={startNewChat}
+                          className="shrink-0 px-2.5 py-1 rounded-full bg-primary text-white text-[11px] font-medium hover:opacity-90"
+                        >
+                          New Chat
+                        </button>
                       </div>
                     </div>
-                  ))}
-                  {sending && (
-                    <div className="flex items-center gap-2 text-[11px] text-ink-muted px-1">
-                      <span
-                        className="h-2 w-2 rounded-full animate-pulse"
-                        style={{
-                          background: "linear-gradient(135deg, #4285F4, #9B72CB, #D96570)",
-                        }}
-                      />
-                      <span>Thinking…</span>
-                    </div>
+                  ) : (
+                    <form onSubmit={handleSend} className="p-3 border-t border-hairline">
+                      <div className="relative overflow-hidden flex items-end gap-2 rounded-3xl bg-canvas-soft border border-hairline focus-within:border-primary/60 px-3.5 py-1.5 transition-all duration-150">
+                        {listening && (
+                          <div
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-0 transition-all duration-75"
+                            style={{
+                              opacity: 0.22 + voiceLevel * 0.45,
+                              background: `radial-gradient(circle at 86% 50%, rgba(35, 131, 226, 0.85) 0%, rgba(139, 92, 246, 0.55) ${32 + voiceLevel * 20}%, transparent ${62 + voiceLevel * 28}%)`,
+                            }}
+                          />
+                        )}
+                        <textarea
+                          ref={textareaRef}
+                          rows={1}
+                          value={input}
+                          onChange={(e) => setInput(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && !e.shiftKey) {
+                              e.preventDefault();
+                              handleSend();
+                            }
+                          }}
+                          placeholder={listening ? "Listening…" : "Ask Mark…"}
+                          className="relative z-10 flex-1 resize-none bg-transparent text-[13px] text-ink placeholder:text-ink-faint focus:outline-none max-h-28 overflow-y-auto py-1.5 leading-relaxed transition-[height] duration-150"
+                        />
+                        <div className="relative z-10 flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={toggleVoice}
+                            className={`h-8 w-8 rounded-full flex items-center justify-center transition-colors ${
+                              listening
+                                ? "bg-red-500/15 text-red-500"
+                                : "text-ink-muted hover:text-ink hover:bg-canvas"
+                            }`}
+                            aria-label={listening ? "Stop voice input" : "Start voice input"}
+                            title="Voice input"
+                          >
+                            {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={!input.trim() || sending}
+                            className="h-8 w-8 rounded-full bg-primary text-white flex items-center justify-center disabled:opacity-35 transition-opacity hover:opacity-90"
+                            aria-label="Send"
+                          >
+                            <Send className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </div>
+                    </form>
                   )}
                 </div>
 
-                {/* Gemini-style Composer */}
-                <form onSubmit={handleSend} className="p-3 border-t border-hairline">
-                  <div className="rounded-3xl bg-canvas-soft border border-hairline focus-within:border-primary/60 px-3.5 py-2 transition-colors">
-                    <textarea
-                      rows={1}
-                      value={input}
-                      onChange={(e) => setInput(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && !e.shiftKey) {
-                          e.preventDefault();
-                          handleSend();
-                        }
-                      }}
-                      placeholder="Ask PaperGrade…"
-                      className="w-full resize-none bg-transparent text-xs text-ink placeholder:text-ink-faint focus:outline-none max-h-24 leading-relaxed"
-                    />
-                    <div className="flex items-center justify-between pt-1.5">
-                      <span className="text-[10px] text-ink-faint">
-                        {listening ? "Listening…" : ""}
-                      </span>
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={toggleVoice}
-                          className={`h-7 w-7 rounded-full flex items-center justify-center transition-colors ${
-                            listening
-                              ? "bg-red-500/15 text-red-500"
-                              : "text-ink-muted hover:text-ink hover:bg-canvas"
-                          }`}
-                          aria-label={listening ? "Stop voice input" : "Start voice input"}
-                          title="Voice input"
-                        >
-                          {listening ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
-                        </button>
-                        <button
-                          type="submit"
-                          disabled={!input.trim() || sending}
-                          className="h-7 w-7 rounded-full text-white flex items-center justify-center disabled:opacity-35 transition-opacity"
-                          style={{
-                            background: "linear-gradient(135deg, #4285F4 0%, #9B72CB 55%, #D96570 100%)",
-                          }}
-                          aria-label="Send"
-                        >
-                          <Send className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
+                {/* Right pane: Past Chats */}
+                <div className="w-1/2 h-full overflow-y-auto overscroll-contain p-3 space-y-1.5">
+                  <div className="flex items-center justify-between px-1 pb-1.5 border-b border-hairline">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-faint">
+                      Past Chats
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowHistory(false)}
+                      className="text-[11px] text-primary hover:underline"
+                    >
+                      Back to chat
+                    </button>
                   </div>
-                </form>
-              </>
-            )}
+                  {sessionsLoading ? (
+                    <div className="space-y-2 pt-1">
+                      {Array.from({ length: 5 }).map((_, i) => (
+                        <Skeleton key={i} className="h-8 w-full rounded-xl" />
+                      ))}
+                    </div>
+                  ) : sessions.length === 0 ? (
+                    <div className="text-xs text-ink-muted px-2 py-6 text-center">No past chats yet.</div>
+                  ) : (
+                    sessions.map((s) => (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => openSession(s.id)}
+                        className={`w-full text-left px-3 py-2 rounded-xl text-xs truncate transition-colors ${
+                          s.id === sessionId
+                            ? "bg-primary/10 text-primary font-medium"
+                            : "text-ink-secondary hover:bg-canvas-soft"
+                        }`}
+                      >
+                        {s.title || "Untitled chat"}
+                      </button>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       )}
-    </>
+    </>,
+    document.body
   );
 }
