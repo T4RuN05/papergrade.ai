@@ -4,11 +4,12 @@ import React, { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { GraduationCap, Loader2, LogOut, Menu, Settings, X } from "lucide-react";
+import { Bell, GraduationCap, Loader2, LogOut, Menu, Settings, X } from "lucide-react";
 import { getStoredUser } from "@/lib/api";
 import { useTenant } from "@/lib/TenantContext";
 import { ThemeToggle } from "@/lib/ThemeContext";
 import { useSlideDrawer } from "@/hooks/useSlideDrawer";
+import { useNotifications } from "@/lib/NotificationContext";
 import { NotificationDrawer } from "@/components/NotificationDrawer";
 import { PersonAvatar } from "@/components/PersonAvatar";
 
@@ -20,6 +21,7 @@ const NAV_ITEMS = [
 export function ParentShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { logout } = useTenant();
+  const { unreadCount, openDrawer } = useNotifications();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [parent, setParent] = useState<any>(null);
@@ -132,6 +134,43 @@ export function ParentShell({ children }: { children: React.ReactNode }) {
               PaperGrade <span className="text-primary font-semibold">AI</span>
             </span>
           </Link>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={openDrawer}
+              className="relative p-1.5 rounded-md text-ink-muted hover:text-ink hover:bg-canvas-soft transition-colors"
+              aria-label="Open Notifications"
+              title="Notifications"
+            >
+              <Bell className="h-4 w-4" />
+              {unreadCount > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-primary text-[10px] font-bold text-white flex items-center justify-center">
+                  {unreadCount > 99 ? "99+" : unreadCount}
+                </span>
+              )}
+            </button>
+            <Link href="/parent/settings" aria-label="Account settings" className="shrink-0">
+              <PersonAvatar name={parent?.full_name} src={parent?.google_picture} size={28} />
+            </Link>
+          </div>
+        </header>
+
+        {/* Desktop Header Bar with Bell */}
+        <header className="hidden md:flex sticky top-0 z-30 h-14 items-center justify-end gap-3 border-b border-hairline bg-surface/90 backdrop-blur-sm px-6">
+          <button
+            type="button"
+            onClick={openDrawer}
+            className="relative p-2 rounded-md text-ink-muted hover:text-ink hover:bg-canvas-soft transition-colors"
+            aria-label="Open Notifications"
+            title="Notifications"
+          >
+            <Bell className="h-4 w-4" />
+            {unreadCount > 0 && (
+              <span className="absolute top-0.5 right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-primary text-[10px] font-bold text-white flex items-center justify-center">
+                {unreadCount > 99 ? "99+" : unreadCount}
+              </span>
+            )}
+          </button>
           <Link href="/parent/settings" aria-label="Account settings" className="shrink-0">
             <PersonAvatar name={parent?.full_name} src={parent?.google_picture} size={28} />
           </Link>
