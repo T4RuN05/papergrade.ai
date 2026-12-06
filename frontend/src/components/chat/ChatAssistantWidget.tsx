@@ -1,10 +1,33 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { Send, Sparkles, X } from "lucide-react";
+import dynamic from "next/dynamic";
+import { Mic, MicOff, Send, Sparkles, X } from "lucide-react";
 import { api, getAuthToken } from "@/lib/api";
 import { useSlideDrawer } from "@/hooks/useSlideDrawer";
 import { useDrawerDrag } from "@/hooks/useDrawerDrag";
+
+const RichMarkdown = dynamic(
+  async () => {
+    const [{ default: ReactMarkdown }, { default: remarkGfm }, { default: remarkMath }, { default: rehypeKatex }] =
+      await Promise.all([
+        import("react-markdown"),
+        import("remark-gfm"),
+        import("remark-math"),
+        import("rehype-katex"),
+      ]);
+    return function MarkdownRenderer({ text }: { text: string }) {
+      return (
+        <div className="prose prose-xs max-w-none text-ink-secondary prose-p:my-1 prose-ul:my-1 prose-li:my-0.5 prose-code:text-[11px]">
+          <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]}>
+            {text}
+          </ReactMarkdown>
+        </div>
+      );
+    };
+  },
+  { ssr: false }
+);
 
 interface ChatMsg {
   id: string;
@@ -37,7 +60,37 @@ export function ChatAssistantWidget() {
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
+  const [listening, setListening] = useState(false);
   const [sessionId, setSessionId] = useState<string | undefined>(undefined);
+  const recognitionRef = useRef<any>(null);
+
+  const toggleVoice = () => {
+    if (typeof window === "undefined") return;
+    const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SpeechRec) return;
+
+    if (listening && recognitionRef.current) {
+      recognitionRef.current.stop();
+      setListening(false);
+      return;
+    }
+
+    const rec = new SpeechRec();
+    rec.lang = "en-IN";
+    rec.interimResults = false;
+    rec.maxAlternatives = 1;
+    rec.onresult = (event: any) => {
+      const transcript = event?.results?.[0]?.[0]?.transcript;
+      if (transcript) {
+        setInput((prev) => (prev ? `${prev.trim()} ${transcript}` : transcript));
+      }
+    };
+    rec.onend = () => setListening(false);
+    rec.onerror = () => setListening(false);
+    recognitionRef.current = rec;
+    setListening(true);
+    rec.start();
+  };
   const [messages, setMessages] = useState<ChatMsg[]>([
     {
       id: "welcome",
@@ -194,7 +247,7 @@ export function ChatAssistantWidget() {
                         : "text-ink-secondary"
                     }`}
                   >
-                    {m.sender === "ASSISTANT" ? <StreamingWords text={m.text} /> : m.text}
+                    {m.sender === "ASSISTANT" ? <RichMarkdown text={m.text} /> : m.text}
                   </div>
                 </div>
               ))}
@@ -220,6 +273,19 @@ export function ChatAssistantWidget() {
                 placeholder="Ask about marks, weak topics, or policies…"
                 className="flex-1 bg-canvas-soft border border-hairline rounded-lg px-3 py-2 text-xs text-ink placeholder:text-ink-faint focus:outline-none focus:border-primary"
               />
+              <button
+                type="button"
+                onClick={toggleVoice}
+                className={`h-8 w-8 rounded-lg border flex items-center justify-center transition-colors ${
+                  listening
+                    ? "bg-red-500/10 border-red-500/40 text-red-500"
+                    : "bg-canvas-soft border-hairline text-ink-muted hover:text-ink"
+                }`}
+                aria-label={listening ? "Stop voice input" : "Start voice input"}
+                title="Voice input"
+              >
+                {listening ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
+              </button>
               <button
                 type="submit"
                 disabled={!input.trim() || sending}

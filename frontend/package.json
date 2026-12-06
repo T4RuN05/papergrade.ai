@@ -23,7 +23,11 @@
     "pdfjs-dist": "^3.11.174",
     "react": "^18",
     "react-dom": "^18",
+    "react-markdown": "^10.1.0",
     "recharts": "^3.11.3",
+    "rehype-katex": "^7.0.1",
+    "remark-gfm": "^4.0.1",
+    "remark-math": "^6.0.0",
     "sortablejs": "^1.15.7"
   },
   "devDependencies": {

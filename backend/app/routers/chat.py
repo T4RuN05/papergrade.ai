@@ -7,9 +7,10 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import desc, select
 
+from backend.app.chat.guardrails import ModeController, chat_rate_limiter
 from backend.app.chat.orchestrator import ChatOrchestrator
 from backend.app.db.models import ChatSession
-from backend.app.db.session import get_session
+from backend.app.db.session import get_chat_session
 from backend.app.services.auth import get_current_user
 
 router = APIRouter(prefix="/api/chat", tags=["Chat RAG"])
@@ -25,16 +26,20 @@ class ChatAskRequest(BaseModel):
 @router.get("/status")
 def get_chat_status(current_user: Dict[str, Any] = Depends(get_current_user)):
     enabled = os.getenv("CHAT_ENABLED", "0") == "1"
+    mode, rss_mb, grading_active = ModeController.get_mode()
     return {
         "chat_enabled": enabled,
         "role": current_user.get("role"),
+        "mode": mode,
+        "rss_mb": rss_mb,
+        "grading_active": grading_active,
     }
 
 
 @router.get("/sessions")
 def list_chat_sessions(current_user: Dict[str, Any] = Depends(get_current_user)):
     uid = current_user.get("sub") or current_user.get("user_id") or current_user.get("id")
-    with get_session() as db:
+    with get_chat_session() as db:
         rows = db.scalars(
             select(ChatSession)
             .where(ChatSession.user_id == uid)
@@ -59,6 +64,25 @@ def ask_assistant(
             status_code=503,
             detail="Multi-Role RAG Assistant is staged behind CHAT_ENABLED=0.",
         )
+
+    mode, _rss_mb, grading_active = ModeController.get_mode()
+    if mode == "DEGRADED":
+        reason = "batch grading is active" if grading_active else "server memory is high"
+        raise HTTPException(
+            status_code=503,
+            detail=f"Assistant temporarily paused ({reason}). Please try again shortly.",
+        )
+
+    uid = str(current_user.get("sub") or current_user.get("user_id") or current_user.get("id") or "anon")
+    max_rpm = 5 if mode == "LIMITED" else 12
+    allowed, retry_after = chat_rate_limiter.check_and_record(uid, max_requests=max_rpm)
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Rate limit exceeded. Please wait {retry_after}s before asking again.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
     return ChatOrchestrator.ask(
         current_user=current_user,
         query=req.query,

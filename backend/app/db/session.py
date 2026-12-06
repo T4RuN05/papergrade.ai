@@ -92,3 +92,58 @@ def get_session() -> Generator[Session, None, None]:
         raise
     finally:
         db.close()
+
+
+# Dedicated 4+4 bulkhead pool for Multi-Role RAG Chat Assistant so chat queries
+# never starve exam submission / grading database connections.
+chat_engine_kwargs = {}
+if is_sqlite:
+    chat_engine_kwargs["connect_args"] = {"check_same_thread": False}
+    chat_engine_kwargs["pool_pre_ping"] = True
+else:
+    chat_engine_kwargs["poolclass"] = QueuePool
+    chat_engine_kwargs["pool_size"] = 4
+    chat_engine_kwargs["max_overflow"] = 4
+    chat_engine_kwargs["pool_timeout"] = 5
+    chat_engine_kwargs["pool_recycle"] = settings.DB_POOL_RECYCLE
+    chat_engine_kwargs["pool_use_lifo"] = True
+    chat_engine_kwargs["pool_pre_ping"] = False
+    chat_engine_kwargs["connect_args"] = {
+        "connect_timeout": 10,
+        "keepalives": 1,
+        "keepalives_idle": 30,
+        "keepalives_interval": 10,
+        "keepalives_count": 5,
+    }
+
+chat_engine = create_engine(DATABASE_URL, **chat_engine_kwargs)
+
+ChatSessionLocal = sessionmaker(
+    autocommit=False,
+    autoflush=False,
+    bind=chat_engine,
+    expire_on_commit=False,
+)
+
+
+def get_chat_db() -> Generator[Session, None, None]:
+    """FastAPI dependency for bulkhead-isolated chat DB sessions."""
+    db = ChatSessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+@contextmanager
+def get_chat_session() -> Generator[Session, None, None]:
+    """Context manager for short-lived bulkhead-isolated chat DB sessions."""
+    db = ChatSessionLocal()
+    try:
+        yield db
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()

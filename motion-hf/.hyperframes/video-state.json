@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "historyId": "6e9be0ba-4c4b-4bb7-9b05-0a2b458f721b",
+  "currentRevision": "95875d36-833a-4f98-82e6-0dd02773cb0f",
+  "pendingChanges": false,
+  "files": {
+    "index.html": {
+      "hash": "a433ea7ea9ba5fe2ef378d005d76e5f1214b419595a8f3863470a018029a1429",
+      "content": "C:\\Users\\tarun\\.cache\\hyperframes\\history\\6e9be0ba-4c4b-4bb7-9b05-0a2b458f721b\\blobs\\a4\\a433ea7ea9ba5fe2ef378d005d76e5f1214b419595a8f3863470a018029a1429"
+    }
+  },
+  "revisions": {
+    "95875d36-833a-4f98-82e6-0dd02773cb0f": {
+      "actor": {
+        "kind": "outside",
+        "name": "Outside"
+      },
+      "label": "Changed outside the app",
+      "startedAt": 1796498099230,
+      "endedAt": 1796498099233,
+      "files": {
+        "index.html": {
+          "before": "C:\\Users\\tarun\\.cache\\hyperframes\\history\\6e9be0ba-4c4b-4bb7-9b05-0a2b458f721b\\blobs\\d0\\d00cac8deb15d6528bb365a232836f45161ad9d925a9d2ea07af4a876181ae40",
+          "after": "C:\\Users\\tarun\\.cache\\hyperframes\\history\\6e9be0ba-4c4b-4bb7-9b05-0a2b458f721b\\blobs\\a4\\a433ea7ea9ba5fe2ef378d005d76e5f1214b419595a8f3863470a018029a1429"
+        }
+      }
+    }
+  },
+  "checks": {
+    "latest": null,
+    "revisions": {},
+    "unversioned": []
+  },
+  "snapshots": {
+    "latest": null,
+    "revisions": {},
+    "unversioned": []
+  },
+  "renders": {
+    "latest": {
+      "id": "24e357dd-ad10-4b4f-bd13-f69fb06d0945",
+      "completedAt": 1796498177658,
+      "output": "C:\\Users\\tarun\\Desktop\\Github Repo\\PaperGrade AI\\motion-hf\\out\\papergrade-hf.mp4",
+      "status": "completed",
+      "revision": "95875d36-833a-4f98-82e6-0dd02773cb0f"
+    },
+    "retainedRevisions": [
+      "95875d36-833a-4f98-82e6-0dd02773cb0f"
+    ]
+  },
+  "pendingArtifactCleanup": []
+}

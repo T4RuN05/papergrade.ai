@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=1920, height=1080, initial-scale=1.0" />
+  <title>PaperGrade AI — HyperFrames + GSAP</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+  <style>
+    :root {
+      --canvas: #f6f5f4;
+      --surface: #ffffff;
+      --hairline: #e6e6e6;
+      --ink: #000000;
+      --ink-secondary: #31302e;
+      --ink-muted: #615d59;
+      --ink-faint: #a39e98;
+      --primary: #0075de;
+      --success: #1aae39;
+      --warning: #dd5b00;
+      --shadow-card: 0 1px 3px rgba(0,0,0,0.04), 0 4px 16px rgba(0,0,0,0.04);
+      --shadow-modal: 0 23px 52px rgba(0,0,0,0.06), 0 8px 18px rgba(0,0,0,0.04);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 1920px;
+      height: 1080px;
+      overflow: hidden;
+      background: var(--canvas);
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      color: var(--ink);
+    }
+    #stage {
+      position: relative;
+      width: 1920px;
+      height: 1080px;
+      background: var(--canvas);
+      overflow: hidden;
+    }
+    .caption {
+      position: absolute;
+      top: 96px;
+      left: 0;
+      right: 0;
+      text-align: center;
+      font-size: 56px;
+      font-weight: 700;
+      letter-spacing: -1.875px;
+      line-height: 1.06;
+      opacity: 0;
+      pointer-events: none;
+    }
+    .caption .tail { color: var(--ink-faint); }
+    .card {
+      position: absolute;
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      border-radius: 16px;
+      box-shadow: var(--shadow-modal);
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 8px 16px;
+      border-radius: 9999px;
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      box-shadow: var(--shadow-card);
+      font-size: 15px;
+      font-weight: 600;
+    }
+    .bg-field {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 24px;
+      opacity: 0.08;
+      transform: perspective(1200px) rotateX(6deg);
+      pointer-events: none;
+    }
+    .bg-row {
+      display: flex;
+      gap: 22px;
+      filter: blur(2.5px);
+    }
+    .bg-item {
+      min-width: 270px;
+      padding: 13px 18px;
+      border-radius: 8px;
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      font-size: 15px;
+      font-weight: 500;
+      color: var(--ink-secondary);
+      white-space: nowrap;
+    }
+  </style>
+</head>
+<body data-duration="36" data-fps="30">
+  <div id="stage" data-composition-id="papergrade-hf" data-duration="36" data-width="1920" data-height="1080">
+    <!-- Ambient Parallax Field -->
+    <div class="bg-field" id="bgField">
+      <div class="bg-row" id="bgRow1">
+        <div class="bg-item">Aarav Sharma · 44.5/50</div>
+        <div class="bg-item">Diya Patel · 47.0/50</div>
+        <div class="bg-item">Rohan Verma · 41.0/50</div>
+        <div class="bg-item">Kavya Dixit · 48.5/50</div>
+        <div class="bg-item">Divyank · 39.5/50</div>
+        <div class="bg-item">Aarav Sharma · 44.5/50</div>
+        <div class="bg-item">Diya Patel · 47.0/50</div>
+      </div>
+      <div class="bg-row" id="bgRow2">
+        <div class="bg-item">Sneha Nair · 46.0/50</div>
+        <div class="bg-item">Aditya Rao · 43.5/50</div>
+        <div class="bg-item">Meera Joshi · 49.0/50</div>
+        <div class="bg-item">Kabir Shah · 42.0/50</div>
+        <div class="bg-item">Ananya Iyer · 45.5/50</div>
+        <div class="bg-item">Sneha Nair · 46.0/50</div>
+        <div class="bg-item">Aditya Rao · 43.5/50</div>
+      </div>
+    </div>
+
+    <!-- Captions -->
+    <div class="caption" id="cap1" style="font-size: 62px; letter-spacing: -2.125px;">48 handwritten scripts. <span class="tail">One locked rubric.</span></div>
+    <div class="caption" id="cap2">Rubric first. <span class="tail">Zero guesswork.</span></div>
+    <div class="caption" id="cap3">30-minute window. <span class="tail">Zero server rush.</span></div>
+    <div class="caption" id="cap4">Graded overnight. <span class="tail">Step by step.</span></div>
+    <div class="caption" id="cap5">Fairness, with <span class="tail">an audit trail.</span></div>
+    <div class="caption" id="cap6">Published to <span class="tail">every student.</span></div>
+
+    <!-- Scene 1: Floating Exam Cards -->
+    <div id="s1" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;opacity:0;">
+      <div class="card" id="s1Left" style="width:340px;padding:22px;transform:translate(-430px,35px) rotate(-3deg);filter:blur(3px);opacity:0.65;">
+        <div style="font-size:12px;font-weight:600;color:var(--ink-muted);">CHEMISTRY BOARDS</div>
+        <div style="font-size:20px;font-weight:700;margin-top:6px;">70 Marks · 32 Scripts</div>
+      </div>
+      <div class="card" id="s1Right" style="width:340px;padding:22px;transform:translate(430px,55px) rotate(3deg);filter:blur(3px);opacity:0.65;">
+        <div style="font-size:12px;font-weight:600;color:var(--ink-muted);">MATHS 2 · CHAMPS</div>
+        <div style="font-size:20px;font-weight:700;margin-top:6px;">40 Marks · 28 Scripts</div>
+      </div>
+      <div class="card" id="s1Hero" style="width:540px;padding:28px;transform:translateY(45px);">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <span style="font-size:12px;font-weight:600;letter-spacing:0.08em;color:var(--primary);">12TH CET · PHYSICS</span>
+          <span class="pill" style="padding:4px 10px;font-size:12px;background:var(--canvas);">50 Marks</span>
+        </div>
+        <div style="font-size:26px;font-weight:700;margin-top:10px;">Physics Mid-Term</div>
+        <div style="font-size:15px;color:var(--ink-muted);margin-top:6px;">48 handwritten scripts · Rubric-locked evaluation</div>
+      </div>
+    </div>
+
+    <!-- Scene 2: Answer Key -> Locked Rubric -->
+    <div id="s2" style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;opacity:0;">
+      <div class="card" id="s2Ak" style="position:relative;width:580px;background:var(--ink);color:#fff;padding:20px 26px;display:flex;align-items:center;justify-content:space-between;">
+        <div>
+          <div style="font-size:18px;font-weight:600;">Official_AnswerKey.pdf</div>
+          <div id="s2AkSub" style="font-size:14px;color:var(--ink-faint);margin-top:4px;">Synthesizing step-by-step rubric…</div>
+        </div>
+        <div id="s2AkBadge" class="pill" style="background:var(--ink-secondary);color:#fff;border:none;font-size:12px;">PARSING</div>
+      </div>
+      <div style="display:flex;gap:12px;margin-top:22px;">
+        <div class="pill s2-chip" style="opacity:0;">Method +2.0</div>
+        <div class="pill s2-chip" style="opacity:0;">Formula +1.0</div>
+        <div class="pill s2-chip" style="opacity:0;">Diagram +1.5</div>
+        <div class="pill s2-chip" style="opacity:0;">Units +0.5</div>
+      </div>
+      <div id="s2Btn" style="margin-top:26px;padding:12px 28px;border-radius:6px;background:var(--primary);color:#fff;font-size:16px;font-weight:600;opacity:0;">Lock Rubric</div>
+    </div>
+
+    <!-- Scene 3: Student Submission Window -->
+    <div id="s3" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;opacity:0;">
+      <div class="pill" style="position:absolute;transform:translate(-390px,-110px);filter:blur(2.5px);opacity:0.65;">Diya #101 · Queued ✓</div>
+      <div class="pill" style="position:absolute;transform:translate(400px,115px);filter:blur(2.5px);opacity:0.65;">7-Day Pre-Auth ✓</div>
+      <div class="card" style="position:relative;width:600px;padding:28px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <div style="font-size:19px;font-weight:700;">Student Submission Window</div>
+          <div class="pill" style="padding:4px 12px;background:#E8F7EC;color:var(--success);border:none;font-size:13px;">30:00 LIVE</div>
+        </div>
+        <div id="s3Drop" style="margin-top:22px;padding:18px 20px;border-radius:12px;background:var(--canvas);border:1px solid var(--hairline);display:flex;justify-content:space-between;align-items:center;">
+          <div>
+            <div style="font-size:16px;font-weight:600;">Aarav_Physics.pdf</div>
+            <div style="font-size:13px;color:var(--ink-muted);margin-top:4px;">Roll #104 · 6 pages · Pre-authenticated</div>
+          </div>
+          <div id="s3Status" class="pill" style="padding:6px 14px;background:var(--hairline);font-size:13px;">Uploading…</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Scene 4 & 5: Graded Script + Appeal -->
+    <div id="s4" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;opacity:0;">
+      <div class="card" id="s4Card" style="position:relative;width:530px;padding:26px;">
+        <div style="display:flex;justify-content:space-between;align-items:baseline;">
+          <div>
+            <div style="font-size:13px;color:var(--ink-muted);font-weight:600;">PHYSICS MID-TERM · ROLL #104</div>
+            <div style="font-size:26px;font-weight:700;margin-top:4px;">Aarav Sharma</div>
+          </div>
+          <div style="font-size:34px;font-weight:700;"><span id="s4Score">44.5</span><span style="font-size:18px;color:var(--ink-muted);"> / 50</span></div>
+        </div>
+        <div style="margin-top:18px;padding:12px;border-radius:10px;background:var(--canvas);border:1px solid var(--hairline);display:flex;gap:10px;">
+          <div style="flex:1;height:36px;border-radius:6px;border:1.5px solid var(--success);background:#E8F7EC;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:600;color:var(--success);">Q1–Q3 Verified ✓</div>
+          <div id="s4Box" style="flex:1;height:36px;border-radius:6px;border:1.5px solid var(--warning);background:#FFF4EC;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:600;color:var(--warning);">Q4 −1.5 · Box</div>
+        </div>
+      </div>
+
+      <div class="card" id="s5Appeal" style="position:absolute;width:440px;padding:24px;transform:translateX(360px);opacity:0;">
+        <div id="s5Audit" class="pill" style="padding:4px 12px;background:#E8F7EC;color:var(--success);border:none;font-size:12px;margin-bottom:10px;opacity:0;">Audit Logged ✓</div>
+        <div style="font-size:18px;font-weight:700;">Student Appeal · Q4</div>
+        <div style="font-size:14px;color:var(--ink-muted);margin-top:6px;">“Used alternate derivation for flux.”</div>
+        <div style="margin-top:18px;padding:12px 16px;border-radius:10px;background:var(--canvas);display:flex;justify-content:space-between;align-items:center;">
+          <span style="font-size:14px;font-weight:600;color:var(--ink-secondary);">Faculty Override</span>
+          <span style="font-size:16px;font-weight:700;color:var(--success);">+1.5 marks</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Scene 6: Publish & Drive Sync -->
+    <div id="s6" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;opacity:0;">
+      <div class="pill" style="position:absolute;transform:translate(-420px,-135px);filter:blur(2px);opacity:0.7;color:var(--success);">Google Drive · Synced ✓</div>
+      <div class="pill" style="position:absolute;transform:translate(420px,135px);filter:blur(2px);opacity:0.7;">48 Students Notified ✓</div>
+      <div class="card" style="position:relative;width:640px;padding:24px;display:flex;flex-direction:column;gap:12px;">
+        <div id="s6Row1" style="padding:16px 20px;border-radius:12px;background:var(--canvas);border:1px solid var(--hairline);display:flex;justify-content:space-between;align-items:center;">
+          <div>
+            <div style="font-size:16px;font-weight:600;">Rank #2 · Aarav Sharma · 46.0 / 50</div>
+            <div style="font-size:13px;color:var(--ink-muted);margin-top:3px;">Appeal resolved · +1.5 marks</div>
+          </div>
+          <div class="pill" style="padding:5px 12px;background:var(--ink);color:#fff;border:none;font-size:12px;">PUBLISHED</div>
+        </div>
+        <div class="s6-sub" style="padding:16px 20px;border-radius:12px;background:var(--canvas);border:1px solid var(--hairline);display:flex;justify-content:space-between;align-items:center;">
+          <div>
+            <div style="font-size:16px;font-weight:600;">Google Drive · Permanent PDF synced</div>
+            <div style="font-size:13px;color:var(--ink-muted);margin-top:3px;">Annotated script backed up to institute Drive</div>
+          </div>
+          <div class="pill" style="padding:5px 12px;color:var(--success);font-size:12px;">SYNCED ✓</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+
+    // Ambient parallax across full 36s
+    tl.to("#bgRow1", { x: -320, duration: 36, ease: "none" }, 0)
+      .to("#bgRow2", { x: 320, duration: 36, ease: "none" }, 0);
+
+    // Scene 1: Hook (0s -> 3.5s)
+    tl.to(["#cap1", "#s1"], { opacity: 1, duration: 0.4, ease: "power3.out" }, 0)
+      .fromTo("#s1Hero", { y: 70, scale: 0.94 }, { y: 45, scale: 1, duration: 0.6, ease: "power3.out" }, 0)
+      .to(["#cap1", "#s1"], { opacity: 0, duration: 0.35, ease: "power2.in" }, 3.15);
+
+    // Scene 2: Rubric (3.5s -> 9.0s)
+    tl.to(["#cap2", "#s2"], { opacity: 1, duration: 0.35, ease: "power3.out" }, 3.5)
+      .fromTo("#s2Ak", { y: -120, rotation: -4 }, { y: 0, rotation: 0, duration: 0.6, ease: "power3.out" }, 3.5)
+      .call(() => {
+        document.getElementById("s2AkSub").textContent = "10 questions · 50 marks · 24 criteria ✓";
+        const b = document.getElementById("s2AkBadge");
+        b.textContent = "READY";
+        b.style.background = "#1aae39";
+      }, null, 5.2)
+      .to(".s2-chip", { opacity: 1, scale: 1, stagger: 0.08, duration: 0.35, ease: "back.out(1.4)" }, 5.3)
+      .to("#s2Btn", { opacity: 1, duration: 0.3, ease: "power2.out" }, 6.0)
+      .to("#s2", { rotationY: 90, scale: 0.8, opacity: 0, duration: 0.45, ease: "power2.inOut" }, 8.55)
+      .to("#cap2", { opacity: 0, duration: 0.3 }, 8.6);
+
+    // Scene 3: Submission Window (9.0s -> 14.5s)
+    tl.fromTo("#s3", { rotationY: -90, opacity: 0 }, { rotationY: 0, opacity: 1, duration: 0.5, ease: "power3.out" }, 9.0)
+      .to("#cap3", { opacity: 1, duration: 0.35 }, 9.05)
+      .fromTo("#s3Drop", { y: -80 }, { y: 0, duration: 0.55, ease: "power3.out" }, 9.5)
+      .call(() => {
+        const s = document.getElementById("s3Status");
+        s.textContent = "Queued 8:00 PM ✓";
+        s.style.background = "#000000";
+        s.style.color = "#ffffff";
+      }, null, 11.2)
+      .to(["#cap3", "#s3"], { opacity: 0, duration: 0.35 }, 14.1);
+
+    // Scene 4 & 5: Graded + Appeal (14.5s -> 28.5s)
+    tl.to(["#cap4", "#s4"], { opacity: 1, duration: 0.4, ease: "power3.out" }, 14.5)
+      .to("#bgField", { opacity: 0.25, duration: 0.4 }, 14.5)
+      .to("#bgField", { opacity: 0.08, duration: 0.4 }, 17.5)
+      .to("#cap4", { opacity: 0, duration: 0.3 }, 21.1)
+      .to("#cap5", { opacity: 1, duration: 0.35 }, 21.5)
+      .to("#s4Card", { x: -290, filter: "blur(2.5px)", opacity: 0.65, duration: 0.55, ease: "power3.out" }, 21.5)
+      .to("#s5Appeal", { x: 280, opacity: 1, duration: 0.55, ease: "power3.out" }, 21.6)
+      .to("#s4Card", { filter: "blur(0px)", opacity: 1, duration: 0.35 }, 24.4)
+      .to("#s5Appeal", { filter: "blur(2px)", opacity: 0.72, duration: 0.35 }, 24.4)
+      .to("#s5Audit", { opacity: 1, duration: 0.3 }, 24.5)
+      .call(() => {
+        document.getElementById("s4Score").textContent = "46.0";
+        const box = document.getElementById("s4Box");
+        box.textContent = "Q4 +1.5 ✓";
+        box.style.borderColor = "#1aae39";
+        box.style.background = "#E8F7EC";
+        box.style.color = "#1aae39";
+      }, null, 24.6)
+      .to(["#cap5", "#s4"], { opacity: 0, duration: 0.35 }, 28.1);
+
+    // Scene 6: Publish & Loop (28.5s -> 36.0s)
+    tl.to(["#cap6", "#s6"], { opacity: 1, duration: 0.4, ease: "power3.out" }, 28.5)
+      .to("#s6Row1", { scale: 1.02, borderColor: "#000000", background: "#ffffff", duration: 0.35 }, 30.5)
+      .to(".s6-sub", { opacity: 0.45, duration: 0.35 }, 30.5)
+      .to(["#cap6", "#s6"], { opacity: 0, duration: 0.4 }, 33.2)
+      .to(["#cap1", "#s1"], { opacity: 1, duration: 0.45, ease: "power2.out" }, 34.0);
+
+    window.__timelines = [tl];
+    window.__hf = {
+      duration: 36,
+      fps: 30,
+      seek(t) {
+        tl.seek(t, false);
+      },
+    };
+  </script>
+</body>
+</html>

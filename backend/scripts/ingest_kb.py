@@ -174,8 +174,19 @@ def main() -> None:
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
-    api_key = os.getenv("GEMINI_API_KEY") or getattr(settings, "GEMINI_API_KEY", None)
-    client = genai.Client(api_key=api_key) if (api_key and not args.dry_run) else None
+    api_keys = [
+        k
+        for k in [
+            os.getenv("GEMINI_API_KEY") or getattr(settings, "GEMINI_API_KEY", None),
+            os.getenv("GEMINI_API_KEY_2") or getattr(settings, "GEMINI_API_KEY_2", None),
+            os.getenv("GEMINI_API_KEY_3") or getattr(settings, "GEMINI_API_KEY_3", None),
+            os.getenv("GEMINI_API_KEY_4") or getattr(settings, "GEMINI_API_KEY_4", None),
+            os.getenv("GEMINI_API_KEY_5") or getattr(settings, "GEMINI_API_KEY_5", None),
+        ]
+        if k
+    ]
+    clients = [genai.Client(api_key=k) for k in api_keys] if (api_keys and not args.dry_run) else []
+    client = clients[0] if clients else None
 
     if HELP_DOCS_PATH.exists():
         h_bytes = HELP_DOCS_PATH.read_bytes()

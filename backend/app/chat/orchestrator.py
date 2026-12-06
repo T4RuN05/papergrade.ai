@@ -14,8 +14,8 @@ from backend.app.chat.context import build_role_context
 from backend.app.chat.vector_store import embed_query, search_kb
 from backend.app.config import settings
 from backend.app.db.base import get_iso_now
-from backend.app.db.models import ChatMessage, ChatSession
-from backend.app.db.session import get_session
+from backend.app.db.models import ApiUsageEvent, ChatMessage, ChatSession
+from backend.app.db.session import get_chat_session
 
 
 def _system_prompt(role: str) -> str:
@@ -46,7 +46,7 @@ class ChatOrchestrator:
         now = get_iso_now()
 
         # 1. Short DB read: load role context + persist user message, then close session
-        with get_session() as db:
+        with get_chat_session() as db:
             ctx = build_role_context(db, current_user, student_id=student_id, branch_id=branch_id)
             if not session_id:
                 session_id = f"chs_{uuid.uuid4().hex[:12]}"
@@ -81,16 +81,36 @@ class ChatOrchestrator:
         except Exception:
             qvec = None
 
-        # 3. Short DB read: vector search
+        # 3. Short DB read: vector search + embed telemetry
         kb_hits: List[Dict[str, Any]] = []
         if qvec:
-            with get_session() as db:
+            with get_chat_session() as db:
                 kb_hits = search_kb(db, inst_id, qvec, top_k=4)
+                db.add(
+                    ApiUsageEvent(
+                        id=f"aue_{uuid.uuid4().hex[:12]}",
+                        institute_id=inst_id,
+                        branch_id=branch_id,
+                        exam_id=None,
+                        batch_id=None,
+                        submission_id=None,
+                        operation="KB_EMBED_QUERY",
+                        model_name="gemini-embedding-001",
+                        status="SUCCESS",
+                        input_tokens=max(1, len(query.strip()) // 4),
+                        output_tokens=0,
+                        created_at=get_iso_now(),
+                    )
+                )
+                db.commit()
 
         # 4. Network I/O: LLM generation (no DB session held)
         api_key = os.getenv("GEMINI_API_KEY") or getattr(settings, "GEMINI_API_KEY", None)
         model_name = os.getenv("CHAT_MODEL", "gemini-2.5-flash-lite")
         reply_text = "I could not generate a response right now."
+        in_tokens = 0
+        out_tokens = 0
+        llm_status = "SKIPPED"
         if api_key:
             client = genai.Client(api_key=api_key)
             prompt = (
@@ -108,9 +128,20 @@ class ChatOrchestrator:
                 ),
             )
             reply_text = (resp.text or "").strip() or reply_text
+            llm_status = "SUCCESS"
+            usage = getattr(resp, "usage_metadata", None)
+            if usage is not None:
+                in_tokens = int(getattr(usage, "prompt_token_count", 0) or 0)
+                out_tokens = int(getattr(usage, "candidates_token_count", 0) or 0)
 
-        # 5. Short DB write: persist assistant reply
-        with get_session() as db:
+        chat_op = (
+            "STUDENT_CHAT"
+            if role == "STUDENT"
+            else ("PARENT_CHAT" if role == "PARENT" else "STAFF_CHAT")
+        )
+
+        # 5. Short DB write: persist assistant reply + chat telemetry
+        with get_chat_session() as db:
             db.add(
                 ChatMessage(
                     id=f"chm_{uuid.uuid4().hex[:12]}",
@@ -121,6 +152,23 @@ class ChatOrchestrator:
                     created_at=get_iso_now(),
                 )
             )
+            if llm_status == "SUCCESS":
+                db.add(
+                    ApiUsageEvent(
+                        id=f"aue_{uuid.uuid4().hex[:12]}",
+                        institute_id=inst_id,
+                        branch_id=branch_id,
+                        exam_id=None,
+                        batch_id=None,
+                        submission_id=None,
+                        operation=chat_op,
+                        model_name=model_name,
+                        status=llm_status,
+                        input_tokens=in_tokens,
+                        output_tokens=out_tokens,
+                        created_at=get_iso_now(),
+                    )
+                )
             db.commit()
 
         return {
