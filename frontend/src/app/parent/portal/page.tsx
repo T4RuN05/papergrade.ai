@@ -68,6 +68,11 @@ export default function ParentPortalPage() {
   });
   const selectTab = useCallback((next: "overview" | "results" | "analytics") => {
     setPortalTab(next);
+    if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+      try {
+        navigator.vibrate(10);
+      } catch {}
+    }
     if (typeof window !== "undefined") {
       sessionStorage.setItem("parent_portal_tab", next);
       const url = new URL(window.location.href);
@@ -75,6 +80,8 @@ export default function ParentPortalPage() {
       window.history.replaceState({}, "", url.toString());
     }
   }, []);
+  const [visibleCount, setVisibleCount] = useState(10);
+  const loadMoreRef = React.useRef<HTMLDivElement | null>(null);
   const [parentAnalytics, setParentAnalytics] = useState<any>(null);
   const touchStartRef = React.useRef<{ x: number; y: number } | null>(null);
 
@@ -128,6 +135,22 @@ export default function ParentPortalPage() {
   const kpis = data?.summary_kpis || {};
   const linked: any[] = data?.linked_students || [];
   const recent: any[] = data?.recent_exams || [];
+
+  useEffect(() => {
+    if (portalTab !== "results" || visibleCount >= recent.length) return;
+    const el = loadMoreRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setVisibleCount((c) => Math.min(recent.length, c + 10));
+        }
+      },
+      { rootMargin: "120px" }
+    );
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [portalTab, visibleCount, recent.length]);
   const trends: any[] = data?.subject_trends || [];
 
   const averageText = useMemo(
@@ -331,6 +354,14 @@ export default function ParentPortalPage() {
                 </div>
               );
             })}
+            {visibleCount < recent.length && (
+              <div
+                ref={loadMoreRef}
+                className="py-3 text-center text-[11px] text-ink-muted"
+              >
+                Loading more results…
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -360,7 +391,7 @@ export default function ParentPortalPage() {
           </div>
         ) : (
           <div className="divide-y divide-hairline">
-            {recent.map((exam: any) => {
+            {recent.slice(0, visibleCount).map((exam: any) => {
               const clickable = Boolean(exam.submission_id) && exam.status === "GRADED";
               const pct = exam.percentage != null ? Number(exam.percentage) : null;
               const days = exam.retention_expires_at
@@ -427,6 +458,14 @@ export default function ParentPortalPage() {
                 <div key={exam.exam_id}>{body}</div>
               );
             })}
+            {visibleCount < recent.length && (
+              <div
+                ref={loadMoreRef}
+                className="py-3 text-center text-[11px] text-ink-muted"
+              >
+                Loading more results…
+              </div>
+            )}
           </div>
         )}
       </div>
