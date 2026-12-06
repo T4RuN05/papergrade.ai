@@ -584,19 +584,33 @@ def get_exam_item_analysis(db: Session, exam_id: str) -> Optional[Dict[str, Any]
     }
 
 
-def get_executive_analytics(db: Session, institute_id: str) -> Dict[str, Any]:
+def get_executive_analytics(db: Session, institute_id: Optional[str] = None) -> Dict[str, Any]:
     """Layer 1 Director-only cross-branch executive rollup."""
-    branches = db.scalars(select(Branch).where(Branch.institute_id == institute_id)).all()
+    br_query = select(Branch)
+    if institute_id:
+        br_query = br_query.where(Branch.institute_id == institute_id)
+    branches = db.scalars(br_query).all()
     matrix: List[Dict[str, Any]] = []
     for br in branches:
         snaps = db.scalars(
             select(ExamAnalyticsSnapshot)
-            .where(ExamAnalyticsSnapshot.institute_id == institute_id)
             .where(ExamAnalyticsSnapshot.branch_id == br.id)
             .where(ExamAnalyticsSnapshot.scope_key == "ALL")
             .order_by(desc(ExamAnalyticsSnapshot.computed_at))
             .limit(10)
         ).all()
+        if not snaps:
+            pub_exams = db.scalars(
+                select(Exam)
+                .where(Exam.branch_id == br.id)
+                .where(Exam.is_published == 1)
+                .order_by(desc(Exam.created_at))
+                .limit(5)
+            ).all()
+            for pe in pub_exams:
+                s = compute_exam_snapshot(db, pe.id)
+                if s:
+                    snaps.append(s)
         mean_avg = round(sum(s.mean_pct for s in snaps) / len(snaps), 1) if snaps else 0.0
         pass_avg = round(sum(s.pass_pct for s in snaps) / len(snaps), 1) if snaps else 0.0
         value_add = 0.0

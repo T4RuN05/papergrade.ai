@@ -124,6 +124,13 @@ export function LostMarksBarChart({
 }: {
   data: Array<{ bucket: string; marks: number }>;
 }) {
+  if (!data || data.length === 0 || data.every((d) => !d.marks)) {
+    return (
+      <div className="h-56 flex items-center justify-center text-xs text-ink-muted">
+        No lost-marks breakdown yet.
+      </div>
+    );
+  }
   return (
     <div className="h-56 w-full min-h-[210px]">
       <ResponsiveContainer width="100%" height={216} minHeight={210}>

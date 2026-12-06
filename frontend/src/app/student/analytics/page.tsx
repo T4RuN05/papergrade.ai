@@ -42,7 +42,7 @@ export default function StudentAnalyticsPage() {
 
   return (
     <div className="max-w-5xl mx-auto space-y-6 pb-16">
-      <PageBackBar backHref="/student" backLabel="Back to Student Portal" />
+      <PageBackBar backHref="/student/portal" backLabel="Back to Student Portal" />
 
       <div>
         <h1 className="notion-heading-2 text-xl sm:text-2xl text-ink">

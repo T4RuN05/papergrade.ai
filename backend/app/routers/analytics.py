@@ -240,16 +240,19 @@ def get_exam_item_analysis_endpoint(
 
 @router.get("/executive")
 def get_executive_analytics_endpoint(
+    institute_id: Optional[str] = Query(None),
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
     role = current_user.get("role")
     if role not in ("INSTITUTE_DIRECTOR", "ROOT_ADMIN"):
         raise HTTPException(status_code=403, detail="Director or Root Admin access required")
-    inst_id = current_user.get("institute_id")
-    if not inst_id:
+    inst_id = institute_id or current_user.get("institute_id")
+    if role == "INSTITUTE_DIRECTOR" and not inst_id:
         raise HTTPException(status_code=400, detail="institute_id is required")
     with get_session() as db:
-        return analytics_service.get_executive_analytics(db, inst_id)
+        res = analytics_service.get_executive_analytics(db, inst_id)
+        db.commit()
+        return res
 
 
 @router.get("/ai-overview")
