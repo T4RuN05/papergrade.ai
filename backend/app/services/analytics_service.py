@@ -480,8 +480,11 @@ def get_branch_analytics(
     )
     snap_map = {s.exam_id: s for s in snaps}
 
-    # Aggregate score bands from latest published exam snapshot
+    # Aggregate score bands from latest published exam snapshot (compute on-demand if missing)
     latest_snap = snap_map.get(exams[0].id) if exams else None
+    if exams and not latest_snap:
+        latest_snap = compute_exam_snapshot(db, exams[0].id)
+        db.commit()
     bands = json.loads(latest_snap.score_bands_json) if latest_snap else {"lt40": 0, "40_60": 0, "60_80": 0, "80_plus": 0}
 
     # At-risk student radar (rolling avg < 40%)

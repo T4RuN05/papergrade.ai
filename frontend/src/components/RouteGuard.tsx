@@ -65,6 +65,7 @@ export function RouteGuard({ children }: RouteGuardProps) {
       pathname.startsWith("/exams") ||
       pathname.startsWith("/revaluation") ||
       pathname.startsWith("/analytics") ||
+      pathname.startsWith("/academic-analytics") ||
       pathname.startsWith("/grading") ||
       pathname.startsWith("/marks")
     );
@@ -292,8 +293,8 @@ export function RouteGuard({ children }: RouteGuardProps) {
     return <div className="min-h-screen bg-canvas-soft" aria-hidden="true" />;
   }
 
-  // Dedicated read-only Parent workspace (sidebar + header) — exclude /parent/login so it keeps Navbar + Footer
-  if (isParentRoute && !isParentAuthRoute) {
+  // Dedicated read-only Parent workspace (sidebar + header)
+  if (isParentRoute) {
     if (!mounted) {
       return <div className="min-h-screen bg-canvas-soft" aria-hidden="true" />;
     }
