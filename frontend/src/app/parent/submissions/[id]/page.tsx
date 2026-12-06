@@ -87,7 +87,9 @@ export default function ParentSubmissionViewerPage() {
         backHref="/parent/portal"
         backLabel="Back to Parent Portal"
         actions={
-          !isLoading && submission && !isPurged ? (
+          isLoading ? (
+            <Skeleton className="h-8 w-40 rounded-md" />
+          ) : submission && !isPurged ? (
             <a
               href={api.getAnnotatedPdfUrl(submission.id)}
               target="_blank"
@@ -100,9 +102,7 @@ export default function ParentSubmissionViewerPage() {
                 <span className="text-[11px] text-ink-muted font-mono tabular-nums">({retentionDays}d)</span>
               )}
             </a>
-          ) : (
-            <Skeleton className="h-8 w-40 rounded-md" />
-          )
+          ) : null
         }
       />
 

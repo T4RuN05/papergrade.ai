@@ -144,6 +144,13 @@ export function AdminSidebar({ mobileOpen = false, onCloseMobile, collapsed = fa
           badge: null,
           show: isBranchManager || isInstituteDirector || isRootAdmin,
         },
+        {
+          href: "/academic-analytics",
+          label: "Academic Analytics",
+          icon: BarChart3,
+          badge: null,
+          show: isBranchManager || isInstituteDirector || isRootAdmin,
+        },
       ],
     },
     {

@@ -17,6 +17,10 @@ import { api, getAuthToken, getStoredUser } from "@/lib/api";
 import { useNotifications } from "@/lib/NotificationContext";
 import { formatExamDate } from "@/lib/dateFormat";
 import { PersonAvatar } from "@/components/PersonAvatar";
+import {
+  LostMarksBarChart,
+  TrajectoryLineChart,
+} from "@/components/analytics/RechartsAnalytics";
 
 function ScoreBar({ value, max, tone = "primary" }: { value?: number | null; max?: number | null; tone?: "primary" | "muted" }) {
   const pct = max && value != null ? Math.max(0, Math.min(100, (Number(value) / Number(max)) * 100)) : 0;
@@ -53,6 +57,9 @@ export default function ParentPortalPage() {
     setUserName(stored?.full_name || "");
   }, []);
 
+  const [portalTab, setPortalTab] = useState<"results" | "analytics">("results");
+  const [parentAnalytics, setParentAnalytics] = useState<any>(null);
+
   const load = useCallback(async (sid?: string) => {
     setLoading(true);
     setError(null);
@@ -60,7 +67,10 @@ export default function ParentPortalPage() {
       const res = await api.getParentPortalState(sid);
       setData(res);
       const activeId = res?.active_student?.id;
-      if (activeId) setStudentId(activeId);
+      if (activeId) {
+        setStudentId(activeId);
+        api.getParentAnalytics(activeId).then(setParentAnalytics).catch(() => null);
+      }
     } catch (err: any) {
       const msg = err?.message || "Could not load the parent portal.";
       if (err?.status === 401 || /unauthor/i.test(msg)) {
@@ -185,6 +195,62 @@ export default function ParentPortalPage() {
           <button type="button" onClick={() => load(studentId)} className="font-semibold hover:underline">
             Retry
           </button>
+        </div>
+      )}
+
+      {/* Results vs Analytics Tab Switcher */}
+      <div className="inline-flex rounded-lg border border-hairline bg-surface p-1 gap-1">
+        <button
+          type="button"
+          onClick={() => setPortalTab("results")}
+          className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+            portalTab === "results" ? "bg-ink text-surface" : "text-ink-muted hover:text-ink"
+          }`}
+        >
+          Exam Results
+        </button>
+        <button
+          type="button"
+          onClick={() => setPortalTab("analytics")}
+          className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+            portalTab === "analytics" ? "bg-ink text-surface" : "text-ink-muted hover:text-ink"
+          }`}
+        >
+          Analytics
+        </button>
+      </div>
+
+      {portalTab === "analytics" && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="notion-card rounded-lg p-4 space-y-2">
+              <div className="flex items-center justify-between">
+                <h2 className="text-xs font-semibold text-ink">Child vs. Batch Average</h2>
+                {parentAnalytics?.pulse && (
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                      parentAnalytics.pulse === "IMPROVING"
+                        ? "bg-emerald-500/10 text-emerald-600"
+                        : parentAnalytics.pulse === "NEEDS_ATTENTION"
+                        ? "bg-rose-500/10 text-rose-600"
+                        : "bg-primary/10 text-primary"
+                    }`}
+                  >
+                    {parentAnalytics.pulse.replace("_", " ")}
+                  </span>
+                )}
+              </div>
+              <TrajectoryLineChart
+                data={parentAnalytics?.trajectory || []}
+                showBatchAverage
+              />
+            </div>
+
+            <div className="notion-card rounded-lg p-4 space-y-2">
+              <h2 className="text-xs font-semibold text-ink">Where Marks Were Lost</h2>
+              <LostMarksBarChart data={parentAnalytics?.root_cause_bars || []} />
+            </div>
+          </div>
         </div>
       )}
 

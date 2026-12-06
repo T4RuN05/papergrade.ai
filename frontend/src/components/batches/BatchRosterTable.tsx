@@ -99,7 +99,7 @@ export function BatchRosterTable({
   return (
     <div className="notion-card rounded-lg p-4 sm:p-6 space-y-4">
       {/* Batch Action Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-hairline">
+      <div className="flex flex-col gap-3 pb-4 border-b border-hairline">
         <div className="min-w-0">
           <h3 className="notion-heading-3 text-base sm:text-lg text-ink truncate">
             {selectedBatch.name}
@@ -112,7 +112,7 @@ export function BatchRosterTable({
           </p>
         </div>
 
-        <div className="grid grid-cols-2 [&>*:last-child:nth-child(odd)]:col-span-2 sm:flex sm:items-center gap-2 w-full sm:w-auto shrink-0">
+        <div className="flex flex-wrap items-center gap-2 w-full">
           <button
             type="button"
             onClick={onAddStudentClick}
@@ -127,23 +127,11 @@ export function BatchRosterTable({
             type="button"
             onClick={onImportRosterClick}
             className="notion-btn-utility justify-center text-xs"
-            title="Import Excel Roster"
+            title="Import Excel Roster (new students or parent phones by roll number)"
           >
             <FileSpreadsheet className="h-3.5 w-3.5 text-ink-secondary shrink-0" />
             <span>Import Excel</span>
           </button>
-
-          {onBulkParentPhonesClick && (
-            <button
-              type="button"
-              onClick={onBulkParentPhonesClick}
-              className="notion-btn-utility justify-center text-xs"
-              title="Bulk update parent mobiles from Excel"
-            >
-              <Upload className="h-3.5 w-3.5 text-primary shrink-0" />
-              <span>Parent Phones</span>
-            </button>
-          )}
 
           {onDownloadInvitesPdf && (
             <button

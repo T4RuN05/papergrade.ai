@@ -911,14 +911,16 @@ async def import_students_excel(
     for idx in range(min(5, len(rows))):
         cand_header = [str(c).strip().lower() if c is not None else "" for c in rows[idx]]
         cand_name_idx = next((i for i, h in enumerate(cand_header) if "name" in h or "student" in h), None)
-        if cand_name_idx is not None:
+        cand_roll_idx = next((i for i, h in enumerate(cand_header) if "roll" in h or "id" in h), None)
+        cand_parent_phone_idx = next(
+            (i for i, h in enumerate(cand_header) if "parent" in h or "guardian" in h), None
+        )
+        if cand_name_idx is not None or (cand_roll_idx is not None and cand_parent_phone_idx is not None):
             header_row_idx = idx
             name_idx = cand_name_idx
-            roll_idx = next((i for i, h in enumerate(cand_header) if "roll" in h or "id" in h), None)
+            roll_idx = cand_roll_idx
             email_idx = next((i for i, h in enumerate(cand_header) if "email" in h or "mail" in h), None)
-            parent_phone_idx = next(
-                (i for i, h in enumerate(cand_header) if "parent" in h or "guardian" in h), None
-            )
+            parent_phone_idx = cand_parent_phone_idx
             phone_idx = next(
                 (
                     i
@@ -931,10 +933,10 @@ async def import_students_excel(
             )
             break
 
-    if header_row_idx is None or name_idx is None:
+    if header_row_idx is None:
         raise HTTPException(
             status_code=400,
-            detail="Invalid roster spreadsheet: missing a 'Name' or 'Student Name' column header.",
+            detail="Invalid roster spreadsheet: provide a 'Name' column (for new students) or 'Roll Number' + 'Parent Phone' columns.",
         )
 
     skipped_duplicates = []
@@ -943,24 +945,22 @@ async def import_students_excel(
         if not row or all(c is None or str(c).strip() == "" for c in row):
             continue
         full_name = ""
-        if name_idx < len(row) and row[name_idx] is not None:
+        if name_idx is not None and name_idx < len(row) and row[name_idx] is not None:
             full_name = str(row[name_idx]).strip()
-
-        # Skip non-student rows (blank names, pure numbers/ranks, date/header artifacts)
-        upper_name = full_name.upper()
-        if (
-            not full_name
-            or full_name.isdigit()
-            or upper_name in ("RANK", "SR NO", "SR. NO.", "S.NO", "NAME", "STUDENT", "STUDENT NAME")
-            or upper_name.startswith("DATE:")
-        ):
-            continue
 
         provided_roll = None
         if roll_idx is not None and roll_idx < len(row) and row[roll_idx] is not None:
             cand_roll = str(row[roll_idx]).strip().upper()
             if cand_roll and cand_roll.lower() != full_name.lower():
                 provided_roll = cand_roll
+
+        # Skip non-student rows (blank names without roll, pure numbers/ranks, date/header artifacts)
+        upper_name = full_name.upper()
+        if (
+            (not full_name and not provided_roll)
+            or (full_name and (full_name.isdigit() or upper_name in ("RANK", "SR NO", "SR. NO.", "S.NO", "NAME", "STUDENT", "STUDENT NAME") or upper_name.startswith("DATE:")))
+        ):
+            continue
 
         email = str(row[email_idx]).strip() if email_idx is not None and email_idx < len(row) and row[email_idx] is not None else None
         phone = str(row[phone_idx]).strip() if phone_idx is not None and phone_idx < len(row) and row[phone_idx] is not None else None
@@ -1023,13 +1023,30 @@ async def import_students_excel(
         existing_roll_map = {row.roll_number: row.id for row in existing_students}
 
         valid_rows = []
+        updated_parent_phones = 0
         seen_in_file: set[str] = set()
         for r_num, row_data in resolved_rows:
             if r_num in existing_roll_map:
+                if row_data.get("parent_phone"):
+                    existing_stu = db.scalar(
+                        select(Student)
+                        .where(Student.id == existing_roll_map[r_num])
+                        .where(Student.branch_id == batch.branch_id)
+                    )
+                    if existing_stu:
+                        existing_stu.parent_phone = row_data["parent_phone"]
+                        updated_parent_phones += 1
+                        continue
                 skipped_duplicates.append({
                     "roll_number": r_num,
                     "full_name": row_data["full_name"],
                     "reason": f"Roll number already exists (Student ID: {existing_roll_map[r_num]})"
+                })
+            elif not row_data.get("full_name"):
+                skipped_duplicates.append({
+                    "roll_number": r_num,
+                    "full_name": "",
+                    "reason": "Roll number not found and Name is missing for new student",
                 })
             elif r_num in seen_in_file:
                 skipped_duplicates.append({
