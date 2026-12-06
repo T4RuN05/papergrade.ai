@@ -292,8 +292,8 @@ export function RouteGuard({ children }: RouteGuardProps) {
     return <div className="min-h-screen bg-canvas-soft" aria-hidden="true" />;
   }
 
-  // Dedicated read-only Parent workspace (sidebar + header)
-  if (isParentRoute) {
+  // Dedicated read-only Parent workspace (sidebar + header) — exclude /parent/login so it keeps Navbar + Footer
+  if (isParentRoute && !isParentAuthRoute) {
     if (!mounted) {
       return <div className="min-h-screen bg-canvas-soft" aria-hidden="true" />;
     }
