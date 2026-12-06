@@ -90,7 +90,17 @@ export default function ParentPortalPage() {
   const loadMoreRef = React.useRef<HTMLDivElement | null>(null);
   const [parentAnalytics, setParentAnalytics] = useState<any>(null);
   const [analyticsError, setAnalyticsError] = useState<string | null>(null);
+  const [parentAi, setParentAi] = useState<any>(null);
+  const [parentLang, setParentLang] = useState<"en" | "hi" | "mr">("en");
   const touchStartRef = React.useRef<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    if (!studentId || portalTab !== "analytics") return;
+    api
+      .getAiOverview({ scope_type: "PARENT_EXAM", scope_id: studentId, lang: parentLang })
+      .then(setParentAi)
+      .catch(() => null);
+  }, [studentId, portalTab, parentLang]);
 
   const tabIndex = portalTab === "overview" ? 0 : portalTab === "results" ? 1 : 2;
   const handleTouchStart = (e: React.TouchEvent) => {
@@ -508,6 +518,39 @@ export default function ParentPortalPage() {
             {analyticsError && (
               <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700 dark:border-[#4a2222] dark:bg-[#2a1313] dark:text-[#f28b82]">
                 {analyticsError}
+              </div>
+            )}
+            {parentAi && (
+              <div className="notion-card rounded-lg p-4 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-primary">AI Briefing</span>
+                  <div className="inline-flex rounded-md border border-hairline bg-canvas-soft p-0.5 gap-0.5">
+                    {(
+                      [
+                        { id: "en", label: "EN" },
+                        { id: "hi", label: "हिं" },
+                        { id: "mr", label: "मरा" },
+                      ] as const
+                    ).map((l) => (
+                      <button
+                        key={l.id}
+                        type="button"
+                        onClick={() => setParentLang(l.id)}
+                        className={`px-2 py-0.5 rounded text-[11px] font-medium transition-colors ${
+                          parentLang === l.id ? "bg-surface text-ink shadow-xs" : "text-ink-muted hover:text-ink"
+                        }`}
+                      >
+                        {l.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <p className="text-sm font-semibold text-ink">{parentAi.headline}</p>
+                <ul className="text-xs text-ink-secondary space-y-1 list-disc pl-4">
+                  {(parentAi.bullets || []).map((b: string, i: number) => (
+                    <li key={i}>{b}</li>
+                  ))}
+                </ul>
               </div>
             )}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

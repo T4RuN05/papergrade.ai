@@ -697,19 +697,45 @@ def get_or_generate_ai_overview(
             **json.loads(cached.summary_json),
         }
 
-    # Deterministic, zero-hallucination structured summary (fallback / instant)
+    # Deterministic, zero-hallucination structured summary (localized en / hi / mr)
     avg = payload.get("average_pct") or (payload.get("latest_exam") or {}).get("mean_pct") or 0.0
-    summary = {
-        "headline": f"Performance snapshot: {avg}% average",
-        "status_badge": payload.get("pulse", "STEADY"),
-        "bullets": [
-            f"Computed deterministically from {payload.get('exams_count') or payload.get('published_exams_count') or 0} published exam(s).",
-            "All metrics are derived from permanent relational grading records.",
-        ],
-        "action_items": [
-            "Review top lost-marks criteria to target next-exam recovery.",
-        ],
-    }
+    cnt = payload.get("exams_count") or payload.get("published_exams_count") or 0
+    if lang == "hi":
+        summary = {
+            "headline": f"प्रदर्शन सारांश: {avg}% औसत",
+            "status_badge": payload.get("pulse", "STEADY"),
+            "bullets": [
+                f"{cnt} प्रकाशित परीक्षाओं के स्थायी रिकॉर्ड के आधार पर गणना।",
+                "सभी अंक और विश्लेषण सत्यापित मूल्यांकन डेटा से लिए गए हैं।",
+            ],
+            "action_items": [
+                "अगली परीक्षा में सुधार के लिए सबसे अधिक अंक कटने वाले विषयों की समीक्षा करें।",
+            ],
+        }
+    elif lang == "mr":
+        summary = {
+            "headline": f"कामगिरीचा सारांश: {avg}% सरासरी",
+            "status_badge": payload.get("pulse", "STEADY"),
+            "bullets": [
+                f"{cnt} प्रकाशित परीक्षांच्या कायमस्वरूपी नोंदींवर आधारित गणना.",
+                "सर्व गुण आणि विश्लेषण प्रमाणित मूल्यांकन डेटावरून घेतले आहेत.",
+            ],
+            "action_items": [
+                "पुढील परीक्षेत गुण वाढवण्यासाठी सर्वाधिक गुण कमी झालेल्या भागांची उजळणी करा.",
+            ],
+        }
+    else:
+        summary = {
+            "headline": f"Performance snapshot: {avg}% average",
+            "status_badge": payload.get("pulse", "STEADY"),
+            "bullets": [
+                f"Computed deterministically from {cnt} published exam(s).",
+                "All metrics are derived from permanent relational grading records.",
+            ],
+            "action_items": [
+                "Review top lost-marks criteria to target next-exam recovery.",
+            ],
+        }
 
     now = get_iso_now()
     if not cached:

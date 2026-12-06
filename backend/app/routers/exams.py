@@ -1138,6 +1138,8 @@ def start_evaluation(
         created_at=now_iso,
     )
     db.add(audit)
+    from backend.app.services import analytics_service
+    analytics_service.invalidate_exam_snapshot(db, exam_id)
     db.commit()
 
     PortalStateEpochManager.bump_branch(exam.branch_id)
@@ -1512,6 +1514,8 @@ def publish_results(
         created_at=now,
     )
     db.add(audit)
+    from backend.app.services import analytics_service
+    analytics_service.invalidate_exam_snapshot(db, exam_id)
     db.commit()
 
     PortalStateEpochManager.bump_branch(exam.branch_id)
@@ -2061,6 +2065,8 @@ def archive_exam(
         created_at=now,
     )
     db.add(audit)
+    from backend.app.services import analytics_service
+    analytics_service.invalidate_exam_snapshot(db, exam_id)
     db.commit()
 
     PortalStateEpochManager.bump_branch(exam.branch_id)
@@ -2100,6 +2106,8 @@ def restore_exam(
         created_at=now,
     )
     db.add(audit)
+    from backend.app.services import analytics_service
+    analytics_service.invalidate_exam_snapshot(db, exam_id)
     db.commit()
 
     PortalStateEpochManager.bump_branch(exam.branch_id)

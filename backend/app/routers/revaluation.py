@@ -570,6 +570,10 @@ def resolve_revaluation_request(
         created_at=now
     ))
 
+    if req.decision == "MARKS_REVISED" and exam_id:
+        from backend.app.services import analytics_service
+        analytics_service.invalidate_exam_snapshot(db, exam_id)
+
     db.commit()
 
     if student_user_id:

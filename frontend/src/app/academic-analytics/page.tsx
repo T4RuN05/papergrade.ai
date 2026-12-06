@@ -30,6 +30,7 @@ export default function StaffAnalyticsPage() {
     }
   };
   const [branchData, setBranchData] = useState<any>(null);
+  const [itemAnalysis, setItemAnalysis] = useState<any>(null);
   const [execData, setExecData] = useState<any>(null);
   const [overview, setOverview] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -43,6 +44,13 @@ export default function StaffAnalyticsPage() {
           const res = await api.getBranchAnalytics(selectedBranch?.id);
           if (!active) return;
           setBranchData(res);
+          if (res?.latest_exam?.exam_id) {
+            api.getExamItemAnalysis(res.latest_exam.exam_id).then((ia) => {
+              if (active) setItemAnalysis(ia);
+            }).catch(() => null);
+          } else {
+            setItemAnalysis(null);
+          }
           if (res?.branch_id) {
             const ai = await api
               .getAiOverview({
@@ -198,6 +206,50 @@ export default function StaffAnalyticsPage() {
               )}
             </FeatureCard>
           </div>
+
+          {itemAnalysis && (itemAnalysis.question_stats || []).length > 0 && (
+            <FeatureCard className="p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-xs font-semibold text-ink">
+                  Exam Item Analysis — {branchData?.latest_exam?.title}
+                </h2>
+                <span className="text-[11px] text-ink-muted font-mono tabular-nums">
+                  n = {itemAnalysis.submitted_count}
+                </span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="text-left text-ink-muted border-b border-hairline">
+                      <th className="py-2 pr-3">Question</th>
+                      <th className="py-2 pr-3">Difficulty (p)</th>
+                      <th className="py-2 pr-3">Discrimination (D)</th>
+                      <th className="py-2">Skip Rate</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {itemAnalysis.question_stats.map((q: any) => (
+                      <tr key={q.question_id} className="border-b border-hairline last:border-0">
+                        <td className="py-2 pr-3 font-medium text-ink">
+                          {q.question_id}
+                          {q.ambiguous_flag && (
+                            <span className="ml-2 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-500/10 text-amber-600">
+                              Ambiguous
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2 pr-3 font-mono tabular-nums">{q.difficulty_p}</td>
+                        <td className="py-2 pr-3 font-mono tabular-nums">
+                          {q.discrimination_d != null ? q.discrimination_d : "— (n<10)"}
+                        </td>
+                        <td className="py-2 font-mono tabular-nums">{q.skip_rate_pct}%</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </FeatureCard>
+          )}
         </>
       ) : (
         <FeatureCard className="p-4 space-y-3">
