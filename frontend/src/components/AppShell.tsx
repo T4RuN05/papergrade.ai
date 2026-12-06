@@ -8,6 +8,7 @@ import { ToastProvider } from "@/lib/ToastContext";
 import { ConfirmProvider } from "@/lib/ConfirmContext";
 import { NavigationProgressBar } from "@/components/NavigationProgressBar";
 import { RouteGuard } from "@/components/RouteGuard";
+import { ChatAssistantWidget } from "@/components/chat/ChatAssistantWidget";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   return (
@@ -18,6 +19,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <BreadcrumbProvider>
               <NavigationProgressBar />
               <RouteGuard>{children}</RouteGuard>
+              <ChatAssistantWidget />
             </BreadcrumbProvider>
           </NotificationProvider>
         </TenantProvider>

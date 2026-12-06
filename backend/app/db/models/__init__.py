@@ -66,6 +66,12 @@ from backend.app.db.models.analytics import (
     ExamAnalyticsSnapshot,
     AnalyticsAiSummary,
 )
+from backend.app.db.models.chat import (
+    KbDocument,
+    KbChunk,
+    ChatSession,
+    ChatMessage,
+)
 
 __all__ = [
     "Base",
@@ -115,5 +121,10 @@ __all__ = [
     # Analytics
     "ExamAnalyticsSnapshot",
     "AnalyticsAiSummary",
+    # Chat / RAG
+    "KbDocument",
+    "KbChunk",
+    "ChatSession",
+    "ChatMessage",
 ]
 

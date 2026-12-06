@@ -2071,4 +2071,23 @@ export const api = {
     });
     return safeJson(res, "Failed to load AI overview");
   },
+
+  async getChatStatus(): Promise<{ chat_enabled: boolean; role?: string }> {
+    const res = await fetch(`${API_BASE}/api/chat/status`, { headers: getAuthHeaders() });
+    return safeJson(res, "Failed to check chat status");
+  },
+
+  async askChatAssistant(params: {
+    query: string;
+    session_id?: string;
+    student_id?: string;
+    branch_id?: string;
+  }): Promise<{ session_id: string; reply: string; sources?: any[] }> {
+    const res = await fetch(`${API_BASE}/api/chat/ask`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...getAuthHeaders() },
+      body: JSON.stringify(params),
+    });
+    return safeJson(res, "Failed to get assistant response");
+  },
 };

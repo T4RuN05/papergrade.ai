@@ -19,6 +19,7 @@ from backend.app.routers import (
     submissions,
     grading,
     analytics,
+    chat,
     exports,
     auth,
     tenancy,
@@ -138,6 +139,7 @@ app.include_router(contact.router)
 app.include_router(email_logs.router, prefix="/api/email-logs")
 app.include_router(grading.router)
 app.include_router(analytics.router, prefix="/api/analytics")
+app.include_router(chat.router)
 app.include_router(exports.router)
 app.include_router(parent_invites.router)
 
