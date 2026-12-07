@@ -306,7 +306,22 @@ export default function VoiceMicButton({ value, onChange, disabled = false, onAu
     rec.continuous = false;
     rec.maxAlternatives = 1;
     virtualTier1Ref.current = true;
+    let pulseTimer: ReturnType<typeof setTimeout> | null = null;
+    const pulseTier1 = (strength: number) => {
+      if (pulseTimer) clearTimeout(pulseTimer);
+      const b0 = Math.round(6 + strength * 8);
+      const b1 = Math.round(8 + strength * 10);
+      const b2 = Math.round(5 + strength * 8);
+      setBars([b0, b1, b2]);
+      onAudioLevel?.(strength);
+      pulseTimer = setTimeout(() => {
+        setBars([6, 10, 6]);
+        onAudioLevel?.(0.15);
+      }, 220);
+    };
+    rec.onspeechstart = () => pulseTier1(0.75);
     rec.onresult = (event: any) => {
+      pulseTier1(0.95);
       let full = "";
       for (let i = 0; i < event.results.length; i += 1) {
         full += event.results[i][0]?.transcript || "";
