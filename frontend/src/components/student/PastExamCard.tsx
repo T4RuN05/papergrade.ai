@@ -408,7 +408,7 @@ export const PastExamCard = React.memo(function PastExamCard({
                 )}
 
                 {/* Question Paper & Answer Key Viewer */}
-                {isPublished && (sub.has_question_paper || sub.has_answer_key) && (
+                {!readOnly && isPublished && (sub.has_question_paper || sub.has_answer_key) && (
                   <button
                     type="button"
                     onClick={() => onOpenArtifacts(sub)}

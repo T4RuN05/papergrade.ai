@@ -55,7 +55,11 @@ export function usePortalTabSwipe(options: UsePortalTabSwipeOptions = {}) {
           newTab === "exams" ? "translate3d(100%, 0, 0)" : "translate3d(0%, 0, 0)";
       }
 
-      const newUrl = newTab === "exams" ? "/student/portal?tab=exams" : "/student/portal";
+      const basePath =
+        typeof window !== "undefined" && window.location.pathname.startsWith("/parent")
+          ? "/parent/portal"
+          : "/student/portal";
+      const newUrl = newTab === "exams" ? `${basePath}?tab=exams` : basePath;
       window.history.replaceState(null, "", newUrl);
 
       if (typeof window !== "undefined") {

@@ -9,7 +9,6 @@ import {
   AlertTriangle,
   ShieldCheck,
   AlertCircle,
-  BookOpen,
   Calendar,
 } from "lucide-react";
 import dynamic from "next/dynamic";
@@ -31,11 +30,6 @@ import { GradedAnswer } from "@/lib/types";
 
 const StudentQuestionModal = dynamic(
   () => import("@/components/StudentQuestionModal").then((mod) => mod.StudentQuestionModal),
-  { ssr: false }
-);
-
-const ArtifactViewerModal = dynamic(
-  () => import("@/components/ArtifactViewerModal").then((mod) => mod.ArtifactViewerModal),
   { ssr: false }
 );
 
@@ -71,7 +65,6 @@ export default function ParentSubmissionViewerPage() {
   const [selectedAnswer, setSelectedAnswer] = useState<GradedAnswer | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [currentPage, setCurrentPage] = useState<number>(1);
-  const [artifactModalOpen, setArtifactModalOpen] = useState(false);
 
   useEffect(() => {
     setSelectedAnswer(null);
@@ -144,20 +137,7 @@ export default function ParentSubmissionViewerPage() {
           backHref="/parent/portal"
           backLabel="Back to Parent Portal"
           actions={
-            <div className="grid grid-cols-2 items-center gap-2 w-full sm:flex sm:flex-wrap sm:items-center sm:justify-end sm:w-auto [&>*:last-child:nth-child(odd)]:col-span-2">
-              {isPublished && (submission?.exam?.has_question_paper || submission?.exam?.has_answer_key || submission?.has_question_paper || submission?.has_answer_key) && (
-                <button
-                  type="button"
-                  onClick={() => setArtifactModalOpen(true)}
-                  className="notion-btn-utility !min-h-8 h-8 min-w-0 px-3 text-xs"
-                  title="View Question Paper and Official Answer Key"
-                >
-                  <BookOpen className="h-3.5 w-3.5 text-primary shrink-0" />
-                  <span className="sm:hidden truncate">QP &amp; Key</span>
-                  <span className="hidden sm:inline">Question Paper &amp; Key</span>
-                </button>
-              )}
-
+            <div className="flex items-center justify-end w-full sm:w-auto">
               {isColdLoading || !submission ? (
                 <Skeleton className="h-8 w-40 rounded-md" />
               ) : !isPublished ? (
@@ -542,18 +522,6 @@ export default function ParentSubmissionViewerPage() {
             readOnly={true}
           />
         )}
-
-        {/* Artifact Viewer Modal (QP & Official Answer Key) */}
-        <ArtifactViewerModal
-          isOpen={artifactModalOpen}
-          onClose={() => setArtifactModalOpen(false)}
-          examId={submission?.exam_id || submission?.exam?.id || ""}
-          examTitle={submission?.exam?.title || submission?.exam_title || "Examination"}
-          examSubject={submission?.exam?.subject || submission?.exam_subject}
-          examDate={resolveExamDate(submission)}
-          hasQuestionPaper={Boolean(submission?.exam?.has_question_paper || submission?.has_question_paper)}
-          hasAnswerKey={Boolean(submission?.exam?.has_answer_key || submission?.has_answer_key)}
-        />
       </div>
     </div>
   );

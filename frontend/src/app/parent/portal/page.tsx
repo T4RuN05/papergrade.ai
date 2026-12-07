@@ -34,10 +34,6 @@ const StudentRankingsModal = dynamic(
   () => import("@/components/student/modals/StudentRankingsModal").then((mod) => mod.StudentRankingsModal),
   { ssr: false }
 );
-const ArtifactViewerModal = dynamic(
-  () => import("@/components/ArtifactViewerModal").then((mod) => mod.ArtifactViewerModal),
-  { ssr: false }
-);
 
 export default function ParentPortalPage() {
   const router = useRouter();
@@ -146,11 +142,7 @@ export default function ParentPortalPage() {
   const [rankingsData, setRankingsData] = useState<any[]>([]);
   const [isRankingsLoading, setIsRankingsLoading] = useState(false);
 
-  const [artifactModalOpen, setArtifactModalOpen] = useState(false);
-  const [artifactModalExam, setArtifactModalExam] = useState<any>(null);
-  const [artifactModalInitialTab, setArtifactModalInitialTab] = useState<"question-paper" | "answer-key">("question-paper");
-
-  const anyModalOpen = breakdownModalOpen || rankingsModalOpen || artifactModalOpen;
+  const anyModalOpen = breakdownModalOpen || rankingsModalOpen;
 
   const {
     activeTab,
@@ -417,20 +409,6 @@ export default function ParentPortalPage() {
     }
   }, []);
 
-  const handleOpenArtifacts = useCallback((sub: any) => {
-    setArtifactModalExam({
-      id: sub.exam_id,
-      title: sub.exam_title || "Examination",
-      subject: sub.exam_subject,
-      exam_date: sub.exam_date,
-      has_question_paper: sub.has_question_paper ?? true,
-      has_answer_key: sub.has_answer_key ?? true,
-      is_document_purged: sub.is_document_purged,
-    });
-    setArtifactModalInitialTab("question-paper");
-    setArtifactModalOpen(true);
-  }, []);
-
   // Academic Summary KPIs
   const isColdLoading = isLoading && !portalState;
   const totalSubmissionsCount = summaryKpis.exams_submitted ?? pastSubmissionsList.length;
@@ -648,7 +626,7 @@ export default function ParentPortalPage() {
                           onToggle={toggleCard}
                           onOpenBreakdown={handleOpenBreakdownModal}
                           onOpenRankings={handleOpenRankingsModal}
-                          onOpenArtifacts={handleOpenArtifacts}
+                          onOpenArtifacts={() => {}}
                           readOnly={true}
                           submissionHrefPrefix="/parent/submissions"
                           revalHref="/parent/revaluation"
@@ -763,7 +741,7 @@ export default function ParentPortalPage() {
                         onToggle={toggleCard}
                         onOpenBreakdown={handleOpenBreakdownModal}
                         onOpenRankings={handleOpenRankingsModal}
-                        onOpenArtifacts={handleOpenArtifacts}
+                        onOpenArtifacts={() => {}}
                         readOnly={true}
                         submissionHrefPrefix="/parent/submissions"
                         revalHref="/parent/revaluation"
@@ -832,24 +810,6 @@ export default function ParentPortalPage() {
           currentStudentRoll={activeStudent?.roll_number}
           currentStudentId={activeStudent?.id}
         />
-
-        {artifactModalExam && (
-          <ArtifactViewerModal
-            isOpen={artifactModalOpen}
-            onClose={() => {
-              setArtifactModalOpen(false);
-              setArtifactModalExam(null);
-            }}
-            examId={artifactModalExam.id}
-            examTitle={artifactModalExam.title}
-            examSubject={artifactModalExam.subject}
-            examDate={artifactModalExam.exam_date}
-            initialArtifact={artifactModalInitialTab}
-            hasQuestionPaper={artifactModalExam.has_question_paper}
-            hasAnswerKey={artifactModalExam.has_answer_key}
-            isExamDocumentPurged={artifactModalExam.is_document_purged}
-          />
-        )}
       </div>
     </div>
   );
