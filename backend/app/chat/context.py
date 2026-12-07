@@ -13,8 +13,10 @@ from backend.app.db.models import (
     CriterionScore,
     EvaluationQueue,
     Exam,
+    GoogleStorageConnection,
     Institute,
     ParentStudent,
+    PublishedDocumentArchive,
     RevaluationRequest,
     Student,
     Submission,
@@ -122,11 +124,28 @@ def _get_student_extras(
         }
         for r, eid, etitle, esubj in revals
     ]
+    drive_conn = db.scalar(
+        select(GoogleStorageConnection)
+        .where(GoogleStorageConnection.user_id == (db.scalar(select(Student.user_id).where(Student.id == student_id)) or ""))
+    )
+    exported_count = len(
+        db.scalars(
+            select(PublishedDocumentArchive.id)
+            .join(Submission, Submission.id == PublishedDocumentArchive.submission_id)
+            .where(Submission.student_id == student_id)
+            .where(PublishedDocumentArchive.archive_status == "EXPORTED")
+        ).all()
+    )
+
     return {
         "live_windows": live_windows,
         "pending_submissions": pending_submissions,
         "missed_or_upcoming_exams": missed_or_upcoming,
         "revaluation_requests": revaluation_requests,
+        "drive_backup_summary": {
+            "drive_connected": bool(drive_conn and getattr(drive_conn, "is_active", 1)),
+            "backed_up_papers_count": exported_count,
+        },
     }
 
 

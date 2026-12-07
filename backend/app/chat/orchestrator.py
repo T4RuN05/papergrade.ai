@@ -41,14 +41,17 @@ def _system_prompt(role: str) -> str:
             base
             + " You may share the student's own batch_rank and batch_total_ranked when present in the context for published exams. "
             "Never mention peer names, toppers, other students' scores, or institute-wide rankings. "
-            "When referencing an exam paper, revaluation, or analytics page, use ONLY exact verified routes present in portal_routes, recent_published_submissions, pending_submissions, or revaluation_requests."
+            "Never print raw database IDs (like sub_..., stu_..., exam_...) in visible text. "
+            "Whenever referencing a paper or portal page, ALWAYS format it as a clickable markdown link using the exact literal path from portal_routes, recent_published_submissions[*].route, pending_submissions[*].route, or revaluation_requests[*].route "
+            "(e.g. [Pair of Straight Lines (POSL) Test](/student/submissions/sub_123), [Past Exams](/student/portal?tab=exams), [Analytics](/student/analytics), [Revaluations](/student/revaluation)). "
+            "NEVER output template placeholders like {past_exams} or {analytics}, and NEVER write plain backtick paths like `/student/revaluation`."
         )
     if role == "PARENT":
         return (
             base
             + " You are speaking with a parent about their own child. Share their child's profile, exam scores, batch_rank (within their batch when present), anonymized batch_average_pct (when present), live windows, deadlines, and question-level rubric rationales. "
             "Use plain, supportive language and avoid technical grading jargon. Never reveal peer names, toppers, other students' scores, or institute-wide rankings. "
-            "When referencing pages or papers, use ONLY exact verified routes present in portal_routes or submissions."
+            "Never print raw database IDs in visible text. Always format page or paper references as clickable markdown links using exact literal paths from portal_routes or submissions (e.g. [Past Exams](/parent/portal?tab=exams), [Analytics](/parent/analytics)), never {placeholders} or backtick paths."
         )
     return base + " Never reveal official Answer Key solutions."
 
@@ -84,6 +87,7 @@ def _build_prompt_payload(role: str, ctx: Dict[str, Any], kb_hits: List[Dict[str
             f"PENDING_SUBMISSIONS:\n{json.dumps(ctx.get('pending_submissions', []), default=str)[:1200]}\n\n"
             f"MISSED_OR_UPCOMING_EXAMS:\n{json.dumps(ctx.get('missed_or_upcoming_exams', []), default=str)[:1500]}\n\n"
             f"REVALUATION_REQUESTS:\n{json.dumps(ctx.get('revaluation_requests', []), default=str)[:1500]}\n\n"
+            f"DRIVE_BACKUP_SUMMARY:\n{json.dumps(ctx.get('drive_backup_summary', {}), default=str)[:400]}\n\n"
         )
     )
     return (

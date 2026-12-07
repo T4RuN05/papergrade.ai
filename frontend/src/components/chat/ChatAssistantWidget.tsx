@@ -12,6 +12,7 @@ import { useDrawerDrag } from "@/hooks/useDrawerDrag";
 import { useToast } from "@/lib/ToastContext";
 import { LiquidGlass } from "@/components/ui/liquid-glass";
 import { Skeleton } from "@/components/ui";
+import "katex/dist/katex.min.css";
 
 const RichMarkdown = dynamic(
   async () => {
@@ -91,6 +92,9 @@ function StreamingWords({ text }: { text: string }) {
   );
 }
 
+const MAX_INPUT_HEIGHT = 112;
+const INPUT_RESERVED_RIGHT = 88;
+
 const ChatMessageBubble = React.memo(function ChatMessageBubble({
   msg,
   isStreaming,
@@ -111,10 +115,10 @@ const ChatMessageBubble = React.memo(function ChatMessageBubble({
       }}
     >
       <div
-        className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 leading-relaxed ${
+        className={`leading-relaxed ${
           msg.sender === "USER"
-            ? "bg-canvas-soft border border-hairline text-ink"
-            : "text-ink-secondary"
+            ? "max-w-[85%] rounded-2xl px-3.5 py-2.5 bg-canvas-soft border border-hairline text-ink"
+            : "w-full px-0.5 py-1 text-ink-secondary"
         }`}
       >
         {msg.sender === "ASSISTANT" ? (
@@ -174,11 +178,32 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
   const { toast } = useToast();
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
+  const [expandedComposer, setExpandedComposer] = useState(false);
+  const mirrorRef = useRef<HTMLDivElement | null>(null);
+
+  // Grow/shrink the textarea from a hidden mirror so height can transition
+  // smoothly in both directions (scrollHeight alone cannot measure shrink).
   useEffect(() => {
     const el = textareaRef.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 112)}px`;
+    const mirror = mirrorRef.current;
+    if (!el || !mirror) return;
+    const width = el.clientWidth;
+    if (width <= 0) return;
+
+    const reservedWidth = Math.max(40, width - INPUT_RESERVED_RIGHT);
+    mirror.style.width = `${reservedWidth}px`;
+    mirror.textContent = "\u200b";
+    const singleLine = mirror.scrollHeight;
+
+    mirror.textContent = `${input}\u200b`;
+    const expanded = mirror.scrollHeight > singleLine + 1;
+    setExpandedComposer(expanded);
+
+    mirror.style.width = `${expanded ? width : reservedWidth}px`;
+    const contentHeight = mirror.scrollHeight;
+    const target = Math.min(Math.max(contentHeight, singleLine), MAX_INPUT_HEIGHT);
+    el.style.height = `${target}px`;
+    el.style.overflowY = contentHeight > MAX_INPUT_HEIGHT ? "auto" : "hidden";
   }, [input]);
 
   const stopVoiceAudio = () => {
@@ -754,7 +779,17 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
                     </div>
                   ) : (
                     <form onSubmit={handleSend} className="p-3 border-t border-hairline bg-surface">
-                      <div className="relative overflow-hidden flex items-end gap-2 rounded-3xl bg-canvas-soft border border-hairline px-3.5 py-1.5 transition-all duration-150">
+                      <div
+                        className={`relative overflow-hidden rounded-3xl bg-canvas-soft border border-hairline px-3.5 pt-1.5 transition-[padding] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                          expandedComposer ? "pb-[46px]" : "pb-1.5"
+                        }`}
+                      >
+                        <div
+                          ref={mirrorRef}
+                          aria-hidden="true"
+                          className="pointer-events-none invisible absolute left-0 top-0 box-border whitespace-pre-wrap break-words text-[13px] leading-relaxed"
+                          style={{ paddingTop: "6px", paddingBottom: "6px" }}
+                        />
                         {listening && (
                           <div
                             aria-hidden="true"
@@ -777,9 +812,11 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
                             }
                           }}
                           placeholder={listening ? "Listening…" : "Ask Mark…"}
-                          className="relative z-10 flex-1 resize-none bg-transparent text-[13px] text-ink placeholder:text-ink-faint outline-none focus:outline-none focus-visible:outline-none focus:ring-0 max-h-28 overflow-y-auto py-1.5 leading-relaxed transition-[height] duration-150"
+                          className={`relative z-10 block w-full resize-none bg-transparent text-[13px] text-ink placeholder:text-ink-faint outline-none focus:outline-none focus-visible:outline-none focus:ring-0 overflow-y-auto py-1.5 leading-relaxed transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                            expandedComposer ? "pr-0" : "pr-[88px]"
+                          }`}
                         />
-                        <div className="relative z-10 flex items-center gap-1.5 shrink-0">
+                        <div className="absolute bottom-1.5 right-3.5 z-10 flex items-center gap-1.5">
                           <button
                             type="button"
                             onClick={toggleVoice}
