@@ -50,6 +50,7 @@ export interface VoiceMicButtonProps {
   value: string;
   onChange: (next: string) => void;
   disabled?: boolean;
+  onAudioLevel?: (level: number) => void;
 }
 
 /**
@@ -57,7 +58,7 @@ export interface VoiceMicButtonProps {
  * Tier 1: Browser Web Speech API (no server cost). Tier 2: MediaRecorder →
  * POST /api/chat/transcribe (iOS Safari, in-app browsers, Firefox Android).
  */
-export default function VoiceMicButton({ value, onChange, disabled = false }: VoiceMicButtonProps) {
+export default function VoiceMicButton({ value, onChange, disabled = false, onAudioLevel }: VoiceMicButtonProps) {
   const [lang, setLang] = useState<VoiceLang>("en-IN");
   const [phase, setPhase] = useState<Phase>("idle");
   const [seconds, setSeconds] = useState(0);
@@ -89,7 +90,8 @@ export default function VoiceMicButton({ value, onChange, disabled = false }: Vo
       audioCtxRef.current = null;
     }
     setBars([6, 10, 6]);
-  }, []);
+    onAudioLevel?.(0);
+  }, [onAudioLevel]);
 
   const startAnalyser = useCallback((stream: MediaStream) => {
     stopAnalyser();
@@ -112,6 +114,8 @@ export default function VoiceMicButton({ value, onChange, disabled = false }: Vo
         const b1 = Math.max(4, Math.min(18, Math.round(4 + ((data[3] + data[4] + data[5]) / 765) * 16)));
         const b2 = Math.max(4, Math.min(16, Math.round(4 + ((data[6] + data[7]) / 510) * 14)));
         setBars([b0, b1, b2]);
+        const avg = (data[1] + data[2] + data[3] + data[4] + data[5] + data[6]) / (6 * 255);
+        onAudioLevel?.(Math.min(1, avg * 1.8));
         rafRef.current = requestAnimationFrame(tick);
       };
       rafRef.current = requestAnimationFrame(tick);
