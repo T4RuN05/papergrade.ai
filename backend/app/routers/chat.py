@@ -2,25 +2,46 @@
 
 import json
 import os
+import uuid
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import asc, desc, select
+from starlette.concurrency import run_in_threadpool
 
 from backend.app.chat.guardrails import (
     ModeController,
+    SlidingWindowRateLimiter,
     chat_circuit_breaker,
     chat_rate_limiter,
     validate_chat_input,
 )
 from backend.app.chat.orchestrator import ChatOrchestrator
-from backend.app.db.models import ChatMessage, ChatSession
+from backend.app.chat.transcribe import (
+    ALLOWED_LANGUAGES,
+    MAX_AUDIO_BYTES,
+    MAX_DURATION_SECONDS,
+    MIN_AUDIO_BYTES,
+    TranscriptionUnavailable,
+    UnsupportedAudioType,
+    normalize_mime_type,
+    transcribe_audio,
+)
+from backend.app.db.base import get_iso_now
+from backend.app.db.models import ApiUsageEvent, ChatMessage, ChatSession
 from backend.app.db.session import get_chat_session
 from backend.app.services.auth import get_current_user
 
 router = APIRouter(prefix="/api/chat", tags=["Chat RAG"])
+
+VOICE_ROLES = ("STUDENT", "PARENT", "BRANCH_MANAGER", "INSTITUTE_DIRECTOR")
+VOICE_DEGRADED_MESSAGE = (
+    "Voice transcription is paused while exam grading is running. "
+    "Please type your message or use your phone keyboard's mic."
+)
+_voice_rate_limiter = SlidingWindowRateLimiter(window_seconds=300)
 
 
 class ChatAskRequest(BaseModel):
@@ -246,3 +267,102 @@ def ask_assistant(
         student_id=req.student_id,
         branch_id=req.branch_id,
     )
+
+
+@router.post("/transcribe")
+async def transcribe_voice(
+    audio: UploadFile = File(...),
+    lang: str = Form("auto"),
+    duration_sec: Optional[float] = Form(None),
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """Transcribe a short voice clip in memory (no disk, no retention, no transcript logs)."""
+    if os.getenv("CHAT_ENABLED", "1") != "1":
+        raise HTTPException(
+            status_code=503,
+            detail="Multi-Role RAG Assistant is staged behind CHAT_ENABLED=0.",
+        )
+
+    if current_user.get("role") not in VOICE_ROLES:
+        raise HTTPException(
+            status_code=403,
+            detail="Voice transcription is scoped to student, parent, and academic staff roles.",
+        )
+
+    if lang not in ALLOWED_LANGUAGES:
+        raise HTTPException(status_code=400, detail="Unsupported language. Use en-IN, hi-IN, mr-IN, or auto.")
+
+    if duration_sec is not None and duration_sec > MAX_DURATION_SECONDS:
+        raise HTTPException(status_code=400, detail="Voice clip exceeds 25 second limit.")
+
+    mode, _rss_mb, grading_active = ModeController.get_mode()
+    if mode == "DEGRADED":
+        raise HTTPException(status_code=503, detail=VOICE_DEGRADED_MESSAGE)
+
+    uid = str(current_user.get("sub") or current_user.get("user_id") or current_user.get("id") or "anon")
+    allowed, retry_after = _voice_rate_limiter.check_and_record(uid, max_requests=10)
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Too many voice notes. Please wait {retry_after}s and try again.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+    try:
+        mime_type = normalize_mime_type(audio.content_type)
+    except UnsupportedAudioType as exc:
+        raise HTTPException(status_code=415, detail=str(exc))
+
+    # Bounded chunked read: abort the moment the clip crosses the in-memory cap.
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await audio.read(32 * 1024)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > MAX_AUDIO_BYTES:
+            raise HTTPException(status_code=413, detail="Audio exceeds the 500 KB limit.")
+        chunks.append(chunk)
+    audio_bytes = b"".join(chunks)
+
+    if len(audio_bytes) < MIN_AUDIO_BYTES:
+        raise HTTPException(status_code=400, detail="Recording too short or empty.")
+
+    # No DB session is held across the provider call.
+    try:
+        result = await run_in_threadpool(transcribe_audio, audio_bytes, mime_type, lang)
+    except UnsupportedAudioType as exc:
+        raise HTTPException(status_code=415, detail=str(exc))
+    except TranscriptionUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+
+    # Short post-call session for telemetry only (no audio, no transcript).
+    try:
+        with get_chat_session() as db:
+            db.add(
+                ApiUsageEvent(
+                    id=f"use_{uuid.uuid4().hex[:12]}",
+                    timestamp=get_iso_now(),
+                    exam_id=None,
+                    batch_id=None,
+                    submission_id=None,
+                    request_purpose="chat_transcribe",
+                    model_name=result.get("model") or "unknown",
+                    input_tokens=int(result.get("input_tokens") or 0),
+                    output_tokens=int(result.get("output_tokens") or 0),
+                    duration_ms=int(float(duration_sec or 0) * 1000),
+                    success=1,
+                    pricing_version="v1",
+                )
+            )
+            db.commit()
+    except Exception:
+        # Telemetry must never break a successful transcription.
+        pass
+
+    return {
+        "text": result.get("text") or "",
+        "lang": lang,
+        "duration_sec": round(float(duration_sec), 1) if duration_sec is not None else 0.0,
+    }

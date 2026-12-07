@@ -498,6 +498,10 @@ def get_parent_analytics(db: Session, parent_user_id: str, student_id: str) -> D
         "student_id": student_id,
         "pulse": pulse,
         "average_pct": student_data["average_pct"],
+        # Child's own effort/accuracy metrics; contain no peer data, so parents may see them.
+        "consistency_score": float(student_data.get("consistency_score") or 0.0),
+        "attempt_rate_pct": float(student_data.get("attempt_rate_pct") or 0.0),
+        "accuracy_pct": float(student_data.get("accuracy_pct") or 0.0),
         "trajectory": trajectory,
         "root_cause_bars": student_data["lost_marks_autopsy"],
     }

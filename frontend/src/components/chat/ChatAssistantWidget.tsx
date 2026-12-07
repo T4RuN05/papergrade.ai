@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import dynamic from "next/dynamic";
 import { usePathname, useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { History, Lock, Mic, MicOff, Plus, Send, Sparkles, X } from "lucide-react";
+import { History, Lock, Plus, Send, Sparkles, X } from "lucide-react";
 import { api, API_BASE, getAuthToken } from "@/lib/api";
 import { useSlideDrawer } from "@/hooks/useSlideDrawer";
 import { useDrawerDrag } from "@/hooks/useDrawerDrag";
@@ -13,6 +13,7 @@ import { useToast } from "@/lib/ToastContext";
 import { LiquidGlass } from "@/components/ui/liquid-glass";
 import { Skeleton } from "@/components/ui";
 import ArtifactRenderer from "@/components/chat/artifacts/ArtifactRenderer";
+import VoiceMicButton from "@/components/chat/VoiceMicButton";
 import { isArtifact, type Artifact } from "@/components/chat/artifacts/types";
 import "katex/dist/katex.min.css";
 
@@ -164,8 +165,6 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
   const baseSheetHeightRef = useRef<number | null>(null);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
-  const [listening, setListening] = useState(false);
-  const [voiceLevel, setVoiceLevel] = useState(0);
   const [sessionId, setSessionId] = useState<string | undefined>(undefined);
   const [streamingMsgId, setStreamingMsgId] = useState<string | null>(null);
   const [showHistory, setShowHistory] = useState(false);
@@ -186,9 +185,6 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
     enabled: enabled && open && showHistory,
     staleTime: 30_000,
   });
-  const recognitionRef = useRef<any>(null);
-  const voiceBaseRef = useRef<string>("");
-  const audioCleanupRef = useRef<(() => void) | null>(null);
   const { toast } = useToast();
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -220,121 +216,6 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
     el.style.overflowY = contentHeight > MAX_INPUT_HEIGHT ? "auto" : "hidden";
   }, [input]);
 
-  const stopVoiceAudio = () => {
-    if (audioCleanupRef.current) {
-      audioCleanupRef.current();
-      audioCleanupRef.current = null;
-    }
-    setVoiceLevel(0);
-  };
-
-  const startVoiceAudio = async () => {
-    try {
-      if (!navigator.mediaDevices?.getUserMedia) return;
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-      const ctx = new AudioCtx();
-      const src = ctx.createMediaStreamSource(stream);
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 256;
-      analyser.smoothingTimeConstant = 0.6;
-      src.connect(analyser);
-      const data = new Uint8Array(analyser.fftSize);
-      let rafId = 0;
-      const tick = () => {
-        analyser.getByteTimeDomainData(data);
-        let sumSq = 0;
-        for (let i = 0; i < data.length; i++) {
-          const norm = (data[i] - 128) / 128;
-          sumSq += norm * norm;
-        }
-        const rms = Math.sqrt(sumSq / data.length);
-        setVoiceLevel(Math.min(1, rms * 6.5));
-        rafId = requestAnimationFrame(tick);
-      };
-      rafId = requestAnimationFrame(tick);
-      audioCleanupRef.current = () => {
-        cancelAnimationFrame(rafId);
-        stream.getTracks().forEach((t) => t.stop());
-        ctx.close().catch(() => {});
-      };
-    } catch {
-      // mic permission or audio context unavailable
-    }
-  };
-
-  const toggleVoice = () => {
-    if (typeof window === "undefined") return;
-    const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SpeechRec) {
-      toast.info("Voice input is not supported in this browser or PWA view. Please type your question.", {
-        title: "Voice Unavailable",
-      });
-      return;
-    }
-
-    if (listening && recognitionRef.current) {
-      try {
-        recognitionRef.current.stop();
-      } catch {}
-      stopVoiceAudio();
-      setListening(false);
-      return;
-    }
-
-    const rec = new SpeechRec();
-    rec.lang = "en-IN";
-    rec.interimResults = true;
-    rec.continuous = true;
-    rec.maxAlternatives = 1;
-    voiceBaseRef.current = input.trim();
-    rec.onresult = (event: any) => {
-      let full = "";
-      for (let i = 0; i < event.results.length; i++) {
-        full += event.results[i][0]?.transcript || "";
-      }
-      const prefix = voiceBaseRef.current ? `${voiceBaseRef.current} ` : "";
-      setInput(`${prefix}${full}`.trimStart());
-    };
-    rec.onend = () => {
-      stopVoiceAudio();
-      setListening(false);
-    };
-    rec.onerror = (ev: any) => {
-      stopVoiceAudio();
-      setListening(false);
-      const code = ev?.error;
-      if (code === "aborted" || code === "no-speech") return;
-      if (code === "not-allowed" || code === "service-not-allowed") {
-        toast.error("Microphone permission was blocked. Please allow microphone access in your browser/app settings.", {
-          title: "Microphone Blocked",
-        });
-      } else if (code === "language-not-supported" || code === "network") {
-        toast.error("Speech recognition service or language pack is unavailable right now.", {
-          title: "Speech Service Error",
-        });
-      } else if (code === "audio-capture") {
-        toast.error("Could not access microphone hardware. Close other apps using the mic and try again.", {
-          title: "Microphone Unavailable",
-        });
-      }
-    };
-    recognitionRef.current = rec;
-    try {
-      rec.start();
-      setListening(true);
-      // Only open a parallel WebAudio stream on desktop; on mobile/PWA it can contest hardware mic ownership.
-      if (window.innerWidth >= 640) {
-        startVoiceAudio();
-      }
-    } catch {
-      stopVoiceAudio();
-      setListening(false);
-      toast.error("Could not start voice recognition. Please allow microphone permissions and try again.", {
-        title: "Voice Start Failed",
-      });
-    }
-  };
   const [messages, setMessages] = useState<ChatMsg[]>([
     {
       id: "welcome",
@@ -495,10 +376,6 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
     const q = input.trim();
     if (!q || sending) return;
     setInput("");
-    if (listening && recognitionRef.current) {
-      recognitionRef.current.stop();
-      setListening(false);
-    }
     const assistantId = `a_${Date.now()}`;
     setMessages((prev) => [
       ...prev,
@@ -814,16 +691,6 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
                           className="pointer-events-none invisible absolute left-0 top-0 box-border whitespace-pre-wrap break-words text-[13px] leading-relaxed"
                           style={{ paddingTop: "6px", paddingBottom: "6px" }}
                         />
-                        {listening && (
-                          <div
-                            aria-hidden="true"
-                            className="pointer-events-none absolute inset-0 transition-all duration-75"
-                            style={{
-                              opacity: 0.22 + voiceLevel * 0.45,
-                              background: `radial-gradient(circle at 86% 50%, rgba(35, 131, 226, 0.85) 0%, rgba(139, 92, 246, 0.55) ${32 + voiceLevel * 20}%, transparent ${62 + voiceLevel * 28}%)`,
-                            }}
-                          />
-                        )}
                         <textarea
                           ref={textareaRef}
                           rows={1}
@@ -835,25 +702,13 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
                               handleSend();
                             }
                           }}
-                          placeholder={listening ? "Listening…" : "Ask Mark…"}
+                          placeholder="Ask Mark…"
                           className={`relative z-10 block w-full resize-none bg-transparent text-[13px] text-ink placeholder:text-ink-faint outline-none focus:outline-none focus-visible:outline-none focus:ring-0 overflow-y-auto py-1.5 leading-relaxed transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                             expandedComposer ? "pr-0" : "pr-[88px]"
                           }`}
                         />
                         <div className="absolute bottom-1.5 right-3.5 z-10 flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={toggleVoice}
-                            className={`h-8 w-8 rounded-full flex items-center justify-center transition-colors ${
-                              listening
-                                ? "bg-red-500/15 text-red-500"
-                                : "text-ink-muted hover:text-ink hover:bg-canvas"
-                            }`}
-                            aria-label={listening ? "Stop voice input" : "Start voice input"}
-                            title="Voice input"
-                          >
-                            {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
-                          </button>
+                          <VoiceMicButton value={input} onChange={setInput} disabled={sending} />
                           <button
                             type="submit"
                             disabled={!input.trim() || sending}

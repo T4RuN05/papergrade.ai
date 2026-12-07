@@ -16,7 +16,7 @@ import { AiBriefingCard } from "@/components/analytics/AiBriefingCard";
 
 export default function StudentAnalyticsPage() {
   const analyticsQuery = useStudentAnalytics();
-  const portalQuery = useStudentPortalState();
+  const portalQuery = useStudentPortalState({ poll: false });
 
   const data = analyticsQuery.data ?? null;
   const submissions = portalQuery.data?.submissions || [];

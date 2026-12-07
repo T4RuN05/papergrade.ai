@@ -226,27 +226,36 @@ _TREND_RE = re.compile(
 )
 _COMPARE_RE = re.compile(
     r"\b(compare|comparison|breakdown|autopsy|lost marks?|los(?:e|es|ing|t) (?:marks?|points?)|where .*(?:lose|losing|lost|drop)|weak|weakest|"
-    r"bucket|score ?band|bands?|difficulty|discrimination|failure rate|root cause|mistakes?)\b"
+    r"bucket|score ?band|bands?|difficulty|discrimination|failure rate|root cause|mistakes?|"
+    r"kam|kami|chuki|chook)\b|"
+    # Devanagari has no word boundaries after matras, so match without \b.
+    r"(?:कमी|कम|चूक|गुण)"
 )
 _TABLE_RE = re.compile(
     r"\b(table|list|rows?|question[- ]by[- ]question|per question|at[- ]risk|queue|pending|"
-    r"matrix|recent exams?|item analysis|which questions?)\b"
+    r"matrix|recent exams?|item analysis|which questions?|absent|miss(?:ed|ing)? (?:tests?|exams?))\b|"
+    r"(?:गैरहजर)"
 )
 _KPI_RE = re.compile(
     r"\b(summary|overview|how (?:am|did|is|are|was)|kpi|pulse|status|snapshot|score|marks|result|"
-    r"performance|percent|average|rank)\b"
+    r"performance|percent|average|rank)\b|"
+    r"(?:अंक|रैंक|रँक|गुण)"
 )
 _BRIEF_RE = re.compile(
     r"\b(plan|brief|briefing|ptm|parent[- ]teacher|action plan|next test|executive|weekly)\b"
 )
 _LINK_RE = re.compile(
-    r"\b(pdf|checked paper|download|open|link|view|purged|expire|revaluation|re-?evaluation|appeal)\b"
+    r"\b(pdf|checked paper|download|open|link|view|purged|expire|revaluation|re-?evaluation|appeal|"
+    r"re-?check)\b|"
+    r"(?:रीचेक)"
 )
 _ACADEMIC_RE = re.compile(
     r"\b(mark|marks|score|scored|grade|graded|result|rank|exam|test|paper|performance|study|"
     r"improve|weak|strong|percent|subject|report|progress|trajectory|trend|compare|comparison|"
     r"breakdown|plan|brief|pdf|revalu|appeal|analytic|analysis|summary|overview|pulse|risk|queue|band|"
-    r"difficulty|rubric|autopsy|mistake|child|batch|branch|institute|student|class)\b"
+    r"difficulty|rubric|autopsy|mistake|child|batch|branch|institute|student|class|"
+    r"kam|kami|chuki|absent|recheck)\b|"
+    r"(?:अंक|गुण|कमी|कम|चूक|गैरहजर|रीचेक|रैंक|रँक)"
 )
 
 

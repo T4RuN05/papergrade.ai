@@ -170,16 +170,19 @@ export function useSubmissionDetail(submissionId: string, forceRefresh = false) 
  * Consolidated Student Portal State Query
  * Leverages weak ETag W/"g-b-u-bucket" caching for sub-0.2ms 304 fast paths.
  */
-export function useStudentPortalState() {
+export function useStudentPortalState(options: { poll?: boolean } = {}) {
+  const poll = options.poll !== false;
   return useQuery({
     queryKey: queryKeys.submissions.studentPortalState(),
     queryFn: () => api.getStudentPortalState(),
     placeholderData: keepPreviousData,
     staleTime: 15 * 1000,
     gcTime: 5 * 60 * 1000,
-    refetchInterval: () => Math.round(17000 + Math.random() * 6000),
+    // Only the dashboard polls; analytics pages read the cached list instead of
+    // hitting the API every ~17s for a snapshot they do not update live.
+    refetchInterval: poll ? () => Math.round(17000 + Math.random() * 6000) : false,
     refetchIntervalInBackground: false,
-    refetchOnWindowFocus: true,
+    refetchOnWindowFocus: poll,
   });
 }
 
