@@ -894,15 +894,18 @@ def _branch_table(ctx: Dict[str, Any], q: str) -> Optional[Dict[str, Any]]:
 
     at_risk = (ctx.get("analytics") or {}).get("at_risk_students") or []
     if at_risk:
+        shown = at_risk[:12]
         rows = [
             {
                 "name": str(s.get("full_name") or "—"),
                 "roll": str(s.get("roll_number") or "—"),
                 "average": _pct_label(s.get("average_pct")),
+                "why": str(s.get("reason") or "rolling average below 40%"),
                 "parent": "Registered" if s.get("parent_registered") else "Not registered",
             }
-            for s in at_risk[:12]
+            for s in shown
         ]
+        hidden = len(at_risk) - len(shown)
         return _card(
             "structured_data_table",
             "At-risk student radar",
@@ -911,13 +914,19 @@ def _branch_table(ctx: Dict[str, Any], q: str) -> Optional[Dict[str, Any]]:
                     TableColumn(key="name", label="Student"),
                     TableColumn(key="roll", label="Roll"),
                     TableColumn(key="average", label="Average", align="right"),
+                    TableColumn(key="why", label="Why"),
                     TableColumn(key="parent", label="Parent"),
                 ],
                 rows=rows,
                 export_filename="at-risk-students.csv",
             ),
-            subtitle="Rolling average below 40% or a 10-point drop",
-            meta=ArtifactMeta(source="sql", sample_n=len(at_risk)),
+            subtitle="Rolling average below 40% or a 10-point drop across exams, in exam order",
+            # sample_n is what the card actually shows, not the full flagged list.
+            meta=ArtifactMeta(
+                source="sql",
+                sample_n=len(shown),
+                caveat=(f"Showing {len(shown)} of {len(at_risk)} flagged students." if hidden > 0 else None),
+            ),
         )
     return None
 

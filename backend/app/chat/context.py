@@ -1,5 +1,6 @@
 """Role Context Adapters for Multi-Role RAG Assistant (Consumes Layer 1 Analytics)."""
 
+import json
 import re
 from typing import Any, Dict, List, Optional
 from sqlalchemy import desc, select
@@ -18,6 +19,7 @@ from backend.app.db.models import (
     ParentStudent,
     PublishedDocumentArchive,
     RevaluationRequest,
+    RubricVersion,
     Student,
     Submission,
     SubmissionWindow,
@@ -147,6 +149,50 @@ def _get_student_extras(
             "backed_up_papers_count": exported_count,
         },
     }
+
+
+def _get_staff_revaluation_summary(
+    db: Session,
+    institute_id: Optional[str] = None,
+    branch_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Revaluation counts and recent cases for staff, scoped to their branch or institute.
+
+    Without this, a branch manager asking "how many revaluations are pending" had no
+    verified rows in context and had to guess.
+    """
+    stmt = (
+        select(RevaluationRequest, Exam.title, Exam.subject, Student.full_name, Student.roll_number)
+        .join(Exam, Exam.id == RevaluationRequest.exam_id)
+        .join(Student, Student.id == RevaluationRequest.student_id)
+    )
+    if branch_id:
+        stmt = stmt.join(Batch, Batch.id == Student.batch_id).where(Batch.branch_id == branch_id)
+    elif institute_id:
+        stmt = stmt.where(Exam.institute_id == institute_id)
+    rows = db.execute(stmt.order_by(desc(RevaluationRequest.requested_at)).limit(200)).all()
+    if not rows:
+        return {"total": 0, "by_status": {}, "recent": []}
+
+    by_status: Dict[str, int] = {}
+    for req, _title, _subject, _name, _roll in rows:
+        key = str(req.status or "UNKNOWN")
+        by_status[key] = by_status.get(key, 0) + 1
+    recent = [
+        {
+            "exam_title": title,
+            "subject": subject,
+            "student_name": name,
+            "roll_number": roll,
+            "status": req.status,
+            "decision": req.decision,
+            "requested_at": req.requested_at,
+            "resolved_at": req.resolved_at,
+            "route": "/revaluation",
+        }
+        for req, title, subject, name, roll in rows[:8]
+    ]
+    return {"total": len(rows), "by_status": by_status, "recent": recent}
 
 
 def _get_scoped_entity_lookup(
@@ -332,6 +378,7 @@ def _get_root_admin_system_snapshot(db: Session, query: str = "") -> Dict[str, A
                 "help": "/help",
             },
         },
+        "revaluation_summary": _get_staff_revaluation_summary(db),
         **targeted,
     }
 
@@ -407,6 +454,52 @@ def _compute_own_batch_rank(
     return {"batch_rank": my_rank, "batch_total_ranked": len(sorted_rows)}
 
 
+def _question_payload(
+    answer: Answer,
+    rubric_questions: Dict[Any, Dict[str, Any]],
+    detail_level: str,
+    criteria: List[CriterionScore],
+) -> Dict[str, Any]:
+    """One graded question with the wording and the student's transcribed answer.
+
+    Marks alone cannot answer "which question was that" or "what did he write".
+    """
+    from backend.app.services.grading_service import _rubric_question_key
+
+    info = rubric_questions.get(
+        _rubric_question_key(answer.question_id, answer.subquestion_id), {}
+    )
+    payload: Dict[str, Any] = {
+        "question_id": answer.question_id,
+        "subquestion_id": answer.subquestion_id,
+        "awarded_marks": answer.awarded_marks,
+        "max_marks": answer.max_marks,
+        "is_missing": bool(answer.is_missing),
+        "is_extra_attempt": bool(answer.is_extra_attempt),
+        "needs_review": bool(answer.needs_review),
+        "low_confidence_reading": bool(
+            (answer.transcription_uncertainty or 0.0) >= 0.5
+            or (answer.grading_uncertainty or 0.0) >= 0.5
+        ),
+        "review_reason": (answer.review_reason or "")[:160] if answer.review_reason else None,
+        "is_manual_override": bool(answer.is_manual_override),
+        "override_reason": (answer.override_reason or "")[:200] if answer.override_reason else None,
+        "revaluation_note": (answer.revaluation_note or "")[:200] if answer.revaluation_note else None,
+        "rationale": (answer.grading_rationale or "")[:300],
+        "lost_criteria": [
+            format_criterion_verdict(cs, detail_level=detail_level)
+            for cs in criteria
+            if (cs.awarded_marks or 0) < (cs.max_marks or 0)
+        ] if detail_level in ("CRITERIA", "FULL") else [],
+    }
+    question_text = str(info.get("question_text") or info.get("title") or "").strip()
+    if question_text:
+        payload["question_text"] = question_text[:240]
+    # The raw transcription stays out of chat by directive: what the student wrote is
+    # quoted only through criterion_evidence in lost_criteria.
+    return payload
+
+
 def _get_student_full_profile(
     db: Session,
     student_id: str,
@@ -469,6 +562,29 @@ def _get_student_full_profile(
             for cs in cs_rows:
                 crit_by_ans.setdefault(cs.answer_id, []).append(cs)
 
+    # Question wording lives in the approved rubric, not on the answer row: without it
+    # "what was Q2.1" was answered from the model's own memory of the syllabus.
+    rubric_maps: Dict[str, Dict[Any, Dict[str, Any]]] = {}
+    if sub_ids:
+        from backend.app.services.grading_service import _build_rubric_question_map
+
+        rubric_rows = db.scalars(
+            select(RubricVersion)
+            .where(RubricVersion.exam_id.in_([r[0].exam_id for r in selected_subs]))
+            .where(RubricVersion.is_approved == 1)
+            .order_by(RubricVersion.exam_id, desc(RubricVersion.version_num))
+        ).all()
+        for rubric in rubric_rows:
+            if rubric.exam_id in rubric_maps:
+                continue
+            try:
+                data = json.loads(rubric.rubric_data or "{}")
+            except (TypeError, ValueError):
+                continue
+            rubric_maps[rubric.exam_id] = _build_rubric_question_map(
+                data.get("questions") or []
+            )
+
     sub_prefix = "/parent/submissions" if role == "PARENT" else "/student/submissions"
     wants_rank = any(w in q_lower for w in ("rank", "standing", "position", "percentile"))
     question_details: List[Dict[str, Any]] = []
@@ -487,29 +603,9 @@ def _get_student_full_profile(
             else None
         )
         detail_level = normalize_detail_level(ex_detail_level)
+        q_map = rubric_maps.get(sub.exam_id, {})
         questions = [
-            {
-                "question_id": a.question_id,
-                "subquestion_id": a.subquestion_id,
-                "awarded_marks": a.awarded_marks,
-                "max_marks": a.max_marks,
-                "is_missing": bool(a.is_missing),
-                "is_extra_attempt": bool(a.is_extra_attempt),
-                "needs_review": bool(a.needs_review),
-                "low_confidence_reading": bool(
-                    (a.transcription_uncertainty or 0.0) >= 0.5 or (a.grading_uncertainty or 0.0) >= 0.5
-                ),
-                "review_reason": (a.review_reason or "")[:160] if a.review_reason else None,
-                "is_manual_override": bool(a.is_manual_override),
-                "override_reason": (a.override_reason or "")[:200] if a.override_reason else None,
-                "revaluation_note": (a.revaluation_note or "")[:200] if a.revaluation_note else None,
-                "rationale": (a.grading_rationale or "")[:300],
-                "lost_criteria": [
-                    format_criterion_verdict(cs, detail_level=detail_level)
-                    for cs in crit_by_ans.get(a.id, [])
-                    if (cs.awarded_marks or 0) < (cs.max_marks or 0)
-                ] if detail_level in ("CRITERIA", "FULL") else [],
-            }
+            _question_payload(a, q_map, detail_level, crit_by_ans.get(a.id, []))
             for a in ans_by_sub.get(sub.id, [])
         ]
         entry: Dict[str, Any] = {
@@ -641,6 +737,9 @@ def build_role_context(
         return {
             "role": "BRANCH_MANAGER",
             "analytics": analytics_service.get_branch_analytics(db, inst_id or "", target_br),
+            "revaluation_summary": _get_staff_revaluation_summary(
+                db, inst_id, branch_id=target_br
+            ),
             **extra,
         }
 
@@ -655,11 +754,15 @@ def build_role_context(
             return {
                 "role": role,
                 "analytics": analytics_service.get_branch_analytics(db, inst_id or "", branch_id),
+                "revaluation_summary": _get_staff_revaluation_summary(
+                    db, inst_id, branch_id=branch_id
+                ),
                 **extra,
             }
         return {
             "role": role,
             "analytics": analytics_service.get_executive_analytics(db, inst_id),
+            "revaluation_summary": _get_staff_revaluation_summary(db, inst_id),
             **extra,
         }
 

@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import re
+import time
 import uuid
 from typing import Any, Dict, Generator, List, Optional
 
@@ -29,6 +30,9 @@ from backend.app.db.base import get_iso_now
 from backend.app.db.models import ApiUsageEvent, ChatMessage, ChatSession
 from backend.app.db.session import get_chat_session
 
+# The single outage line. Serving it means the turn failed, whatever the key pool said.
+_OUTAGE_REPLY = "Mark is experiencing issues at the moment, please try again later."
+
 
 def _system_prompt(role: str) -> str:
     base = (
@@ -39,7 +43,8 @@ def _system_prompt(role: str) -> str:
         "Never claim per-question time spent, never claim daily classroom attendance (phrase missed tests strictly as 'Missed <exam>' or 'Did not submit'), and never reveal official Answer Key solutions or personal fee/refund advice. "
         "Answer in the same language and script mix the user wrote in — including Hinglish, Minglish (Marathi + English) or any other blend — matching their mix rather than switching to plain English, while keeping exam names, criterion verdicts, numbers, and portal link paths exactly as given. "
         "Whenever you list things or explain something in points, always use proper Markdown list format: numbered lists (1. 2. 3.) for steps, sequences or ranked items, and bullet points (- item) for unordered points — one item per line with a blank line before the list and no inline '1)' or '•' run-on text inside a paragraph. "
-        "Where-to-find and how-to questions (seeing, opening, downloading or checking a paper, result, PDF or revaluation) are answered in prose with the exact portal route — never by requesting a card."
+        "Where-to-find and how-to questions (seeing, opening, downloading or checking a paper, result, PDF or revaluation) are answered in prose with the exact portal route — never by requesting a card. "
+        "Never name a submission, student or exam identifier that is absent from the context, and never describe a record the context does not contain: if the user names an id you cannot find, say that record was not found."
     )
     if role == "STUDENT":
         return (
@@ -85,6 +90,124 @@ def _load_prior_turns(db, session_id: Optional[str], limit: int = 8) -> List[Dic
     ]
 
 
+# ~10k tokens. Compacted detail for the two newest papers plus per-question marks for
+# the rest keeps all six readable; the old 12000-char hard slice cut the block after two.
+_PROMPT_SUBMISSIONS_BUDGET = 40000
+_TIERED_DETAIL_SUBMISSIONS = 2
+
+
+def _compact_submission(sub: Dict[str, Any], brief: bool = False) -> Dict[str, Any]:
+    """Same marks, less prose: the fields that make a submission block huge.
+
+    ``brief`` drops every question's wording and rationale but keeps every question
+    row, so an older paper still contributes its marks instead of vanishing.
+    """
+    compact = {k: v for k, v in sub.items() if k != "questions"}
+    questions = []
+    for question in sub.get("questions") or []:
+        if brief:
+            row = {
+                k: v
+                for k, v in question.items()
+                if k
+                in (
+                    "question_id",
+                    "subquestion_id",
+                    "awarded_marks",
+                    "max_marks",
+                    "is_missing",
+                    "is_extra_attempt",
+                    "needs_review",
+                )
+            }
+            questions.append(row)
+            continue
+        row = {
+            k: v
+            for k, v in question.items()
+            if k not in ("rationale", "lost_criteria")
+        }
+        row["question_text"] = str(question.get("question_text") or "")[:200]
+        if not row["question_text"]:
+            row.pop("question_text")
+        rationale = str(question.get("rationale") or "")
+        if rationale:
+            row["rationale"] = rationale[:120]
+        criteria = question.get("lost_criteria") or []
+        if criteria:
+            row["lost_criteria"] = [str(c)[:100] for c in criteria[:3]]
+        questions.append(row)
+    if questions:
+        compact["questions"] = questions
+    return compact
+
+
+def _json_budgeted(value: Any, limit: int, label: str) -> str:
+    """JSON for the prompt that is never cut mid-object.
+
+    ``json.dumps(...)[:12000]`` silently truncated the submission block into
+    invalid JSON, so only the first two of six papers were readable. Here whole
+    items are kept in order and the rest are dropped with an explicit notice.
+    """
+    try:
+        text = json.dumps(value, default=str)
+    except (TypeError, ValueError):
+        return _clip(value, limit)
+    if len(text) <= limit:
+        return text
+    if isinstance(value, list):
+        kept: List[Any] = []
+        for item in value:
+            candidate = kept + [item]
+            if len(json.dumps(candidate, default=str)) > limit:
+                break
+            kept = candidate
+        notes: List[str] = []
+        omitted = len(value) - len(kept)
+        if omitted > 0:
+            notes.append(
+                f"{omitted} older {label} omitted for the prompt budget: you do not "
+                "have their detail, so say so instead of guessing."
+            )
+        if not kept and value:
+            notes.append(f"The {label} block was larger than the prompt budget and is not included.")
+        out = json.dumps(kept, default=str)
+        return out + (f"\n({' '.join(notes)})" if notes else "")
+    if isinstance(value, dict):
+        kept: Dict[str, Any] = {}
+        for key, item in value.items():
+            kept[key] = item
+            if len(json.dumps(kept, default=str)) > limit:
+                kept.pop(key)
+        out = json.dumps(kept, default=str)
+        if len(kept) < len(value):
+            out += f" ({len(value) - len(kept)} {label} fields omitted for the prompt budget.)"
+        return out
+    return _clip(text, limit)
+
+
+def _prompt_submissions(subs: List[Dict[str, Any]]) -> str:
+    """Whole submissions; compaction keeps all papers when the raw JSON will not fit."""
+    budget = _PROMPT_SUBMISSIONS_BUDGET
+    full = _json_budgeted(subs, budget, "submissions")
+    if "prompt budget" not in full:
+        return full
+    compact = _json_budgeted(
+        [_compact_submission(s) for s in subs], budget, "submissions"
+    )
+    if "prompt budget" not in compact:
+        return compact
+    # Detail where it matters most (the newest papers), marks-only for the rest.
+    return _json_budgeted(
+        [
+            _compact_submission(s, brief=index >= _TIERED_DETAIL_SUBMISSIONS)
+            for index, s in enumerate(subs)
+        ],
+        budget,
+        "submissions",
+    )
+
+
 def _build_prompt_payload(
     role: str,
     ctx: Dict[str, Any],
@@ -96,29 +219,51 @@ def _build_prompt_payload(
     # numbers) and must never be serialized into the LLM prompt.
     ctx = {k: v for k, v in ctx.items() if k != "artifact_pii"}
     extra_block = (
-        f"SYSTEM_SNAPSHOT:\n{json.dumps(ctx.get('system_snapshot', {}), default=str)[:5000]}\n\n"
-        f"MATCHED_EXAM_RANKINGS:\n{json.dumps(ctx.get('matched_exam_rankings', []), default=str)[:4000]}\n\n"
-        f"MATCHED_STUDENTS:\n{json.dumps(ctx.get('matched_students', []), default=str)[:4000]}\n\n"
-        f"MATCHED_BATCH_ROSTERS:\n{json.dumps(ctx.get('matched_batch_rosters', []), default=str)[:3000]}\n\n"
+        f"SYSTEM_SNAPSHOT:\n{_json_budgeted(ctx.get('system_snapshot', {}), 5000, 'snapshot')}\n\n"
+        f"MATCHED_EXAM_RANKINGS:\n{_json_budgeted(ctx.get('matched_exam_rankings', []), 4000, 'exam rankings')}\n\n"
+        f"MATCHED_STUDENTS:\n{_json_budgeted(ctx.get('matched_students', []), 4000, 'matched students')}\n\n"
+        f"MATCHED_BATCH_ROSTERS:\n{_json_budgeted(ctx.get('matched_batch_rosters', []), 3000, 'rosters')}\n\n"
+        f"REVALUATION_SUMMARY:\n{_json_budgeted(ctx.get('revaluation_summary', {}), 2000, 'revaluation')}\n\n"
         if role in ("ROOT_ADMIN", "INSTITUTE_DIRECTOR", "BRANCH_MANAGER")
         else (
-            f"PORTAL_ROUTES:\n{json.dumps(ctx.get('portal_routes', {}), default=str)[:800]}\n\n"
-            f"LIVE_WINDOWS:\n{json.dumps(ctx.get('live_windows', []), default=str)[:1200]}\n\n"
-            f"PENDING_SUBMISSIONS:\n{json.dumps(ctx.get('pending_submissions', []), default=str)[:1200]}\n\n"
-            f"MISSED_OR_UPCOMING_EXAMS:\n{json.dumps(ctx.get('missed_or_upcoming_exams', []), default=str)[:1500]}\n\n"
-            f"REVALUATION_REQUESTS:\n{json.dumps(ctx.get('revaluation_requests', []), default=str)[:1500]}\n\n"
-            f"DRIVE_BACKUP_SUMMARY:\n{json.dumps(ctx.get('drive_backup_summary', {}), default=str)[:400]}\n\n"
+            f"PORTAL_ROUTES:\n{_json_budgeted(ctx.get('portal_routes', {}), 800, 'routes')}\n\n"
+            f"LIVE_WINDOWS:\n{_json_budgeted(ctx.get('live_windows', []), 1200, 'windows')}\n\n"
+            f"PENDING_SUBMISSIONS:\n{_json_budgeted(ctx.get('pending_submissions', []), 1200, 'pending submissions')}\n\n"
+            f"MISSED_OR_UPCOMING_EXAMS:\n{_json_budgeted(ctx.get('missed_or_upcoming_exams', []), 1500, 'exams')}\n\n"
+            f"REVALUATION_REQUESTS:\n{_json_budgeted(ctx.get('revaluation_requests', []), 1500, 'revaluation requests')}\n\n"
+            f"DRIVE_BACKUP_SUMMARY:\n{_json_budgeted(ctx.get('drive_backup_summary', {}), 400, 'backup summary')}\n\n"
         )
+    )
+    # A record named in the question that the context does not contain is a trap: the
+    # model once described a submission id that had no rows at all.
+    requested_ids = set(re.findall(r"\bsub_[A-Za-z0-9]{6,}\b", query or ""))
+    known_ids = {
+        str(sub.get("submission_id"))
+        for sub in ctx.get("recent_published_submissions") or []
+        if sub.get("submission_id")
+    } | {
+        str(sub.get("submission_id"))
+        for sub in ctx.get("pending_submissions") or []
+        if sub.get("submission_id")
+    }
+    missing_ids = sorted(requested_ids - known_ids)
+    missing_notes = (
+        "\n\nNOT_FOUND_IN_RECORDS: "
+        + ", ".join(missing_ids)
+        + " — this record is not in the context. Tell the user it was not found and do not describe it."
+        if missing_ids
+        else ""
     )
     return (
         f"ROLE: {role}\n"
         f"{extra_block}"
-        f"STUDENT_PROFILE:\n{json.dumps(ctx.get('student_profile', {}), default=str)[:1500]}\n\n"
-        f"ANALYTICS_CONTEXT:\n{json.dumps(ctx.get('analytics', {}), default=str)[:5000]}\n\n"
-        f"RECENT_PUBLISHED_SUBMISSIONS_AND_QUESTIONS:\n{json.dumps(ctx.get('recent_published_submissions', []), default=str)[:12000]}\n\n"
-        f"KNOWLEDGE_BASE_EXCERPTS:\n{json.dumps(kb_hits, default=str)[:3000]}\n\n"
+        f"STUDENT_PROFILE:\n{_json_budgeted(ctx.get('student_profile', {}), 1500, 'profile')}\n\n"
+        f"ANALYTICS_CONTEXT:\n{_json_budgeted(ctx.get('analytics', {}), 5000, 'analytics')}\n\n"
+        f"RECENT_PUBLISHED_SUBMISSIONS_AND_QUESTIONS:\n{_prompt_submissions(ctx.get('recent_published_submissions', []))}\n\n"
+        f"KNOWLEDGE_BASE_EXCERPTS:\n{_json_budgeted(kb_hits, 3000, 'excerpts')}\n\n"
         f"USER_QUESTION: {query.strip()}"
         + (f"\n\n{narrative_hint(artifacts)}" if artifacts else "")
+        + missing_notes
     )
 
 
@@ -469,13 +614,14 @@ class ChatOrchestrator:
         # 4. Network I/O: LLM generation (no DB session held)
         keys = get_ordered_chat_keys()
         model_name = os.getenv("CHAT_MODEL", "gemini-3.5-flash-lite")
-        reply_text = "Mark is experiencing issues at the moment, please try again later."
+        reply_text = _OUTAGE_REPLY
         in_tokens = 0
         out_tokens = 0
         llm_status = "SKIPPED"
         has_text = False
         llm_client = None
         contents: List[types.Content] = []
+        llm_started = time.perf_counter()
         if keys:
             prompt = _build_prompt_payload(role, ctx, kb_hits, query, artifacts)
             contents = _build_gemini_contents(prior_turns, prompt)
@@ -565,6 +711,11 @@ class ChatOrchestrator:
             # Last-resort lead-in if the follow-up turn itself failed.
             reply_text = "Here's the breakdown from your records."
 
+        llm_duration_ms = int((time.perf_counter() - llm_started) * 1000)
+        # A key answering with empty text still leaves the user with the outage line:
+        # record that turn as a failure, not as a successful answer.
+        served_outage = reply_text.strip() == _OUTAGE_REPLY
+
         chat_op = (
             "STUDENT_CHAT"
             if role == "STUDENT"
@@ -596,8 +747,8 @@ class ChatOrchestrator:
                         model_name=model_name,
                         input_tokens=in_tokens,
                         output_tokens=out_tokens,
-                        duration_ms=0,
-                        success=1,
+                        duration_ms=llm_duration_ms,
+                        success=0 if served_outage else 1,
                         pricing_version="v1",
                     )
                 )
@@ -743,6 +894,7 @@ class ChatOrchestrator:
         llm_client = None
         contents: List[types.Content] = []
 
+        llm_started = time.perf_counter()
         if keys:
             limits = get_role_limits(role)
             prompt = _build_prompt_payload(role, ctx, kb_hits, query, artifacts)
@@ -783,7 +935,7 @@ class ChatOrchestrator:
                 logger.error("All Mark chat API keys failed during stream; keeping SQL artifacts")
                 llm_status = "FALLBACK"
                 if not chunks:
-                    fallback_msg = "Mark is experiencing issues at the moment, please try again later."
+                    fallback_msg = _OUTAGE_REPLY
                     chunks.append(fallback_msg)
                     yield f"data: {json.dumps({'type': 'chunk', 'text': fallback_msg})}\n\n"
 
@@ -854,7 +1006,10 @@ class ChatOrchestrator:
                 f"data: {json.dumps({'type': 'artifact', 'artifacts': artifacts})}\n\n"
             )
 
-        reply_text = "".join(chunks).strip() or "Mark is experiencing issues at the moment, please try again later."
+        reply_text = "".join(chunks).strip() or _OUTAGE_REPLY
+        llm_duration_ms = int((time.perf_counter() - llm_started) * 1000)
+        # The outage line means the turn failed even when a key reported SUCCESS.
+        served_outage = reply_text.strip() == _OUTAGE_REPLY
         chat_op = (
             "ROOT_ADMIN_CHAT"
             if role == "ROOT_ADMIN"
@@ -885,8 +1040,8 @@ class ChatOrchestrator:
                         model_name=model_name,
                         input_tokens=in_tokens,
                         output_tokens=out_tokens,
-                        duration_ms=0,
-                        success=1,
+                        duration_ms=llm_duration_ms,
+                        success=0 if served_outage else 1,
                         estimated_cost_usd=compute_chat_cost_usd(model_name, in_tokens, out_tokens),
                         pricing_version="2027-01-01",
                     )

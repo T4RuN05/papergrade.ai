@@ -566,26 +566,45 @@ def get_branch_analytics(
         else []
     )
     exam_map = {e.id: e for e in exams}
-    stu_pcts: Dict[str, List[float]] = defaultdict(list)
+    # Chronological key per exam: a drop is only meaningful in exam order, and the
+    # submissions query has no ORDER BY, so [0] and [-1] were arbitrary papers.
+    exam_order = {
+        e.id: str(e.published_at or e.created_at or "") for e in exams
+    }
+    stu_pcts: Dict[str, List[Tuple[str, float]]] = defaultdict(list)
     for s in subs:
         ex = exam_map.get(s.exam_id)
         if ex and ex.total_marks:
-            stu_pcts[s.student_id].append(round((float(s.total_awarded_marks or 0.0) / float(ex.total_marks)) * 100.0, 1))
+            stu_pcts[s.student_id].append(
+                (
+                    exam_order.get(s.exam_id, ""),
+                    round((float(s.total_awarded_marks or 0.0) / float(ex.total_marks)) * 100.0, 1),
+                )
+            )
 
     at_risk: List[Dict[str, Any]] = []
     for st in students:
-        plist = stu_pcts.get(st.id, [])
-        if not plist:
+        series = sorted(stu_pcts.get(st.id, []), key=lambda row: row[0])
+        if not series:
             continue
+        plist = [pct for _, pct in series]
         avg_p = round(sum(plist) / len(plist), 1)
-        if avg_p < 40.0 or (len(plist) >= 2 and (plist[-1] - plist[0]) <= -10.0):
-            at_risk.append({
-                "student_id": st.id,
-                "full_name": st.full_name,
-                "roll_number": st.roll_number,
-                "average_pct": avg_p,
-                "parent_registered": bool(getattr(st, "parent_phone", None)),
-            })
+        delta = round(plist[-1] - plist[0], 1) if len(plist) >= 2 else 0.0
+        low_average = avg_p < 40.0
+        dropped = len(plist) >= 2 and delta <= -10.0
+        if not (low_average or dropped):
+            continue
+        at_risk.append({
+            "student_id": st.id,
+            "full_name": st.full_name,
+            "roll_number": st.roll_number,
+            "average_pct": avg_p,
+            "exams_count": len(plist),
+            "trend_delta_pp": delta,
+            "reason": "rolling average below 40%" if low_average else "10-point drop across exams",
+            "parent_registered": bool(getattr(st, "parent_phone", None)),
+        })
+    at_risk.sort(key=lambda row: (row["average_pct"], str(row["full_name"] or "")))
 
     parent_adopted = sum(1 for st in students if getattr(st, "parent_phone", None))
     adoption_pct = round((parent_adopted / len(students)) * 100.0, 1) if students else 0.0
