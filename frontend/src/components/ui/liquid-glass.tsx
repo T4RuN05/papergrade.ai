@@ -48,8 +48,7 @@ function displacement(
   bevel: number,
   refraction: number
 ) {
-  // Supersample small buttons up to 240px while preserving CSS-pixel optical math
-  const factor = Math.max(1, Math.min(4, 240 / Math.max(width, height)));
+  const factor = Math.min(1, 420 / Math.max(width, height));
   const w = Math.max(2, Math.round(width * factor));
   const h = Math.max(2, Math.round(height * factor));
   const map = document.createElement("canvas");
@@ -264,12 +263,14 @@ export function LiquidGlass({
       <span
         aria-hidden="true"
         data-liquid-glass-backdrop="true"
-        className="ring-1 ring-inset ring-black/10 dark:ring-white/15 opacity-80 dark:opacity-35"
         style={{
           ...layer,
           zIndex: -1,
           backgroundImage: field ? `url("${field.reflection}")` : undefined,
           backgroundSize: "100% 100%",
+          boxShadow: rim
+            ? `inset 0 0 0 1px rgba(255,255,255,${0.25 + rim * 0.5}), inset 0 0 3px rgba(255,255,255,${rim * 0.36})`
+            : undefined,
         }}
       />
       {children}

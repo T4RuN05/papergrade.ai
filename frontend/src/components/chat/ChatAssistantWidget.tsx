@@ -9,6 +9,7 @@ import { History, Lock, Mic, MicOff, Plus, Send, Sparkles, X } from "lucide-reac
 import { api, API_BASE, getAuthToken } from "@/lib/api";
 import { useSlideDrawer } from "@/hooks/useSlideDrawer";
 import { useDrawerDrag } from "@/hooks/useDrawerDrag";
+import { useToast } from "@/lib/ToastContext";
 import { LiquidGlass } from "@/components/ui/liquid-glass";
 import { Skeleton } from "@/components/ui";
 
@@ -101,6 +102,8 @@ export function ChatAssistantWidget() {
   const [sessionLocked, setSessionLocked] = useState(false);
   const [open, setOpen] = useState(false);
   const [peekCollapsed, setPeekCollapsed] = useState(false);
+  const [kbInset, setKbInset] = useState(0);
+  const baseSheetHeightRef = useRef<number | null>(null);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [listening, setListening] = useState(false);
@@ -128,6 +131,7 @@ export function ChatAssistantWidget() {
   const recognitionRef = useRef<any>(null);
   const voiceBaseRef = useRef<string>("");
   const audioCleanupRef = useRef<(() => void) | null>(null);
+  const { toast } = useToast();
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
@@ -183,10 +187,17 @@ export function ChatAssistantWidget() {
   const toggleVoice = () => {
     if (typeof window === "undefined") return;
     const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SpeechRec) return;
+    if (!SpeechRec) {
+      toast.info("Voice input is not supported in this browser or PWA view. Please type your question.", {
+        title: "Voice Unavailable",
+      });
+      return;
+    }
 
     if (listening && recognitionRef.current) {
-      recognitionRef.current.stop();
+      try {
+        recognitionRef.current.stop();
+      } catch {}
       stopVoiceAudio();
       setListening(false);
       return;
@@ -210,14 +221,40 @@ export function ChatAssistantWidget() {
       stopVoiceAudio();
       setListening(false);
     };
-    rec.onerror = () => {
+    rec.onerror = (ev: any) => {
       stopVoiceAudio();
       setListening(false);
+      const code = ev?.error;
+      if (code === "aborted" || code === "no-speech") return;
+      if (code === "not-allowed" || code === "service-not-allowed") {
+        toast.error("Microphone permission was blocked. Please allow microphone access in your browser/app settings.", {
+          title: "Microphone Blocked",
+        });
+      } else if (code === "language-not-supported" || code === "network") {
+        toast.error("Speech recognition service or language pack is unavailable right now.", {
+          title: "Speech Service Error",
+        });
+      } else if (code === "audio-capture") {
+        toast.error("Could not access microphone hardware. Close other apps using the mic and try again.", {
+          title: "Microphone Unavailable",
+        });
+      }
     };
     recognitionRef.current = rec;
-    setListening(true);
-    startVoiceAudio();
-    rec.start();
+    try {
+      rec.start();
+      setListening(true);
+      // Only open a parallel WebAudio stream on desktop; on mobile/PWA it can contest hardware mic ownership.
+      if (window.innerWidth >= 640) {
+        startVoiceAudio();
+      }
+    } catch {
+      stopVoiceAudio();
+      setListening(false);
+      toast.error("Could not start voice recognition. Please allow microphone permissions and try again.", {
+        title: "Voice Start Failed",
+      });
+    }
   };
   const [messages, setMessages] = useState<ChatMsg[]>([
     {
@@ -274,13 +311,34 @@ export function ChatAssistantWidget() {
     if (open) resetStyles();
     if (!open) {
       setPeekCollapsed(false);
+      setKbInset(0);
+      baseSheetHeightRef.current = null;
       return;
     }
     if (peekCollapsed || typeof window === "undefined") return;
     if (window.innerWidth >= 640) return;
+
+    if (baseSheetHeightRef.current === null) {
+      baseSheetHeightRef.current = Math.round(window.innerHeight * 0.82);
+    }
+
+    const updateViewport = () => {
+      const vv = window.visualViewport;
+      if (!vv) return;
+      const inset = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+      setKbInset(inset);
+    };
+    updateViewport();
+
+    const vv = window.visualViewport;
+    vv?.addEventListener("resize", updateViewport);
+    vv?.addEventListener("scroll", updateViewport);
+
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
+      vv?.removeEventListener("resize", updateViewport);
+      vv?.removeEventListener("scroll", updateViewport);
       document.body.style.overflow = prevOverflow;
     };
   }, [open, peekCollapsed, resetStyles]);
@@ -298,7 +356,7 @@ export function ChatAssistantWidget() {
       cancelAnimationFrame(raf);
       clearTimeout(t);
     };
-  }, [messages, sending, open, showHistory]);
+  }, [messages, sending, open, showHistory, kbInset]);
 
   if (!enabled || !mounted) return null;
 
@@ -468,11 +526,11 @@ export function ChatAssistantWidget() {
           width="54px"
           height="54px"
           borderRadius="50%"
-          bevel={0.18}
-          refraction={0.4}
+          bevel={0.17}
+          refraction={0.25}
           frost={1.5}
           shadowIntensity="md"
-          glowIntensity="lg"
+          glowIntensity="md"
           className="flex items-center justify-center"
         >
           <img
@@ -510,10 +568,15 @@ export function ChatAssistantWidget() {
               }
             }}
             onClick={(e) => e.stopPropagation()}
+            style={
+              !peekCollapsed && kbInset > 0 && baseSheetHeightRef.current
+                ? { height: `${baseSheetHeightRef.current}px`, maxHeight: "92dvh" }
+                : undefined
+            }
             className={`relative pointer-events-auto sm:w-[380px] sm:h-[520px] flex flex-col bg-surface border border-hairline shadow-2xl sm:shadow-notion-modal overflow-hidden origin-bottom-right transition-all duration-[340ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
               peekCollapsed
                 ? "w-[calc(100%-20px)] h-[24vh] mx-2.5 mb-2.5 rounded-[28px] sm:w-[380px] sm:mx-0 sm:mb-0 sm:rounded-xl cursor-grab touch-none"
-                : "w-full h-[82vh] rounded-t-2xl sm:rounded-xl"
+                : "w-full h-[82dvh] rounded-t-2xl sm:rounded-xl"
             } ${
               isVisible
                 ? "translate-y-0 sm:scale-100 opacity-100"
@@ -636,6 +699,12 @@ export function ChatAssistantWidget() {
                   </div>
 
                   {/* Gemini-style inline Composer or Session Lock Blob */}
+                  <div
+                    className="shrink-0 transition-[padding-bottom] duration-150 ease-out"
+                    style={{
+                      paddingBottom: kbInset > 0 ? `${kbInset}px` : "env(safe-area-inset-bottom, 0px)",
+                    }}
+                  >
                   {sessionLocked ? (
                     <div className="p-3 border-t border-hairline">
                       <div className="flex items-center justify-between gap-2 rounded-2xl bg-canvas-soft border border-hairline px-3.5 py-2.5 text-xs">
@@ -653,7 +722,7 @@ export function ChatAssistantWidget() {
                       </div>
                     </div>
                   ) : (
-                    <form onSubmit={handleSend} className="p-3 border-t border-hairline">
+                    <form onSubmit={handleSend} className="p-3 border-t border-hairline bg-surface">
                       <div className="relative overflow-hidden flex items-end gap-2 rounded-3xl bg-canvas-soft border border-hairline focus-within:border-primary/60 px-3.5 py-1.5 transition-all duration-150">
                         {listening && (
                           <div
@@ -705,6 +774,7 @@ export function ChatAssistantWidget() {
                       </div>
                     </form>
                   )}
+                  </div>
                 </div>
 
                 {/* Right pane: Past Chats */}
