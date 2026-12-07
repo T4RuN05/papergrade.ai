@@ -384,16 +384,35 @@ export const api = {
     return safeJson(res, "Failed to load parent portal.");
   },
 
-  async getParentPastSubmissions(params: { studentId?: string; page?: number; limit?: number }): Promise<any> {
+  async getParentPastSubmissions(params: {
+    studentId?: string;
+    page?: number;
+    limit?: number;
+    search?: string;
+    subject?: string;
+    status?: string;
+  }): Promise<any> {
     const search = new URLSearchParams();
     if (params.studentId) search.set("student_id", params.studentId);
     search.set("page", String(params.page || 1));
     search.set("limit", String(params.limit || 10));
+    if (params.search && params.search.trim()) search.set("search", params.search.trim());
+    if (params.subject && params.subject !== "ALL") search.set("subject", params.subject);
+    if (params.status && params.status !== "ALL") search.set("status", params.status);
     const res = await fetch(`${API_BASE}/api/parent/past-submissions?${search.toString()}`, {
       headers: { ...getAuthHeaders() },
       cache: "no-store",
     });
     return safeJson(res, "Failed to load past exams.");
+  },
+
+  async getParentRevaluations(studentId?: string): Promise<any[]> {
+    const qs = studentId ? `?student_id=${encodeURIComponent(studentId)}` : "";
+    const res = await fetch(`${API_BASE}/api/parent/revaluations${qs}`, {
+      headers: { ...getAuthHeaders() },
+      cache: "no-store",
+    });
+    return safeJson(res, "Failed to load revaluation history.");
   },
 
   getParentInvitesPdfUrl(batchId: string) {

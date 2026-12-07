@@ -45,7 +45,10 @@ export function Navbar() {
 
   useEffect(() => {
     if (typeof window !== "undefined") {
-      const isExams = window.location.search.includes("tab=exams") || pathname === "/student/exams";
+      const isExams =
+        window.location.search.includes("tab=exams") ||
+        pathname === "/student/exams" ||
+        pathname === "/parent/exams";
       setActiveStudentTab(isExams ? "exams" : "dashboard");
     }
     const handlePortalTabSync = (e: Event) => {
@@ -58,25 +61,36 @@ export function Navbar() {
     return () => window.removeEventListener("papergrade:tab-changed", handlePortalTabSync);
   }, [pathname]);
 
+  const isParent = isMounted && currentUser?.role === "PARENT";
+  const portalPrefix = isParent ? "/parent" : "/student";
+
   const isPastExamsTab =
     isMounted &&
-    pathname.startsWith("/student") &&
-    (pathname === "/student/exams" || (pathname === "/student/portal" && activeStudentTab === "exams"));
-  const isPortalTab = isMounted && pathname === "/student/portal" && activeStudentTab === "dashboard";
-  const isAnalyticsTab = isMounted && pathname === "/student/analytics";
-  const isRevalTab = isMounted && pathname === "/student/revaluation";
+    (pathname.startsWith("/student") || pathname.startsWith("/parent")) &&
+    (pathname === "/student/exams" ||
+      pathname === "/parent/exams" ||
+      ((pathname === "/student/portal" || pathname === "/parent/portal") && activeStudentTab === "exams"));
+  const isPortalTab =
+    isMounted &&
+    (pathname === "/student/portal" || pathname === "/parent/portal") &&
+    activeStudentTab === "dashboard";
+  const isAnalyticsTab =
+    isMounted && (pathname === "/student/analytics" || pathname === "/parent/analytics");
+  const isRevalTab =
+    isMounted && (pathname === "/student/revaluation" || pathname === "/parent/revaluation");
 
   const handleStudentNavClick = (tab: "dashboard" | "exams", e: React.MouseEvent) => {
     setMobileMenuOpen(false);
-    if (pathname === "/student/portal") {
+    const targetBase = isParent ? "/parent/portal" : "/student/portal";
+    if (pathname === "/student/portal" || pathname === "/parent/portal") {
       e.preventDefault();
       setActiveStudentTab(tab);
-      const newUrl = tab === "exams" ? "/student/portal?tab=exams" : "/student/portal";
+      const newUrl = tab === "exams" ? `${targetBase}?tab=exams` : targetBase;
       window.history.pushState(null, "", newUrl);
       window.dispatchEvent(new CustomEvent("papergrade:switch-tab", { detail: tab }));
     } else {
       setActiveStudentTab(tab);
-      router.push(tab === "exams" ? "/student/portal?tab=exams" : "/student/portal");
+      router.push(tab === "exams" ? `${targetBase}?tab=exams` : targetBase);
     }
   };
 
@@ -412,7 +426,7 @@ export function Navbar() {
               </nav>
             ) : (
             <nav className="flex-1 p-3 space-y-1">
-              {(!currentUser || currentUser.role !== "STUDENT") && (
+              {(!currentUser || (currentUser.role !== "STUDENT" && currentUser.role !== "PARENT")) && (
                 <Link
                   href="/"
                   onClick={() => setMobileMenuOpen(false)}
@@ -431,9 +445,9 @@ export function Navbar() {
               )}
 
               <Link
-                href="/student/portal"
+                href={`${portalPrefix}/portal`}
                 onClick={(e) => {
-                  if (isStudent) {
+                  if (isStudent || isParent) {
                     handleStudentNavClick("dashboard", e);
                   } else {
                     setMobileMenuOpen(false);
@@ -455,9 +469,9 @@ export function Navbar() {
               {showAuthenticatedActions && currentUser && (
                 <>
                   <Link
-                    href="/student/portal?tab=exams"
+                    href={`${portalPrefix}/portal?tab=exams`}
                     onClick={(e) => {
-                      if (isStudent) {
+                      if (isStudent || isParent) {
                         handleStudentNavClick("exams", e);
                       } else {
                         setMobileMenuOpen(false);
@@ -479,7 +493,7 @@ export function Navbar() {
                   </Link>
 
                   <Link
-                    href="/student/revaluation"
+                    href={`${portalPrefix}/revaluation`}
                     onClick={() => setMobileMenuOpen(false)}
                     className={`flex items-center justify-between rounded-md px-3 py-2 text-xs font-medium transition-colors ${
                       isRevalTab
@@ -497,7 +511,7 @@ export function Navbar() {
                   </Link>
 
                   <Link
-                    href="/student/analytics"
+                    href={`${portalPrefix}/analytics`}
                     onClick={() => setMobileMenuOpen(false)}
                     className={`flex items-center justify-between rounded-md px-3 py-2 text-xs font-medium transition-colors ${
                       isAnalyticsTab
@@ -565,7 +579,7 @@ export function Navbar() {
 
               {showAuthenticatedActions && currentUser ? (
                 <>
-                  {currentUser.role !== "STUDENT" && currentUser.role !== "ROOT_ADMIN" && !currentUser.has_changed_password && (
+                  {currentUser.role !== "STUDENT" && currentUser.role !== "PARENT" && currentUser.role !== "ROOT_ADMIN" && !currentUser.has_changed_password && (
                     <button
                       type="button"
                       onClick={() => {

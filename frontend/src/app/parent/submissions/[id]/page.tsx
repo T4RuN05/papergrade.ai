@@ -1,376 +1,560 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
-import Link from "next/link";
-import { AlertTriangle, ArrowLeft, CheckCircle2, Clock, Download, ShieldCheck, X } from "lucide-react";
+import {
+  ArrowLeft,
+  Download,
+  Clock,
+  AlertTriangle,
+  ShieldCheck,
+  AlertCircle,
+  BookOpen,
+  Calendar,
+} from "lucide-react";
 import dynamic from "next/dynamic";
-import { api } from "@/lib/api";
+import { api, getAuthToken } from "@/lib/api";
 import { formatExamDate, resolveExamDate } from "@/lib/dateFormat";
 import { useSubmissionDetail } from "@/lib/queries";
-import { useSlideDrawer } from "@/hooks/useSlideDrawer";
-import { useDrawerDrag } from "@/hooks/useDrawerDrag";
-import { GradedAnswer } from "@/lib/types";
 import {
+  ButtonPrimary,
   ButtonUtility,
-  EvaluationViewerSkeleton,
   FeatureCard,
-  PageBackBar,
+  MetricValue,
+  RefetchProgressLine,
   Skeleton,
+  EvaluationViewerSkeleton,
+  PageBackBar,
 } from "@/components/ui";
+import { useToast } from "@/lib/ToastContext";
+import { GradedAnswer } from "@/lib/types";
+
+const StudentQuestionModal = dynamic(
+  () => import("@/components/StudentQuestionModal").then((mod) => mod.StudentQuestionModal),
+  { ssr: false }
+);
+
+const ArtifactViewerModal = dynamic(
+  () => import("@/components/ArtifactViewerModal").then((mod) => mod.ArtifactViewerModal),
+  { ssr: false }
+);
 
 const DocumentViewer = dynamic(
   () => import("@/components/DocumentViewer").then((mod) => mod.DocumentViewer),
-  { ssr: false, loading: () => <EvaluationViewerSkeleton isStudent /> }
+  {
+    ssr: false,
+    loading: () => <EvaluationViewerSkeleton isStudent />,
+  }
 );
 
 export default function ParentSubmissionViewerPage() {
   const params = useParams();
+  const { toast } = useToast();
   const submissionId = params.id as string;
 
-  const { data: submission, isLoading, error } = useSubmissionDetail(submissionId);
-  const [selectedAnswer, setSelectedAnswer] = useState<GradedAnswer | null>(null);
-  const [displayAnswer, setDisplayAnswer] = useState<GradedAnswer | null>(null);
-  const [currentPage, setCurrentPage] = useState(1);
+  useEffect(() => {
+    const token = getAuthToken();
+    if (!token) {
+      window.location.replace(`/parent/login`);
+    }
+  }, []);
 
-  const { isRendered: drawerRendered, isVisible: drawerVisible } = useSlideDrawer(
-    Boolean(selectedAnswer),
-    340
-  );
-  const { sheetRef, backdropRef, handleProps, resetStyles } = useDrawerDrag({
-    onClose: () => setSelectedAnswer(null),
-  });
+  const {
+    data: fetchedSubmission,
+    isLoading,
+    isFetching,
+    error: queryError,
+    refetch: refetchSubmission,
+  } = useSubmissionDetail(submissionId);
+  const submission: any = fetchedSubmission || null;
+
+  const [selectedAnswer, setSelectedAnswer] = useState<GradedAnswer | null>(null);
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [currentPage, setCurrentPage] = useState<number>(1);
+  const [artifactModalOpen, setArtifactModalOpen] = useState(false);
 
   useEffect(() => {
-    if (selectedAnswer) {
-      setDisplayAnswer(selectedAnswer);
-      resetStyles();
+    setSelectedAnswer(null);
+    setIsModalOpen(false);
+  }, [submissionId]);
+
+  useEffect(() => {
+    if (submission?.answers && submission.answers.length > 0 && !selectedAnswer) {
+      setSelectedAnswer(submission.answers[0]);
     }
-  }, [selectedAnswer, resetStyles]);
+  }, [submission?.id, submission?.answers, selectedAnswer]);
 
-  const answers: GradedAnswer[] = submission?.answers || [];
-  const pct = Number(submission?.percentage || 0);
-  const isPurged = Boolean(submission?.is_document_purged);
+  const handleSelectAnswer = (ans: GradedAnswer, openModal: boolean = true) => {
+    setSelectedAnswer(ans);
+    const targetPage = ans.page_number || ans.regions?.[0]?.page_number;
+    if (targetPage && targetPage >= 1) {
+      setCurrentPage(targetPage);
+    }
+    if (openModal) {
+      setIsModalOpen(true);
+    }
+  };
 
-  const maxScore = submission?.max_marks || submission?.exam?.total_marks || 25;
-  const retentionDays = useMemo(() => {
-    if (!submission?.retention_expires_at) return null;
-    return Math.max(
-      0,
-      Math.ceil((new Date(submission.retention_expires_at).getTime() - Date.now()) / 86_400_000)
-    );
-  }, [submission?.retention_expires_at]);
+  const isColdLoading = isLoading && !submission;
+  const loadError = queryError ? (queryError as any).message || "Failed to load submission" : null;
 
-  if (!isLoading && error) {
+  if (!isColdLoading && !submission && loadError) {
     return (
       <div className="max-w-xl mx-auto py-16 px-4">
         <FeatureCard className="p-8 text-center space-y-4">
           <div className="mx-auto h-12 w-12 rounded-full bg-red-50 border border-red-200 flex items-center justify-center text-red-600">
             <AlertTriangle className="h-6 w-6" />
           </div>
-          <h2 className="text-base font-bold text-ink">Result Not Available</h2>
+          <h2 className="text-base font-bold text-ink">Submission Not Found</h2>
           <p className="text-xs text-ink-muted">
-            {(error as any)?.message || "This result could not be opened."}
+            The examination submission <code className="font-mono bg-canvas-soft px-1.5 py-0.5 rounded">{submissionId}</code> could not be loaded.
           </p>
-          <ButtonUtility href="/parent/portal">
-            <ArrowLeft className="h-3.5 w-3.5 mr-1.5" />
-            Back to Parent Portal
-          </ButtonUtility>
+          <div className="pt-2 flex items-center justify-center gap-3">
+            <ButtonUtility href="/parent/portal">
+              <ArrowLeft className="h-3.5 w-3.5 mr-1.5" />
+              Back to Parent Portal
+            </ButtonUtility>
+            <ButtonPrimary size="sm" onClick={() => refetchSubmission()} isLoading={isFetching}>
+              Retry
+            </ButtonPrimary>
+          </div>
         </FeatureCard>
       </div>
     );
   }
 
+  const answers: GradedAnswer[] = submission?.answers || [];
+  const pct = submission?.percentage || 0;
+  const totalScore = Number(submission?.total_awarded_marks || 0).toFixed(1);
+  const maxScore = submission?.max_marks || submission?.exam?.total_marks || 25;
+  const isPurged = Boolean(submission?.is_document_purged);
+  const isPublished = Boolean(
+    submission?.is_published ||
+    submission?.publication_status === "PUBLISHED" ||
+    submission?.exam?.is_published === 1 ||
+    submission?.exam?.lifecycle_status === "PUBLISHED"
+  );
+
   return (
-    <div className="space-y-4 max-w-5xl mx-auto pt-5 pb-20 px-4 sm:px-6">
-      <PageBackBar
-        backHref="/parent/portal"
-        backLabel="Back to Parent Portal"
-        actions={
-          isLoading ? (
-            <Skeleton className="h-8 w-40 rounded-md" />
-          ) : submission && !isPurged ? (
-            <a
-              href={api.getAnnotatedPdfUrl(submission.id)}
-              target="_blank"
-              rel="noreferrer"
-              className="notion-btn-utility !min-h-8 h-8 px-3 text-xs"
-            >
-              <Download className="h-3.5 w-3.5 text-primary" />
-              <span>Download Graded PDF</span>
-              {retentionDays != null && (
-                <span className="text-[11px] text-ink-muted font-mono tabular-nums">({retentionDays}d)</span>
-              )}
-            </a>
-          ) : null
-        }
-      />
+    <div className="min-h-screen bg-canvas-soft text-ink">
+      <div className="space-y-4 sm:space-y-6 max-w-5xl mx-auto pt-5 sm:pt-8 pb-20 px-4 sm:px-6 cascade-group relative">
+        <RefetchProgressLine isFetching={isFetching} />
 
-      <FeatureCard className="p-4 sm:p-5 rounded-lg">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="min-w-0 space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="notion-heading-3 text-ink truncate">
-                {(submission as any)?.exam?.title || (submission as any)?.exam_title || "Examination Answer Sheet"}
-              </h1>
-              {submission?.roll_number && (
-                <span className="font-mono text-xs rounded-xs bg-canvas-soft border border-hairline px-2 py-0.5 text-ink-secondary">
-                  {submission.roll_number}
+        <PageBackBar
+          backHref="/parent/portal"
+          backLabel="Back to Parent Portal"
+          actions={
+            <div className="grid grid-cols-2 items-center gap-2 w-full sm:flex sm:flex-wrap sm:items-center sm:justify-end sm:w-auto [&>*:last-child:nth-child(odd)]:col-span-2">
+              {isPublished && (submission?.exam?.has_question_paper || submission?.exam?.has_answer_key || submission?.has_question_paper || submission?.has_answer_key) && (
+                <button
+                  type="button"
+                  onClick={() => setArtifactModalOpen(true)}
+                  className="notion-btn-utility !min-h-8 h-8 min-w-0 px-3 text-xs"
+                  title="View Question Paper and Official Answer Key"
+                >
+                  <BookOpen className="h-3.5 w-3.5 text-primary shrink-0" />
+                  <span className="sm:hidden truncate">QP &amp; Key</span>
+                  <span className="hidden sm:inline">Question Paper &amp; Key</span>
+                </button>
+              )}
+
+              {isColdLoading || !submission ? (
+                <Skeleton className="h-8 w-40 rounded-md" />
+              ) : !isPublished ? (
+                <button
+                  type="button"
+                  disabled
+                  className="notion-btn-utility !min-h-8 h-8 min-w-0 px-3 text-xs opacity-55 cursor-not-allowed text-ink-muted"
+                  title="Graded PDF copy with annotations will become available once results are officially published by faculty."
+                >
+                  <Clock className="h-3.5 w-3.5 text-ink-faint shrink-0" />
+                  <span className="truncate">Graded PDF Pending</span>
+                </button>
+              ) : isPurged ? (
+                <button
+                  type="button"
+                  disabled
+                  className="notion-btn-utility !min-h-8 h-8 min-w-0 px-3 text-xs opacity-55 cursor-not-allowed text-ink-muted"
+                  title="Scanned PDF was permanently deleted after retention period."
+                >
+                  <AlertCircle className="h-3.5 w-3.5 text-ink-faint shrink-0" />
+                  <span className="truncate">Document Expired</span>
+                </button>
+              ) : (
+                <a
+                  href={api.getAnnotatedPdfUrl(submission.id)}
+                  target="_blank"
+                  rel="noreferrer"
+                  onClick={() =>
+                    toast.info("Downloading official annotated PDF...", { title: "Graded Paper" })
+                  }
+                  className="notion-btn-utility !min-h-8 h-8 min-w-0 px-3 text-xs"
+                >
+                  <Download className="h-3.5 w-3.5 text-primary shrink-0" />
+                  <span className="sm:hidden truncate">Graded PDF</span>
+                  <span className="hidden sm:inline">Download Graded PDF</span>
+                  {submission.days_remaining !== undefined && submission.days_remaining !== null && (
+                    <span className="text-[11px] text-ink-muted font-mono tabular-nums shrink-0">
+                      ({Math.max(0, Math.round(submission.days_remaining))}d)
+                    </span>
+                  )}
+                </a>
+              )}
+            </div>
+          }
+        />
+
+        {/* Student & Examination Banner */}
+        <FeatureCard className="p-4 sm:p-5 rounded-lg border-hairline bg-surface">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 sm:gap-6">
+            <div className="space-y-1 min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                {isColdLoading || !submission ? (
+                  <>
+                    <Skeleton className="h-6 w-56 rounded" />
+                    <Skeleton className="h-5 w-20 rounded" />
+                  </>
+                ) : (
+                  <>
+                    <h1 className="notion-heading-3 text-ink truncate max-w-[280px] sm:max-w-none">
+                      {submission.exam?.title || submission.exam_title || "Examination Answer Sheet"}
+                    </h1>
+                    <span className="font-mono text-xs font-medium rounded-xs bg-canvas-soft border border-hairline px-2 py-0.5 text-ink-secondary">
+                      {submission.roll_number}
+                    </span>
+                    {formatExamDate(resolveExamDate(submission)) && (
+                      <span
+                        className="inline-flex items-center gap-1 text-xs font-medium rounded-xs bg-canvas-soft border border-hairline px-2 py-0.5 text-ink-secondary tabular-nums whitespace-nowrap"
+                        title="Exam Date"
+                      >
+                        <Calendar className="h-3 w-3 text-ink-muted shrink-0" />
+                        <span>{formatExamDate(resolveExamDate(submission))}</span>
+                      </span>
+                    )}
+                    <span className="text-xs text-ink-muted hidden sm:inline">
+                      • {submission.student_name}
+                    </span>
+                  </>
+                )}
+              </div>
+              <p className="text-xs text-ink-muted leading-relaxed">
+                {isColdLoading || !submission
+                  ? "Loading evaluated examination record..."
+                  : !isPublished
+                  ? "Read-only parent preview. Evaluated marks and rubrics will appear here once officially published."
+                  : isPurged
+                  ? "Archived question marks record. Scanned pages removed after retention period to conserve storage."
+                  : "Read-only parent paper viewer. Tap any question box on the canvas to inspect marks and rubric criteria."}
+              </p>
+            </div>
+
+            <div className="grid grid-cols-3 sm:flex items-center gap-3 border-t md:border-t-0 md:border-l border-hairline pt-3 md:pt-0 md:pl-6 shrink-0">
+              {isColdLoading || !submission ? (
+                <div className="flex items-center gap-4">
+                  <Skeleton className="h-8 w-20 rounded" />
+                  <Skeleton className="h-8 w-16 rounded" />
+                </div>
+              ) : isPublished ? (
+                <>
+                  <div>
+                    <span className="text-[11px] text-ink-muted block font-medium leading-none">
+                      Marks
+                    </span>
+                    <span className="font-mono tabular-nums text-base sm:text-lg font-semibold text-ink mt-1 block leading-tight">
+                      <MetricValue
+                        value={totalScore}
+                        isLoading={isColdLoading}
+                        width="w-10"
+                        className="font-mono tabular-nums text-base sm:text-lg font-semibold text-ink inline-block"
+                      />
+                      <span className="text-xs text-ink-muted font-normal"> / {maxScore}</span>
+                    </span>
+                  </div>
+
+                  <div className="text-center sm:text-right">
+                    <span className="text-[11px] text-ink-muted block font-medium leading-none">
+                      Score
+                    </span>
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-canvas-soft border border-hairline text-xs font-mono tabular-nums font-semibold text-ink mt-1">
+                      {pct.toFixed(1)}%
+                    </span>
+                  </div>
+
+                  <div className="text-right sm:text-left sm:pl-1">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-canvas-soft border border-hairline px-2.5 py-0.5 text-[11px] font-medium text-ink-secondary">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                      <span><span className="hidden sm:inline">Results </span>Published</span>
+                    </span>
+                  </div>
+                </>
+              ) : (
+                <div className="col-span-3 sm:flex items-center gap-3">
+                  <div className="text-left">
+                    <span className="text-[11px] text-ink-muted block font-medium leading-none">
+                      Marks
+                    </span>
+                    <span className="text-xs font-semibold text-ink-secondary mt-1 block leading-tight">
+                      Pending Publication
+                    </span>
+                  </div>
+                  <div className="text-right sm:text-left sm:pl-2">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-canvas-soft border border-hairline px-2.5 py-1 text-xs font-medium text-ink-secondary">
+                      <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+                      Grading in Progress
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </FeatureCard>
+
+        {/* Main Workspace */}
+        <div className="grid grid-cols-1 lg:grid-cols-4 gap-4 sm:gap-6 items-start">
+          {isPurged ? (
+            <div className="lg:col-span-3 rounded-lg border border-hairline bg-surface p-5 sm:p-6 space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-hairline">
+                <div>
+                  <h2 className="notion-heading-3 text-ink">Official Archived Marks Ledger</h2>
+                  <p className="text-xs text-ink-muted mt-0.5">
+                    Scanned document was purged per storage retention policy. Question marks and evaluator remarks are permanently preserved.
+                  </p>
+                </div>
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-canvas-soft text-ink-secondary border border-hairline shrink-0">
+                  <ShieldCheck className="h-3.5 w-3.5 text-ink-muted" />
+                  Marks Verified & Preserved
                 </span>
-              )}
-              {formatExamDate(resolveExamDate(submission)) && (
-                <span className="text-xs text-ink-muted">{formatExamDate(resolveExamDate(submission))}</span>
-              )}
-            </div>
-            <p className="text-xs text-ink-muted">
-              {submission?.student_name}
-              {isPurged
-                ? " · Scanned pages removed after the 15-day retention window. Question marks remain available."
-                : " · Read-only view. Tap a question box to inspect marks and rubric reasoning."}
-            </p>
-          </div>
+              </div>
 
-          <div className="grid grid-cols-3 gap-3 shrink-0 border-t md:border-t-0 md:border-l border-hairline pt-3 md:pt-0 md:pl-5">
-            <div>
-              <span className="text-[11px] text-ink-muted block">Marks</span>
-              <span className="font-mono tabular-nums text-base font-semibold text-ink">
-                {Number(submission?.total_awarded_marks || 0).toFixed(1)}
-                <span className="text-xs text-ink-muted font-normal"> / {maxScore}</span>
-              </span>
-            </div>
-            <div>
-              <span className="text-[11px] text-ink-muted block">Score</span>
-              <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-canvas-soft border border-hairline text-xs font-mono font-semibold text-ink">
-                {pct.toFixed(1)}%
-              </span>
-            </div>
-            <div className="flex items-end">
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-canvas-soft border border-hairline px-2.5 py-0.5 text-[11px] text-ink-secondary">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                Published
-              </span>
-            </div>
-          </div>
-        </div>
-      </FeatureCard>
-
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-4 items-start">
-        <div className="lg:col-span-3 h-[380px] sm:h-[540px] md:h-[680px] lg:h-[780px] rounded-lg overflow-hidden border border-hairline bg-surface relative">
-          {isLoading || !submission ? (
-            <EvaluationViewerSkeleton isStudent />
-          ) : isPurged ? (
-            <div className="p-5 overflow-x-auto h-full">
-              <h2 className="notion-heading-3 text-ink mb-3">Archived Marks Ledger</h2>
-              <table className="w-full min-w-[560px] text-left text-xs border-collapse">
-                <thead>
-                  <tr className="border-b border-hairline text-ink-muted text-[11px]">
-                    <th className="py-2.5 px-2">Question</th>
-                    <th className="py-2.5 px-2">Awarded</th>
-                    <th className="py-2.5 px-2">Max</th>
-                    <th className="py-2.5 px-2">Rationale</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-hairline">
-                  {answers.map((ans) => (
-                    <tr key={ans.id}>
-                      <td className="py-2.5 px-2 font-semibold text-ink whitespace-nowrap">{ans.question_id}</td>
-                      <td className="py-2.5 px-2 font-mono tabular-nums">{Number(ans.awarded_marks || 0).toFixed(1)}</td>
-                      <td className="py-2.5 px-2 font-mono tabular-nums text-ink-muted">{Number(ans.max_marks || 0).toFixed(1)}</td>
-                      <td className="py-2.5 px-2 text-ink-secondary">{ans.grading_rationale || "—"}</td>
+              <div className="overflow-x-auto -mx-1 sm:mx-0">
+                <table className="w-full min-w-[640px] text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="border-b border-hairline text-ink-muted font-medium text-[11px]">
+                      <th className="py-2.5 px-3 whitespace-nowrap">Question</th>
+                      <th className="py-2.5 px-3 whitespace-nowrap">Awarded Marks</th>
+                      <th className="py-2.5 px-3 whitespace-nowrap">Max Marks</th>
+                      <th className="py-2.5 px-3 whitespace-nowrap">Score %</th>
+                      <th className="py-2.5 px-3 min-w-[220px]">Evaluation Rationale</th>
+                      <th className="py-2.5 px-3 text-right whitespace-nowrap w-[130px] min-w-[130px]">Actions</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-hairline">
+                    {answers.map((ans) => {
+                      const ansScore = Number(ans.awarded_marks || 0);
+                      const ansMax = Number(ans.max_marks || 1);
+                      const ansPct = Math.round((ansScore / ansMax) * 100);
+                      const isFull = ansScore >= ansMax;
+                      const isZero = ansScore === 0;
+
+                      return (
+                        <tr key={ans.id} className="hover:bg-canvas-soft/50 transition-colors">
+                          <td className="py-3 px-3 font-semibold text-ink whitespace-nowrap">
+                            <div className="flex items-center gap-1.5">
+                              <span>{ans.question_id}</span>
+                              {ans.is_manual_override && (
+                                <span className="text-[10px] px-1.5 py-0.2 rounded-xs bg-canvas-soft border border-hairline text-ink-secondary font-medium">
+                                  Override
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="py-3 px-3 font-mono tabular-nums font-semibold text-ink whitespace-nowrap">
+                            {ansScore.toFixed(1)}
+                          </td>
+                          <td className="py-3 px-3 font-mono tabular-nums text-ink-muted whitespace-nowrap">
+                            {ansMax.toFixed(1)}
+                          </td>
+                          <td className="py-3 px-3 whitespace-nowrap">
+                            <span
+                              className={`inline-block font-mono tabular-nums text-[11px] font-semibold px-2 py-0.5 rounded-xs border border-hairline bg-canvas-soft ${
+                                isFull
+                                  ? "text-emerald-700 dark:text-emerald-300"
+                                  : isZero
+                                  ? "text-rose-700 dark:text-rose-300"
+                                  : "text-ink-secondary"
+                              }`}
+                            >
+                              {ansPct}%
+                            </span>
+                          </td>
+                          <td className="py-3 px-3 text-ink-secondary max-w-xs min-w-[200px] truncate" title={ans.grading_rationale}>
+                            {ans.grading_rationale || "Evaluated against approved rubric."}
+                          </td>
+                          <td className="py-3 px-3 text-right whitespace-nowrap w-[130px] min-w-[130px]">
+                            <button
+                              type="button"
+                              onClick={() => handleSelectAnswer(ans, true)}
+                              className="inline-flex items-center gap-1 text-primary hover:underline font-semibold text-xs cursor-pointer whitespace-nowrap shrink-0"
+                            >
+                              <span>Inspect Details</span>
+                              <span aria-hidden="true">→</span>
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </div>
           ) : (
-            <DocumentViewer
-              submissionId={submission.id}
-              pageCount={submission.page_count || 1}
-              answers={answers}
-              onSelectAnswer={(ans) => setSelectedAnswer(ans)}
-              onInspectAnswer={(ans) => setSelectedAnswer(ans)}
-              selectedAnswerId={selectedAnswer?.id}
-              currentPage={currentPage}
-              onPageChange={setCurrentPage}
-              totalAwardedMarks={submission.total_awarded_marks}
-              maxMarks={submission.max_marks}
-              readOnly
-              isDocumentPurged={isPurged}
-              examDate={resolveExamDate(submission)}
-            />
+            <div className="lg:col-span-3 h-[380px] sm:h-[540px] md:h-[680px] lg:h-[820px] rounded-lg overflow-hidden border border-hairline bg-surface shadow-xs relative w-full max-w-full">
+              {isColdLoading || !submission ? (
+                <EvaluationViewerSkeleton isStudent />
+              ) : (
+                <DocumentViewer
+                  submissionId={submission.id}
+                  pageCount={submission.page_count || 1}
+                  answers={answers}
+                  onSelectAnswer={(ans) => handleSelectAnswer(ans, false)}
+                  onInspectAnswer={(ans) => handleSelectAnswer(ans, true)}
+                  selectedAnswerId={selectedAnswer?.id}
+                  currentPage={currentPage}
+                  onPageChange={setCurrentPage}
+                  totalAwardedMarks={isPublished ? submission.total_awarded_marks : undefined}
+                  maxMarks={submission.max_marks}
+                  readOnly={true}
+                  hideScoreStamp={!isPublished}
+                  isDocumentPurged={Boolean(submission.is_document_purged)}
+                  examDate={resolveExamDate(submission)}
+                />
+              )}
+            </div>
           )}
-        </div>
 
-        <div className="space-y-4">
-          <FeatureCard className="p-4 rounded-lg space-y-3">
-            <div className="flex items-center justify-between pb-2.5 border-b border-hairline">
-              <h3 className="text-xs font-semibold text-ink">Questions ({answers.length})</h3>
-              <span className="text-[11px] text-ink-muted">Tap to inspect</span>
-            </div>
-            <div className="space-y-1.5 max-h-[560px] overflow-y-auto pr-1">
-              {answers.map((ans) => {
-                const score = Number(ans.awarded_marks || 0);
-                const max = Number(ans.max_marks || 1);
-                return (
-                  <button
-                    key={ans.id}
-                    type="button"
-                    onClick={() => setSelectedAnswer(ans)}
-                    className={`w-full flex items-center justify-between gap-2 p-2.5 rounded-md border text-left transition-colors ${
-                      selectedAnswer?.id === ans.id
-                        ? "border-primary bg-primary/5"
-                        : "border-hairline bg-surface hover:bg-canvas-soft"
-                    }`}
-                  >
-                    <span className="font-mono text-xs font-semibold text-ink">{ans.question_id}</span>
-                    <span
-                      className={`font-mono tabular-nums text-xs font-semibold ${
-                        score >= max ? "text-emerald-700 dark:text-emerald-300" : score > 0 ? "text-ink" : "text-rose-700 dark:text-rose-300"
-                      }`}
-                    >
-                      {score.toFixed(1)} / {max}m
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </FeatureCard>
-
-          <div className="rounded-lg border border-hairline bg-canvas-soft p-3.5 text-[11px] text-ink-muted space-y-1.5">
-            <div className="flex items-center gap-1.5 font-semibold text-ink text-xs">
-              <ShieldCheck className="h-3.5 w-3.5 text-primary" />
-              Read-only parent access
-            </div>
-            <p className="leading-relaxed">
-              Revaluation requests can only be filed by the student from their own account.
-            </p>
-          </div>
-        </div>
-      </div>
-
-      {drawerRendered && displayAnswer && (
-        <div
-          ref={backdropRef}
-          className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 p-0 sm:p-4 transition-opacity duration-[340ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
-            drawerVisible ? "opacity-100" : "opacity-0 pointer-events-none"
-          }`}
-          onClick={() => setSelectedAnswer(null)}
-        >
-          <div
-            ref={sheetRef}
-            className={`w-full sm:max-w-lg max-h-[85vh] overflow-y-auto rounded-t-xl sm:rounded-lg bg-surface border border-hairline shadow-xl p-4 space-y-3 transition-all duration-[340ms] ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform ${
-              drawerVisible
-                ? "translate-y-0 sm:scale-100 opacity-100"
-                : "translate-y-full sm:translate-y-4 sm:scale-95 opacity-0"
-            }`}
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Mobile Drawer Drag Handle Pill */}
-            <div
-              {...handleProps}
-              data-drawer-handle="true"
-              className="sm:hidden flex justify-center pt-0.5 pb-1.5 cursor-grab active:cursor-grabbing touch-none"
-            >
-              <div className="w-10 h-1 rounded-full bg-hairline" />
-            </div>
-
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold text-ink">Question {displayAnswer.question_id}</h3>
-              <button type="button" onClick={() => setSelectedAnswer(null)} className="p-1 text-ink-muted hover:text-ink" aria-label="Close">
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="flex items-center gap-3 text-xs">
-              <span className="font-mono tabular-nums font-semibold text-ink">
-                {Number(displayAnswer.awarded_marks || 0).toFixed(1)} / {Number(displayAnswer.max_marks || 0).toFixed(1)}
-              </span>
-              {displayAnswer.page_number ? (
-                <span className="text-ink-muted">Page {displayAnswer.page_number}</span>
-              ) : null}
-            </div>
-
-            {displayAnswer.question_text && (
-              <div className="text-xs text-ink-secondary">
-                <p className="text-[11px] font-semibold text-ink-muted uppercase tracking-wide mb-1">Question</p>
-                {displayAnswer.question_text}
+          {/* Right Sidebar: Questions List & Read-Only Note */}
+          <div className="space-y-4">
+            <FeatureCard className="p-4 rounded-lg space-y-3">
+              <div className="flex items-center justify-between pb-2.5 border-b border-hairline">
+                <h3 className="text-xs font-semibold text-ink">
+                  Questions ({answers.length})
+                </h3>
+                <span className="text-[11px] text-ink-muted">Tap to inspect</span>
               </div>
-            )}
 
-            <div className="text-xs text-ink-secondary">
-              <p className="text-[11px] font-semibold text-ink-muted uppercase tracking-wide mb-1">Evaluation</p>
-              {displayAnswer.grading_rationale || "Evaluated against the approved rubric."}
-            </div>
+              <div className="space-y-1.5 max-h-[580px] overflow-y-auto pr-1">
+                {isColdLoading || !submission ? (
+                  [1, 2, 3, 4, 5].map((i) => (
+                    <div
+                      key={i}
+                      className="p-2.5 rounded-md border border-hairline bg-surface space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between">
+                        <Skeleton className="h-3.5 w-16 rounded" />
+                        <Skeleton className="h-4 w-12 rounded" />
+                      </div>
+                      <Skeleton className="h-2.5 w-24 rounded" />
+                    </div>
+                  ))
+                ) : answers.length === 0 ? (
+                  <div className="p-4 text-center text-xs text-ink-muted">
+                    No question records available.
+                  </div>
+                ) : (
+                  answers.map((ans) => {
+                    const isSelected = selectedAnswer?.id === ans.id;
+                    const ansScore = Number(ans.awarded_marks || 0);
+                    const ansMax = Number(ans.max_marks || 1);
+                    const scoreColor =
+                      ansScore >= ansMax
+                        ? "text-emerald-700 dark:text-emerald-300"
+                        : ansScore > 0
+                        ? "text-ink"
+                        : "text-rose-700 dark:text-rose-300";
 
-            {displayAnswer.criterion_scores?.length > 0 && (
-              <div className="space-y-2">
-                <p className="text-[11px] font-semibold text-ink-muted uppercase tracking-wide">
-                  Criteria-wise Evaluation
-                </p>
-                <div className="space-y-1.5">
-                  {displayAnswer.criterion_scores.map((c: any, idx: number) => {
-                    const awarded = Number(c.awarded_marks ?? 0);
-                    const max = Number(c.max_marks ?? 0);
-                    const isFull = max > 0 && awarded >= max;
-                    const label =
-                      c.criterion_name ||
-                      c.name ||
-                      c.description ||
-                      c.criterion_id ||
-                      `Criterion ${idx + 1}`;
-                    const detail =
-                      c.description && c.description !== label ? c.description : null;
-                    const evidence = c.evidence || c.feedback || null;
+                    const reval = ans.revaluation;
+                    const hasPendingReval =
+                      reval && (reval.status === "SUBMITTED" || reval.status === "UNDER_REVIEW");
+                    const isResolved = reval && reval.status === "RESOLVED";
+
                     return (
-                      <div
-                        key={c.id || idx}
-                        className="rounded-md border border-hairline bg-canvas-soft p-2.5 space-y-1 text-xs"
+                      <button
+                        key={ans.id}
+                        onClick={() => handleSelectAnswer(ans, true)}
+                        className={`w-full flex flex-col p-2.5 rounded-md border text-left transition-colors cursor-pointer ${
+                          isSelected
+                            ? "border-primary bg-primary/5"
+                            : "border-hairline bg-surface hover:bg-canvas-soft"
+                        }`}
                       >
-                        <div className="flex items-start justify-between gap-2">
-                          <span className="font-medium text-ink leading-snug">{label}</span>
-                          <span
-                            className={`font-mono tabular-nums font-semibold shrink-0 px-1.5 py-0.5 rounded text-[11px] ${
-                              isFull
-                                ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-                                : "bg-amber-500/10 text-amber-600 dark:text-amber-400"
-                            }`}
-                          >
-                            {awarded.toFixed(1)} / {max.toFixed(1)}
+                        <div className="flex items-center justify-between w-full">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-mono text-xs font-semibold text-ink">
+                              {ans.question_id}
+                            </span>
+                            {hasPendingReval && (
+                              <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-ink-secondary bg-canvas-soft border border-hairline px-1.5 py-0.2 rounded-full">
+                                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+                                Reval Pending
+                              </span>
+                            )}
+                            {isResolved && (
+                              <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-ink-secondary bg-canvas-soft border border-hairline px-1.5 py-0.2 rounded-full">
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                                Resolved
+                              </span>
+                            )}
+                          </div>
+
+                          {isPublished ? (
+                            <span className={`font-mono tabular-nums text-xs font-semibold px-1.5 py-0.5 rounded-xs border border-hairline bg-canvas-soft ${scoreColor}`}>
+                              {ansScore.toFixed(1)} / {ansMax}m
+                            </span>
+                          ) : (
+                            <span className="text-[11px] font-medium text-ink-muted bg-canvas-soft px-1.5 py-0.5 rounded-xs border border-hairline">
+                              Pending
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center justify-between mt-1 text-[11px] text-ink-muted">
+                          <span>{ans.page_number ? `Page ${ans.page_number}` : "Full Paper"}</span>
+                          <span className="text-primary font-medium hover:underline">
+                            View Analysis →
                           </span>
                         </div>
-                        {detail && <p className="text-[11px] text-ink-muted leading-snug">{detail}</p>}
-                        {evidence && (
-                          <p className="text-[11px] text-ink-secondary leading-snug">{evidence}</p>
-                        )}
-                      </div>
+                      </button>
                     );
-                  })}
-                </div>
+                  })
+                )}
               </div>
-            )}
+            </FeatureCard>
 
-            {displayAnswer.revaluation && (
-              <div className="rounded-md border border-hairline bg-canvas-soft p-2.5 text-[11px] text-ink-secondary space-y-0.5">
-                <p className="font-semibold text-ink flex items-center gap-1.5">
-                  {displayAnswer.revaluation.status === "RESOLVED" ? (
-                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
-                  ) : (
-                    <Clock className="h-3.5 w-3.5 text-amber-500" />
-                  )}
-                  Revaluation {displayAnswer.revaluation.status?.replace("_", " ").toLowerCase()}
-                </p>
-                {displayAnswer.revaluation.reviewer_notes && <p>{displayAnswer.revaluation.reviewer_notes}</p>}
+            <div className="rounded-lg border border-hairline bg-canvas-soft p-3.5 text-xs text-ink-secondary space-y-1.5">
+              <div className="flex items-center gap-1.5 font-semibold text-ink text-xs">
+                <ShieldCheck className="h-3.5 w-3.5 text-primary shrink-0" />
+                <span>Read-Only Parent View</span>
               </div>
-            )}
-
-            <div className="pt-1 border-t border-hairline">
-              <Link href="/parent/portal" className="text-[11px] text-primary hover:underline">
-                Back to published exams
-              </Link>
+              <p className="text-[11px] leading-relaxed text-ink-muted">
+                Evaluated strictly against institutional model rubrics. Revaluation appeals can only be initiated from the student&apos;s own account.
+              </p>
             </div>
           </div>
         </div>
-      )}
+
+        {/* Question Details Modal (Strictly Read-Only) */}
+        {selectedAnswer && (
+          <StudentQuestionModal
+            isOpen={isModalOpen}
+            onClose={() => setIsModalOpen(false)}
+            answer={selectedAnswer}
+            submissionId={submissionId}
+            readOnly={true}
+          />
+        )}
+
+        {/* Artifact Viewer Modal (QP & Official Answer Key) */}
+        <ArtifactViewerModal
+          isOpen={artifactModalOpen}
+          onClose={() => setArtifactModalOpen(false)}
+          examId={submission?.exam_id || submission?.exam?.id || ""}
+          examTitle={submission?.exam?.title || submission?.exam_title || "Examination"}
+          examSubject={submission?.exam?.subject || submission?.exam_subject}
+          examDate={resolveExamDate(submission)}
+          hasQuestionPaper={Boolean(submission?.exam?.has_question_paper || submission?.has_question_paper)}
+          hasAnswerKey={Boolean(submission?.exam?.has_answer_key || submission?.has_answer_key)}
+        />
+      </div>
     </div>
   );
 }

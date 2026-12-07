@@ -27,14 +27,20 @@ export interface StudentProfileHeaderProps {
       roll_number?: string;
     };
   } | null;
-  onReportIssueClick: () => void;
+  onReportIssueClick?: () => void;
   isLoading?: boolean;
+  readOnly?: boolean;
+  eyebrow?: string;
+  extraContent?: React.ReactNode;
 }
 
 export const StudentProfileHeader = React.memo(function StudentProfileHeader({
   user,
   onReportIssueClick,
   isLoading = false,
+  readOnly = false,
+  eyebrow = "Student Workspace",
+  extraContent,
 }: StudentProfileHeaderProps) {
   const { toast } = useToast();
   const rollNumber = user?.roll_number || user?.student?.roll_number || "Enrolled";
@@ -45,10 +51,11 @@ export const StudentProfileHeader = React.memo(function StudentProfileHeader({
     loading: boolean;
   }>({
     isConnected: false,
-    loading: true,
+    loading: !readOnly,
   });
 
   useEffect(() => {
+    if (readOnly) return;
     // 1. Popup bridge: if Google callback returned into this window as a popup
     if (typeof window !== "undefined" && window.opener && window.opener !== window) {
       const params = new URLSearchParams(window.location.search);
@@ -160,7 +167,7 @@ export const StudentProfileHeader = React.memo(function StudentProfileHeader({
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [readOnly]);
 
   const handleConnectDrive = async () => {
     try {
@@ -183,12 +190,12 @@ export const StudentProfileHeader = React.memo(function StudentProfileHeader({
   return (
     <header className="pb-4 border-b border-hairline flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
       <div className="space-y-1.5 min-w-0">
-        <p className="notion-eyebrow">Student Workspace</p>
+        <p className="notion-eyebrow">{eyebrow}</p>
         {isLoading && !user ? (
           <Skeleton className="h-7 w-48 rounded-md" />
         ) : (
           <h1 className="notion-heading-2 text-ink truncate">
-            Welcome, {user?.full_name || "Student"}
+            {readOnly ? user?.full_name || "Student" : `Welcome, ${user?.full_name || "Student"}`}
           </h1>
         )}
         <div className="text-xs text-ink-muted flex flex-wrap items-center gap-x-2.5 gap-y-1">
@@ -200,46 +207,51 @@ export const StudentProfileHeader = React.memo(function StudentProfileHeader({
               <span className="font-mono font-medium text-ink">{rollNumber}</span>
             </span>
           )}
+          {extraContent}
         </div>
       </div>
 
-      <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 shrink-0 w-full sm:w-auto">
-        {byosState.isConnected ? (
-          <div
-            className="notion-btn-utility justify-center px-3 py-1.5 text-xs select-none"
-            title={`Connected to Google Drive (${byosState.googleEmail || "Active"})`}
-          >
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
-            <GoogleDriveIcon className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">Drive Linked</span>
-          </div>
-        ) : (
-          <button
-            type="button"
-            onClick={handleConnectDrive}
-            disabled={byosState.loading}
-            className="notion-btn-utility justify-center px-3 py-1.5 text-xs disabled:opacity-50"
-            title="Link your Google Drive for automatic result paper archiving"
-          >
-            {byosState.loading ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-ink-muted" />
-            ) : (
+      {!readOnly && (
+        <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 shrink-0 w-full sm:w-auto">
+          {byosState.isConnected ? (
+            <div
+              className="notion-btn-utility justify-center px-3 py-1.5 text-xs select-none"
+              title={`Connected to Google Drive (${byosState.googleEmail || "Active"})`}
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
               <GoogleDriveIcon className="w-3.5 h-3.5 shrink-0" />
-            )}
-            <span>{byosState.loading ? "Linking..." : "Link Drive"}</span>
-          </button>
-        )}
+              <span className="truncate">Drive Linked</span>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={handleConnectDrive}
+              disabled={byosState.loading}
+              className="notion-btn-utility justify-center px-3 py-1.5 text-xs disabled:opacity-50"
+              title="Link your Google Drive for automatic result paper archiving"
+            >
+              {byosState.loading ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-ink-muted" />
+              ) : (
+                <GoogleDriveIcon className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span>{byosState.loading ? "Linking..." : "Link Drive"}</span>
+            </button>
+          )}
 
-        <button
-          type="button"
-          onClick={onReportIssueClick}
-          className="notion-btn-utility justify-center px-3 py-1.5 text-xs"
-          title="Report a technical issue with the portal"
-        >
-          <AlertTriangle className="h-3.5 w-3.5 text-primary shrink-0" />
-          <span>Report Issue</span>
-        </button>
-      </div>
+          {onReportIssueClick && (
+            <button
+              type="button"
+              onClick={onReportIssueClick}
+              className="notion-btn-utility justify-center px-3 py-1.5 text-xs"
+              title="Report a technical issue with the portal"
+            >
+              <AlertTriangle className="h-3.5 w-3.5 text-primary shrink-0" />
+              <span>Report Issue</span>
+            </button>
+          )}
+        </div>
+      )}
     </header>
   );
 });

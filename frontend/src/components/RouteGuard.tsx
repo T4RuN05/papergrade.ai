@@ -10,7 +10,6 @@ import { GraduationCap, ShieldCheck, Lock, RefreshCw } from "lucide-react";
 import { AdminSidebar } from "@/components/AdminSidebar";
 import { AdminHeader } from "@/components/AdminHeader";
 import { Navbar } from "@/components/Navbar";
-import { ParentShell } from "@/components/ParentShell";
 import { NotificationDrawer } from "@/components/NotificationDrawer";
 
 interface RouteGuardProps {
@@ -79,6 +78,9 @@ export function RouteGuard({ children }: RouteGuardProps) {
   const isParentRoute = useMemo(() => {
     return (
       pathname.startsWith("/parent/portal") ||
+      pathname.startsWith("/parent/analytics") ||
+      pathname.startsWith("/parent/exams") ||
+      pathname.startsWith("/parent/revaluation") ||
       pathname.startsWith("/parent/submissions") ||
       pathname.startsWith("/parent/settings")
     );
@@ -146,7 +148,7 @@ export function RouteGuard({ children }: RouteGuardProps) {
     }
 
     // 2d. Parents have their own read-only account page
-    if (role === "PARENT" && (isSettingsRoute || isHelpRoute)) {
+    if (role === "PARENT" && isSettingsRoute) {
       return "/parent/settings";
     }
 
@@ -294,14 +296,9 @@ export function RouteGuard({ children }: RouteGuardProps) {
     return <div className="min-h-screen bg-canvas-soft" aria-hidden="true" />;
   }
 
-  // Dedicated read-only Parent workspace (sidebar + header)
-  if (isParentRoute) {
-    if (!mounted) {
-      return <div className="min-h-screen bg-canvas-soft" aria-hidden="true" />;
-    }
-    if (role === "PARENT") {
-      return <ParentShell>{children}</ParentShell>;
-    }
+  // Parent routes share the exact same Navbar shell as Student routes; only block SSR flash before mount.
+  if (isParentRoute && !mounted) {
+    return <div className="min-h-screen bg-canvas-soft" aria-hidden="true" />;
   }
 
   // Render Admin Layout for authenticated admin routes & staff viewing /settings

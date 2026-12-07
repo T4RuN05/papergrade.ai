@@ -1,593 +1,855 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import Link from "next/link";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useRouter } from "next/navigation";
+import dynamic from "next/dynamic";
 import {
-  AlertTriangle,
-  BellRing,
-  ChevronRight,
-  Download,
-  GraduationCap,
-  Loader2,
-  LogOut,
+  BookOpen,
+  FileText,
+  Layers,
   RefreshCw,
-  X,
+  ChevronDown,
 } from "lucide-react";
 import { api, getAuthToken, getStoredUser } from "@/lib/api";
-import { useNotifications } from "@/lib/NotificationContext";
-import { formatExamDate } from "@/lib/dateFormat";
-import { PersonAvatar } from "@/components/PersonAvatar";
-import { AnimatedNumber, NumberFlowGroup } from "@/components/ui";
 import {
-  LostMarksBarChart,
-  TrajectoryLineChart,
-} from "@/components/analytics/RechartsAnalytics";
+  PastExamsCardsSkeleton,
+  RefetchProgressLine,
+} from "@/components/ui";
+import { StudentProfileHeader } from "@/components/student/StudentProfileHeader";
+import { StudentNotificationBanner } from "@/components/student/StudentNotificationBanner";
+import { StudentSectionHeader } from "@/components/student/StudentSectionHeader";
+import { StudentAcademicCounters } from "@/components/student/StudentAcademicCounters";
+import { StudentMarksTrajectory } from "@/components/student/StudentMarksTrajectory";
+import { PastExamCard, PAST_EXAMS_BATCH_SIZE } from "@/components/student/PastExamCard";
+import { PastExamsToolbar } from "@/components/student/PastExamsToolbar";
+import { StudentSupportCard } from "@/components/student/StudentSupportCard";
+import { usePortalTabSwipe, PortalTab } from "@/hooks/usePortalTabSwipe";
+import { useToast } from "@/lib/ToastContext";
 
-function ScoreBar({ value, max, tone = "primary" }: { value?: number | null; max?: number | null; tone?: "primary" | "muted" }) {
-  const pct = max && value != null ? Math.max(0, Math.min(100, (Number(value) / Number(max)) * 100)) : 0;
-  const [barMounted, setBarMounted] = useState(false);
-  useEffect(() => {
-    const id = requestAnimationFrame(() => setBarMounted(true));
-    return () => cancelAnimationFrame(id);
-  }, []);
-  return (
-    <div className="h-1.5 w-full rounded-full bg-canvas-soft border border-hairline overflow-hidden">
-      <div
-        className={`h-full rounded-full transition-[width] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] ${tone === "primary" ? "bg-primary" : "bg-ink-faint"}`}
-        style={{ width: `${barMounted ? pct : 0}%` }}
-      />
-    </div>
-  );
-}
+const StudentQuestionBreakdownModal = dynamic(
+  () => import("@/components/student/modals/StudentQuestionBreakdownModal").then((mod) => mod.StudentQuestionBreakdownModal),
+  { ssr: false }
+);
+const StudentRankingsModal = dynamic(
+  () => import("@/components/student/modals/StudentRankingsModal").then((mod) => mod.StudentRankingsModal),
+  { ssr: false }
+);
+const ArtifactViewerModal = dynamic(
+  () => import("@/components/ArtifactViewerModal").then((mod) => mod.ArtifactViewerModal),
+  { ssr: false }
+);
 
 export default function ParentPortalPage() {
-  const [data, setData] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [studentId, setStudentId] = useState<string | undefined>(undefined);
-  const [showInstallCard, setShowInstallCard] = useState(true);
-  const [userName, setUserName] = useState<string>("");
+  const router = useRouter();
+  const { toast } = useToast();
 
-  const { permission, requestPermission } = useNotifications();
-
+  // Auth & Role guard
   useEffect(() => {
-    if (!getAuthToken()) {
+    const token = getAuthToken();
+    if (!token) {
       window.location.replace("/parent/login");
       return;
     }
     const stored = getStoredUser();
     if (stored?.role && stored.role !== "PARENT") {
       window.location.replace(stored.role === "STUDENT" ? "/student/portal" : "/overview");
-      return;
     }
-    setUserName(stored?.full_name || "");
   }, []);
 
-  const [portalTab, setPortalTab] = useState<"overview" | "results" | "analytics">(() => {
+  const [selectedStudentId, setSelectedStudentId] = useState<string | undefined>(() => {
     if (typeof window !== "undefined") {
-      const q = new URLSearchParams(window.location.search).get("tab");
-      if (q === "overview" || q === "results" || q === "analytics") return q;
-      const saved = sessionStorage.getItem("parent_portal_tab");
-      if (saved === "overview" || saved === "results" || saved === "analytics") return saved;
+      return new URLSearchParams(window.location.search).get("student_id") || undefined;
     }
-    return "overview";
+    return undefined;
   });
-  const selectTab = useCallback((next: "overview" | "results" | "analytics") => {
-    setPortalTab(next);
-    if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
-      try {
-        navigator.vibrate(10);
-      } catch {}
-    }
-    if (typeof window !== "undefined") {
-      sessionStorage.setItem("parent_portal_tab", next);
-      const url = new URL(window.location.href);
-      url.searchParams.set("tab", next);
-      window.history.replaceState({}, "", url.toString());
-    }
-  }, []);
-  const [visibleCount, setVisibleCount] = useState(10);
-  const loadMoreRef = React.useRef<HTMLDivElement | null>(null);
-  const [parentAnalytics, setParentAnalytics] = useState<any>(null);
-  const [analyticsError, setAnalyticsError] = useState<string | null>(null);
-  const [parentAi, setParentAi] = useState<any>(null);
-  const [parentLang, setParentLang] = useState<"en" | "hi" | "mr">("en");
-  const touchStartRef = React.useRef<{ x: number; y: number } | null>(null);
 
-  useEffect(() => {
-    if (!studentId || portalTab !== "analytics") return;
-    api
-      .getAiOverview({ scope_type: "PARENT_EXAM", scope_id: studentId, lang: parentLang })
-      .then(setParentAi)
-      .catch(() => null);
-  }, [studentId, portalTab, parentLang]);
+  const [portalState, setPortalState] = useState<any>(null);
+  const [allPastItems, setAllPastItems] = useState<any[]>([]);
+  const [revalItems, setRevalItems] = useState<any[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isFetching, setIsFetching] = useState(false);
 
-  const tabIndex = portalTab === "overview" ? 0 : portalTab === "results" ? 1 : 2;
-  const handleTouchStart = (e: React.TouchEvent) => {
-    const t = e.touches[0];
-    if (t) touchStartRef.current = { x: t.clientX, y: t.clientY };
-  };
-  const handleTouchEnd = (e: React.TouchEvent) => {
-    if (!touchStartRef.current) return;
-    const t = e.changedTouches[0];
-    if (!t) return;
-    const dx = t.clientX - touchStartRef.current.x;
-    const dy = t.clientY - touchStartRef.current.y;
-    touchStartRef.current = null;
-    if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.2) return;
-    const order: Array<"overview" | "results" | "analytics"> = ["overview", "results", "analytics"];
-    const nextIdx = dx < 0 ? Math.min(2, tabIndex + 1) : Math.max(0, tabIndex - 1);
-    selectTab(order[nextIdx]);
-  };
-
-  const load = useCallback(async (sid?: string) => {
-    setLoading(true);
-    setError(null);
+  const loadOverviewData = useCallback(async (sid?: string, initial = false) => {
+    if (!initial) setIsFetching(true);
     try {
-      const res = await api.getParentPortalState(sid);
-      setData(res);
-      const activeId = res?.active_student?.id;
+      const stateRes = await api.getParentPortalState(sid);
+      setPortalState(stateRes);
+      const activeId = stateRes?.active_student?.id || sid;
       if (activeId) {
-        setStudentId(activeId);
-        setAnalyticsError(null);
-        api
-          .getParentAnalytics(activeId)
-          .then(setParentAnalytics)
-          .catch((e: any) => {
-            setAnalyticsError(e?.message || "Could not load analytics.");
-            return null;
-          });
+        setSelectedStudentId(activeId);
+        const [pastRes, revalRes] = await Promise.all([
+          api.getParentPastSubmissions({ studentId: activeId, page: 1, limit: 50 }).catch(() => null),
+          api.getParentRevaluations(activeId).catch(() => []),
+        ]);
+        if (pastRes && Array.isArray(pastRes.items)) {
+          setAllPastItems(pastRes.items);
+        }
+        setRevalItems(Array.isArray(revalRes) ? revalRes : []);
       }
     } catch (err: any) {
-      const msg = err?.message || "Could not load the parent portal.";
-      if (err?.status === 401 || /unauthor/i.test(msg)) {
+      if (err?.status === 401 || /unauthor/i.test(err?.message || "")) {
         window.location.replace("/parent/login");
         return;
       }
-      setError(msg);
+      toast.error(err?.message || "Could not load parent portal.", { title: "Load Error" });
     } finally {
-      setLoading(false);
+      setIsLoading(false);
+      setIsFetching(false);
     }
-  }, []);
+  }, [toast]);
 
   useEffect(() => {
-    load(studentId);
-    // Run once on mount; switching children reloads explicitly.
+    loadOverviewData(selectedStudentId, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const kpis = data?.summary_kpis || {};
-  const linked: any[] = data?.linked_students || [];
-  const recent: any[] = data?.recent_exams || [];
+  const activeStudent = portalState?.active_student || null;
+  const linkedStudents: any[] = portalState?.linked_students || [];
+  const summaryKpis = portalState?.summary_kpis || {};
+
+  // Fallback mapping from recent_exams if past-submissions hasn't returned yet
+  const rawSubmissions = useMemo(() => {
+    if (allPastItems.length > 0) return allPastItems;
+    const recent = portalState?.recent_exams || [];
+    return recent
+      .filter((r: any) => r.submission_id)
+      .map((r: any) => ({
+        id: r.submission_id,
+        exam_id: r.exam_id,
+        exam_title: r.title,
+        exam_subject: r.subject,
+        exam_date: r.exam_date,
+        exam_total_marks: r.total_marks,
+        exam_is_published: r.status === "GRADED" ? 1 : 0,
+        exam_lifecycle_status: r.status === "GRADED" ? "PUBLISHED" : "GRADING",
+        exam_status: r.status === "GRADED" ? "PUBLISHED" : "GRADING",
+        is_published: r.status === "GRADED",
+        publication_status: r.status === "GRADED" ? "PUBLISHED" : "UNPUBLISHED",
+        student_name: activeStudent?.full_name,
+        roll_number: activeStudent?.roll_number,
+        total_awarded_marks: r.awarded_marks,
+        max_marks: r.total_marks,
+        percentage: r.percentage,
+        batch_average_pct: r.batch_average_pct,
+        is_document_purged: Boolean(r.is_document_purged),
+        revaluation: r.revaluation_status ? { status: r.revaluation_status } : null,
+      }));
+  }, [allPastItems, portalState?.recent_exams, activeStudent]);
+
+  // Modal states (strictly read-only)
+  const [breakdownModalOpen, setBreakdownModalOpen] = useState(false);
+  const [breakdownSubmission, setBreakdownSubmission] = useState<any>(null);
+  const [isBreakdownLoadingDetails, setIsBreakdownLoadingDetails] = useState(false);
+
+  const [rankingsModalOpen, setRankingsModalOpen] = useState(false);
+  const [rankingsExam, setRankingsExam] = useState<{ id: string; title: string; max_marks?: number } | null>(null);
+  const [rankingsData, setRankingsData] = useState<any[]>([]);
+  const [isRankingsLoading, setIsRankingsLoading] = useState(false);
+
+  const [artifactModalOpen, setArtifactModalOpen] = useState(false);
+  const [artifactModalExam, setArtifactModalExam] = useState<any>(null);
+  const [artifactModalInitialTab, setArtifactModalInitialTab] = useState<"question-paper" | "answer-key">("question-paper");
+
+  const anyModalOpen = breakdownModalOpen || rankingsModalOpen || artifactModalOpen;
+
+  const {
+    activeTab,
+    isTransitioning,
+    isTouchDragging,
+    tabContainerRef,
+    tabTrackRef,
+    tabIndicatorPillRef,
+    handleTabSwitch,
+    handlePortalTouchStart,
+    handlePortalTouchMove,
+    handlePortalTouchEnd,
+  } = usePortalTabSwipe({
+    isModalOpen: anyModalOpen,
+  });
 
   useEffect(() => {
-    if (portalTab !== "results" || visibleCount >= recent.length) return;
-    const el = loadMoreRef.current;
-    if (!el || typeof IntersectionObserver === "undefined") return;
-    const obs = new IntersectionObserver(
+    const onTabSwitchEvent = (e: Event) => {
+      const ce = e as CustomEvent<PortalTab>;
+      if (ce.detail) handleTabSwitch(ce.detail);
+    };
+    window.addEventListener("papergrade:switch-tab", onTabSwitchEvent);
+    return () => window.removeEventListener("papergrade:switch-tab", onTabSwitchEvent);
+  }, [handleTabSwitch]);
+
+  // Past Exams Filter + Pagination State
+  const [searchQuery, setSearchQuery] = useState("");
+  const [examSubjectFilter, setExamSubjectFilter] = useState<string>("ALL");
+  const [examStatusFilter, setExamStatusFilter] = useState<string>("ALL");
+  const [isPastExamsFilterExpanded, setIsPastExamsFilterExpanded] = useState(false);
+
+  const [paginatedPastExams, setPaginatedPastExams] = useState<any[]>([]);
+  const [pastExamsPage, setPastExamsPage] = useState<number>(1);
+  const [pastExamsTotal, setPastExamsTotal] = useState<number>(0);
+  const [hasMorePastExams, setHasMorePastExams] = useState<boolean>(false);
+  const [isPastExamsInitialLoading, setIsPastExamsInitialLoading] = useState<boolean>(false);
+  const [isLoadingMorePastExams, setIsLoadingMorePastExams] = useState<boolean>(false);
+
+  const pastExamsPageRef = useRef<number>(1);
+  const hasMorePastExamsRef = useRef<boolean>(false);
+  const isInitialLoadingRef = useRef<boolean>(false);
+  const isLoadingMoreRef = useRef<boolean>(false);
+  const activeFilterKeyRef = useRef<string>("");
+  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
+
+  const [expandedCardIds, setExpandedCardIds] = useState<Record<string, boolean>>({});
+  const toggleCard = useCallback((id: string) => {
+    setExpandedCardIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  }, []);
+
+  const pastSubmissionsList = useMemo(() => {
+    const list = [...rawSubmissions];
+    list.sort((a, b) => new Date(b.exam_date || 0).getTime() - new Date(a.exam_date || 0).getTime());
+    return list;
+  }, [rawSubmissions]);
+
+  const uniqueExamSubjects = useMemo(() => {
+    const set = new Set<string>();
+    pastSubmissionsList.forEach((s) => {
+      if (s.exam_subject) set.add(s.exam_subject);
+    });
+    return Array.from(set).sort();
+  }, [pastSubmissionsList]);
+
+  const filteredPastSubmissions = useMemo(() => {
+    return pastSubmissionsList.filter((s) => {
+      if (examSubjectFilter !== "ALL" && s.exam_subject !== examSubjectFilter) return false;
+      if (examStatusFilter === "PUBLISHED") {
+        if (s.publication_status !== "PUBLISHED" && !s.is_published) return false;
+      } else if (examStatusFilter === "PENDING") {
+        if (s.publication_status === "PUBLISHED" || s.is_published) return false;
+      }
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase().trim();
+        const title = (s.exam_title || "").toLowerCase();
+        const subj = (s.exam_subject || "").toLowerCase();
+        if (!title.includes(q) && !subj.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [pastSubmissionsList, examSubjectFilter, examStatusFilter, searchQuery]);
+
+  const filteredPastSubmissionsRef = useRef(filteredPastSubmissions);
+  filteredPastSubmissionsRef.current = filteredPastSubmissions;
+
+  useEffect(() => {
+    if (pastSubmissionsList.length > 0 && Object.keys(expandedCardIds).length === 0) {
+      setExpandedCardIds({ [pastSubmissionsList[0].id]: true });
+    }
+  }, [pastSubmissionsList, expandedCardIds]);
+
+  const handleToggleAllCards = useCallback(() => {
+    const allOpen =
+      paginatedPastExams.length > 0 && paginatedPastExams.every((s) => Boolean(expandedCardIds[s.id]));
+    if (allOpen) {
+      setExpandedCardIds({});
+    } else {
+      const next: Record<string, boolean> = {};
+      paginatedPastExams.forEach((s) => {
+        next[s.id] = true;
+      });
+      setExpandedCardIds(next);
+    }
+  }, [paginatedPastExams, expandedCardIds]);
+
+  const fetchPastExamsPage = useCallback(
+    async (pageToFetch: number, isReset: boolean = false) => {
+      if (isReset) {
+        setIsPastExamsInitialLoading(true);
+        isInitialLoadingRef.current = true;
+      } else {
+        if (isLoadingMoreRef.current) return;
+        setIsLoadingMorePastExams(true);
+        isLoadingMoreRef.current = true;
+      }
+
+      try {
+        const res = await api.getParentPastSubmissions({
+          studentId: selectedStudentId,
+          page: pageToFetch,
+          limit: PAST_EXAMS_BATCH_SIZE,
+          search: searchQuery,
+          subject: examSubjectFilter,
+          status: examStatusFilter,
+        });
+
+        if (res && Array.isArray(res.items)) {
+          if (pageToFetch === 1) {
+            setPaginatedPastExams(res.items);
+          } else {
+            setPaginatedPastExams((prev) => {
+              const existingIds = new Set(prev.map((i) => i.id));
+              const fresh = res.items.filter((i: any) => !existingIds.has(i.id));
+              return [...prev, ...fresh];
+            });
+          }
+          const totalCount = typeof res.total === "number" ? res.total : res.items.length;
+          setPastExamsTotal(totalCount);
+          const hasMore = Boolean(res.has_more);
+          setHasMorePastExams(hasMore);
+          hasMorePastExamsRef.current = hasMore;
+          setPastExamsPage(pageToFetch);
+          pastExamsPageRef.current = pageToFetch;
+          return;
+        }
+      } catch (err) {
+        console.warn("API parent past submissions fetch failed, falling back to local slice", err);
+      } finally {
+        if (isReset) {
+          setIsPastExamsInitialLoading(false);
+          isInitialLoadingRef.current = false;
+        } else {
+          setIsLoadingMorePastExams(false);
+          isLoadingMoreRef.current = false;
+        }
+      }
+
+      const localSubs = filteredPastSubmissionsRef.current || [];
+      const offset = (pageToFetch - 1) * PAST_EXAMS_BATCH_SIZE;
+      const slice = localSubs.slice(offset, offset + PAST_EXAMS_BATCH_SIZE);
+      if (pageToFetch === 1) {
+        setPaginatedPastExams(slice);
+      } else {
+        setPaginatedPastExams((prev) => {
+          const existingIds = new Set(prev.map((i) => i.id));
+          const fresh = slice.filter((i: any) => !existingIds.has(i.id));
+          return [...prev, ...fresh];
+        });
+      }
+      setPastExamsTotal(localSubs.length);
+      const hasMore = offset + slice.length < localSubs.length;
+      setHasMorePastExams(hasMore);
+      hasMorePastExamsRef.current = hasMore;
+      setPastExamsPage(pageToFetch);
+      pastExamsPageRef.current = pageToFetch;
+    },
+    [selectedStudentId, searchQuery, examSubjectFilter, examStatusFilter]
+  );
+
+  useEffect(() => {
+    if (activeTab !== "exams") return;
+
+    const filterKey = `${selectedStudentId || ""}|${searchQuery.trim().toLowerCase()}|${examSubjectFilter}|${examStatusFilter}`;
+    if (activeFilterKeyRef.current === filterKey && paginatedPastExams.length > 0) {
+      return;
+    }
+    activeFilterKeyRef.current = filterKey;
+
+    const timer = setTimeout(() => {
+      fetchPastExamsPage(1, true);
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [activeTab, selectedStudentId, searchQuery, examSubjectFilter, examStatusFilter, fetchPastExamsPage, paginatedPastExams.length]);
+
+  useEffect(() => {
+    if (activeTab !== "exams") return;
+    const node = loadMoreSentinelRef.current;
+    if (!node || typeof IntersectionObserver === "undefined") return;
+
+    const observer = new IntersectionObserver(
       (entries) => {
-        if (entries[0]?.isIntersecting) {
-          setVisibleCount((c) => Math.min(recent.length, c + 10));
+        const first = entries[0];
+        if (
+          first.isIntersecting &&
+          hasMorePastExamsRef.current &&
+          !isLoadingMoreRef.current &&
+          !isInitialLoadingRef.current
+        ) {
+          fetchPastExamsPage(pastExamsPageRef.current + 1, false);
         }
       },
-      { rootMargin: "120px" }
+      { root: null, rootMargin: "400px", threshold: 0 }
     );
-    obs.observe(el);
-    return () => obs.disconnect();
-  }, [portalTab, visibleCount, recent.length]);
-  const trends: any[] = data?.subject_trends || [];
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [activeTab, fetchPastExamsPage, paginatedPastExams.length]);
 
-  const averageText = useMemo(
-    () => (kpis.overall_average_pct != null ? `${Number(kpis.overall_average_pct).toFixed(1)}%` : "—"),
-    [kpis.overall_average_pct]
+  // Modal Handlers
+  const handleOpenRankingsModal = useCallback(async (sub: any) => {
+    const examId = sub.exam_id;
+    const examTitle = sub.exam_title || sub.title || "Exam";
+    const maxMarks = sub.max_marks || sub.exam_total_marks || 25;
+
+    setRankingsExam({ id: examId, title: examTitle, max_marks: maxMarks });
+    setRankingsModalOpen(true);
+    setIsRankingsLoading(true);
+
+    try {
+      const res = await api.getExamRankings(examId);
+      if (res && Array.isArray(res.rankings) && res.is_published !== false) {
+        setRankingsData(res.rankings);
+      } else {
+        setRankingsData([]);
+      }
+    } catch {
+      setRankingsData([]);
+    } finally {
+      setIsRankingsLoading(false);
+    }
+  }, []);
+
+  const handleOpenBreakdownModal = useCallback(async (sub: any) => {
+    setBreakdownSubmission(sub);
+    setBreakdownModalOpen(true);
+
+    const hasDetailsAlready = Boolean(
+      sub.answers &&
+      sub.answers.length > 0 &&
+      sub.answers.some((a: any) => (a.criterion_scores && a.criterion_scores.length > 0) || a.question_text)
+    );
+    setIsBreakdownLoadingDetails(!hasDetailsAlready);
+
+    try {
+      const details = await api.getSubmission(sub.id);
+      if (details && details.answers) {
+        setBreakdownSubmission((prev: any) => ({
+          ...prev,
+          ...details,
+          answers: details.answers,
+        }));
+      }
+    } finally {
+      setIsBreakdownLoadingDetails(false);
+    }
+  }, []);
+
+  const handleOpenArtifacts = useCallback((sub: any) => {
+    setArtifactModalExam({
+      id: sub.exam_id,
+      title: sub.exam_title || "Examination",
+      subject: sub.exam_subject,
+      exam_date: sub.exam_date,
+      has_question_paper: sub.has_question_paper ?? true,
+      has_answer_key: sub.has_answer_key ?? true,
+      is_document_purged: sub.is_document_purged,
+    });
+    setArtifactModalInitialTab("question-paper");
+    setArtifactModalOpen(true);
+  }, []);
+
+  // Academic Summary KPIs
+  const isColdLoading = isLoading && !portalState;
+  const totalSubmissionsCount = summaryKpis.exams_submitted ?? pastSubmissionsList.length;
+  const publishedSubmissions = pastSubmissionsList.filter(
+    (s) => s.publication_status === "PUBLISHED" || s.is_published
   );
-  const batchAverageText = useMemo(
-    () => (kpis.batch_average_pct != null ? `${Number(kpis.batch_average_pct).toFixed(1)}%` : "—"),
-    [kpis.batch_average_pct]
-  );
+  const avgPercentage =
+    summaryKpis.overall_average_pct != null
+      ? Number(summaryKpis.overall_average_pct).toFixed(1)
+      : publishedSubmissions.length > 0
+      ? (
+          publishedSubmissions.reduce((acc, s) => acc + (Number(s.percentage) || 0), 0) /
+          publishedSubmissions.length
+        ).toFixed(1)
+      : null;
+  const activeRevalsCount = revalItems.filter(
+    (r) => r.status === "SUBMITTED" || r.status === "UNDER_REVIEW"
+  ).length;
 
-  const handleSignOut = () => {
-    api.logout();
-    window.location.replace("/parent/login");
-  };
-
-  const handleChildChange = (value: string) => {
-    setStudentId(value);
-    load(value);
+  const handleSwitchChild = (sid: string) => {
+    if (sid === selectedStudentId) return;
+    setSelectedStudentId(sid);
+    setExpandedCardIds({});
+    setPaginatedPastExams([]);
+    activeFilterKeyRef.current = "";
+    loadOverviewData(sid, false);
   };
 
   return (
-    <div className="max-w-4xl mx-auto px-4 sm:px-6 py-6 sm:py-9 space-y-5">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2 text-[11px] font-mono uppercase tracking-wider text-ink-muted font-semibold">
-            <GraduationCap className="h-3.5 w-3.5" />
-            <span>Parent Portal</span>
-          </div>
-          <div className="flex items-center gap-2.5 mt-1 min-w-0">
-            <PersonAvatar
-              name={data?.active_student?.full_name}
-              src={data?.active_student?.avatar_url}
-              size={38}
-            />
-            <h1 className="notion-heading-2 text-xl sm:text-2xl text-ink truncate">
-              {data?.active_student?.full_name || "Your child's results"}
-            </h1>
-          </div>
-          <p className="text-xs text-ink-muted mt-2">
-            {[data?.active_student?.batch_name, data?.active_student?.branch_name].filter(Boolean).join(" · ") ||
-              "Read-only academic view"}
-            {userName ? ` · ${userName}` : ""}
-          </p>
-        </div>
-      </div>
+    <div className="min-h-screen bg-canvas-soft text-ink relative">
+      <RefetchProgressLine isFetching={isFetching} />
 
-      {linked.length > 1 && (
-        <div className="flex items-center gap-2 overflow-x-auto pb-0.5 -mx-1 px-1">
-          {linked.map((s: any) => {
-            const isActive = (studentId || data?.active_student?.id) === s.id;
-            return (
-              <button
-                key={s.id}
-                type="button"
-                onClick={() => handleChildChange(s.id)}
-                className={`inline-flex items-center gap-2 rounded-full border px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
-                  isActive
-                    ? "border-primary bg-primary/5 text-ink"
-                    : "border-hairline bg-surface text-ink-secondary hover:text-ink"
-                }`}
-              >
-                <PersonAvatar name={s.full_name} src={s.avatar_url} size={22} />
-                <span>{s.full_name}</span>
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {/* PWA / alert banner */}
-      {showInstallCard && permission !== "granted" && (
-        <div className="rounded-lg border border-hairline bg-surface p-3.5 flex items-start gap-3">
-          <div className="h-8 w-8 rounded-full bg-primary/10 border border-primary/20 flex items-center justify-center text-primary shrink-0">
-            <BellRing className="h-4 w-4" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <p className="text-xs font-semibold text-ink">Get instant marks on your phone</p>
-            <p className="text-[11px] text-ink-muted leading-relaxed mt-0.5">
-              Install PaperGrade on your home screen and enable alerts so you know the moment a result is published.
-            </p>
-            <button
-              type="button"
-              onClick={() => requestPermission()}
-              className="mt-2 text-[11px] font-semibold text-primary hover:underline"
-            >
-              Enable alerts
-            </button>
-          </div>
-          <button type="button" onClick={() => setShowInstallCard(false)} className="p-1 text-ink-faint hover:text-ink" aria-label="Dismiss">
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
-
-      {error && (
-        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700 dark:border-[#4a2222] dark:bg-[#2a1313] dark:text-[#f28b82] flex items-center gap-2">
-          <AlertTriangle className="h-4 w-4 shrink-0" />
-          <span className="flex-1">{error}</span>
-          <button type="button" onClick={() => load(studentId)} className="font-semibold hover:underline">
-            Retry
-          </button>
-        </div>
-      )}
-
-      {/* 3-Tab Sliding Pill Switcher (Notion Design Theme) */}
-      <div className="relative grid grid-cols-3 rounded-lg border border-hairline bg-canvas-soft p-1">
-        <div
-          className="absolute top-1 bottom-1 left-1 w-[calc((100%-0.5rem)/3)] rounded-md bg-surface border border-hairline shadow-xs transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
-          style={{ transform: `translate3d(${tabIndex * 100}%, 0, 0)` }}
-          aria-hidden="true"
-        />
-        {(
-          [
-            { id: "overview", label: "Overview" },
-            { id: "results", label: "Results" },
-            { id: "analytics", label: "Analytics" },
-          ] as const
-        ).map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => selectTab(t.id)}
-            className={`relative z-10 py-1.5 text-xs font-medium text-center transition-colors ${
-              portalTab === t.id ? "text-ink font-semibold" : "text-ink-muted hover:text-ink"
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
-
-      {/* Swipeable 3-Pane Horizontal Track */}
-      <div
-        className="overflow-hidden"
-        onTouchStart={handleTouchStart}
-        onTouchEnd={handleTouchEnd}
-      >
-        <div
-          className="flex w-[300%] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform items-start"
-          style={{ transform: `translate3d(-${tabIndex * 33.333333}%, 0, 0)` }}
-        >
-          {/* PANE 1: OVERVIEW */}
-          <div className={`w-1/3 shrink-0 space-y-4 pr-1 ${portalTab !== "overview" ? "max-h-0 overflow-hidden" : ""}`}>
-
-      {/* KPI strip */}
-      <NumberFlowGroup>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-          <div className="notion-card rounded-lg p-3.5">
-            <p className="text-[11px] text-ink-muted font-medium">Overall average</p>
-            <p className="font-mono tabular-nums text-lg font-semibold text-ink mt-1">
-              {kpis.average_pct != null ? (
-                <AnimatedNumber value={Number(kpis.average_pct)} format={{ maximumFractionDigits: 1 }} suffix="%" />
-              ) : (
-                "—"
+      <div className="max-w-5xl mx-auto space-y-6 sm:space-y-8 pt-5 sm:pt-8 pb-20 px-4 sm:px-6 cascade-group overflow-x-hidden relative">
+        {/* 1. Profile Header (Read-Only Parent View) */}
+        <StudentProfileHeader
+          user={activeStudent}
+          isLoading={isColdLoading}
+          readOnly={true}
+          eyebrow="Parent Workspace • Read-Only"
+          extraContent={
+            <>
+              {activeStudent?.batch_name && (
+                <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                  <span className="text-ink-faint">•</span>
+                  <span>{activeStudent.batch_name}</span>
+                </span>
               )}
-            </p>
-            <p className="text-[10.5px] text-ink-muted mt-0.5">Batch {batchAverageText}</p>
-          </div>
-          <div className="notion-card rounded-lg p-3.5">
-            <p className="text-[11px] text-ink-muted font-medium">Tests submitted</p>
-            <p className="font-mono tabular-nums text-lg font-semibold text-ink mt-1">
-              {loading && !data ? "—" : <AnimatedNumber value={Number(kpis.exams_submitted ?? 0)} />}
-            </p>
-            <p className="text-[10.5px] text-ink-muted mt-0.5">of {kpis.exams_conducted ?? 0} conducted</p>
-          </div>
-          <div className="notion-card rounded-lg p-3.5">
-            <p className="text-[11px] text-ink-muted font-medium">Tests missed</p>
-            <p
-              className={`font-mono tabular-nums text-lg font-semibold mt-1 ${
-                (kpis.exams_missed || 0) > 0 ? "text-rose-600 dark:text-rose-400" : "text-ink"
-              }`}
-            >
-              {loading && !data ? "—" : <AnimatedNumber value={Number(kpis.exams_missed ?? 0)} />}
-            </p>
-            <p className="text-[10.5px] text-ink-muted mt-0.5">within published exams</p>
-          </div>
-          <div className="notion-card rounded-lg p-3.5">
-            <p className="text-[11px] text-ink-muted font-medium">Subjects tracked</p>
-            <p className="font-mono tabular-nums text-lg font-semibold text-ink mt-1">
-              <AnimatedNumber value={trends.length} />
-            </p>
-            <p className="text-[10.5px] text-ink-muted mt-0.5">published so far</p>
-          </div>
-        </div>
-      </NumberFlowGroup>
-
-      {/* Subject trends */}
-      {trends.length > 0 && (
-        <div className="notion-card rounded-lg p-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-xs font-semibold text-ink">Subject-wise performance</h2>
-            <span className="text-[10.5px] text-ink-muted">Child vs batch average</span>
-          </div>
-          <div className="space-y-2.5">
-            {trends.map((trend: any) => {
-              const latest = [...(trend.points || [])].reverse().find((p: any) => p.student_pct != null);
-              return (
-                <div key={trend.subject} className="space-y-1">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-ink font-medium truncate">{trend.subject}</span>
-                    <span className="font-mono tabular-nums text-ink-secondary shrink-0">
-                      {latest?.student_pct != null ? `${Number(latest.student_pct).toFixed(1)}%` : "—"}
-                      {latest?.batch_avg_pct != null && (
-                        <span className="text-ink-faint"> · batch {Number(latest.batch_avg_pct).toFixed(1)}%</span>
-                      )}
-                    </span>
-                  </div>
-                  <ScoreBar value={latest?.student_pct} max={100} />
-                </div>
-              );
-            })}
-            {visibleCount < recent.length && (
-              <div
-                ref={loadMoreRef}
-                className="py-3 text-center text-[11px] text-ink-muted"
-              >
-                Loading more results…
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* PANE 2: RESULTS */}
-      </div>
-      <div className={`w-1/3 shrink-0 space-y-4 px-0.5 ${portalTab !== "results" ? "max-h-0 overflow-hidden" : ""}`}>
-      {/* Published exams */}
-      <div className="notion-card rounded-lg p-4 space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-xs font-semibold text-ink">Published exams</h2>
-          {loading && <Loader2 className="h-3.5 w-3.5 animate-spin text-ink-muted" />}
-        </div>
-
-        {loading && !data ? (
-          <div className="space-y-2">
-            {[1, 2, 3].map((i) => (
-              <div key={i} className="h-16 rounded-md border border-hairline bg-canvas-soft animate-pulse" />
-            ))}
-          </div>
-        ) : recent.length === 0 ? (
-          <div className="py-8 text-center space-y-1">
-            <p className="text-xs font-semibold text-ink">No published results yet</p>
-            <p className="text-[11px] text-ink-muted">
-              Marks appear here as soon as the branch publishes an exam.
-            </p>
-          </div>
-        ) : (
-          <div className="divide-y divide-hairline">
-            {recent.slice(0, visibleCount).map((exam: any) => {
-              const clickable = Boolean(exam.submission_id) && exam.status === "GRADED";
-              const pct = exam.percentage != null ? Number(exam.percentage) : null;
-              const days = exam.retention_expires_at
-                ? Math.max(
-                    0,
-                    Math.ceil((new Date(exam.retention_expires_at).getTime() - Date.now()) / 86_400_000)
-                  )
-                : null;
-
-              const body = (
-                <div className="flex items-center justify-between gap-3 py-3">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-xs font-semibold text-ink truncate">{exam.title}</span>
-                      <span
-                        className={`text-[10px] font-medium px-1.5 py-0.5 rounded-full border border-hairline ${
-                          exam.status === "GRADED"
-                            ? "text-emerald-700 dark:text-emerald-300 bg-emerald-50/60 dark:bg-[#10241a]"
-                            : exam.status === "MISSED"
-                            ? "text-rose-700 dark:text-rose-300 bg-rose-50/60 dark:bg-[#2a1313]"
-                            : "text-ink-secondary bg-canvas-soft"
-                        }`}
-                      >
-                        {exam.status === "GRADED" ? "Graded" : exam.status === "MISSED" ? "Missed" : "Pending"}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-ink-muted mt-0.5 truncate">
-                      {exam.subject}
-                      {formatExamDate(exam.exam_date) ? ` · ${formatExamDate(exam.exam_date)}` : ""}
-                    </p>
-                    {days != null && !exam.is_document_purged && (
-                      <p className="text-[10.5px] text-amber-700 dark:text-amber-400 mt-0.5">
-                        Checked paper available for {days} more {days === 1 ? "day" : "days"}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="text-right shrink-0">
-                    {pct != null ? (
-                      <>
-                        <div className="font-mono tabular-nums text-sm font-semibold text-ink">
-                          {exam.awarded_marks != null ? Number(exam.awarded_marks).toFixed(1) : "—"}
-                          <span className="text-ink-muted font-normal text-[11px]"> / {exam.total_marks}</span>
-                        </div>
-                        <div className="font-mono tabular-nums text-[11px] text-ink-muted">{pct.toFixed(1)}%</div>
-                        {exam.batch_average_pct != null && (
-                          <div className="text-[10.5px] text-ink-faint">batch {Number(exam.batch_average_pct).toFixed(1)}%</div>
-                        )}
-                      </>
-                    ) : (
-                      <span className="text-[11px] text-ink-muted">—</span>
-                    )}
-                  </div>
-
-                  {clickable && <ChevronRight className="h-4 w-4 text-ink-faint shrink-0" />}
-                </div>
-              );
-
-              return clickable ? (
-                <Link key={exam.exam_id} href={`/parent/submissions/${exam.submission_id}`} className="block hover:bg-canvas-soft/60 transition-colors -mx-2 px-2 rounded-md">
-                  {body}
-                </Link>
-              ) : (
-                <div key={exam.exam_id}>{body}</div>
-              );
-            })}
-            {visibleCount < recent.length && (
-              <div
-                ref={loadMoreRef}
-                className="py-3 text-center text-[11px] text-ink-muted"
-              >
-                Loading more results…
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-
-      <div className="rounded-lg border border-hairline bg-canvas-soft p-3.5 text-[11px] text-ink-muted flex items-start gap-2">
-        <Download className="h-3.5 w-3.5 shrink-0 mt-0.5" />
-        <p className="leading-relaxed">
-          Parent access is read-only. Revaluation requests and uploads remain with the student account.
-          Checked papers are removed 15 days after publication; marks stay in the academic record.
-        </p>
-      </div>
-          </div>
-
-          {/* PANE 3: ANALYTICS */}
-          <div className={`w-1/3 shrink-0 space-y-4 pl-1 ${portalTab !== "analytics" ? "max-h-0 overflow-hidden" : ""}`}>
-            {analyticsError && (
-              <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700 dark:border-[#4a2222] dark:bg-[#2a1313] dark:text-[#f28b82]">
-                {analyticsError}
-              </div>
-            )}
-            {parentAi && (
-              <div className="notion-card rounded-lg p-4 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-primary">AI Briefing</span>
-                  <div className="inline-flex rounded-md border border-hairline bg-canvas-soft p-0.5 gap-0.5">
-                    {(
-                      [
-                        { id: "en", label: "EN" },
-                        { id: "hi", label: "हिं" },
-                        { id: "mr", label: "मरा" },
-                      ] as const
-                    ).map((l) => (
-                      <button
-                        key={l.id}
-                        type="button"
-                        onClick={() => setParentLang(l.id)}
-                        className={`px-2 py-0.5 rounded text-[11px] font-medium transition-colors ${
-                          parentLang === l.id ? "bg-surface text-ink shadow-xs" : "text-ink-muted hover:text-ink"
-                        }`}
-                      >
-                        {l.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <p className="text-sm font-semibold text-ink">{parentAi.headline}</p>
-                <ul className="text-xs text-ink-secondary space-y-1 list-disc pl-4">
-                  {(parentAi.bullets || []).map((b: string, i: number) => (
-                    <li key={i}>{b}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <div className="notion-card rounded-lg p-4 space-y-2">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-xs font-semibold text-ink">Child vs. Batch Average</h2>
-                  {parentAnalytics?.pulse && (
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
-                        parentAnalytics.pulse === "IMPROVING"
-                          ? "bg-emerald-500/10 text-emerald-600"
-                          : parentAnalytics.pulse === "NEEDS_ATTENTION"
-                          ? "bg-rose-500/10 text-rose-600"
-                          : "bg-primary/10 text-primary"
+              {linkedStudents.length > 1 && (
+                <div className="flex flex-wrap items-center gap-1.5 ml-0 sm:ml-2 mt-1 sm:mt-0">
+                  {linkedStudents.map((child: any) => (
+                    <button
+                      key={child.id}
+                      type="button"
+                      onClick={() => handleSwitchChild(child.id)}
+                      className={`px-2 py-0.5 rounded-full text-[11px] font-medium border transition-colors cursor-pointer ${
+                        child.id === activeStudent?.id
+                          ? "bg-primary text-white border-primary"
+                          : "bg-surface text-ink-secondary border-hairline hover:text-ink"
                       }`}
                     >
-                      {parentAnalytics.pulse.replace("_", " ")}
-                    </span>
+                      {child.full_name}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </>
+          }
+        />
+
+        {/* 2. Portal Top Navigation Switcher */}
+        <div className="relative grid grid-cols-2 p-1 rounded-lg bg-canvas-soft border border-hairline w-full sm:w-96 select-none">
+          <span
+            ref={tabIndicatorPillRef}
+            aria-hidden="true"
+            className="absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-[7px] bg-surface border border-hairline pointer-events-none will-change-transform"
+            style={{
+              transform: activeTab === "dashboard" ? "translate3d(0%, 0, 0)" : "translate3d(100%, 0, 0)",
+              transition: isTouchDragging ? "none" : "transform 280ms cubic-bezier(0.2, 0.8, 0.25, 1)",
+            }}
+          />
+
+          <button
+            type="button"
+            onClick={() => handleTabSwitch("dashboard")}
+            className={`relative z-10 inline-flex items-center justify-center gap-1.5 py-1.5 rounded-[7px] text-xs transition-colors duration-150 cursor-pointer ${
+              activeTab === "dashboard"
+                ? "font-semibold text-ink"
+                : "font-medium text-ink-muted hover:text-ink"
+            }`}
+          >
+            <Layers className={`h-3.5 w-3.5 transition-colors ${activeTab === "dashboard" ? "text-primary" : "text-ink-muted"}`} />
+            <span>Overview</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleTabSwitch("exams")}
+            className={`relative z-10 inline-flex items-center justify-center gap-1.5 py-1.5 rounded-[7px] text-xs transition-colors duration-150 cursor-pointer ${
+              activeTab === "exams"
+                ? "font-semibold text-ink"
+                : "font-medium text-ink-muted hover:text-ink"
+            }`}
+          >
+            <BookOpen className={`h-3.5 w-3.5 transition-colors ${activeTab === "exams" ? "text-primary" : "text-ink-muted"}`} />
+            <span>Past Exams</span>
+            <span
+              className={`text-[10.5px] font-mono tabular-nums px-1.5 py-0.2 rounded-xs border transition-colors ${
+                activeTab === "exams"
+                  ? "bg-canvas-soft border-hairline text-ink font-semibold"
+                  : "bg-surface/60 border-hairline/50 text-ink-muted"
+              }`}
+            >
+              {pastSubmissionsList.length}
+            </span>
+          </button>
+        </div>
+
+        {/* 3. 2-Pane Connected Touch Track */}
+        <div
+          ref={tabContainerRef}
+          className="w-full overflow-hidden"
+          style={{ touchAction: "pan-y" }}
+          onTouchStart={handlePortalTouchStart}
+          onTouchMove={handlePortalTouchMove}
+          onTouchEnd={handlePortalTouchEnd}
+          onTouchCancel={handlePortalTouchEnd}
+        >
+          <div
+            ref={tabTrackRef}
+            className="flex items-start w-[200%] will-change-transform"
+            style={{
+              transform: activeTab === "dashboard" ? "translate3d(0%, 0, 0)" : "translate3d(-50%, 0, 0)",
+              transition: isTouchDragging ? "none" : "transform 280ms cubic-bezier(0.2, 0.8, 0.25, 1)",
+            }}
+          >
+            {/* Pane 0: Overview */}
+            <div
+              className={`w-1/2 shrink-0 min-w-0 space-y-8 px-0.5 ${
+                activeTab === "dashboard"
+                  ? "block opacity-100"
+                  : isTouchDragging || isTransitioning
+                  ? "block opacity-100"
+                  : "h-0 max-h-0 overflow-hidden opacity-0 pointer-events-none"
+              }`}
+            >
+              {/* Push Notification Banner */}
+              <StudentNotificationBanner />
+
+              {/* Academic Snapshot */}
+              <section className="space-y-3">
+                <StudentSectionHeader
+                  title="Academic Snapshot"
+                  subtitle="Overall submission record and published score summary."
+                />
+                <StudentAcademicCounters
+                  totalSubmissionsCount={totalSubmissionsCount}
+                  publishedCount={publishedSubmissions.length}
+                  avgPercentage={avgPercentage}
+                  activeRevalsCount={activeRevalsCount}
+                  isLoading={isColdLoading}
+                />
+              </section>
+
+              {/* Performance Trajectory */}
+              <section className="space-y-3">
+                <StudentSectionHeader
+                  title="Performance Trajectory"
+                  subtitle="Exam-by-exam score progression across evaluated subjects."
+                  actionLabel="Detailed Analytics"
+                  onAction={() =>
+                    router.push(
+                      selectedStudentId
+                        ? `/parent/analytics?student_id=${encodeURIComponent(selectedStudentId)}`
+                        : "/parent/analytics"
+                    )
+                  }
+                />
+                <StudentMarksTrajectory submissions={pastSubmissionsList} />
+              </section>
+
+              {/* Recent Submissions Preview */}
+              <section className="space-y-3">
+                <StudentSectionHeader
+                  title="Recent Submissions"
+                  subtitle="Review graded answer scripts, step-marking summaries, and revaluations."
+                  count={pastSubmissionsList.length}
+                  countLabel={pastSubmissionsList.length === 1 ? "Paper" : "Papers"}
+                  actionLabel={pastSubmissionsList.length > 0 ? "View All" : undefined}
+                  onAction={
+                    pastSubmissionsList.length > 0
+                      ? () => handleTabSwitch("exams", true)
+                      : undefined
+                  }
+                />
+
+                {isColdLoading ? (
+                  <PastExamsCardsSkeleton count={1} />
+                ) : pastSubmissionsList.length === 0 ? (
+                  <div className="notion-card p-6 sm:p-8 text-center space-y-2">
+                    <FileText className="h-7 w-7 text-ink-faint mx-auto" />
+                    <h3 className="text-sm font-semibold text-ink">No past exam submissions</h3>
+                    <p className="text-xs text-ink-muted max-w-sm mx-auto">
+                      Evaluated answer sheets and published marks will appear here once released by faculty.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-1 gap-3">
+                      {pastSubmissionsList.slice(0, 2).map((sub, idx) => (
+                        <PastExamCard
+                          key={sub.id}
+                          sub={sub}
+                          idx={idx}
+                          isExpanded={Boolean(expandedCardIds[sub.id])}
+                          onToggle={toggleCard}
+                          onOpenBreakdown={handleOpenBreakdownModal}
+                          onOpenRankings={handleOpenRankingsModal}
+                          onOpenArtifacts={handleOpenArtifacts}
+                          readOnly={true}
+                          submissionHrefPrefix="/parent/submissions"
+                          revalHref="/parent/revaluation"
+                        />
+                      ))}
+                    </div>
+
+                    {pastSubmissionsList.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => handleTabSwitch("exams", true)}
+                        className="notion-btn-utility w-full justify-center py-2.5 text-xs"
+                      >
+                        <BookOpen className="h-3.5 w-3.5 text-primary shrink-0" />
+                        <span>
+                          Browse All {pastSubmissionsList.length}{" "}
+                          {pastSubmissionsList.length === 1 ? "Past Exam" : "Past Exams"} →
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </section>
+
+              {/* Help & Support (Read-Only) */}
+              <section className="space-y-3">
+                <StudentSectionHeader
+                  title="Help & Support"
+                  subtitle="User guides and evaluation policies."
+                />
+                <StudentSupportCard readOnly={true} />
+              </section>
+            </div>
+
+            {/* Pane 1: Dedicated Past Exams */}
+            <div
+              className={`w-1/2 shrink-0 min-w-0 space-y-5 px-0.5 ${
+                activeTab === "exams"
+                  ? "block opacity-100"
+                  : isTouchDragging || isTransitioning
+                  ? "block opacity-100"
+                  : "h-0 max-h-0 overflow-hidden opacity-0 pointer-events-none"
+              }`}
+            >
+              <StudentSectionHeader
+                title="Past Exam Submissions"
+                subtitle="Search by title or subject, inspect graded PDFs, and check official answer keys."
+                count={pastExamsTotal}
+                countLabel={pastExamsTotal === 1 ? "Paper" : "Papers"}
+              />
+
+              <PastExamsToolbar
+                searchQuery={searchQuery}
+                onSearchChange={setSearchQuery}
+                examSubjectFilter={examSubjectFilter}
+                onSubjectFilterChange={setExamSubjectFilter}
+                examStatusFilter={examStatusFilter}
+                onStatusFilterChange={setExamStatusFilter}
+                uniqueExamSubjects={uniqueExamSubjects}
+                isFilterExpanded={isPastExamsFilterExpanded}
+                onToggleFilterExpanded={() => setIsPastExamsFilterExpanded((prev) => !prev)}
+                loadedCount={paginatedPastExams.length}
+                totalCount={pastExamsTotal}
+                onToggleAllCards={handleToggleAllCards}
+                onResetFilters={() => {
+                  setSearchQuery("");
+                  setExamSubjectFilter("ALL");
+                  setExamStatusFilter("ALL");
+                }}
+              />
+
+              {isPastExamsInitialLoading ? (
+                <PastExamsCardsSkeleton count={3} />
+              ) : paginatedPastExams.length === 0 ? (
+                <div className="notion-card p-10 text-center space-y-3">
+                  <FileText className="h-9 w-9 text-ink-faint mx-auto" />
+                  <div className="space-y-1">
+                    <h3 className="text-sm font-semibold text-ink">
+                      {pastExamsTotal === 0
+                        ? "No exam submissions found"
+                        : "No matching exams found"}
+                    </h3>
+                    <p className="text-xs text-ink-muted max-w-md mx-auto">
+                      {pastExamsTotal === 0
+                        ? "Evaluated answer sheets, AI assessments, and faculty remarks will appear here once published."
+                        : `No past exams matched "${searchQuery || examSubjectFilter || examStatusFilter}". Try adjusting or clearing your filters.`}
+                    </p>
+                  </div>
+                  {pastExamsTotal > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchQuery("");
+                        setExamSubjectFilter("ALL");
+                        setExamStatusFilter("ALL");
+                      }}
+                      className="notion-btn-utility mx-auto"
+                    >
+                      Reset all filters
+                    </button>
                   )}
                 </div>
-                {portalTab === "analytics" && (
-                  <TrajectoryLineChart
-                    data={parentAnalytics?.trajectory || []}
-                    showBatchAverage
-                  />
-                )}
-              </div>
+              ) : (
+                <>
+                  <div className="space-y-3">
+                    {paginatedPastExams.map((sub, idx) => (
+                      <PastExamCard
+                        key={sub.id}
+                        sub={sub}
+                        idx={idx}
+                        isExpanded={Boolean(expandedCardIds[sub.id])}
+                        onToggle={toggleCard}
+                        onOpenBreakdown={handleOpenBreakdownModal}
+                        onOpenRankings={handleOpenRankingsModal}
+                        onOpenArtifacts={handleOpenArtifacts}
+                        readOnly={true}
+                        submissionHrefPrefix="/parent/submissions"
+                        revalHref="/parent/revaluation"
+                      />
+                    ))}
+                  </div>
 
-              <div className="notion-card rounded-lg p-4 space-y-2">
-                <h2 className="text-xs font-semibold text-ink">Where Marks Were Lost</h2>
-                {portalTab === "analytics" && (
-                  <LostMarksBarChart data={parentAnalytics?.root_cause_bars || []} />
-                )}
-              </div>
+                  <div
+                    ref={loadMoreSentinelRef}
+                    className="py-4 flex flex-col items-center justify-center min-h-[50px]"
+                  >
+                    {isLoadingMorePastExams ? (
+                      <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-md bg-surface border border-hairline text-xs font-medium text-ink-muted animate-in fade-in duration-200">
+                        <RefreshCw className="h-3.5 w-3.5 animate-spin text-primary" />
+                        <span>Loading next exams...</span>
+                      </div>
+                    ) : hasMorePastExams ? (
+                      <button
+                        type="button"
+                        onClick={() => fetchPastExamsPage(pastExamsPageRef.current + 1, false)}
+                        className="notion-btn-utility px-4 py-2 text-xs select-none"
+                      >
+                        <span>Load More Exams</span>
+                        {pastExamsTotal > paginatedPastExams.length && (
+                          <span className="text-[11px] font-mono tabular-nums text-ink-muted">
+                            ({pastExamsTotal - paginatedPastExams.length} remaining)
+                          </span>
+                        )}
+                        <ChevronDown className="h-3.5 w-3.5 text-ink-muted" />
+                      </button>
+                    ) : paginatedPastExams.length > 0 ? (
+                      <span className="text-[11px] font-mono text-ink-faint select-none">
+                        All {pastExamsTotal} past exams loaded
+                      </span>
+                    ) : null}
+                  </div>
+                </>
+              )}
+
+              <section className="space-y-3 pt-2">
+                <StudentSectionHeader
+                  title="Help & Support"
+                  subtitle="User guides and evaluation policies."
+                />
+                <StudentSupportCard readOnly={true} />
+              </section>
             </div>
           </div>
         </div>
+
+        {/* Modals (Read-Only) */}
+        <StudentQuestionBreakdownModal
+          isOpen={breakdownModalOpen}
+          onClose={() => setBreakdownModalOpen(false)}
+          submission={breakdownSubmission}
+          isLoadingDetails={isBreakdownLoadingDetails}
+          onOpenRankings={handleOpenRankingsModal}
+        />
+
+        <StudentRankingsModal
+          isOpen={rankingsModalOpen}
+          onClose={() => setRankingsModalOpen(false)}
+          exam={rankingsExam}
+          rankingsData={rankingsData}
+          isLoading={isRankingsLoading}
+          currentStudentRoll={activeStudent?.roll_number}
+          currentStudentId={activeStudent?.id}
+        />
+
+        {artifactModalExam && (
+          <ArtifactViewerModal
+            isOpen={artifactModalOpen}
+            onClose={() => {
+              setArtifactModalOpen(false);
+              setArtifactModalExam(null);
+            }}
+            examId={artifactModalExam.id}
+            examTitle={artifactModalExam.title}
+            examSubject={artifactModalExam.subject}
+            examDate={artifactModalExam.exam_date}
+            initialArtifact={artifactModalInitialTab}
+            hasQuestionPaper={artifactModalExam.has_question_paper}
+            hasAnswerKey={artifactModalExam.has_answer_key}
+            isExamDocumentPurged={artifactModalExam.is_document_purged}
+          />
+        )}
       </div>
     </div>
   );

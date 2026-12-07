@@ -70,7 +70,10 @@ export interface PastExamCardProps {
   onOpenBreakdown: (sub: any) => void;
   onOpenRankings: (sub: any) => void;
   onOpenArtifacts: (sub: any) => void;
-  onOpenReval: (sub: any) => void;
+  onOpenReval?: (sub: any) => void;
+  readOnly?: boolean;
+  submissionHrefPrefix?: string;
+  revalHref?: string;
 }
 
 export const PastExamCard = React.memo(function PastExamCard({
@@ -82,6 +85,9 @@ export const PastExamCard = React.memo(function PastExamCard({
   onOpenRankings,
   onOpenArtifacts,
   onOpenReval,
+  readOnly = false,
+  submissionHrefPrefix = "/student/submissions",
+  revalHref = "/student/revaluation",
 }: PastExamCardProps) {
   const { toast } = useToast();
   const isAbsent = sub.status === "ABSENT" || Boolean(sub.is_absent);
@@ -351,7 +357,7 @@ export const PastExamCard = React.memo(function PastExamCard({
                 </button>
               ) : (
                 <Link
-                  href={`/student/submissions/${sub.id}`}
+                  href={`${submissionHrefPrefix}/${sub.id}`}
                   className="w-full sm:w-auto notion-btn-primary"
                 >
                   <Eye className="h-3.5 w-3.5 shrink-0" />
@@ -454,7 +460,7 @@ export const PastExamCard = React.memo(function PastExamCard({
                 )}
 
                 {/* Google Drive Action Button */}
-                {isPublished && !sub.is_document_purged && (
+                {!readOnly && isPublished && !sub.is_document_purged && (
                   driveArchive?.archive_status === "EXPORTED" && driveArchive.drive_web_view_link ? (
                     <a
                       href={driveArchive.drive_web_view_link}
@@ -490,7 +496,7 @@ export const PastExamCard = React.memo(function PastExamCard({
                 {isPublished && (hasOpenReval || isRevalResolved) && (
                   hasOpenReval ? (
                     <Link
-                      href="/student/revaluation"
+                      href={revalHref}
                       className="notion-btn-utility"
                     >
                       <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
@@ -498,7 +504,7 @@ export const PastExamCard = React.memo(function PastExamCard({
                     </Link>
                   ) : (
                     <Link
-                      href="/student/revaluation"
+                      href={revalHref}
                       className="notion-btn-utility"
                     >
                       <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
@@ -507,7 +513,7 @@ export const PastExamCard = React.memo(function PastExamCard({
                   )
                 )}
 
-                {isPublished && !hasOpenReval && !isRevalResolved && (
+                {!readOnly && isPublished && !hasOpenReval && !isRevalResolved && onOpenReval && (
                   <button
                     type="button"
                     onClick={() => onOpenReval(sub)}
@@ -523,7 +529,7 @@ export const PastExamCard = React.memo(function PastExamCard({
                   </button>
                 )}
 
-                {isPublished && !hasOpenReval && !isRevalResolved && (
+                {!readOnly && isPublished && !hasOpenReval && !isRevalResolved && (
                   <RevaluationWindowPill
                     closesAt={revalClosesAt}
                     secondsRemaining={revalSecondsRemaining}

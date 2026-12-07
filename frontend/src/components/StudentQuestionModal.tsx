@@ -30,6 +30,7 @@ interface StudentQuestionModalProps {
   revaluationWindowOpen?: boolean | null;
   revaluationClosesAt?: string | null;
   revaluationSecondsRemaining?: number | null;
+  readOnly?: boolean;
 }
 
 export function StudentQuestionModal({
@@ -41,6 +42,7 @@ export function StudentQuestionModal({
   revaluationWindowOpen,
   revaluationClosesAt,
   revaluationSecondsRemaining,
+  readOnly = false,
 }: StudentQuestionModalProps) {
   const { toast } = useToast();
   const [revalReason, setRevalReason] = useState("");
@@ -415,7 +417,7 @@ export function StudentQuestionModal({
         )}
 
         {/* Revaluation Appeal Action Section */}
-        {!hasActiveReval && !isRevalResolved && (
+        {!readOnly && !hasActiveReval && !isRevalResolved && (
           <div className="pt-2 border-t border-hairline space-y-2">
             {revalWindowClosed ? (
               <div className="p-3 rounded-lg bg-canvas-soft border border-hairline space-y-1.5">

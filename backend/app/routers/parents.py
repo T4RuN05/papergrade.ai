@@ -354,16 +354,25 @@ async def parent_past_submissions(
     student_id: Optional[str] = Query(None),
     page: int = Query(1, ge=1),
     limit: int = Query(10, ge=1, le=50),
+    search: Optional[str] = Query(None),
+    subject: Optional[str] = Query(None),
+    status: Optional[str] = Query(None),
     current_user: Dict[str, Any] = Depends(require_parent),
 ):
     """Paginated published exam history for a linked child."""
     return await asyncio.to_thread(
-        _past_submissions_sync, current_user, student_id, page, limit
+        _past_submissions_sync, current_user, student_id, page, limit, search, subject, status
     )
 
 
 def _past_submissions_sync(
-    parent_user: Dict[str, Any], student_id: Optional[str], page: int, limit: int
+    parent_user: Dict[str, Any],
+    student_id: Optional[str],
+    page: int,
+    limit: int,
+    search: Optional[str] = None,
+    subject: Optional[str] = None,
+    status_filter: Optional[str] = None,
 ) -> Dict[str, Any]:
     with get_session() as db:
         student = get_authorized_student(db, parent_user, student_id)
@@ -376,11 +385,22 @@ def _past_submissions_sync(
         averages = _batch_averages(db, exam_ids)
         revaluations = _revaluation_map(db, [s.id for s in submissions.values()])
 
+        q_lower = (search or "").strip().lower()
+        subj_lower = (subject or "").strip().lower()
+        status_upper = (status_filter or "").strip().upper()
+
         items: List[Dict[str, Any]] = []
         for ex in exams:
             sub = submissions.get(ex.id)
             if not sub:
                 continue
+            if q_lower and q_lower not in (ex.title or "").lower() and q_lower not in (ex.subject or "").lower():
+                continue
+            if subj_lower and subj_lower != "all" and (ex.subject or "").lower() != subj_lower:
+                continue
+            if status_upper and status_upper not in ("ALL", "PUBLISHED"):
+                continue
+
             retention = RetentionService.get_retention_info(
                 {
                     "is_document_purged": bool(sub.is_document_purged),
@@ -397,6 +417,14 @@ def _past_submissions_sync(
                     "exam_subject": ex.subject,
                     "exam_date": ex.published_at or ex.created_at,
                     "exam_total_marks": ex.total_marks,
+                    "exam_is_published": 1,
+                    "exam_lifecycle_status": "PUBLISHED",
+                    "exam_status": "PUBLISHED",
+                    "is_published": True,
+                    "status": "GRADED",
+                    "submission_status": "SUBMITTED",
+                    "has_question_paper": bool(getattr(ex, "question_paper_pdf_path", None)),
+                    "has_answer_key": bool(getattr(ex, "answer_key_pdf_path", None)),
                     "student_name": student.full_name,
                     "roll_number": student.roll_number,
                     "total_awarded_marks": sub.total_awarded_marks,
@@ -420,3 +448,51 @@ def _past_submissions_sync(
             "limit": limit,
             "has_more": offset + limit < total,
         }
+
+
+@router.get("/revaluations")
+async def parent_revaluations(
+    student_id: Optional[str] = Query(None),
+    current_user: Dict[str, Any] = Depends(require_parent),
+):
+    """Read-only list of revaluation requests submitted for a linked child."""
+    return await asyncio.to_thread(_parent_revaluations_sync, current_user, student_id)
+
+
+def _parent_revaluations_sync(
+    parent_user: Dict[str, Any], student_id: Optional[str]
+) -> List[Dict[str, Any]]:
+    with get_session() as db:
+        student = get_authorized_student(db, parent_user, student_id)
+        rows = db.execute(
+            select(RevaluationRequest, Submission, Exam)
+            .join(Submission, Submission.id == RevaluationRequest.submission_id)
+            .join(Exam, Exam.id == Submission.exam_id)
+            .where(Submission.student_id == student.id)
+            .order_by(RevaluationRequest.requested_at.desc())
+        ).all()
+
+        return [
+            {
+                "id": req.id,
+                "submission_id": req.submission_id,
+                "student_id": student.id,
+                "question_ids_json": req.question_ids_json,
+                "student_reason": req.student_reason,
+                "status": req.status,
+                "decision": req.decision,
+                "reviewer_notes": req.reviewer_notes,
+                "resolution_notes": req.reviewer_notes,
+                "delta_marks": getattr(req, "delta_marks", None),
+                "resolved_by": getattr(req, "resolved_by", None),
+                "requested_at": req.requested_at,
+                "resolved_at": req.resolved_at,
+                "student_name": student.full_name,
+                "roll_number": student.roll_number,
+                "total_awarded_marks": sub.total_awarded_marks,
+                "max_marks": sub.max_marks,
+                "exam_title": ex.title,
+                "exam_subject": ex.subject,
+            }
+            for req, sub, ex in rows
+        ]
