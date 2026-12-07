@@ -225,7 +225,7 @@ _TREND_RE = re.compile(
     r"compare (?:my|the|his|her) (?:exams?|tests?))\b"
 )
 _COMPARE_RE = re.compile(
-    r"\b(compare|comparison|breakdown|autopsy|lost marks?|where .*(?:lose|losing|drop)|weak|weakest|"
+    r"\b(compare|comparison|breakdown|autopsy|lost marks?|los(?:e|es|ing|t) (?:marks?|points?)|where .*(?:lose|losing|lost|drop)|weak|weakest|"
     r"bucket|score ?band|bands?|difficulty|discrimination|failure rate|root cause|mistakes?)\b"
 )
 _TABLE_RE = re.compile(

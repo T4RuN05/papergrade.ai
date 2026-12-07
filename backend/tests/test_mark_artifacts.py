@@ -417,6 +417,24 @@ def _trend_card(ctx):
     return trend
 
 
+def test_parent_lost_marks_phrasing_surfaces_comparison_card():
+    # Regression: "where marks are lost" did not match _COMPARE_RE, so the bar card
+    # lost its preference slot to trend/KPI/table and never rendered.
+    cards = build_artifacts(
+        "PARENT",
+        "How is my child doing? Show the progress trend and where marks are lost.",
+        _parent_ctx(),
+    )
+    types = [c["type"] for c in cards]
+    assert "comparison_bar_chart" in types, types
+    bar = next(c for c in cards if c["type"] == "comparison_bar_chart")
+    assert {b["label"] for b in bar["data"]["bars"]} == {
+        "Left Blank",
+        "Needs Concept Revision",
+        "Silly / Calculation Mistakes",
+    }
+
+
 def test_parent_benchmark_suppressed_below_ten_submissions():
     trajectory = [
         {"exam_title": "Test 1", "percentage": 58.0, "batch_average_pct": None, "batch_median_pct": None, "batch_sample_n": 8},
