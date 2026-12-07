@@ -661,6 +661,26 @@ def test_tool_call_only_turn_speaks_instead_of_apologising(monkeypatch, sqlite_f
     cards = [p for p in payloads if p.get("type") == "artifact"]
     assert cards and cards[0]["artifacts"][0]["type"] == "structured_data_table"
 
+    # A genuine outage (no tool call, no text) must still surface the error message
+    # rather than the tool-call lead-in.
+    class _BoomClient:
+        def __init__(self, *args, **kwargs):
+            raise RuntimeError("LLM unavailable")
+
+    monkeypatch.setattr(orchestrator.genai, "Client", _BoomClient)
+    outage_events = list(
+        ChatOrchestrator.ask_stream(current_user=user, query="Question by question table")
+    )
+    outage_text = "".join(
+        p.get("text") or ""
+        for event in outage_events
+        for line in event.splitlines()
+        if line.startswith("data: ")
+        for p in [json.loads(line[6:])]
+        if p.get("type") == "chunk"
+    )
+    assert "experiencing issues" in outage_text.lower()
+
 
 def test_artifacts_json_column_matches_migration_head():
     from backend.app.db.models import ChatMessage as Model

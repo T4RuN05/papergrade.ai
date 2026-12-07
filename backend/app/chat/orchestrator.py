@@ -561,14 +561,17 @@ class ChatOrchestrator:
                 )
                 if not artifacts:
                     # The model asked for a card this role/context cannot hydrate;
-                    # fall back to the query's own deterministic preferences.
-                    artifacts = build_artifacts(role, query, ctx)
+                    # fall back to the query's preferences, keeping its exam/subject.
+                    artifacts = build_artifacts(
+                        role, query, ctx, subject=subj, exam_name=ex_name
+                    )
             elif llm_status == "FALLBACK":
                 artifacts = build_artifacts(role, query, ctx)
 
-            if artifacts and not "".join(chunks).strip():
+            if requested_calls and artifacts and not "".join(chunks).strip():
                 # Gemini returned only a function call, so the turn would otherwise
                 # fall through to the DEGRADED error sentence despite a valid card.
+                # A real outage (no tool call) keeps the error message for the user.
                 lead = "Here's the breakdown from your records."
                 chunks.append(lead)
                 yield f"data: {json.dumps({'type': 'chunk', 'text': lead})}\n\n"
