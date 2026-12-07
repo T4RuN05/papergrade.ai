@@ -400,12 +400,13 @@ export default function VoiceMicButton({ value, onChange, disabled = false, onAu
     } catch {}
   }, [lang, phase]);
 
-  if (!tier1Supported && !tier2Supported) return null;
-
   const recording = phase === "recording";
   useEffect(() => {
     onRecordingChange?.(recording);
   }, [recording, onRecordingChange]);
+
+  if (!tier1Supported && !tier2Supported) return null;
+
   const busy = phase === "transcribing";
   const langLabel = LANGS.find((l) => l.code === lang)?.label || "EN";
 
