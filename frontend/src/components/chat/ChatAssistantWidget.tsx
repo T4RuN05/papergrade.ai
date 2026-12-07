@@ -715,16 +715,20 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
                           expandedComposer ? "pb-[46px]" : "pb-1.5"
                         }`}
                       >
-                        {(voiceRecording || voiceLevel > 0.01) && (
+                        {/* Always present so the composer never pops; only the level
+                            (and therefore the motion) comes from an active mic. */}
+                        <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
                           <div
-                            aria-hidden="true"
-                            className="pointer-events-none absolute inset-0 transition-opacity duration-150"
+                            className="absolute -inset-8 origin-[84%_55%] will-change-transform"
                             style={{
-                              opacity: voiceLevel > 0.01 ? Math.min(0.85, 0.35 + voiceLevel * 0.5) : 0.45,
-                              background: `radial-gradient(ellipse ${Math.round(65 + voiceLevel * 45)}% ${Math.round(130 + voiceLevel * 60)}% at 84% 55%, rgba(66,133,244,0.55) 0%, rgba(155,114,203,0.40) 40%, rgba(217,101,112,0.24) 70%, transparent 100%)`,
+                              opacity: voiceRecording ? 0.4 + voiceLevel * 0.24 : 0.24,
+                              transform: `scale(${voiceRecording ? 1 + voiceLevel * 0.05 : 1})`,
+                              background:
+                                "radial-gradient(ellipse 78% 145% at 84% 55%, rgba(66,133,244,0.34) 0%, rgba(155,114,203,0.24) 42%, rgba(217,101,112,0.14) 70%, transparent 100%)",
+                              transition: "opacity 220ms ease-out, transform 160ms ease-out",
                             }}
                           />
-                        )}
+                        </div>
                         <div
                           ref={mirrorRef}
                           aria-hidden="true"

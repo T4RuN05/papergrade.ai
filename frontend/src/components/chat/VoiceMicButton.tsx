@@ -77,7 +77,9 @@ export default function VoiceMicButton({ value, onChange, disabled = false, onAu
   const virtualTier1Ref = useRef(false);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const rafRef = useRef<number | null>(null);
-  const [bars, setBars] = useState<[number, number, number]>([6, 10, 6]);
+  const levelRef = useRef(0);
+  const baselineRef = useRef(0);
+  const [bars, setBars] = useState<[number, number, number]>([5, 6, 5]);
 
   const stopAnalyser = useCallback(() => {
     if (rafRef.current !== null) {
@@ -90,7 +92,9 @@ export default function VoiceMicButton({ value, onChange, disabled = false, onAu
       } catch {}
       audioCtxRef.current = null;
     }
-    setBars([6, 10, 6]);
+    levelRef.current = 0;
+    baselineRef.current = 0;
+    setBars([5, 6, 5]);
     onAudioLevel?.(0);
   }, [onAudioLevel]);
 
@@ -101,27 +105,70 @@ export default function VoiceMicButton({ value, onChange, disabled = false, onAu
       if (!AC) return;
       const ctx = new AC();
       const analyser = ctx.createAnalyser();
-      analyser.fftSize = 64;
-      analyser.smoothingTimeConstant = 0.6;
+      // 512 bins is ~86 Hz each at 48 kHz. The old fftSize of 64 gave 690 Hz
+      // bins, so DC, desk bumps and low rumble all landed in the bins the bars
+      // read and spiked the whole visual.
+      analyser.fftSize = 512;
+      analyser.smoothingTimeConstant = 0.5;
+      analyser.minDecibels = -90;
+      analyser.maxDecibels = -20;
       const source = ctx.createMediaStreamSource(stream);
       source.connect(analyser);
       const data = new Uint8Array(analyser.frequencyBinCount);
       audioCtxRef.current = ctx;
 
-      const tick = () => {
+      const binHz = ctx.sampleRate / analyser.fftSize;
+      const binAt = (hz: number) => Math.min(data.length - 1, Math.max(1, Math.round(hz / binHz)));
+      // Speech lives ~120 Hz-3.4 kHz. Read only that band, and read it as three
+      // sub-bands so a low hum cannot lift every bar at once.
+      const voiceLo = binAt(120);
+      const voiceHi = binAt(3400);
+      const bands: Array<[number, number]> = [
+        [binAt(150), binAt(550)],
+        [binAt(550), binAt(1500)],
+        [binAt(1500), binAt(3400)],
+      ];
+      const bandAvg = (from: number, to: number) => {
+        let sum = 0;
+        for (let i = from; i <= to; i += 1) sum += data[i];
+        return sum / ((to - from + 1) * 255);
+      };
+
+      let lastEmit = 0;
+      const tick = (now: number) => {
         analyser.getByteFrequencyData(data);
-        // Sample 3 voice-band frequency buckets and map 0..255 -> 4..16px
-        const b0 = Math.max(4, Math.min(16, Math.round(4 + ((data[1] + data[2]) / 510) * 14)));
-        const b1 = Math.max(4, Math.min(18, Math.round(4 + ((data[3] + data[4] + data[5]) / 765) * 16)));
-        const b2 = Math.max(4, Math.min(16, Math.round(4 + ((data[6] + data[7]) / 510) * 14)));
-        setBars([b0, b1, b2]);
-        const avg = (data[1] + data[2] + data[3] + data[4] + data[5] + data[6]) / (6 * 255);
-        onAudioLevel?.(Math.min(1, avg * 1.8));
+        const raw = bandAvg(voiceLo, voiceHi);
+        // Track the room's own noise floor: it drops quickly and rises slowly,
+        // so silence reads ~0 whether the mic is quiet or the room is loud.
+        const floor = baselineRef.current;
+        baselineRef.current = raw < floor ? floor + (raw - floor) * 0.3 : floor + (raw - floor) * 0.004;
+        const gate = Math.max(0, (raw - baselineRef.current * 1.15) / 0.5);
+        const shaped = Math.min(1, Math.pow(gate, 0.8));
+
+        // Asymmetric smoothing: open fast enough to feel live, close gently so
+        // single frames never spike or flicker.
+        const prev = levelRef.current;
+        const next = prev + (shaped - prev) * (shaped > prev ? 0.3 : 0.08);
+        levelRef.current = next;
+
+        if (now - lastEmit >= 50) {
+          lastEmit = now;
+          const bar = (from: number, to: number, min: number, max: number) => {
+            const value = Math.max(0, (bandAvg(from, to) - baselineRef.current * 1.15) / 0.5);
+            return Math.round(min + Math.min(1, Math.pow(value, 0.8)) * (max - min));
+          };
+          setBars([
+            bar(bands[0][0], bands[0][1], 5, 12),
+            bar(bands[1][0], bands[1][1], 6, 16),
+            bar(bands[2][0], bands[2][1], 5, 12),
+          ]);
+          onAudioLevel?.(next);
+        }
         rafRef.current = requestAnimationFrame(tick);
       };
       rafRef.current = requestAnimationFrame(tick);
     } catch {}
-  }, [stopAnalyser]);
+  }, [stopAnalyser, onAudioLevel]);
 
   useEffect(() => {
     setLang(readStoredLang());
@@ -306,22 +353,35 @@ export default function VoiceMicButton({ value, onChange, disabled = false, onAu
     rec.continuous = false;
     rec.maxAlternatives = 1;
     virtualTier1Ref.current = true;
-    let pulseTimer: ReturnType<typeof setTimeout> | null = null;
-    const pulseTier1 = (strength: number) => {
-      if (pulseTimer) clearTimeout(pulseTimer);
-      const b0 = Math.round(6 + strength * 8);
-      const b1 = Math.round(8 + strength * 10);
-      const b2 = Math.round(5 + strength * 8);
-      setBars([b0, b1, b2]);
-      onAudioLevel?.(strength);
-      pulseTimer = setTimeout(() => {
-        setBars([6, 10, 6]);
-        onAudioLevel?.(0.15);
-      }, 220);
+    // Tier 1 gives no audio stream, so decay a small envelope instead of
+    // snapping the veil to a hard peak on every result.
+    let pulseTimer: ReturnType<typeof setInterval> | null = null;
+    let pulseLevel = 0.08;
+    const paintTier1 = () => {
+      pulseLevel = Math.max(0.08, pulseLevel * 0.8);
+      setBars([
+        Math.round(5 + pulseLevel * 8),
+        Math.round(6 + pulseLevel * 12),
+        Math.round(5 + pulseLevel * 8),
+      ]);
+      onAudioLevel?.(pulseLevel);
     };
-    rec.onspeechstart = () => pulseTier1(0.75);
+    const bumpTier1 = (strength: number) => {
+      pulseLevel = Math.max(pulseLevel, Math.min(0.5, strength));
+      if (!pulseTimer) pulseTimer = setInterval(paintTier1, 90);
+    };
+    const stopPulse = () => {
+      if (pulseTimer) {
+        clearInterval(pulseTimer);
+        pulseTimer = null;
+      }
+      pulseLevel = 0.08;
+      setBars([5, 6, 5]);
+      onAudioLevel?.(0);
+    };
+    rec.onspeechstart = () => bumpTier1(0.26);
     rec.onresult = (event: any) => {
-      pulseTier1(0.95);
+      bumpTier1(0.4);
       let full = "";
       for (let i = 0; i < event.results.length; i += 1) {
         full += event.results[i][0]?.transcript || "";
@@ -334,6 +394,7 @@ export default function VoiceMicButton({ value, onChange, disabled = false, onAu
       try {
         rec.abort();
       } catch {}
+      stopPulse();
       recognitionRef.current = null;
       virtualTier1Ref.current = false;
       if (tier2Supported) {
@@ -349,12 +410,14 @@ export default function VoiceMicButton({ value, onChange, disabled = false, onAu
     };
     rec.onend = () => {
       clearTimeout(startWatchdog);
+      stopPulse();
       recognitionRef.current = null;
       virtualTier1Ref.current = false;
       setPhase("idle");
     };
     rec.onerror = (event: any) => {
       clearTimeout(startWatchdog);
+      stopPulse();
       const code = event?.error || "";
       recognitionRef.current = null;
       virtualTier1Ref.current = false;
@@ -418,7 +481,13 @@ export default function VoiceMicButton({ value, onChange, disabled = false, onAu
   const recording = phase === "recording";
   useEffect(() => {
     onRecordingChange?.(recording);
-  }, [recording, onRecordingChange]);
+    if (!recording) {
+      // Drop any level from the last frame so the parent can never keep a
+      // stale value pulsing the veil after the mic stops.
+      levelRef.current = 0;
+      onAudioLevel?.(0);
+    }
+  }, [recording, onAudioLevel, onRecordingChange]);
 
   if (!tier1Supported && !tier2Supported) return null;
 
@@ -482,9 +551,9 @@ export default function VoiceMicButton({ value, onChange, disabled = false, onAu
           <Loader2 className="h-4 w-4 animate-spin" />
         ) : recording ? (
           <span className="flex items-center justify-center gap-[2.5px] h-4" aria-hidden="true">
-            <span className="w-[2.5px] rounded-full bg-white transition-[height] duration-75" style={{ height: `${bars[0]}px` }} />
-            <span className="w-[2.5px] rounded-full bg-white transition-[height] duration-75" style={{ height: `${bars[1]}px` }} />
-            <span className="w-[2.5px] rounded-full bg-white transition-[height] duration-75" style={{ height: `${bars[2]}px` }} />
+            <span className="w-[2.5px] rounded-full bg-white transition-[height] duration-150 ease-out" style={{ height: `${bars[0]}px` }} />
+            <span className="w-[2.5px] rounded-full bg-white transition-[height] duration-150 ease-out" style={{ height: `${bars[1]}px` }} />
+            <span className="w-[2.5px] rounded-full bg-white transition-[height] duration-150 ease-out" style={{ height: `${bars[2]}px` }} />
           </span>
         ) : (
           <Mic className="h-4 w-4" />
