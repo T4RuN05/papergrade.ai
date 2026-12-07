@@ -330,25 +330,9 @@ export default function VoiceMicButton({ value, onChange, disabled = false, onAu
     rec.onstart = () => {
       started = true;
       clearTimeout(startWatchdog);
-      if (!streamRef.current && navigator.mediaDevices?.getUserMedia) {
-        navigator.mediaDevices
-          .getUserMedia({ audio: true })
-          .then((s) => {
-            if (recognitionRef.current === rec) {
-              streamRef.current = s;
-              startAnalyser(s);
-            } else {
-              s.getTracks().forEach((t) => t.stop());
-            }
-          })
-          .catch(() => {});
-      }
     };
     rec.onend = () => {
       clearTimeout(startWatchdog);
-      stopAnalyser();
-      streamRef.current?.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
       recognitionRef.current = null;
       virtualTier1Ref.current = false;
       setPhase("idle");
