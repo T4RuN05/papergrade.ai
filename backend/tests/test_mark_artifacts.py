@@ -5,6 +5,7 @@ All fixtures are local SQLite; nothing here touches the production database.
 
 import json
 from contextlib import contextmanager
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -606,6 +607,59 @@ def test_artifacts_persist_reload_and_survive_degraded_llm(monkeypatch, sqlite_f
     assert any(m["artifacts"] for m in assistant_msgs)
     first = next(m for m in assistant_msgs if m["artifacts"])
     assert first["artifacts"][0]["type"] in ARTIFACT_TYPES
+
+
+class _ToolCallOnlyPart:
+    """A streamed chunk carrying a function call and no prose, as Gemini emits it."""
+
+    text = None
+    function_calls = [
+        SimpleNamespace(name="request_artifact", args={"artifact_type": "structured_data_table"})
+    ]
+    usage_metadata = None
+
+
+class _ToolCallOnlyClient:
+    def __init__(self, *args, **kwargs):
+        self.models = self
+
+    def generate_content_stream(self, **kwargs):
+        return iter([_ToolCallOnlyPart()])
+
+
+def test_tool_call_only_turn_speaks_instead_of_apologising(monkeypatch, sqlite_factory):
+    Session = sqlite_factory
+
+    @contextmanager
+    def _session():
+        with _local_session(Session) as db:
+            yield db
+
+    monkeypatch.setattr(orchestrator, "get_chat_session", _session)
+    monkeypatch.setattr(
+        orchestrator,
+        "build_role_context",
+        lambda db, cu, student_id=None, branch_id=None, query="": _CTX["STUDENT"],
+    )
+    monkeypatch.setattr(orchestrator, "embed_query", lambda query: None)
+    monkeypatch.setattr(orchestrator, "get_ordered_chat_keys", lambda: ["fake-key"])
+    monkeypatch.setattr(orchestrator.genai, "Client", _ToolCallOnlyClient)
+
+    user = {"sub": "usr_tool_only", "role": "STUDENT", "institute_id": "inst_test_institute"}
+    events = list(ChatOrchestrator.ask_stream(current_user=user, query="Question by question table"))
+
+    payloads = []
+    for event in events:
+        for line in event.splitlines():
+            if line.startswith("data: "):
+                payloads.append(json.loads(line[6:]))
+
+    text = "".join(p.get("text") or "" for p in payloads if p.get("type") == "chunk")
+    assert text.strip(), events
+    assert "experiencing issues" not in text.lower()
+
+    cards = [p for p in payloads if p.get("type") == "artifact"]
+    assert cards and cards[0]["artifacts"][0]["type"] == "structured_data_table"
 
 
 def test_artifacts_json_column_matches_migration_head():

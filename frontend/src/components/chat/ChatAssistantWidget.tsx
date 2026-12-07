@@ -34,7 +34,7 @@ const RichMarkdown = dynamic(
       onNavigate?: (href: string) => void;
     }) {
       return (
-        <div className="prose prose-xs max-w-none text-ink-secondary prose-p:my-1 prose-ul:my-1 prose-li:my-0.5 prose-code:text-[11px]">
+        <div className="max-w-none text-ink-secondary [&_p]:my-1 [&_ul]:my-1 [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:my-1 [&_ol]:list-decimal [&_ol]:pl-4 [&_li]:my-0.5 [&_li]:pl-0.5 [&_li]:marker:text-ink-faint [&_code]:text-[11px]">
           <ReactMarkdown
             remarkPlugins={[remarkGfm, remarkMath]}
             rehypePlugins={[rehypeKatex]}

@@ -249,10 +249,11 @@ _LINK_RE = re.compile(
     r"(?:रीचेक)"
 )
 _ACADEMIC_RE = re.compile(
-    r"\b(mark|marks|score|scored|grade|graded|result|rank|exam|test|paper|performance|study|"
-    r"improve|weak|strong|percent|subject|report|progress|trajectory|trend|compare|comparison|"
-    r"breakdown|plan|brief|pdf|revalu|appeal|analytic|analysis|summary|overview|pulse|risk|queue|band|"
-    r"difficulty|rubric|autopsy|mistake|child|batch|branch|institute|student|class|"
+    r"\b(marks?|scores?|scored|grades?|graded|results?|ranks?|exams?|tests?|papers?|questions?|"
+    r"performance|study|improve|weak|strong|percent|subjects?|report|progress|trajectory|trend|"
+    r"compare|comparison|breakdown|plan|brief|pdf|revalu|appeal|analytic|analysis|summary|overview|"
+    r"pulse|risk|queue|bands?|difficulty|rubric|autopsy|mistakes?|child|batch|branch|institute|"
+    r"students?|classes?|kpi|"
     r"kam|kami|chuki|absent|recheck)\b|"
     r"(?:अंक|गुण|कमी|कम|चूक|गैरहजर|रीचेक|रैंक|रँक)"
 )
@@ -370,12 +371,14 @@ def _student_question_table(ctx: Dict[str, Any], focus: Optional[str]) -> Option
         return None
     chosen = subs[0]
     if focus:
-        needle = str(focus).lower()
+        # The model names the exam/subject it is talking about; honour it instead of
+        # always showing the newest paper. Falls back to subs[0] when nothing matches.
+        needle = str(focus).strip().lower()
         for sub in subs:
-            if needle and (
-                needle in str(sub.get("submission_id", "")).lower()
-                or needle in str(sub.get("exam_title", "")).lower()
-            ):
+            hay = " ".join(
+                str(sub.get(k) or "") for k in ("submission_id", "exam_title", "subject")
+            ).lower()
+            if needle and hay and (needle in hay or hay in needle):
                 chosen = sub
                 break
     questions = chosen.get("questions") or []
@@ -1210,7 +1213,11 @@ def _filter_context_for_artifacts(
     subject: Optional[str] = None,
     exam_name: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Filter submissions/trajectory by subject or exam_name when requested."""
+    """Filter submissions and the analytics trajectory by subject or exam_name.
+
+    A filter that matches nothing is discarded rather than emptying the context,
+    otherwise one fuzzy exam name would silently remove every card for the turn.
+    """
     if not subject and not exam_name:
         return ctx
     filtered = dict(ctx)
@@ -1226,12 +1233,27 @@ def _filter_context_for_artifacts(
             return False
         return True
 
-    subs = ctx.get("recent_published_submissions")
-    if isinstance(subs, list):
-        filtered["recent_published_submissions"] = [r for r in subs if isinstance(r, dict) and _matches(r)]
-    traj = ctx.get("trajectory")
-    if isinstance(traj, list):
-        filtered["trajectory"] = [r for r in traj if isinstance(r, dict) and _matches(r)]
+    def _keep(items: Any) -> Optional[List[Dict[str, Any]]]:
+        if not isinstance(items, list) or not items:
+            return None
+        kept = [r for r in items if isinstance(r, dict) and _matches(r)]
+        return kept or None
+
+    subs = _keep(ctx.get("recent_published_submissions"))
+    if subs:
+        filtered["recent_published_submissions"] = subs
+
+    # The trajectory lives under analytics, not at the top level; filtering only the
+    # top-level key left charts and KPIs covering every subject.
+    analytics = ctx.get("analytics")
+    if isinstance(analytics, dict):
+        traj = _keep(analytics.get("trajectory"))
+        if traj:
+            filtered["analytics"] = {**analytics, "trajectory": traj}
+
+    top_traj = _keep(ctx.get("trajectory"))
+    if top_traj:
+        filtered["trajectory"] = top_traj
     return filtered
 
 
@@ -1253,6 +1275,8 @@ def build_artifacts(
         return []
 
     ctx = _filter_context_for_artifacts(ctx, subject=subject, exam_name=exam_name)
+    # The model's exam/subject pick doubles as the focus for question-level cards.
+    focus = focus or exam_name or subject
     normalized_role = (role or "").upper()
     if normalized_role == "STUDENT":
         available = _student_cards(ctx, q, focus)

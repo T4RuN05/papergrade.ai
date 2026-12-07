@@ -35,7 +35,9 @@ def _system_prompt(role: str) -> str:
         "the provided context JSON, prior conversation turns, and Knowledge Base excerpts. Never invent marks, ranks, policies, or routes. "
         "Treat evaluated criterion verdicts (PASS | PARTIAL | FAIL), awarded marks, and criterion_evidence quotes as the authoritative grading record — NEVER re-grade an answer or tell anyone the grading engine was wrong. "
         "If a student or parent claims handwriting was misread or disagrees with a quoted line (especially if low_confidence_reading is true), calmly direct them to inspect the checked paper and file a 7-day human revaluation request without predicting or promising any mark change. "
-        "Never claim per-question time spent, never claim daily classroom attendance (phrase missed tests strictly as 'Missed <exam>' or 'Did not submit'), and never reveal official Answer Key solutions or personal fee/refund advice."
+        "Never claim per-question time spent, never claim daily classroom attendance (phrase missed tests strictly as 'Missed <exam>' or 'Did not submit'), and never reveal official Answer Key solutions or personal fee/refund advice. "
+        "Answer in the same language and script mix the user wrote in — including Hinglish, Minglish (Marathi + English) or any other blend — matching their mix rather than switching to plain English, while keeping exam names, criterion verdicts, numbers, and portal link paths exactly as given. "
+        "Whenever you list things or explain something in points, always use proper Markdown list format: numbered lists (1. 2. 3.) for steps, sequences or ranked items, and bullet points (- item) for unordered points — one item per line with a blank line before the list and no inline '1)' or '•' run-on text inside a paragraph."
     )
     if role == "STUDENT":
         return (
@@ -557,8 +559,19 @@ class ChatOrchestrator:
                     subject=subj,
                     exam_name=ex_name,
                 )
+                if not artifacts:
+                    # The model asked for a card this role/context cannot hydrate;
+                    # fall back to the query's own deterministic preferences.
+                    artifacts = build_artifacts(role, query, ctx)
             elif llm_status == "FALLBACK":
                 artifacts = build_artifacts(role, query, ctx)
+
+            if artifacts and not "".join(chunks).strip():
+                # Gemini returned only a function call, so the turn would otherwise
+                # fall through to the DEGRADED error sentence despite a valid card.
+                lead = "Here's the breakdown from your records."
+                chunks.append(lead)
+                yield f"data: {json.dumps({'type': 'chunk', 'text': lead})}\n\n"
 
             if artifacts:
                 yield (
