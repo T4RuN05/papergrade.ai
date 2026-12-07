@@ -41,6 +41,9 @@ class Exam(Base, UpdatedTimestampMixin):
         Text, nullable=False, default="GEMINI_POOL", server_default="'GEMINI_POOL'"
     )
     chapter_tags: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    chat_detail_level: Mapped[str] = mapped_column(
+        Text, nullable=False, default="CRITERIA", server_default="CRITERIA"
+    )
 
     # Relationships
     institute: Mapped[Optional["Institute"]] = relationship("Institute")

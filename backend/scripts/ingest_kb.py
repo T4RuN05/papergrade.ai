@@ -46,7 +46,8 @@ def _l2_normalize(vec: List[float]) -> List[float]:
 
 
 def _chunk_text(text: str, chunk_size: int = 1200, overlap: int = 150) -> List[str]:
-    cleaned = re.sub(r"\s+", " ", text or "").strip()
+    # Postgres text columns reject NUL bytes, which some PDF text layers contain.
+    cleaned = re.sub(r"\s+", " ", (text or "").replace("\x00", "")).strip()
     if not cleaned:
         return []
     chunks: List[str] = []

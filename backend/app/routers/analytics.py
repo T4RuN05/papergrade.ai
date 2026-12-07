@@ -2,7 +2,7 @@ import uuid
 from typing import Optional, Dict, Any
 from fastapi import APIRouter, Depends
 
-from backend.app.db.session import get_session
+from backend.app.db.session import get_session, get_db
 from backend.app.db.base import get_iso_now
 from backend.app.db.models import ExperimentBenchmark
 from backend.app.schemas import QuotaSettingsUpdateRequest, BenchmarkRecordRequest
@@ -34,6 +34,54 @@ def get_usage(
     if current_user.get("role") != "ROOT_ADMIN" and isinstance(metrics, dict):
         metrics = {k: v for k, v in metrics.items() if k not in ("gcp_paid_keys", "key_health", "raw_keys", "api_keys")}
     return metrics
+
+
+@router.get("/chat")
+def get_chat_analytics(
+    current_user: Dict[str, Any] = Depends(require_root_admin),
+    db=Depends(get_db),
+):
+    """Root-admin chat telemetry: volume, roles, modes. Never returns message content."""
+    from sqlalchemy import func, select
+    from backend.app.db.models import ApiUsageEvent, ChatMessage, ChatSession
+
+    chat_purposes = ("KB_EMBED_QUERY", "STUDENT_CHAT", "PARENT_CHAT", "STAFF_CHAT", "ROOT_ADMIN_CHAT")
+    role_rows = db.execute(
+        select(ChatSession.role, func.count(ChatSession.id)).group_by(ChatSession.role)
+    ).all()
+    usage_rows = db.execute(
+        select(
+            ApiUsageEvent.request_purpose,
+            func.count(ApiUsageEvent.id),
+            func.coalesce(func.sum(ApiUsageEvent.input_tokens), 0),
+            func.coalesce(func.sum(ApiUsageEvent.output_tokens), 0),
+            func.coalesce(func.sum(ApiUsageEvent.estimated_cost_usd), 0.0),
+        )
+        .where(ApiUsageEvent.request_purpose.in_(chat_purposes))
+        .group_by(ApiUsageEvent.request_purpose)
+    ).all()
+    total_sessions = int(db.scalar(select(func.count(ChatSession.id))) or 0)
+    total_messages = int(db.scalar(select(func.count(ChatMessage.id))) or 0)
+    breakdown = [
+        {
+            "purpose": purpose,
+            "calls": int(calls),
+            "input_tokens": int(inp),
+            "output_tokens": int(out),
+            "cost_usd": round(float(cost), 6),
+        }
+        for purpose, calls, inp, out, cost in usage_rows
+    ]
+    total_usd = round(sum(row["cost_usd"] for row in breakdown), 6)
+    return {
+        "sessions": {"total": total_sessions, "by_role": {r: int(c) for r, c in role_rows}},
+        "messages": {"total": total_messages},
+        "pricing_version": "2027-01-01",
+        "usd_to_inr": 85.0,
+        "total_cost_usd": total_usd,
+        "total_cost_inr": round(total_usd * 85.0, 4),
+        "breakdown": breakdown,
+    }
 
 
 @router.post("/quota")
@@ -277,6 +325,7 @@ def get_ai_overview_endpoint(
         inst_id = current_user.get("institute_id") or ""
         if role == "STUDENT":
             from backend.app.db.models import Batch as BatchModel, Branch as BranchModel
+            scope_type = "STUDENT_EXAM"
             stu = db.scalar(sa_select(StudentModel).where(StudentModel.user_id == uid))
             if not stu:
                 raise HTTPException(status_code=404, detail="Student profile not found")
@@ -293,6 +342,7 @@ def get_ai_overview_endpoint(
             scope_id = stu.id
         elif role == "PARENT":
             from backend.app.db.models import Batch as BatchModel, Branch as BranchModel
+            scope_type = "PARENT_EXAM"
             try:
                 payload = analytics_service.get_parent_analytics(db, uid, scope_id)
             except PermissionError as exc:

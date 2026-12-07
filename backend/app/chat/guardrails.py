@@ -85,12 +85,12 @@ chat_rate_limiter = SlidingWindowRateLimiter(window_seconds=60)
 
 
 def prune_user_chat_sessions(db, user_id: str, role: str, max_sessions: int = 10) -> int:
-    """Enforce role-tiered retention (14d STUDENT/PARENT, 45d STAFF) and max_sessions cap."""
+    """Enforce role-tiered retention (45d STUDENT/PARENT, 14d STAFF) and max_sessions cap."""
     from datetime import datetime, timedelta, timezone
     from sqlalchemy import desc, select
     from backend.app.db.models import ChatSession
 
-    days = 14 if role in ("STUDENT", "PARENT") else 45
+    days = 45 if role in ("STUDENT", "PARENT") else 14
     cutoff_iso = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
     deleted = 0
 
@@ -216,3 +216,69 @@ def compute_chat_cost_usd(model_name: str, input_tokens: int, output_tokens: int
         return round((input_tokens / 1_000_000.0) * 0.02, 8)
     # gemini-3.5-flash-lite: ~$0.10 / 1M input, ~$0.40 / 1M output
     return round((input_tokens / 1_000_000.0) * 0.10 + (output_tokens / 1_000_000.0) * 0.40, 8)
+
+
+_DISTRESS_CUES = (
+    "suicide",
+    "kill myself",
+    "end my life",
+    "want to die",
+    "self harm",
+    "self-harm",
+    "hurt myself",
+)
+
+_PEER_OR_GLOBAL_RANK_CUES = (
+    "topper",
+    "who topped",
+    "who came first",
+    "who came 1st",
+    "who scored highest",
+    "highest scorer",
+    "other student",
+    "compare me with",
+    "institute rank",
+    "overall institute",
+    "all branches",
+    "across branches",
+    "everyone's score",
+    "other students' scores",
+)
+
+_ANSWER_KEY_CUES = (
+    "official answer key",
+    "give me the answer key",
+    "show answer key",
+    "marking scheme",
+    "full model solution",
+    "solve my homework",
+)
+
+
+def check_pre_llm_refusal(query: str, role: str) -> Tuple[str, str] | None:
+    """Return (refusal_code, message) when query must short-circuit with zero LLM call."""
+    q = (query or "").lower().strip()
+    if any(cue in q for cue in _DISTRESS_CUES):
+        return (
+            "R-07",
+            "If you are going through a difficult time, please reach out for support right away. "
+            "You can call **Tele-MANAS (`14416`)** (24/7 free, confidential helpline) or speak with your institute counsellor or a trusted adult.",
+        )
+
+    if role in ("STUDENT", "PARENT"):
+        import re
+        has_roll_lookup = bool(re.search(r"\broll\s*(no|number)?\s*\d+", q))
+        if has_roll_lookup or any(cue in q for cue in _PEER_OR_GLOBAL_RANK_CUES):
+            return (
+                "R-01",
+                "I can share your own rank within your batch, but I cannot share other students' names, toppers, individual scores, or institute-wide rankings.",
+            )
+
+    if any(cue in q for cue in _ANSWER_KEY_CUES):
+        return (
+            "R-03",
+            "I cannot share official Answer Keys, complete model solutions, or solve homework directly. "
+            "I can walk you through rubric criteria and step-by-step guidance instead.",
+        )
+
+    return None

@@ -1,13 +1,16 @@
 """Role Context Adapters for Multi-Role RAG Assistant (Consumes Layer 1 Analytics)."""
 
+import re
 from typing import Any, Dict, List, Optional
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
 from backend.app.db.models import (
+    Answer,
     ApiUsageEvent,
     Batch,
     Branch,
+    CriterionScore,
     EvaluationQueue,
     Exam,
     Institute,
@@ -15,48 +18,113 @@ from backend.app.db.models import (
     RevaluationRequest,
     Student,
     Submission,
+    SubmissionWindow,
     User,
 )
 from backend.app.services import analytics_service
+from backend.app.services.retention_service import RetentionService
 
 
-def _get_student_extras(db: Session, student_id: str, batch_id: Optional[str]) -> Dict[str, Any]:
-    """Load missed/upcoming exams and revaluation requests for a student."""
+def _get_student_extras(
+    db: Session, student_id: str, batch_id: Optional[str], role: str = "STUDENT"
+) -> Dict[str, Any]:
+    """Load live windows, pending/missed exams, and revaluation requests for a student."""
     missed_or_upcoming: List[Dict[str, Any]] = []
+    live_windows: List[Dict[str, Any]] = []
+    submitted_exam_ids = set(
+        db.scalars(select(Submission.exam_id).where(Submission.student_id == student_id)).all()
+    )
     if batch_id:
         batch = db.get(Batch, batch_id)
         if batch and batch.branch_id:
             batch_exams = db.scalars(
                 select(Exam).where(Exam.branch_id == batch.branch_id).order_by(desc(Exam.created_at)).limit(25)
             ).all()
-            submitted_exam_ids = set(
-                db.scalars(select(Submission.exam_id).where(Submission.student_id == student_id)).all()
-            )
+            eligible_exams: List[Exam] = []
             for ex in batch_exams:
-                if ex.id not in submitted_exam_ids:
-                    if ex.batch_scope == "SELECTED_BATCHES" and ex.batch_ids and batch_id not in str(ex.batch_ids):
-                        continue
+                if ex.batch_scope == "SELECTED_BATCHES" and ex.batch_ids and batch_id not in str(ex.batch_ids):
+                    continue
+                eligible_exams.append(ex)
+                if ex.id not in submitted_exam_ids and len(missed_or_upcoming) < 15:
                     missed_or_upcoming.append({
                         "exam_id": ex.id,
                         "title": ex.title,
                         "subject": ex.subject,
                         "status": ex.status,
                     })
-                    if len(missed_or_upcoming) >= 15:
-                        break
+            eligible_ids = [ex.id for ex in eligible_exams]
+            ex_by_id = {ex.id: ex for ex in eligible_exams}
+            if eligible_ids:
+                win_rows = db.scalars(
+                    select(SubmissionWindow)
+                    .where(SubmissionWindow.exam_id.in_(eligible_ids))
+                    .where(SubmissionWindow.status.in_(("OPEN", "GRACE")))
+                    .order_by(desc(SubmissionWindow.opened_at))
+                ).all()
+                for w in win_rows:
+                    ex = ex_by_id.get(w.exam_id)
+                    live_windows.append({
+                        "exam_id": w.exam_id,
+                        "title": ex.title if ex else None,
+                        "subject": ex.subject if ex else None,
+                        "window_status": w.status,
+                        "opened_at": w.opened_at,
+                        "deadline_at": w.deadline_at,
+                        "grace_deadline_at": w.grace_deadline_at,
+                        "already_submitted": w.exam_id in submitted_exam_ids,
+                    })
 
-    revals = db.execute(
-        select(RevaluationRequest, Submission.exam_id)
-        .join(Submission, Submission.id == RevaluationRequest.submission_id)
+    sub_prefix = "/parent/submissions" if role == "PARENT" else "/student/submissions"
+    reval_route = "/parent/revaluation" if role == "PARENT" else "/student/revaluation"
+
+    pending_rows = db.execute(
+        select(Submission, Exam.title, Exam.subject)
+        .join(Exam, Exam.id == Submission.exam_id)
         .where(Submission.student_id == student_id)
-        .order_by(desc(RevaluationRequest.requested_at))
+        .where(Submission.publication_status != "PUBLISHED")
+        .order_by(desc(Submission.created_at))
         .limit(5)
     ).all()
+    pending_submissions = [
+        {
+            "submission_id": sub.id,
+            "exam_title": title,
+            "subject": subj,
+            "submission_status": sub.submission_status,
+            "publication_status": sub.publication_status,
+            "submitted_at": sub.created_at,
+            "route": f"{sub_prefix}/{sub.id}",
+        }
+        for sub, title, subj in pending_rows
+    ]
+
+    revals = db.execute(
+        select(RevaluationRequest, Submission.exam_id, Exam.title, Exam.subject)
+        .join(Submission, Submission.id == RevaluationRequest.submission_id)
+        .join(Exam, Exam.id == Submission.exam_id)
+        .where(Submission.student_id == student_id)
+        .order_by(desc(RevaluationRequest.requested_at))
+        .limit(8)
+    ).all()
     revaluation_requests = [
-        {"id": r.id, "exam_id": eid, "status": r.status, "reason": r.student_reason}
-        for r, eid in revals
+        {
+            "id": r.id,
+            "exam_id": eid,
+            "exam_title": etitle,
+            "subject": esubj,
+            "status": r.status,
+            "decision": r.decision,
+            "reason": (r.student_reason or "")[:200],
+            "reviewer_notes": (r.reviewer_notes or "")[:240] if r.reviewer_notes else None,
+            "requested_at": r.requested_at,
+            "resolved_at": r.resolved_at,
+            "route": reval_route,
+        }
+        for r, eid, etitle, esubj in revals
     ]
     return {
+        "live_windows": live_windows,
+        "pending_submissions": pending_submissions,
         "missed_or_upcoming_exams": missed_or_upcoming,
         "revaluation_requests": revaluation_requests,
     }
@@ -101,19 +169,18 @@ def _get_scoped_entity_lookup(
                 "exam_id": ex.id,
                 "title": ex.title,
                 "subject": ex.subject,
+                "chapter_tags": ex.chapter_tags,
+                "is_published": bool(ex.is_published),
                 "route": f"/exams/{ex.id}",
-                "rubric_summary": str(ex.rubric_json)[:1200] if getattr(ex, "rubric_json", None) else None,
                 "top_scorers": [
                     {
                         "student_id": s.student_id,
-                        "name": name,
-                        "roll_number": roll,
                         "awarded_marks": s.total_awarded_marks,
                         "max_marks": s.max_marks,
                         "percentage": s.percentage,
                         "status": s.publication_status,
                     }
-                    for s, name, roll in top_subs
+                    for s, _name, _roll in top_subs
                 ],
             })
         targeted["matched_exam_rankings"] = exam_rankings
@@ -133,7 +200,8 @@ def _get_scoped_entity_lookup(
         ][:3]
         if matched_students:
             targeted["matched_students"] = [
-                _get_student_full_profile(db, s.id) for s in matched_students
+                _get_student_full_profile(db, s.id, query=query, role="BRANCH_MANAGER", include_pii=False)
+                for s in matched_students
             ]
 
     # 3. Batch roster lookup
@@ -234,7 +302,84 @@ def _get_root_admin_system_snapshot(db: Session, query: str = "") -> Dict[str, A
     }
 
 
-def _get_student_full_profile(db: Session, student_id: str) -> Dict[str, Any]:
+_DETAIL_LEVELS = ("OFF", "MARKS", "CRITERIA", "FULL")
+
+
+def normalize_detail_level(detail_level: Optional[str]) -> str:
+    """Clamp the per-exam chat detail level to a known value (defaults to CRITERIA)."""
+    level = (detail_level or "CRITERIA").strip().upper()
+    return level if level in _DETAIL_LEVELS else "CRITERIA"
+
+
+def format_criterion_verdict(cs: CriterionScore, detail_level: str = "FULL") -> Dict[str, Any]:
+    """Deterministic PASS | PARTIAL | FAIL verdict & truncated quote from criterion_scores only."""
+    awarded = float(cs.awarded_marks or 0.0)
+    max_m = float(cs.max_marks or 0.0)
+    ev_raw = (cs.evidence or "").strip()
+    if ev_raw.upper().startswith("FAIL:") or awarded == 0.0:
+        verdict = "FAIL"
+    elif max_m > 0 and awarded >= max_m:
+        verdict = "PASS"
+    else:
+        verdict = "PARTIAL"
+    item: Dict[str, Any] = {
+        "description": (cs.description or "")[:160],
+        "awarded": awarded,
+        "max": max_m,
+        "verdict": verdict,
+    }
+    level = normalize_detail_level(detail_level)
+    if level == "FULL" and ev_raw:
+        # The verdict is already emitted separately; strip redundant leading
+        # "FAIL:" prefixes the grader may have left inside the quoted evidence.
+        ev_body = re.sub(r"^(?:FAIL\s*:\s*)+", "", ev_raw, flags=re.IGNORECASE).strip()
+        ev_clean = ev_body[:200].replace('"', "'")
+        item["criterion_evidence"] = f'{verdict} : quote : "{ev_clean}"'
+    return item
+
+
+def _compute_own_batch_rank(
+    db: Session, exam_id: str, batch_id: Optional[str], student_id: str
+) -> Optional[Dict[str, Any]]:
+    """Compute student's own dense rank strictly inside their batch for a published exam."""
+    if not batch_id:
+        return None
+    rows = db.execute(
+        select(Submission.student_id, Submission.total_awarded_marks)
+        .join(Student, Student.id == Submission.student_id)
+        .where(Submission.exam_id == exam_id)
+        .where(Student.batch_id == batch_id)
+        .where(Submission.publication_status == "PUBLISHED")
+        .where(Submission.submission_status == "SUBMITTED")
+        # SUPERSEDED/WITHDRAWN re-uploads and ungraded rows must never enter the rank pool.
+        .where(Submission.status.in_(("GRADED", "REVIEWED", "COMPLETED")))
+    ).all()
+    if not rows:
+        return None
+    sorted_rows = sorted(rows, key=lambda r: round(float(r[1] or 0.0), 1), reverse=True)
+    rank = 1
+    prev_score = None
+    my_rank = None
+    for sid, marks in sorted_rows:
+        score = round(float(marks or 0.0), 1)
+        if prev_score is not None and abs(score - prev_score) > 0.001:
+            rank += 1
+        prev_score = score
+        if sid == student_id:
+            my_rank = rank
+            break
+    if my_rank is None:
+        return None
+    return {"batch_rank": my_rank, "batch_total_ranked": len(sorted_rows)}
+
+
+def _get_student_full_profile(
+    db: Session,
+    student_id: str,
+    query: str = "",
+    role: str = "STUDENT",
+    include_pii: bool = True,
+) -> Dict[str, Any]:
     stu = db.scalar(select(Student).where(Student.id == student_id))
     if not stu:
         return {}
@@ -242,41 +387,132 @@ def _get_student_full_profile(db: Session, student_id: str) -> Dict[str, Any]:
     branch = db.scalar(select(Branch).where(Branch.id == batch.branch_id)) if (batch and batch.branch_id) else None
 
     subs = db.execute(
-        select(Submission, Exam.title, Exam.subject)
+        select(
+            Submission,
+            Exam.title,
+            Exam.subject,
+            Exam.published_at,
+            Exam.retention_expires_at,
+            Exam.is_document_purged,
+            Exam.chapter_tags,
+            Exam.is_published,
+            Exam.chat_detail_level,
+        )
         .join(Exam, Exam.id == Submission.exam_id)
         .where(Submission.student_id == student_id)
         .where(Submission.publication_status == "PUBLISHED")
         .order_by(desc(Submission.graded_at))
-        .limit(5)
+        .limit(20)
     ).all()
 
+    q_lower = (query or "").lower().strip()
+    q_words = [w for w in q_lower.split() if len(w) >= 3]
+    if q_words and subs:
+        matched = [
+            row for row in subs
+            if any(w in f"{row[1] or ''} {row[2] or ''} {row[6] or ''}".lower() for w in q_words)
+        ]
+        if matched:
+            matched_ids = {r[0].id for r in matched}
+            subs = matched + [r for r in subs if r[0].id not in matched_ids]
+
+    selected_subs = subs[:6]
+    sub_ids = [r[0].id for r in selected_subs]
+
+    ans_by_sub: Dict[str, List[Answer]] = {}
+    crit_by_ans: Dict[str, List[CriterionScore]] = {}
+    if sub_ids:
+        ans_rows = db.scalars(
+            select(Answer).where(Answer.submission_id.in_(sub_ids)).order_by(Answer.question_id)
+        ).all()
+        ans_ids = [a.id for a in ans_rows]
+        for a in ans_rows:
+            ans_by_sub.setdefault(a.submission_id, []).append(a)
+        if ans_ids:
+            cs_rows = db.scalars(
+                select(CriterionScore).where(CriterionScore.answer_id.in_(ans_ids))
+            ).all()
+            for cs in cs_rows:
+                crit_by_ans.setdefault(cs.answer_id, []).append(cs)
+
+    sub_prefix = "/parent/submissions" if role == "PARENT" else "/student/submissions"
+    wants_rank = any(w in q_lower for w in ("rank", "standing", "position", "percentile"))
     question_details: List[Dict[str, Any]] = []
-    for sub, exam_title, subject in subs:
-        question_details.append({
+    for sub, exam_title, subject, pub_at, ex_ret_exp, ex_purged, chapter_tags, ex_is_pub, ex_detail_level in selected_subs:
+        ret = RetentionService.get_retention_info(
+            {
+                "is_document_purged": bool(sub.is_document_purged or ex_purged),
+                "graded_at": sub.graded_at,
+                "retention_expires_at": sub.retention_expires_at or ex_ret_exp,
+                "exam_published_at": pub_at,
+            }
+        )
+        rank_info = (
+            _compute_own_batch_rank(db, sub.exam_id, stu.batch_id, stu.id)
+            if (wants_rank and ex_is_pub == 1)
+            else None
+        )
+        detail_level = normalize_detail_level(ex_detail_level)
+        questions = [
+            {
+                "question_id": a.question_id,
+                "subquestion_id": a.subquestion_id,
+                "awarded_marks": a.awarded_marks,
+                "max_marks": a.max_marks,
+                "is_missing": bool(a.is_missing),
+                "is_extra_attempt": bool(a.is_extra_attempt),
+                "needs_review": bool(a.needs_review),
+                "low_confidence_reading": bool(
+                    (a.transcription_uncertainty or 0.0) >= 0.5 or (a.grading_uncertainty or 0.0) >= 0.5
+                ),
+                "review_reason": (a.review_reason or "")[:160] if a.review_reason else None,
+                "is_manual_override": bool(a.is_manual_override),
+                "override_reason": (a.override_reason or "")[:200] if a.override_reason else None,
+                "revaluation_note": (a.revaluation_note or "")[:200] if a.revaluation_note else None,
+                "rationale": (a.grading_rationale or "")[:300],
+                "lost_criteria": [
+                    format_criterion_verdict(cs, detail_level=detail_level)
+                    for cs in crit_by_ans.get(a.id, [])
+                    if (cs.awarded_marks or 0) < (cs.max_marks or 0)
+                ] if detail_level in ("CRITERIA", "FULL") else [],
+            }
+            for a in ans_by_sub.get(sub.id, [])
+        ]
+        entry: Dict[str, Any] = {
+            "submission_id": sub.id,
             "exam_title": exam_title,
             "subject": subject,
+            "chapter_tags": chapter_tags,
             "awarded_marks": sub.total_awarded_marks,
             "max_marks": sub.max_marks,
             "percentage": sub.percentage,
             "graded_at": sub.graded_at,
-            "question_breakdown": sub.stage1_extraction_json,
-        })
+            "revaluation_window_open": ret.get("revaluation_window_open"),
+            "revaluation_closes_at": ret.get("revaluation_closes_at"),
+            "pdf_days_remaining": ret.get("days_remaining"),
+            "is_document_purged": bool(sub.is_document_purged or ex_purged),
+            "route": f"{sub_prefix}/{sub.id}",
+            "questions": questions,
+        }
+        if rank_info:
+            entry["batch_rank"] = rank_info["batch_rank"]
+            entry["batch_total_ranked"] = rank_info["batch_total_ranked"]
+            entry["batch_name"] = batch.name if batch else None
+        question_details.append(entry)
+
+    profile: Dict[str, Any] = {
+        "batch_name": batch.name if batch else None,
+        "academic_year": batch.academic_year if batch else None,
+        "branch_name": branch.name if branch else None,
+        "branch_code": branch.code if branch else None,
+        "branch_city": branch.city if branch else None,
+    }
+    if include_pii:
+        profile["full_name"] = stu.full_name
+        profile["roll_number"] = stu.roll_number
 
     return {
-        "student_profile": {
-            "id": stu.id,
-            "full_name": stu.full_name,
-            "roll_number": stu.roll_number,
-            "student_id_num": stu.student_id_num,
-            "email": stu.email,
-            "phone": stu.phone,
-            "parent_phone": stu.parent_phone,
-            "batch_name": batch.name if batch else None,
-            "academic_year": batch.academic_year if batch else None,
-            "branch_name": branch.name if branch else None,
-            "branch_code": branch.code if branch else None,
-            "branch_city": branch.city if branch else None,
-        },
+        "student_profile": profile,
         "recent_published_submissions": question_details,
     }
 
@@ -299,9 +535,16 @@ def build_role_context(
             return {"role": "STUDENT", "error": "Student profile not found"}
         return {
             "role": "STUDENT",
+            "portal_routes": {
+                "dashboard": "/student/portal",
+                "past_exams": "/student/portal?tab=exams",
+                "analytics": "/student/analytics",
+                "revaluation": "/student/revaluation",
+                "help": "/help",
+            },
             "analytics": analytics_service.get_student_analytics(db, stu.id),
-            **_get_student_full_profile(db, stu.id),
-            **_get_student_extras(db, stu.id, stu.batch_id),
+            **_get_student_full_profile(db, stu.id, query=query, role="STUDENT"),
+            **_get_student_extras(db, stu.id, stu.batch_id, role="STUDENT"),
         }
 
     if role == "PARENT":
@@ -320,10 +563,17 @@ def build_role_context(
         ] if links else []
         return {
             "role": "PARENT",
+            "portal_routes": {
+                "dashboard": "/parent/portal",
+                "past_exams": "/parent/portal?tab=exams",
+                "analytics": "/parent/analytics",
+                "revaluation": "/parent/revaluation",
+                "help": "/help",
+            },
             "linked_children": linked_children,
             "analytics": analytics_service.get_parent_analytics(db, uid, target_sid),
-            **_get_student_full_profile(db, target_sid),
-            **_get_student_extras(db, target_sid, target_stu.batch_id if target_stu else None),
+            **_get_student_full_profile(db, target_sid, query=query, role="PARENT"),
+            **_get_student_extras(db, target_sid, target_stu.batch_id if target_stu else None, role="PARENT"),
         }
 
     if role == "BRANCH_MANAGER":
@@ -334,11 +584,8 @@ def build_role_context(
             **_get_scoped_entity_lookup(db, query=query, institute_id=inst_id, branch_id=target_br),
         }
 
-    if role in ("INSTITUTE_DIRECTOR", "ROOT_ADMIN"):
-        if role == "ROOT_ADMIN":
-            extra = _get_root_admin_system_snapshot(db, query=query)
-        else:
-            extra = _get_scoped_entity_lookup(db, query=query, institute_id=inst_id, branch_id=branch_id)
+    if role == "INSTITUTE_DIRECTOR":
+        extra = _get_scoped_entity_lookup(db, query=query, institute_id=inst_id, branch_id=branch_id)
         if branch_id:
             return {
                 "role": role,

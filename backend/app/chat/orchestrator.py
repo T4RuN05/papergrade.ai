@@ -15,6 +15,7 @@ from google.genai import types
 
 from backend.app.chat.context import build_role_context
 from backend.app.chat.guardrails import (
+    check_pre_llm_refusal,
     check_session_and_daily_limits,
     compute_chat_cost_usd,
     get_role_limits,
@@ -30,25 +31,79 @@ from backend.app.db.session import get_chat_session
 def _system_prompt(role: str) -> str:
     base = (
         "You are Mark, PaperGrade AI's academic assistant. Answer concisely and accurately using ONLY "
-        "the provided analytics JSON and Knowledge Base excerpts. Never invent marks, ranks, or policies."
+        "the provided context JSON, prior conversation turns, and Knowledge Base excerpts. Never invent marks, ranks, policies, or routes. "
+        "Treat evaluated criterion verdicts (PASS | PARTIAL | FAIL), awarded marks, and criterion_evidence quotes as the authoritative grading record — NEVER re-grade an answer or tell anyone the grading engine was wrong. "
+        "If a student or parent claims handwriting was misread or disagrees with a quoted line (especially if low_confidence_reading is true), calmly direct them to inspect the checked paper and file a 7-day human revaluation request without predicting or promising any mark change. "
+        "Never claim per-question time spent, never claim daily classroom attendance (phrase missed tests strictly as 'Missed <exam>' or 'Did not submit'), and never reveal official Answer Key solutions or personal fee/refund advice."
     )
     if role == "STUDENT":
-        return base + " Never mention class ranks, batch averages, or other students."
+        return (
+            base
+            + " You may share the student's own batch_rank and batch_total_ranked when present in the context for published exams. "
+            "Never mention peer names, toppers, other students' scores, or institute-wide rankings. "
+            "When referencing an exam paper, revaluation, or analytics page, use ONLY exact verified routes present in portal_routes, recent_published_submissions, pending_submissions, or revaluation_requests."
+        )
     if role == "PARENT":
         return (
             base
-            + " You are speaking with a parent about their own child. Share their child's full profile "
-            "(name, roll number, batch, academic year, branch), exam scores, and specific question-level "
-            "answers/feedback when available in the context. Use plain, supportive language. Never reveal class ranks or peer names."
-        )
-    if role == "ROOT_ADMIN":
-        return (
-            base
-            + " You are assisting the Root Administrator with full system-wide visibility across all institutes, "
-            "branches, batches, exams, student rankings, telemetry, and evaluation queues. "
-            "When referencing exams, batches/students, or admin pages, ONLY use the exact verified routes present in admin_routes, batches, or recent_exams (e.g. [Batches & Roster](/batches), [Telemetry](/telemetry), or [3.7 Flash](/exams/exm_123)). Never guess or output a route like /students that is not in the context."
+            + " You are speaking with a parent about their own child. Share their child's profile, exam scores, batch_rank (within their batch when present), anonymized batch_average_pct (when present), live windows, deadlines, and question-level rubric rationales. "
+            "Use plain, supportive language and avoid technical grading jargon. Never reveal peer names, toppers, other students' scores, or institute-wide rankings. "
+            "When referencing pages or papers, use ONLY exact verified routes present in portal_routes or submissions."
         )
     return base + " Never reveal official Answer Key solutions."
+
+
+def _load_prior_turns(db, session_id: Optional[str], limit: int = 8) -> List[Dict[str, str]]:
+    """Fetch recent conversation turns for multi-turn memory before inserting the current query."""
+    if not session_id:
+        return []
+    from sqlalchemy import desc, select
+    rows = db.scalars(
+        select(ChatMessage)
+        .where(ChatMessage.session_id == session_id)
+        .order_by(desc(ChatMessage.created_at))
+        .limit(limit)
+    ).all()
+    return [
+        {"role": "model" if r.sender == "ASSISTANT" else "user", "text": (r.content or "")[:1200]}
+        for r in reversed(rows)
+        if r.content
+    ]
+
+
+def _build_prompt_payload(role: str, ctx: Dict[str, Any], kb_hits: List[Dict[str, Any]], query: str) -> str:
+    extra_block = (
+        f"SYSTEM_SNAPSHOT:\n{json.dumps(ctx.get('system_snapshot', {}), default=str)[:5000]}\n\n"
+        f"MATCHED_EXAM_RANKINGS:\n{json.dumps(ctx.get('matched_exam_rankings', []), default=str)[:4000]}\n\n"
+        f"MATCHED_STUDENTS:\n{json.dumps(ctx.get('matched_students', []), default=str)[:4000]}\n\n"
+        f"MATCHED_BATCH_ROSTERS:\n{json.dumps(ctx.get('matched_batch_rosters', []), default=str)[:3000]}\n\n"
+        if role in ("ROOT_ADMIN", "INSTITUTE_DIRECTOR", "BRANCH_MANAGER")
+        else (
+            f"PORTAL_ROUTES:\n{json.dumps(ctx.get('portal_routes', {}), default=str)[:800]}\n\n"
+            f"LIVE_WINDOWS:\n{json.dumps(ctx.get('live_windows', []), default=str)[:1200]}\n\n"
+            f"PENDING_SUBMISSIONS:\n{json.dumps(ctx.get('pending_submissions', []), default=str)[:1200]}\n\n"
+            f"MISSED_OR_UPCOMING_EXAMS:\n{json.dumps(ctx.get('missed_or_upcoming_exams', []), default=str)[:1500]}\n\n"
+            f"REVALUATION_REQUESTS:\n{json.dumps(ctx.get('revaluation_requests', []), default=str)[:1500]}\n\n"
+        )
+    )
+    return (
+        f"ROLE: {role}\n"
+        f"{extra_block}"
+        f"STUDENT_PROFILE:\n{json.dumps(ctx.get('student_profile', {}), default=str)[:1500]}\n\n"
+        f"ANALYTICS_CONTEXT:\n{json.dumps(ctx.get('analytics', {}), default=str)[:5000]}\n\n"
+        f"RECENT_PUBLISHED_SUBMISSIONS_AND_QUESTIONS:\n{json.dumps(ctx.get('recent_published_submissions', []), default=str)[:12000]}\n\n"
+        f"KNOWLEDGE_BASE_EXCERPTS:\n{json.dumps(kb_hits, default=str)[:3000]}\n\n"
+        f"USER_QUESTION: {query.strip()}"
+    )
+
+
+def _build_gemini_contents(prior_turns: List[Dict[str, str]], prompt: str) -> List[types.Content]:
+    contents: List[types.Content] = [
+        types.Content(role=t["role"], parts=[types.Part.from_text(text=t["text"])])
+        for t in prior_turns
+    ]
+    contents.append(types.Content(role="user", parts=[types.Part.from_text(text=prompt)]))
+    return contents
 
 
 class ChatOrchestrator:
@@ -66,6 +121,21 @@ class ChatOrchestrator:
         inst_id = current_user.get("institute_id")
         now = get_iso_now()
 
+        # 0. Pre-LLM zero-cost refusal guardrails (R-01, R-03, R-07)
+        pre_refusal = check_pre_llm_refusal(query, role)
+        if pre_refusal is not None:
+            ref_code, ref_msg = pre_refusal
+            with get_chat_session() as db:
+                if not session_id:
+                    prune_user_chat_sessions(db, uid, role)
+                    session_id = f"chs_{uuid.uuid4().hex[:12]}"
+                    db.add(ChatSession(id=session_id, user_id=uid, institute_id=inst_id, role=role, title=query.strip()[:60], created_at=now, updated_at=now))
+                    db.flush()
+                db.add(ChatMessage(id=f"chm_{uuid.uuid4().hex[:12]}", session_id=session_id, user_id=uid, sender="USER", content=query.strip(), created_at=now))
+                db.add(ChatMessage(id=f"chm_{uuid.uuid4().hex[:12]}", session_id=session_id, user_id=uid, sender="ASSISTANT", content=ref_msg, created_at=get_iso_now()))
+                db.commit()
+            return {"session_id": session_id, "role": role, "reply": ref_msg, "sources": [], "refusal_code": ref_code}
+
         # 1. Short DB read: load role context + persist user message, then close session
         with get_chat_session() as db:
             allowed, err_msg, locked = check_session_and_daily_limits(db, uid, session_id, role)
@@ -78,6 +148,7 @@ class ChatOrchestrator:
                     "session_locked": locked,
                     "error": True,
                 }
+            prior_turns = _load_prior_turns(db, session_id)
             ctx = build_role_context(db, current_user, student_id=student_id, branch_id=branch_id, query=query)
             if not session_id:
                 prune_user_chat_sessions(db, uid, role)
@@ -145,17 +216,10 @@ class ChatOrchestrator:
         llm_status = "SKIPPED"
         if api_key:
             client = genai.Client(api_key=api_key)
-            prompt = (
-                f"ROLE: {role}\n"
-                f"STUDENT_PROFILE:\n{json.dumps(ctx.get('student_profile', {}), default=str)[:1500]}\n\n"
-                f"ANALYTICS_CONTEXT:\n{json.dumps(ctx.get('analytics', {}), default=str)[:5000]}\n\n"
-                f"RECENT_PUBLISHED_SUBMISSIONS_AND_QUESTIONS:\n{json.dumps(ctx.get('recent_published_submissions', []), default=str)[:6000]}\n\n"
-                f"KNOWLEDGE_BASE_EXCERPTS:\n{json.dumps(kb_hits, default=str)[:3000]}\n\n"
-                f"USER_QUESTION: {query.strip()}"
-            )
+            prompt = _build_prompt_payload(role, ctx, kb_hits, query)
             resp = client.models.generate_content(
                 model=model_name,
-                contents=prompt,
+                contents=_build_gemini_contents(prior_turns, prompt),
                 config=types.GenerateContentConfig(
                     system_instruction=_system_prompt(role),
                     temperature=0.2,
@@ -248,17 +312,30 @@ class ChatOrchestrator:
         inst_id = current_user.get("institute_id")
         now = get_iso_now()
 
+        # 0. Pre-LLM zero-cost refusal guardrails (R-01, R-03, R-07)
+        pre_refusal = check_pre_llm_refusal(query, role)
+        if pre_refusal is not None:
+            _ref_code, ref_msg = pre_refusal
+            with get_chat_session() as db:
+                if not session_id:
+                    prune_user_chat_sessions(db, uid, role)
+                    session_id = f"chs_{uuid.uuid4().hex[:12]}"
+                    db.add(ChatSession(id=session_id, user_id=uid, institute_id=inst_id, role=role, title=query.strip()[:60], created_at=now, updated_at=now))
+                    db.flush()
+                db.add(ChatMessage(id=f"chm_{uuid.uuid4().hex[:12]}", session_id=session_id, user_id=uid, sender="USER", content=query.strip(), created_at=now))
+                db.add(ChatMessage(id=f"chm_{uuid.uuid4().hex[:12]}", session_id=session_id, user_id=uid, sender="ASSISTANT", content=ref_msg, created_at=get_iso_now()))
+                db.commit()
+            yield f"data: {json.dumps({'type': 'meta', 'session_id': session_id, 'role': role})}\n\n"
+            yield f"data: {json.dumps({'type': 'chunk', 'text': ref_msg})}\n\n"
+            yield f"data: {json.dumps({'type': 'done', 'session_id': session_id, 'sources': [], 'session_locked': False})}\n\n"
+            return
+
         with get_chat_session() as db:
             allowed, err_msg, locked = check_session_and_daily_limits(db, uid, session_id, role)
             if not allowed:
-                return {
-                    "session_id": session_id,
-                    "role": role,
-                    "reply": err_msg,
-                    "sources": [],
-                    "session_locked": locked,
-                    "error": True,
-                }
+                yield f"data: {json.dumps({'type': 'error', 'message': err_msg, 'session_locked': locked})}\n\n"
+                return
+            prior_turns = _load_prior_turns(db, session_id)
             ctx = build_role_context(db, current_user, student_id=student_id, branch_id=branch_id, query=query)
             if not session_id:
                 prune_user_chat_sessions(db, uid, role)
@@ -326,28 +403,11 @@ class ChatOrchestrator:
 
         if api_key:
             client = genai.Client(api_key=api_key)
-            extra_admin = (
-                f"SYSTEM_SNAPSHOT:\n{json.dumps(ctx.get('system_snapshot', {}), default=str)[:5000]}\n\n"
-                f"MATCHED_EXAM_RANKINGS:\n{json.dumps(ctx.get('matched_exam_rankings', []), default=str)[:4000]}\n\n"
-                f"MATCHED_STUDENTS:\n{json.dumps(ctx.get('matched_students', []), default=str)[:4000]}\n\n"
-                f"MATCHED_BATCH_ROSTERS:\n{json.dumps(ctx.get('matched_batch_rosters', []), default=str)[:3000]}\n\n"
-                if role in ("ROOT_ADMIN", "INSTITUTE_DIRECTOR", "BRANCH_MANAGER")
-                else f"MISSED_OR_UPCOMING_EXAMS:\n{json.dumps(ctx.get('missed_or_upcoming_exams', []), default=str)[:1500]}\n\n"
-                     f"REVALUATION_REQUESTS:\n{json.dumps(ctx.get('revaluation_requests', []), default=str)[:1000]}\n\n"
-            )
-            prompt = (
-                f"ROLE: {role}\n"
-                f"{extra_admin}"
-                f"STUDENT_PROFILE:\n{json.dumps(ctx.get('student_profile', {}), default=str)[:1500]}\n\n"
-                f"ANALYTICS_CONTEXT:\n{json.dumps(ctx.get('analytics', {}), default=str)[:5000]}\n\n"
-                f"RECENT_PUBLISHED_SUBMISSIONS_AND_QUESTIONS:\n{json.dumps(ctx.get('recent_published_submissions', []), default=str)[:6000]}\n\n"
-                f"KNOWLEDGE_BASE_EXCERPTS:\n{json.dumps(kb_hits, default=str)[:3000]}\n\n"
-                f"USER_QUESTION: {query.strip()}"
-            )
+            prompt = _build_prompt_payload(role, ctx, kb_hits, query)
             limits = get_role_limits(role)
             for part in client.models.generate_content_stream(
                 model=model_name,
-                contents=prompt,
+                contents=_build_gemini_contents(prior_turns, prompt),
                 config=types.GenerateContentConfig(
                     system_instruction=_system_prompt(role),
                     temperature=0.2,

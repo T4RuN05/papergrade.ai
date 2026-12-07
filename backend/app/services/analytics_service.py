@@ -139,10 +139,11 @@ def _compute_stats_from_submissions(
         else []
     )
 
-    # Per-question stats: Difficulty p_q and Discrimination D_q (Kelley 27% when n >= 10)
+    # Per-question stats: Difficulty p_q and Discrimination D_q
+    # (Kelley 27% split only once the staff cohort reaches the n >= 15 floor).
     sub_score_map = {s.id: float(s.total_awarded_marks or 0.0) for s in submissions}
     sorted_subs = sorted(submissions, key=lambda s: sub_score_map[s.id], reverse=True)
-    k = max(1, math.floor(0.27 * n)) if n >= 10 else 0
+    k = max(1, math.floor(0.27 * n)) if n >= 15 else 0
     upper_ids = {s.id for s in sorted_subs[:k]} if k else set()
     lower_ids = {s.id for s in sorted_subs[-k:]} if k else set()
 
@@ -159,7 +160,7 @@ def _compute_stats_from_submissions(
         skip_rate = round((skip_cnt / max(1, n)) * 100.0, 1)
 
         d_q: Optional[float] = None
-        if n >= 10 and k > 0:
+        if n >= 15 and k > 0:
             u_vals = [float(a.awarded_marks or 0.0) for a in q_ans if a.submission_id in upper_ids]
             l_vals = [float(a.awarded_marks or 0.0) for a in q_ans if a.submission_id in lower_ids]
             u_avg = (sum(u_vals) / k) if u_vals else 0.0
@@ -685,7 +686,8 @@ def get_or_generate_ai_overview(
     from backend.app.db.session import get_session
 
     exam_key = exam_id or "ALL"
-    data_hash = payload.get("data_hash") or _sha256_json(payload)
+    base_hash = payload.get("data_hash") or _sha256_json(payload)
+    data_hash = _sha256_json({"v": 2, "scope_type": scope_type, "base": base_hash})
     api_key = os.getenv("GEMINI_API_KEY") or getattr(settings, "GEMINI_API_KEY", None)
 
     def _read_cache(sess: Session):
@@ -730,9 +732,19 @@ def get_or_generate_ai_overview(
                 lang, "English"
             )
             client = genai.Client(api_key=api_key)
+            audience_rule = (
+                "Audience: The student themselves. Address the student directly as 'you' / 'your' (NEVER say 'your child', 'the student', or refer to them in the third person)."
+                if scope_type == "STUDENT_EXAM"
+                else (
+                    "Audience: The student's parent/guardian. Refer to student_name or 'your child' naturally."
+                    if scope_type == "PARENT_EXAM"
+                    else "Audience: Academic administrator/director. Refer to branch_name and exam titles concisely."
+                )
+            )
             prompt = (
                 f"Generate a concise academic analytics briefing in {lang_name} for scope={scope_type}.\n"
-                f"Never cite raw database IDs like stu_test_001 or br_...; always refer to student_name / branch_name or 'your child' / 'you'.\n"
+                f"{audience_rule}\n"
+                f"Never cite raw database IDs like stu_test_001 or br_....\n"
                 f"Return ONLY valid JSON with keys:\n"
                 f'- "headline": short 1-sentence summary citing exact % or marks from the data\n'
                 f'- "status_badge": one of IMPROVING | STEADY | ATTENTION_NEEDED\n'

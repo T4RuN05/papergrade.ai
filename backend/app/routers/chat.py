@@ -143,6 +143,12 @@ def stream_assistant(
             detail="Multi-Role RAG Assistant is staged behind CHAT_ENABLED=0.",
         )
 
+    if current_user.get("role") == "ROOT_ADMIN":
+        raise HTTPException(
+            status_code=403,
+            detail="Academic chat is scoped to customer roles. Root Admin uses /api/analytics/telemetry, /api/analytics/chat, /api/reports, and /api/kb/*.",
+        )
+
     mode, _rss_mb, grading_active = ModeController.get_mode()
     if mode == "DEGRADED":
         reason = "batch grading is active" if grading_active else "server memory is high"
@@ -191,6 +197,12 @@ def ask_assistant(
         raise HTTPException(
             status_code=503,
             detail="Multi-Role RAG Assistant is staged behind CHAT_ENABLED=0.",
+        )
+
+    if current_user.get("role") == "ROOT_ADMIN":
+        raise HTTPException(
+            status_code=403,
+            detail="Academic chat is scoped to customer roles. Root Admin uses /api/analytics/telemetry, /api/analytics/chat, /api/reports, and /api/kb/*.",
         )
 
     mode, _rss_mb, grading_active = ModeController.get_mode()

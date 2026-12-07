@@ -37,6 +37,7 @@ from backend.app.routers import (
     parents,
     parent_auth,
     parent_invites,
+    kb,
 )
 
 @asynccontextmanager
@@ -140,6 +141,7 @@ app.include_router(email_logs.router, prefix="/api/email-logs")
 app.include_router(grading.router)
 app.include_router(analytics.router, prefix="/api/analytics")
 app.include_router(chat.router)
+app.include_router(kb.router)
 app.include_router(exports.router)
 app.include_router(parent_invites.router)
 
