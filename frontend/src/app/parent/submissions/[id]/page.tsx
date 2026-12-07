@@ -137,14 +137,14 @@ export default function ParentSubmissionViewerPage() {
           backHref="/parent/portal"
           backLabel="Back to Parent Portal"
           actions={
-            <div className="flex items-center justify-stretch sm:justify-end w-full sm:w-auto">
+            <div className="flex items-center justify-end w-full sm:w-auto">
               {isColdLoading || !submission ? (
-                <Skeleton className="h-8 w-full sm:w-40 rounded-md" />
+                <Skeleton className="h-8 w-40 rounded-md" />
               ) : !isPublished ? (
                 <button
                   type="button"
                   disabled
-                  className="notion-btn-utility !min-h-8 h-8 w-full sm:w-auto justify-center min-w-0 px-3 text-xs opacity-55 cursor-not-allowed text-ink-muted"
+                  className="notion-btn-utility !min-h-8 h-8 min-w-0 px-3 text-xs opacity-55 cursor-not-allowed text-ink-muted"
                   title="Graded PDF copy with annotations will become available once results are officially published by faculty."
                 >
                   <Clock className="h-3.5 w-3.5 text-ink-faint shrink-0" />
@@ -154,7 +154,7 @@ export default function ParentSubmissionViewerPage() {
                 <button
                   type="button"
                   disabled
-                  className="notion-btn-utility !min-h-8 h-8 w-full sm:w-auto justify-center min-w-0 px-3 text-xs opacity-55 cursor-not-allowed text-ink-muted"
+                  className="notion-btn-utility !min-h-8 h-8 min-w-0 px-3 text-xs opacity-55 cursor-not-allowed text-ink-muted"
                   title="Scanned PDF was permanently deleted after retention period."
                 >
                   <AlertCircle className="h-3.5 w-3.5 text-ink-faint shrink-0" />
@@ -168,7 +168,7 @@ export default function ParentSubmissionViewerPage() {
                   onClick={() =>
                     toast.info("Downloading official annotated PDF...", { title: "Graded Paper" })
                   }
-                  className="notion-btn-utility !min-h-8 h-8 w-full sm:w-auto justify-center min-w-0 px-3 text-xs"
+                  className="notion-btn-utility !min-h-8 h-8 min-w-0 px-3 text-xs"
                 >
                   <Download className="h-3.5 w-3.5 text-primary shrink-0" />
                   <span className="sm:hidden truncate">Graded PDF</span>
