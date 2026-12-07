@@ -623,8 +623,84 @@ class _ToolCallOnlyClient:
     def __init__(self, *args, **kwargs):
         self.models = self
 
+    def generate_content(self, **kwargs):
+        return _ToolCallOnlyPart()
+
     def generate_content_stream(self, **kwargs):
         return iter([_ToolCallOnlyPart()])
+
+
+def test_ask_endpoint_uses_tool_calls_like_stream(monkeypatch, sqlite_factory):
+    Session = sqlite_factory
+
+    @contextmanager
+    def _session():
+        with _local_session(Session) as db:
+            yield db
+
+    monkeypatch.setattr(orchestrator, "get_chat_session", _session)
+    monkeypatch.setattr(
+        orchestrator,
+        "build_role_context",
+        lambda db, cu, student_id=None, branch_id=None, query="": _CTX["STUDENT"],
+    )
+    monkeypatch.setattr(orchestrator, "embed_query", lambda query: None)
+    monkeypatch.setattr(orchestrator, "get_ordered_chat_keys", lambda: ["fake-key"])
+    monkeypatch.setattr(orchestrator.genai, "Client", _ToolCallOnlyClient)
+
+    user = {"sub": "usr_ask_tool", "role": "STUDENT", "institute_id": "inst_test_institute"}
+    # A greeting has no academic intent, so only the tool call can produce a card.
+    result = ChatOrchestrator.ask(current_user=user, query="hello there")
+
+    assert [a["type"] for a in result["artifacts"]] == ["structured_data_table"]
+    assert "experiencing issues" not in (result["reply"] or "").lower()
+
+
+class _TextOnlyPart:
+    text = "Here is a short explanation of the topic."
+    function_calls = None
+    usage_metadata = None
+
+
+class _TextOnlyClient:
+    def __init__(self, *args, **kwargs):
+        self.models = self
+
+    def generate_content(self, **kwargs):
+        return _TextOnlyPart()
+
+    def generate_content_stream(self, **kwargs):
+        return iter([_TextOnlyPart()])
+
+
+def test_healthy_turn_without_tool_call_adds_no_cards(monkeypatch, sqlite_factory):
+    Session = sqlite_factory
+
+    @contextmanager
+    def _session():
+        with _local_session(Session) as db:
+            yield db
+
+    monkeypatch.setattr(orchestrator, "get_chat_session", _session)
+    monkeypatch.setattr(
+        orchestrator,
+        "build_role_context",
+        lambda db, cu, student_id=None, branch_id=None, query="": _CTX["STUDENT"],
+    )
+    monkeypatch.setattr(orchestrator, "embed_query", lambda query: None)
+    monkeypatch.setattr(orchestrator, "get_ordered_chat_keys", lambda: ["fake-key"])
+    monkeypatch.setattr(orchestrator.genai, "Client", _TextOnlyClient)
+
+    user = {"sub": "usr_text_only", "role": "STUDENT", "institute_id": "inst_test_institute"}
+    # The query has deterministic intent, but Gemini answered in prose without asking
+    # for a card, so both endpoints must stay card-free.
+    result = ChatOrchestrator.ask(current_user=user, query="Show my performance trend")
+    assert result["artifacts"] == []
+
+    events = list(
+        ChatOrchestrator.ask_stream(current_user=user, query="Show my performance trend")
+    )
+    assert not any("event: artifact" in event for event in events)
 
 
 def test_tool_call_only_turn_speaks_instead_of_apologising(monkeypatch, sqlite_factory):

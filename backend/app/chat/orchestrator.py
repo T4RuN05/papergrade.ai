@@ -262,8 +262,10 @@ class ChatOrchestrator:
             )
             db.commit()
 
-        # 1b. Deterministic cards from verified SQL/snapshots (0 LLM tokens).
-        artifacts = build_artifacts(role, query, ctx)
+        # 1b. Cards are decided after generation, exactly like /stream: Gemini calls
+        # request_artifact, otherwise the query's deterministic preferences apply.
+        artifacts: List[Dict[str, Any]] = []
+        requested_calls: List[Dict[str, Any]] = []
 
         # 2. Network I/O: embed query (no DB session held)
         qvec = None
@@ -302,11 +304,13 @@ class ChatOrchestrator:
         in_tokens = 0
         out_tokens = 0
         llm_status = "SKIPPED"
+        has_text = False
         if keys:
             prompt = _build_prompt_payload(role, ctx, kb_hits, query, artifacts)
             contents = _build_gemini_contents(prior_turns, prompt)
             config = _generation_config(role, model_name)
             for api_key in keys:
+                requested_calls = []  # never carry cards over from a failed key attempt
                 try:
                     client = genai.Client(api_key=api_key)
                     resp = client.models.generate_content(
@@ -314,7 +318,12 @@ class ChatOrchestrator:
                         contents=contents,
                         config=config,
                     )
-                    reply_text = (resp.text or "").strip() or reply_text
+                    text = (resp.text or "").strip()
+                    has_text = bool(text)
+                    reply_text = text or reply_text
+                    for fc in getattr(resp, "function_calls", None) or []:
+                        if getattr(fc, "name", None) == "request_artifact":
+                            requested_calls.append(dict(getattr(fc, "args", None) or {}))
                     llm_status = "SUCCESS"
                     usage = getattr(resp, "usage_metadata", None)
                     if usage is not None:
@@ -328,6 +337,30 @@ class ChatOrchestrator:
                 # DEGRADED fallback: verified SQL artifacts still return normally.
                 logger.error("All Mark chat API keys failed; serving SQL artifacts only")
                 llm_status = "FALLBACK"
+
+        req_types = [str(c.get("artifact_type")) for c in requested_calls if c.get("artifact_type")]
+        subj = next((c.get("subject") for c in requested_calls if c.get("subject")), None)
+        ex_name = next((c.get("exam_name") for c in requested_calls if c.get("exam_name")), None)
+        if req_types:
+            artifacts = build_artifacts(
+                role,
+                query,
+                ctx,
+                requested_types=req_types,
+                subject=subj,
+                exam_name=ex_name,
+            )
+            if not artifacts:
+                # The model asked for a card this role/context cannot hydrate;
+                # fall back to the query's preferences, keeping its exam/subject.
+                artifacts = build_artifacts(role, query, ctx, subject=subj, exam_name=ex_name)
+        if not artifacts and llm_status != "SUCCESS":
+            # Outage or no keys: verified SQL cards still return. A healthy turn that
+            # chose not to request a card must stay card-free.
+            artifacts = build_artifacts(role, query, ctx)
+        if req_types and artifacts and not has_text:
+            # Gemini returned only a function call; do not report an outage.
+            reply_text = "Here's the breakdown from your records."
 
         chat_op = (
             "STUDENT_CHAT"
@@ -503,14 +536,15 @@ class ChatOrchestrator:
         in_tokens = 0
         out_tokens = 0
         llm_status = "SKIPPED"
+        requested_calls: List[Dict[str, Any]] = []
 
         if keys:
             limits = get_role_limits(role)
             prompt = _build_prompt_payload(role, ctx, kb_hits, query, artifacts)
             contents = _build_gemini_contents(prior_turns, prompt)
             config = _generation_config(role, model_name, limits["max_output_tokens"])
-            requested_calls: List[Dict[str, Any]] = []
             for api_key in keys:
+                requested_calls = []  # never carry cards over from a failed key attempt
                 try:
                     client = genai.Client(api_key=api_key)
                     for part in client.models.generate_content_stream(
@@ -547,40 +581,41 @@ class ChatOrchestrator:
                     chunks.append(fallback_msg)
                     yield f"data: {json.dumps({'type': 'chunk', 'text': fallback_msg})}\n\n"
 
-            if requested_calls:
-                req_types = [str(c.get("artifact_type")) for c in requested_calls if c.get("artifact_type")]
-                subj = next((c.get("subject") for c in requested_calls if c.get("subject")), None)
-                ex_name = next((c.get("exam_name") for c in requested_calls if c.get("exam_name")), None)
-                artifacts = build_artifacts(
-                    role,
-                    query,
-                    ctx,
-                    requested_types=req_types,
-                    subject=subj,
-                    exam_name=ex_name,
-                )
-                if not artifacts:
-                    # The model asked for a card this role/context cannot hydrate;
-                    # fall back to the query's preferences, keeping its exam/subject.
-                    artifacts = build_artifacts(
-                        role, query, ctx, subject=subj, exam_name=ex_name
-                    )
-            elif llm_status == "FALLBACK":
-                artifacts = build_artifacts(role, query, ctx)
+        # Same card decision as /ask: tool call first, then the query's preferences
+        # (which also covers a DEGRADED outage and a keyless deployment).
+        req_types = [str(c.get("artifact_type")) for c in requested_calls if c.get("artifact_type")]
+        subj = next((c.get("subject") for c in requested_calls if c.get("subject")), None)
+        ex_name = next((c.get("exam_name") for c in requested_calls if c.get("exam_name")), None)
+        if req_types:
+            artifacts = build_artifacts(
+                role,
+                query,
+                ctx,
+                requested_types=req_types,
+                subject=subj,
+                exam_name=ex_name,
+            )
+            if not artifacts:
+                # The model asked for a card this role/context cannot hydrate;
+                # fall back to the query's preferences, keeping its exam/subject.
+                artifacts = build_artifacts(role, query, ctx, subject=subj, exam_name=ex_name)
+        if not artifacts and llm_status != "SUCCESS":
+            # Outage or no keys: verified SQL cards still return. A healthy turn that
+            # chose not to request a card must stay card-free.
+            artifacts = build_artifacts(role, query, ctx)
+        if req_types and artifacts and not "".join(chunks).strip():
+            # Gemini returned only a function call, so the turn would otherwise
+            # fall through to the DEGRADED error sentence despite a valid card.
+            # A real outage (no tool call) keeps the error message for the user.
+            lead = "Here's the breakdown from your records."
+            chunks.append(lead)
+            yield f"data: {json.dumps({'type': 'chunk', 'text': lead})}\n\n"
 
-            if requested_calls and artifacts and not "".join(chunks).strip():
-                # Gemini returned only a function call, so the turn would otherwise
-                # fall through to the DEGRADED error sentence despite a valid card.
-                # A real outage (no tool call) keeps the error message for the user.
-                lead = "Here's the breakdown from your records."
-                chunks.append(lead)
-                yield f"data: {json.dumps({'type': 'chunk', 'text': lead})}\n\n"
-
-            if artifacts:
-                yield (
-                    "event: artifact\n"
-                    f"data: {json.dumps({'type': 'artifact', 'artifacts': artifacts})}\n\n"
-                )
+        if artifacts:
+            yield (
+                "event: artifact\n"
+                f"data: {json.dumps({'type': 'artifact', 'artifacts': artifacts})}\n\n"
+            )
 
         reply_text = "".join(chunks).strip() or "Mark is experiencing issues at the moment, please try again later."
         chat_op = (
