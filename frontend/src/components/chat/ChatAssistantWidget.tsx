@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import dynamic from "next/dynamic";
 import { usePathname, useRouter } from "next/navigation";
@@ -91,7 +91,47 @@ function StreamingWords({ text }: { text: string }) {
   );
 }
 
-export function ChatAssistantWidget() {
+const ChatMessageBubble = React.memo(function ChatMessageBubble({
+  msg,
+  isStreaming,
+  onNavigate,
+}: {
+  msg: ChatMsg;
+  isStreaming: boolean;
+  onNavigate: (href: string) => void;
+}) {
+  return (
+    <div
+      className={`flex ${msg.sender === "USER" ? "justify-end origin-bottom-right" : "justify-start"}`}
+      style={{
+        animation:
+          msg.sender === "USER"
+            ? "chatBubbleRise 0.36s cubic-bezier(0.22, 1, 0.36, 1)"
+            : "geminiWordIn 0.28s cubic-bezier(0.16, 1, 0.3, 1)",
+      }}
+    >
+      <div
+        className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 leading-relaxed ${
+          msg.sender === "USER"
+            ? "bg-canvas-soft border border-hairline text-ink"
+            : "text-ink-secondary"
+        }`}
+      >
+        {msg.sender === "ASSISTANT" ? (
+          isStreaming ? (
+            <StreamingWords text={msg.text} />
+          ) : (
+            <RichMarkdown text={msg.text} onNavigate={onNavigate} />
+          )
+        ) : (
+          msg.text
+        )}
+      </div>
+    </div>
+  );
+});
+
+export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
   const router = useRouter();
   const pathname = usePathname() || "";
   const [mounted, setMounted] = useState(false);
@@ -102,7 +142,7 @@ export function ChatAssistantWidget() {
   const [sessionLocked, setSessionLocked] = useState(false);
   const [open, setOpen] = useState(false);
   const [peekCollapsed, setPeekCollapsed] = useState(false);
-  const [kbInset, setKbInset] = useState(0);
+  const [vvRect, setVvRect] = useState<{ top: number; height: number } | null>(null);
   const baseSheetHeightRef = useRef<number | null>(null);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
@@ -311,22 +351,23 @@ export function ChatAssistantWidget() {
     if (open) resetStyles();
     if (!open) {
       setPeekCollapsed(false);
-      setKbInset(0);
+      setVvRect(null);
       baseSheetHeightRef.current = null;
       return;
     }
     if (peekCollapsed || typeof window === "undefined") return;
     if (window.innerWidth >= 640) return;
 
+    const fullH = window.visualViewport?.height || window.innerHeight;
     if (baseSheetHeightRef.current === null) {
-      baseSheetHeightRef.current = Math.round(window.innerHeight * 0.82);
+      baseSheetHeightRef.current = Math.round(fullH * 0.82);
     }
 
     const updateViewport = () => {
       const vv = window.visualViewport;
       if (!vv) return;
-      const inset = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
-      setKbInset(inset);
+      const isKbOpen = vv.height < fullH - 80 || vv.offsetTop > 0;
+      setVvRect(isKbOpen ? { top: Math.round(vv.offsetTop), height: Math.round(vv.height) } : null);
     };
     updateViewport();
 
@@ -356,7 +397,17 @@ export function ChatAssistantWidget() {
       cancelAnimationFrame(raf);
       clearTimeout(t);
     };
-  }, [messages, sending, open, showHistory, kbInset]);
+  }, [messages, sending, open, showHistory, vvRect]);
+
+  const handleNavigate = useCallback(
+    (href: string) => {
+      if (typeof window !== "undefined" && window.innerWidth < 640) {
+        setPeekCollapsed(true);
+      }
+      router.push(href);
+    },
+    [router]
+  );
 
   if (!enabled || !mounted) return null;
 
@@ -542,7 +593,14 @@ export function ChatAssistantWidget() {
       </div>
 
       {isRendered && (
-        <div className="fixed inset-0 z-50 sm:inset-auto sm:bottom-5 sm:right-5 flex items-end sm:items-end justify-center pointer-events-none">
+        <div
+          className="fixed inset-x-0 top-0 bottom-0 z-50 sm:inset-auto sm:bottom-5 sm:right-5 flex items-end justify-center pointer-events-none"
+          style={
+            !peekCollapsed && vvRect
+              ? { top: `${vvRect.top}px`, height: `${vvRect.height}px`, bottom: "auto" }
+              : undefined
+          }
+        >
           <div
             ref={backdropRef}
             className={`fixed inset-0 bg-black/40 sm:hidden transition-opacity duration-[340ms] ${
@@ -569,8 +627,11 @@ export function ChatAssistantWidget() {
             }}
             onClick={(e) => e.stopPropagation()}
             style={
-              !peekCollapsed && kbInset > 0 && baseSheetHeightRef.current
-                ? { height: `${baseSheetHeightRef.current}px`, maxHeight: "92dvh" }
+              !peekCollapsed && vvRect && baseSheetHeightRef.current
+                ? {
+                    height: `${Math.max(240, Math.min(baseSheetHeightRef.current, vvRect.height - 16))}px`,
+                    maxHeight: `${Math.max(240, vvRect.height - 12)}px`,
+                  }
                 : undefined
             }
             className={`relative pointer-events-auto sm:w-[380px] sm:h-[520px] flex flex-col bg-surface border border-hairline shadow-2xl sm:shadow-notion-modal overflow-hidden origin-bottom-right transition-all duration-[340ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
@@ -643,43 +704,13 @@ export function ChatAssistantWidget() {
                     {messages
                       .filter((m) => m.text !== "" || m.sender === "USER")
                       .map((m) => (
-                      <div
-                        key={m.id}
-                        className={`flex ${m.sender === "USER" ? "justify-end origin-bottom-right" : "justify-start"}`}
-                        style={{
-                          animation:
-                            m.sender === "USER"
-                              ? "chatBubbleRise 0.36s cubic-bezier(0.22, 1, 0.36, 1)"
-                              : "geminiWordIn 0.28s cubic-bezier(0.16, 1, 0.3, 1)",
-                        }}
-                      >
-                        <div
-                          className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 leading-relaxed ${
-                            m.sender === "USER"
-                              ? "bg-canvas-soft border border-hairline text-ink"
-                              : "text-ink-secondary"
-                          }`}
-                        >
-                          {m.sender === "ASSISTANT" ? (
-                            m.id === streamingMsgId ? (
-                              <StreamingWords text={m.text} />
-                            ) : (
-                              <RichMarkdown
-                                text={m.text}
-                                onNavigate={(href) => {
-                                  if (typeof window !== "undefined" && window.innerWidth < 640) {
-                                    setPeekCollapsed(true);
-                                  }
-                                  router.push(href);
-                                }}
-                              />
-                            )
-                          ) : (
-                            m.text
-                          )}
-                        </div>
-                      </div>
-                    ))}
+                        <ChatMessageBubble
+                          key={m.id}
+                          msg={m}
+                          isStreaming={m.id === streamingMsgId}
+                          onNavigate={handleNavigate}
+                        />
+                      ))}
                     {isWaitingForFirstToken && (
                       <div className="flex items-center gap-2 text-xs px-1">
                         <span className="h-2 w-2 rounded-full bg-primary animate-pulse shrink-0" />
@@ -700,9 +731,9 @@ export function ChatAssistantWidget() {
 
                   {/* Gemini-style inline Composer or Session Lock Blob */}
                   <div
-                    className="shrink-0 transition-[padding-bottom] duration-150 ease-out"
+                    className="shrink-0"
                     style={{
-                      paddingBottom: kbInset > 0 ? `${kbInset}px` : "env(safe-area-inset-bottom, 0px)",
+                      paddingBottom: "env(safe-area-inset-bottom, 0px)",
                     }}
                   >
                   {sessionLocked ? (
@@ -723,7 +754,7 @@ export function ChatAssistantWidget() {
                     </div>
                   ) : (
                     <form onSubmit={handleSend} className="p-3 border-t border-hairline bg-surface">
-                      <div className="relative overflow-hidden flex items-end gap-2 rounded-3xl bg-canvas-soft border border-hairline focus-within:border-primary/60 px-3.5 py-1.5 transition-all duration-150">
+                      <div className="relative overflow-hidden flex items-end gap-2 rounded-3xl bg-canvas-soft border border-hairline px-3.5 py-1.5 transition-all duration-150">
                         {listening && (
                           <div
                             aria-hidden="true"
@@ -746,7 +777,7 @@ export function ChatAssistantWidget() {
                             }
                           }}
                           placeholder={listening ? "Listening…" : "Ask Mark…"}
-                          className="relative z-10 flex-1 resize-none bg-transparent text-[13px] text-ink placeholder:text-ink-faint focus:outline-none max-h-28 overflow-y-auto py-1.5 leading-relaxed transition-[height] duration-150"
+                          className="relative z-10 flex-1 resize-none bg-transparent text-[13px] text-ink placeholder:text-ink-faint outline-none focus:outline-none focus-visible:outline-none focus:ring-0 max-h-28 overflow-y-auto py-1.5 leading-relaxed transition-[height] duration-150"
                         />
                         <div className="relative z-10 flex items-center gap-1.5 shrink-0">
                           <button
@@ -824,4 +855,4 @@ export function ChatAssistantWidget() {
     </>,
     document.body
   );
-}
+});
