@@ -482,6 +482,8 @@ def resolve_revaluation_request(
     ).first()
 
     student_user_id = None
+    exam_title = exam.title or "Exam"
+    exam_branch = exam.branch_id
     if sub_owner:
         s_obj, e_obj = sub_owner
         # Priority 1: Check audit_logs to identify the specific student user who submitted the appeal
@@ -526,6 +528,8 @@ def resolve_revaluation_request(
                 student_user_id = s_obj.student_id
 
         exam_title = e_obj.title or "Exam"
+        exam_branch = e_obj.branch_id
+        roll_num = s_obj.roll_number or "Student"
         if student_user_id:
             send_notification(
                 cursor=db,
@@ -535,9 +539,6 @@ def resolve_revaluation_request(
                 message=f"Your revaluation request for '{exam_title}' has been resolved: {req.decision.replace('_', ' ')}.",
                 link_url="/student/revaluation"
             )
-
-        exam_branch = e_obj.branch_id
-        roll_num = s_obj.roll_number or "Student"
 
         notify_branch_managers(
             cursor=db,
@@ -570,9 +571,9 @@ def resolve_revaluation_request(
         created_at=now
     ))
 
-    if req.decision == "MARKS_REVISED" and exam_id:
+    if req.decision == "MARKS_REVISED" and sub.exam_id:
         from backend.app.services import analytics_service
-        analytics_service.invalidate_exam_snapshot(db, exam_id)
+        analytics_service.invalidate_exam_snapshot(db, sub.exam_id)
 
     db.commit()
 

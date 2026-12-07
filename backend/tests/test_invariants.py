@@ -209,32 +209,42 @@ def test_section_attempt_limits_and_best_of_n():
         ]
     }
 
-    # Student attempts ALL 4 questions:
-    # Q1 = 4.0
-    # Q2 = 3.0
-    # Q3 = 1.5 (lower score)
-    # Q4 = 3.0 (higher score)
-    grading_res = StudentGradingExtractionResult(
-        answers=[
-            GradedAnswerItem(question_id="Q1", max_marks=4.0, awarded_marks=4.0, grading_rationale="Correct", page_number=1),
-            GradedAnswerItem(question_id="Q2", max_marks=3.0, awarded_marks=3.0, grading_rationale="Correct", page_number=1),
-            GradedAnswerItem(question_id="Q3", max_marks=3.0, awarded_marks=1.5, grading_rationale="Partial", page_number=2),
-            GradedAnswerItem(question_id="Q4", max_marks=3.0, awarded_marks=3.0, grading_rationale="Correct", page_number=2),
-        ]
-    )
+    try:
+        # Student attempts ALL 4 questions:
+        # Q1 = 4.0
+        # Q2 = 3.0
+        # Q3 = 1.5 (lower score)
+        # Q4 = 3.0 (higher score)
+        grading_res = StudentGradingExtractionResult(
+            answers=[
+                GradedAnswerItem(question_id="Q1", max_marks=4.0, awarded_marks=4.0, grading_rationale="Correct", page_number=1),
+                GradedAnswerItem(question_id="Q2", max_marks=3.0, awarded_marks=3.0, grading_rationale="Correct", page_number=1),
+                GradedAnswerItem(question_id="Q3", max_marks=3.0, awarded_marks=1.5, grading_rationale="Partial", page_number=2),
+                GradedAnswerItem(question_id="Q4", max_marks=3.0, awarded_marks=3.0, grading_rationale="Correct", page_number=2),
+            ]
+        )
 
-    details = grading_service.enforce_invariants_and_save(sub_id, exam_id, grading_res, rubric_data)
+        details = grading_service.enforce_invariants_and_save(sub_id, exam_id, grading_res, rubric_data)
 
-    # Total must be 4.0 + (3.0 + 3.0 from Section B) = 10.0
-    assert details["total_awarded_marks"] == 10.0
-    assert details["max_marks"] == 10.0
-    assert details["percentage"] == 100.0
+        # Total must be 4.0 + (3.0 + 3.0 from Section B) = 10.0
+        assert details["total_awarded_marks"] == 10.0
+        assert details["max_marks"] == 10.0
+        assert details["percentage"] == 100.0
 
-    # Verify Q3 is flagged as extra attempt
-    answers_by_q = {a["question_id"]: a for a in details["answers"]}
-    assert answers_by_q["Q2"]["is_extra_attempt"] == 0
-    assert answers_by_q["Q4"]["is_extra_attempt"] == 0
-    assert answers_by_q["Q3"]["is_extra_attempt"] == 1
+        # Verify Q3 is flagged as extra attempt
+        answers_by_q = {a["question_id"]: a for a in details["answers"]}
+        assert answers_by_q["Q2"]["is_extra_attempt"] == 0
+        assert answers_by_q["Q4"]["is_extra_attempt"] == 0
+        assert answers_by_q["Q3"]["is_extra_attempt"] == 1
+    finally:
+        with get_session() as session:
+            session.execute(delete(AnswerRegion).where(AnswerRegion.answer_id.in_(
+                session.query(Answer.id).filter(Answer.submission_id == sub_id)
+            )))
+            session.execute(delete(Answer).where(Answer.submission_id == sub_id))
+            session.execute(delete(Submission).where(Submission.id == sub_id))
+            session.execute(delete(Exam).where(Exam.id == exam_id))
+            session.commit()
 
 def test_delete_region_when_only_region_leaves_valid_page_number(monkeypatch):
     """
@@ -274,16 +284,18 @@ def test_delete_region_when_only_region_leaves_valid_page_number(monkeypatch):
         details = grading_service.enforce_invariants_and_save(sub_id, exam_id, initial_res, rubric_data)
         reg_id = details["answers"][0]["regions"][0]["id"]
 
-        # Delete the only region
+        # Delete the only region (returns the minimal mutation payload)
         updated = grading_service.delete_region(sub_id, reg_id)
+        assert updated["deleted_region_id"] == reg_id
 
-        ans = updated["answers"][0]
+        details = grading_service.get_submission_details(sub_id)
+        ans = details["answers"][0]
         assert ans["page_number"] is not None
         assert ans["page_number"] == 2
         assert ans["is_missing"] is True
         assert len(ans["regions"]) == 0
-        assert len(updated["missing_answers"]) == 1
-        assert updated["missing_answers"][0]["id"] == ans["id"]
+        assert len(details["missing_answers"]) == 1
+        assert details["missing_answers"][0]["id"] == ans["id"]
     finally:
         with get_session() as session:
             session.execute(delete(AnswerRegion).where(AnswerRegion.answer_id.in_(

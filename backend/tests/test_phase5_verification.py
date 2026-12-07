@@ -24,6 +24,7 @@ from backend.app.db.models import (
     Branch,
     Exam,
     Submission,
+    User,
 )
 from backend.app.services.auth import create_access_token
 from backend.app.scripts.reset_db import reset_test_database
@@ -46,6 +47,30 @@ def test_01_prod_institute_read_only_baseline():
         assert prod_branch.institute_id == PROD_INSTITUTE_ID
 
 
+def _create_test_user(user_id: str, role: str, **scope) -> None:
+    """Create a real active user row so signed test tokens pass auth validation."""
+    with get_session() as session:
+        session.add(User(
+            id=user_id,
+            institute_id=scope.get("institute_id"),
+            branch_id=scope.get("branch_id"),
+            email=f"{user_id}@papergrade.local",
+            role=role,
+            password_hash="not-used-in-test",
+            full_name=f"Test {role}",
+            is_active=1,
+            token_version=1,
+            created_at=get_iso_now(),
+        ))
+        session.commit()
+
+
+def _delete_test_users(*user_ids: str) -> None:
+    with get_session() as session:
+        session.execute(delete(User).where(User.id.in_(user_ids)))
+        session.commit()
+
+
 def test_02_d04_api_canonical_and_legacy_rewrite():
     """Verify that all canonical routes use /api/* and legacy /api/v1/* routes rewrite transparently."""
     client = TestClient(app)
@@ -60,22 +85,27 @@ def test_02_d04_api_canonical_and_legacy_rewrite():
     r_health = client.get("/api/health")
     assert r_health.status_code == 200
 
-    # 3. Authenticated request via TestClient
-    admin_token = create_access_token({
-        "sub": "usr_test_admin_d04",
-        "role": "ROOT_ADMIN",
-        "email": "admin@test.com",
-        "token_version": 1,
-    })
-    headers = {"Authorization": f"Bearer {admin_token}"}
+    # 3. Authenticated request via TestClient (real active user row required)
+    admin_id = f"usr_test_admin_d04_{uuid.uuid4().hex[:6]}"
+    _create_test_user(admin_id, "ROOT_ADMIN")
+    try:
+        admin_token = create_access_token({
+            "sub": admin_id,
+            "role": "ROOT_ADMIN",
+            "email": "admin@test.com",
+            "token_version": 1,
+        })
+        headers = {"Authorization": f"Bearer {admin_token}"}
 
-    # Test /api/exams vs /api/v1/exams
-    r_ex_canon = client.get("/api/exams", headers=headers)
-    r_ex_v1 = client.get("/api/v1/exams", headers=headers)
-    assert r_ex_canon.status_code == 200
-    assert r_ex_v1.status_code == 200
-    assert isinstance(r_ex_canon.json(), list)
-    assert isinstance(r_ex_v1.json(), list)
+        # Test /api/exams vs /api/v1/exams
+        r_ex_canon = client.get("/api/exams", headers=headers)
+        r_ex_v1 = client.get("/api/v1/exams", headers=headers)
+        assert r_ex_canon.status_code == 200
+        assert r_ex_v1.status_code == 200
+        assert isinstance(r_ex_canon.json(), list)
+        assert isinstance(r_ex_v1.json(), list)
+    finally:
+        _delete_test_users(admin_id)
 
 
 def test_03_d19_archive_and_restore_endpoints():
@@ -103,8 +133,13 @@ def test_03_d19_archive_and_restore_endpoints():
         session.add(ex)
         session.commit()
 
+    manager_id = f"usr_test_mgr_{run_id}"
+    root_id = f"usr_test_root_{run_id}"
+    _create_test_user(manager_id, "BRANCH_MANAGER", institute_id=TEST_INSTITUTE_ID, branch_id=TEST_BRANCH_ID)
+    _create_test_user(root_id, "ROOT_ADMIN")
+
     manager_token = create_access_token({
-        "sub": f"usr_test_mgr_{run_id}",
+        "sub": manager_id,
         "role": "BRANCH_MANAGER",
         "branch_id": TEST_BRANCH_ID,
         "institute_id": TEST_INSTITUTE_ID,
@@ -112,7 +147,7 @@ def test_03_d19_archive_and_restore_endpoints():
         "token_version": 1,
     })
     root_token = create_access_token({
-        "sub": f"usr_test_root_{run_id}",
+        "sub": root_id,
         "role": "ROOT_ADMIN",
         "email": f"root_{run_id}@test.com",
         "token_version": 1,
@@ -162,6 +197,7 @@ def test_03_d19_archive_and_restore_endpoints():
         with get_session() as session:
             session.execute(delete(Exam).where(Exam.id == test_exam_id))
             session.commit()
+        _delete_test_users(manager_id, root_id)
 
 
 def test_04_d26_reset_db_utility_safety():

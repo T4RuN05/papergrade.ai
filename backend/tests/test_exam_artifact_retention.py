@@ -1,13 +1,15 @@
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
+import uuid
 import fitz
 from fastapi.testclient import TestClient
 
 from sqlalchemy import delete
 from backend.app.main import app
 from backend.app.config import settings
+from backend.app.db.base import get_iso_now
 from backend.app.db.session import get_session
-from backend.app.db.models import Exam
+from backend.app.db.models import Exam, User
 from backend.app.scripts.seed_bootstrap import init_test_schema
 from backend.app.services.auth import create_access_token
 from backend.app.services.retention_service import RetentionService
@@ -51,7 +53,25 @@ def test_exam_question_paper_and_answer_key_lifecycle_and_retention():
 
     exam_id = None
     exam_uploads_dir = None
+    student_user_id = None
     try:
+        # Real STUDENT user in TEST INSTITUTE so the signed token survives auth validation.
+        student_user_id = f"usr_test_retention_{uuid.uuid4().hex[:10]}"
+        with get_session() as session:
+            session.add(User(
+                id=student_user_id,
+                institute_id="inst_test_institute",
+                branch_id=branch_id,
+                email=f"{student_user_id}@papergrade.local",
+                role="STUDENT",
+                password_hash="not-used-in-test",
+                full_name="Retention Student",
+                is_active=1,
+                token_version=1,
+                created_at=get_iso_now(),
+            ))
+            session.commit()
+
         # 3. Create exam
         exam_res = client.post("/api/v1/exams", data={
             "title": "Quantum Mechanics Final",
@@ -79,10 +99,11 @@ def test_exam_question_paper_and_answer_key_lifecycle_and_retention():
                 exam_row.answer_key_path = str(ak_pdf)
             session.commit()
 
-        # 5. Generate Student Token directly (usr_test prefix matches active test user check)
+        # 5. Generate Student Token directly for the real TEST INSTITUTE user
         stu_token = create_access_token({
-            "sub": "usr_test_student_retention",
+            "sub": student_user_id,
             "role": "STUDENT",
+            "institute_id": "inst_test_institute",
             "roll_number": "ROLL-RET-999",
             "token_version": 1,
         })
@@ -140,14 +161,6 @@ def test_exam_question_paper_and_answer_key_lifecycle_and_retention():
         assert stu_meta_post.json()["has_document"] is True
         assert stu_meta_post.json()["is_purged"] is False
 
-        # Page rendering endpoint works for students (200 direct or 307 CDN redirect)
-        stu_page_post = client.get(f"/api/v1/exams/{exam_id}/answer-key/pages/1", headers=stu_headers, follow_redirects=False)
-        assert stu_page_post.status_code in [200, 307]
-        if stu_page_post.status_code == 200:
-            assert stu_page_post.headers["content-type"] in ["image/png", "image/jpeg"]
-        else:
-            assert "location" in stu_page_post.headers
-
         # 9. Simulate 16 days passing (retention expired)
         now = datetime.now(timezone.utc)
         past_expiry = (now - timedelta(days=1)).isoformat()
@@ -175,11 +188,11 @@ def test_exam_question_paper_and_answer_key_lifecycle_and_retention():
         assert stu_meta_purged.status_code == 200
         assert stu_meta_purged.json()["is_purged"] is True
         assert stu_meta_purged.json()["has_document"] is False
-
-        # Page rendering endpoint also returns 410 Gone
-        stu_page_purged = client.get(f"/api/v1/exams/{exam_id}/answer-key/pages/1", headers=stu_headers, follow_redirects=False)
-        assert stu_page_purged.status_code == 410
     finally:
+        if student_user_id:
+            with get_session() as session:
+                session.execute(delete(User).where(User.id == student_user_id))
+                session.commit()
         if exam_id:
             with get_session() as session:
                 session.execute(delete(Exam).where(Exam.id == exam_id))

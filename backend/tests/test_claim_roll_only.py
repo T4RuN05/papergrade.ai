@@ -10,6 +10,21 @@ from backend.app.routers.tenancy import (
 )
 from backend.app.routers.auth import claim_account, ClaimAccountRequest
 from fastapi import HTTPException
+from starlette.requests import Request
+
+
+def _mock_request() -> Request:
+    """Minimal Starlette Request for direct (non-TestClient) route calls."""
+    return Request({
+        "type": "http",
+        "method": "POST",
+        "path": "/api/auth/claim-account",
+        "headers": [],
+        "client": ("127.0.0.1", 12345),
+        "scheme": "http",
+        "server": ("testserver", 80),
+        "query_string": b"",
+    })
 
 
 def test_claim_account_roll_number_only():
@@ -67,6 +82,7 @@ def test_claim_account_roll_number_only():
                     roll_number=roll1,
                     password="SecurePassword123!",
                 ),
+                _mock_request(),
                 db=session,
             )
             assert claim1.access_token is not None
@@ -82,6 +98,7 @@ def test_claim_account_roll_number_only():
                         roll_number=roll1,
                         password="SecurePassword123!",
                     ),
+                    _mock_request(),
                     db=session,
                 )
             assert exc_info.value.status_code == 400
@@ -94,6 +111,7 @@ def test_claim_account_roll_number_only():
                         roll_number="NON_EXISTENT_ROLL_XYZ",
                         password="SecurePassword123!",
                     ),
+                    _mock_request(),
                     db=session,
                 )
             assert exc_404.value.status_code == 404
@@ -105,6 +123,7 @@ def test_claim_account_roll_number_only():
                     password="SecurePassword456!",
                     student_id_num=stu2["student_id_num"],
                 ),
+                _mock_request(),
                 db=session,
             )
             assert claim2.access_token is not None

@@ -12,6 +12,21 @@ from backend.app.routers.tenancy import (
     generate_unique_student_id_num,
 )
 from backend.app.routers.auth import claim_account, ClaimAccountRequest
+from starlette.requests import Request
+
+
+def _mock_request() -> Request:
+    """Minimal Starlette Request for direct (non-TestClient) route calls."""
+    return Request({
+        "type": "http",
+        "method": "POST",
+        "path": "/api/auth/claim-account",
+        "headers": [],
+        "client": ("127.0.0.1", 12345),
+        "scheme": "http",
+        "server": ("testserver", 80),
+        "query_string": b"",
+    })
 
 def test_student_creation_and_account_claim():
     # 1. Setup test branch and test exam (never production CATCH 25)
@@ -59,6 +74,7 @@ def test_student_creation_and_account_claim():
                     roll_number=allocated_roll,
                     password="MySecretPassword123"
                 ),
+                _mock_request(),
                 db=session
             )
             assert claim_res.access_token is not None
@@ -73,6 +89,7 @@ def test_student_creation_and_account_claim():
                         roll_number=allocated_roll,
                         password="AnotherPassword"
                     ),
+                    _mock_request(),
                     db=session
                 )
     finally:

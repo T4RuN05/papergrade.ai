@@ -248,6 +248,10 @@ def compute_exam_snapshot(db: Session, exam_id: str) -> Optional[ExamAnalyticsSn
     exam = db.scalar(select(Exam).where(Exam.id == exam_id))
     if not exam:
         return None
+    if not exam.institute_id or not exam.branch_id:
+        # Legacy/incomplete exams cannot be tenant-scoped; skip rather than
+        # violating the NOT NULL scope columns on the snapshot table.
+        return None
 
     submissions = db.scalars(
         select(Submission)
@@ -318,7 +322,10 @@ def compute_exam_snapshot(db: Session, exam_id: str) -> Optional[ExamAnalyticsSn
 def invalidate_exam_snapshot(db: Session, exam_id: str) -> None:
     """Recompute exam snapshot synchronously on publish/override/revaluation."""
     try:
-        compute_exam_snapshot(db, exam_id)
+        # Isolate the snapshot upsert in a SAVEPOINT so a failure here can never
+        # poison the caller's transaction (e.g. start-evaluation commit).
+        with db.begin_nested():
+            compute_exam_snapshot(db, exam_id)
     except Exception:
         logger.exception("Failed to recompute exam analytics snapshot for %s", exam_id)
 
