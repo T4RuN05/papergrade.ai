@@ -707,7 +707,7 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
                         </button>
                       </div>
                     )}
-                    <form onSubmit={handleSend} className="p-3 border-t border-hairline bg-surface">
+                    <form onSubmit={handleSend} className="p-3 pt-4 bg-gradient-to-t from-surface via-surface/85 to-transparent">
                       <div
                         className={`relative overflow-hidden rounded-3xl bg-canvas-soft border border-hairline px-3.5 pt-1.5 transition-[padding] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                           expandedComposer ? "pb-[46px]" : "pb-1.5"
