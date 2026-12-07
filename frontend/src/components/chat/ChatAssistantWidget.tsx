@@ -720,8 +720,8 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
                             aria-hidden="true"
                             className="pointer-events-none absolute inset-0 transition-opacity duration-150"
                             style={{
-                              opacity: voiceLevel > 0.01 ? Math.min(0.45, 0.14 + voiceLevel * 0.31) : 0.22,
-                              background: `radial-gradient(ellipse ${Math.round(55 + voiceLevel * 45)}% ${Math.round(110 + voiceLevel * 60)}% at 84% 55%, rgba(66,133,244,0.45) 0%, rgba(155,114,203,0.32) 38%, rgba(217,101,112,0.18) 68%, transparent 100%)`,
+                              opacity: voiceLevel > 0.01 ? Math.min(0.85, 0.35 + voiceLevel * 0.5) : 0.45,
+                              background: `radial-gradient(ellipse ${Math.round(65 + voiceLevel * 45)}% ${Math.round(130 + voiceLevel * 60)}% at 84% 55%, rgba(66,133,244,0.55) 0%, rgba(155,114,203,0.40) 40%, rgba(217,101,112,0.24) 70%, transparent 100%)`,
                             }}
                           />
                         )}
