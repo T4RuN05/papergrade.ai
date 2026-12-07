@@ -58,7 +58,7 @@ export function RevaluationWindowPill({
   if (closed) {
     return (
       <span
-        className={`inline-flex items-center gap-1.5 rounded-full border border-hairline bg-canvas-soft px-2 py-0.5 text-[11px] font-medium text-ink-muted whitespace-nowrap ${className}`}
+        className={`inline-flex items-center gap-1.5 rounded-full border border-hairline bg-canvas-soft px-3 py-1 text-[11.5px] font-medium text-ink-muted whitespace-nowrap ${className}`}
         title="The revaluation window for this exam has closed."
       >
         <Lock className="h-3 w-3 shrink-0" />
