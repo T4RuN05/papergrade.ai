@@ -51,6 +51,7 @@ export interface VoiceMicButtonProps {
   onChange: (next: string) => void;
   disabled?: boolean;
   onAudioLevel?: (level: number) => void;
+  onRecordingChange?: (recording: boolean) => void;
 }
 
 /**
@@ -58,7 +59,7 @@ export interface VoiceMicButtonProps {
  * Tier 1: Browser Web Speech API (no server cost). Tier 2: MediaRecorder →
  * POST /api/chat/transcribe (iOS Safari, in-app browsers, Firefox Android).
  */
-export default function VoiceMicButton({ value, onChange, disabled = false, onAudioLevel }: VoiceMicButtonProps) {
+export default function VoiceMicButton({ value, onChange, disabled = false, onAudioLevel, onRecordingChange }: VoiceMicButtonProps) {
   const [lang, setLang] = useState<VoiceLang>("en-IN");
   const [phase, setPhase] = useState<Phase>("idle");
   const [seconds, setSeconds] = useState(0);
@@ -402,6 +403,9 @@ export default function VoiceMicButton({ value, onChange, disabled = false, onAu
   if (!tier1Supported && !tier2Supported) return null;
 
   const recording = phase === "recording";
+  useEffect(() => {
+    onRecordingChange?.(recording);
+  }, [recording, onRecordingChange]);
   const busy = phase === "transcribing";
   const langLabel = LANGS.find((l) => l.code === lang)?.label || "EN";
 

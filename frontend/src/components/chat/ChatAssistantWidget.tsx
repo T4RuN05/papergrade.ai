@@ -163,6 +163,7 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
   const [peekCollapsed, setPeekCollapsed] = useState(false);
   const [showScrollDown, setShowScrollDown] = useState(false);
   const [voiceLevel, setVoiceLevel] = useState(0);
+  const [voiceRecording, setVoiceRecording] = useState(false);
   const [vvRect, setVvRect] = useState<{ top: number; height: number } | null>(null);
   const baseSheetHeightRef = useRef<number | null>(null);
   const [input, setInput] = useState("");
@@ -714,12 +715,12 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
                           expandedComposer ? "pb-[46px]" : "pb-1.5"
                         }`}
                       >
-                        {voiceLevel > 0.01 && (
+                        {(voiceRecording || voiceLevel > 0.01) && (
                           <div
                             aria-hidden="true"
                             className="pointer-events-none absolute inset-0 transition-opacity duration-150"
                             style={{
-                              opacity: Math.min(0.45, 0.12 + voiceLevel * 0.33),
+                              opacity: voiceLevel > 0.01 ? Math.min(0.45, 0.14 + voiceLevel * 0.31) : 0.22,
                               background: `radial-gradient(ellipse ${Math.round(55 + voiceLevel * 45)}% ${Math.round(110 + voiceLevel * 60)}% at 84% 55%, rgba(66,133,244,0.45) 0%, rgba(155,114,203,0.32) 38%, rgba(217,101,112,0.18) 68%, transparent 100%)`,
                             }}
                           />
@@ -747,7 +748,7 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
                           }`}
                         />
                         <div className="absolute bottom-1.5 right-3.5 z-10 flex items-center gap-1.5">
-                          <VoiceMicButton value={input} onChange={setInput} disabled={sending} onAudioLevel={setVoiceLevel} />
+                          <VoiceMicButton value={input} onChange={setInput} disabled={sending} onAudioLevel={setVoiceLevel} onRecordingChange={setVoiceRecording} />
                           <button
                             type="submit"
                             disabled={!input.trim() || sending}
