@@ -65,7 +65,13 @@ export function ArtifactCardShell({
   );
 }
 
-function ArtifactItem({ artifact }: { artifact: Artifact }) {
+function ArtifactItem({
+  artifact,
+  onNavigate,
+}: {
+  artifact: Artifact;
+  onNavigate?: (href: string) => void;
+}) {
   switch (artifact.type) {
     case "trend_line_chart":
       return (
@@ -100,7 +106,7 @@ function ArtifactItem({ artifact }: { artifact: Artifact }) {
     case "action_link_card":
       return (
         <ArtifactCardShell title={artifact.title} subtitle={artifact.subtitle} meta={artifact.meta}>
-          <ActionLinkCard data={artifact.data} />
+          <ActionLinkCard data={artifact.data} onNavigate={onNavigate} />
         </ArtifactCardShell>
       );
     default:
@@ -109,14 +115,20 @@ function ArtifactItem({ artifact }: { artifact: Artifact }) {
   }
 }
 
-export default function ArtifactRenderer({ artifacts }: { artifacts?: Artifact[] | null }) {
+export default function ArtifactRenderer({
+  artifacts,
+  onNavigate,
+}: {
+  artifacts?: Artifact[] | null;
+  onNavigate?: (href: string) => void;
+}) {
   if (!artifacts || artifacts.length === 0) return null;
   const known = artifacts.filter((a) => a && typeof a === "object" && a.id && a.type);
   if (known.length === 0) return null;
   return (
     <div className="mt-2 flex flex-col gap-2">
       {known.slice(0, 3).map((artifact) => (
-        <ArtifactItem key={artifact.id} artifact={artifact} />
+        <ArtifactItem key={artifact.id} artifact={artifact} onNavigate={onNavigate} />
       ))}
     </div>
   );

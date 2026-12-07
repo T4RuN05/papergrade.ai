@@ -1,4 +1,4 @@
-"""Thread-safe round-robin & cooldown key pool for Mark AI Studio calls."""
+"""Thread-safe round-robin + cooldown API key pool for Mark chat & embeddings."""
 
 from __future__ import annotations
 
@@ -9,35 +9,47 @@ from typing import Dict, List
 
 from backend.app.config import settings
 
-_LOCK = threading.Lock()
-_RR_INDEX = 0
-_COOLDOWN_UNTIL: Dict[str, float] = {}
-_DEFAULT_COOLDOWN_SECONDS = 60.0
+_lock = threading.Lock()
+_rr_index = 0
+_unhealthy_until: Dict[str, float] = {}
 
 
 def get_ordered_chat_keys() -> List[str]:
-    """Return configured AI Studio keys rotated round-robin, placing cooled-down keys last."""
-    global _RR_INDEX
-    keys: List[str] = list(getattr(settings, "configured_api_keys", None) or [])
-    fallback = os.getenv("GEMINI_API_KEY") or getattr(settings, "GEMINI_API_KEY", None)
-    if fallback and fallback not in keys:
-        keys.insert(0, fallback)
+    """Return configured AI Studio keys in round-robin order, healthy keys first."""
+    global _rr_index
+
+    keys: List[str] = []
+    seen = set()
+
+    # Primary: all keys configured in settings.configured_api_keys
+    for k in getattr(settings, "configured_api_keys", []) or []:
+        k_clean = (k or "").strip()
+        if k_clean and k_clean not in seen:
+            seen.add(k_clean)
+            keys.append(k_clean)
+
+    # Fallback: env GEMINI_API_KEY / settings.GEMINI_API_KEY
+    env_key = (os.getenv("GEMINI_API_KEY") or getattr(settings, "GEMINI_API_KEY", None) or "").strip()
+    if env_key and env_key not in seen:
+        seen.add(env_key)
+        keys.append(env_key)
+
     if not keys:
         return []
 
     now = time.monotonic()
-    with _LOCK:
-        start = _RR_INDEX % len(keys)
-        _RR_INDEX = (_RR_INDEX + 1) % len(keys)
+    with _lock:
+        start = _rr_index % len(keys)
+        _rr_index = (_rr_index + 1) % len(keys)
         rotated = keys[start:] + keys[:start]
-        healthy = [k for k in rotated if _COOLDOWN_UNTIL.get(k, 0.0) <= now]
-        cooling = [k for k in rotated if _COOLDOWN_UNTIL.get(k, 0.0) > now]
-    return healthy + cooling
+        healthy = [k for k in rotated if _unhealthy_until.get(k, 0.0) <= now]
+        cooling = [k for k in rotated if _unhealthy_until.get(k, 0.0) > now]
+        return healthy + cooling
 
 
-def mark_key_unhealthy(api_key: str, cooldown_seconds: float = _DEFAULT_COOLDOWN_SECONDS) -> None:
-    """Temporarily cool down a key after 4xx/5xx/504/429 errors."""
+def mark_key_unhealthy(api_key: str, cooldown_seconds: float = 60.0) -> None:
+    """Put a failing key on cooldown so subsequent requests try healthy keys first."""
     if not api_key:
         return
-    with _LOCK:
-        _COOLDOWN_UNTIL[api_key] = time.monotonic() + max(5.0, cooldown_seconds)
+    with _lock:
+        _unhealthy_until[api_key] = time.monotonic() + cooldown_seconds

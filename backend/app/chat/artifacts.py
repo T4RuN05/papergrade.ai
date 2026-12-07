@@ -237,8 +237,7 @@ _TABLE_RE = re.compile(
     r"(?:गैरहजर)"
 )
 _KPI_RE = re.compile(
-    r"\b(summary|overview|how (?:am|did|is|are|was)|kpi|pulse|status|snapshot|score|marks|result|"
-    r"performance|percent|average|rank)\b|"
+    r"\b(summary|overview|kpi|pulse|status|snapshot|average|rank)\b|"
     r"(?:अंक|रैंक|रँक|गुण)"
 )
 _BRIEF_RE = re.compile(
@@ -1183,14 +1182,6 @@ def _preferences(q: str) -> List[str]:
         prefs += ["action_link_card"]
     if _KPI_RE.search(q):
         prefs += ["kpi_summary_strip"]
-    prefs += [
-        "kpi_summary_strip",
-        "trend_line_chart",
-        "structured_data_table",
-        "comparison_bar_chart",
-        "printable_brief_card",
-        "action_link_card",
-    ]
     return prefs
 
 
@@ -1214,20 +1205,54 @@ def _select(available: Dict[str, Optional[Dict[str, Any]]], prefs: List[str]) ->
     return out
 
 
+def _filter_context_for_artifacts(
+    ctx: Dict[str, Any],
+    subject: Optional[str] = None,
+    exam_name: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Filter submissions/trajectory by subject or exam_name when requested."""
+    if not subject and not exam_name:
+        return ctx
+    filtered = dict(ctx)
+    sub_kw = (subject or "").strip().lower()
+    exam_kw = (exam_name or "").strip().lower()
+
+    def _matches(item: Dict[str, Any]) -> bool:
+        s = str(item.get("subject") or "").lower()
+        t = str(item.get("exam_title") or item.get("title") or item.get("exam") or "").lower()
+        if sub_kw and sub_kw not in s and sub_kw not in t:
+            return False
+        if exam_kw and exam_kw not in t and exam_kw not in s:
+            return False
+        return True
+
+    subs = ctx.get("recent_published_submissions")
+    if isinstance(subs, list):
+        filtered["recent_published_submissions"] = [r for r in subs if isinstance(r, dict) and _matches(r)]
+    traj = ctx.get("trajectory")
+    if isinstance(traj, list):
+        filtered["trajectory"] = [r for r in traj if isinstance(r, dict) and _matches(r)]
+    return filtered
+
+
 def build_artifacts(
     role: Optional[str],
     query: Optional[str],
     context_payload: Optional[Dict[str, Any]],
     focus: Optional[str] = None,
+    requested_types: Optional[List[str]] = None,
+    subject: Optional[str] = None,
+    exam_name: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """Build at most three verified cards for this turn (0 LLM tokens)."""
     ctx = context_payload or {}
     if not isinstance(ctx, dict) or ctx.get("error"):
         return []
     q = (query or "").strip().lower()
-    if not q or not _academic_intent(q):
+    if requested_types is None and (not q or not _academic_intent(q)):
         return []
 
+    ctx = _filter_context_for_artifacts(ctx, subject=subject, exam_name=exam_name)
     normalized_role = (role or "").upper()
     if normalized_role == "STUDENT":
         available = _student_cards(ctx, q, focus)
@@ -1240,7 +1265,8 @@ def build_artifacts(
     else:
         return []
 
-    return _select(available, _preferences(q))
+    prefs = requested_types if requested_types is not None else _preferences(q)
+    return _select(available, prefs)
 
 
 def narrative_hint(artifacts: List[Dict[str, Any]]) -> str:

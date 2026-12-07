@@ -40,10 +40,12 @@ def _system_prompt(role: str) -> str:
     if role == "STUDENT":
         return (
             base
-            + " You may share the student's own batch_rank and batch_total_ranked when present in the context for published exams. "
+            + " Speak like a friendly, encouraging study mentor. Balance any academic or grading terms with plain, everyday language—when explaining mistakes, cite the specific question or topic from the context and explain *what* went wrong simply (e.g. mixing up a +/- sign or skipping a step) rather than using vague jargon like 'execution slips' or 'algebraic sign management' alone. "
+            "You may share the student's own batch_rank and batch_total_ranked when present in the context for published exams. "
             "Never mention peer names, toppers, other students' scores, or institute-wide rankings. "
             "Never print raw database IDs (like sub_..., stu_..., exam_...) in visible text. "
-            "Whenever referencing a paper or portal page, ALWAYS format it as a clickable markdown link using the exact literal path from portal_routes, recent_published_submissions[*].route, pending_submissions[*].route, or revaluation_requests[*].route "
+            "Only include portal navigation links (Dashboard, Past Exams, Analytics, Revaluations) when the student asks where to find something or when linking a specific exam/submission is directly relevant—never tack on generic portal links at the end of study, syllabus, or concept answers. "
+            "Whenever you do reference a paper or portal page, format it as a clickable markdown link using the exact literal path from portal_routes, recent_published_submissions[*].route, pending_submissions[*].route, or revaluation_requests[*].route "
             "(e.g. [Pair of Straight Lines (POSL) Test](/student/submissions/sub_123), [Past Exams](/student/portal?tab=exams), [Analytics](/student/analytics), [Revaluations](/student/revaluation)). "
             "NEVER output template placeholders like {past_exams} or {analytics}, and NEVER write plain backtick paths like `/student/revaluation`."
         )
@@ -125,12 +127,54 @@ def _build_gemini_contents(prior_turns: List[Dict[str, str]], prompt: str) -> Li
     return contents
 
 
+_ARTIFACT_TOOL = types.Tool(
+    function_declarations=[
+        types.FunctionDeclaration(
+            name="request_artifact",
+            description=(
+                "Request a verified, server-hydrated visual UI card ONLY when a chart, table, KPI strip, "
+                "brief, or action link genuinely adds clarity (e.g. score trends, exam comparisons, "
+                "question-by-question breakdowns). Do NOT call for greetings, syllabus/textbook questions, "
+                "or simple text explanations."
+            ),
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "artifact_type": types.Schema(
+                        type=types.Type.STRING,
+                        enum=[
+                            "trend_line_chart",
+                            "comparison_bar_chart",
+                            "structured_data_table",
+                            "kpi_summary_strip",
+                            "printable_brief_card",
+                            "action_link_card",
+                        ],
+                    ),
+                    "subject": types.Schema(
+                        type=types.Type.STRING,
+                        description="Optional subject filter (e.g. Mathematics, Physics).",
+                    ),
+                    "exam_name": types.Schema(
+                        type=types.Type.STRING,
+                        description="Optional exam title filter (e.g. POSL).",
+                    ),
+                },
+                required=["artifact_type"],
+            ),
+        )
+    ]
+)
+
+
 def _generation_config(role: str, model_name: str, max_output_tokens: Optional[int] = None):
     """Static system prompt first (cache-friendly) + Gemini 3.x LOW thinking."""
     kwargs: Dict[str, Any] = {
         "system_instruction": _system_prompt(role),
         "temperature": 0.2,
     }
+    if role != "ROOT_ADMIN":
+        kwargs["tools"] = [_ARTIFACT_TOOL]
     if max_output_tokens:
         kwargs["max_output_tokens"] = max_output_tokens
     # Only Gemini 3.x/4.x accept thinking_level. Never send it to gemini-2.x or
@@ -252,7 +296,7 @@ class ChatOrchestrator:
         # 4. Network I/O: LLM generation (no DB session held)
         keys = get_ordered_chat_keys()
         model_name = os.getenv("CHAT_MODEL", "gemini-3.5-flash-lite")
-        reply_text = "I could not generate a response right now."
+        reply_text = "Mark is experiencing issues at the moment, please try again later."
         in_tokens = 0
         out_tokens = 0
         llm_status = "SKIPPED"
@@ -419,13 +463,9 @@ class ChatOrchestrator:
 
         yield f"data: {json.dumps({'type': 'meta', 'session_id': session_id, 'role': role})}\n\n"
 
-        # Cards are hydrated from verified SQL and emitted before any LLM token.
-        artifacts = build_artifacts(role, query, ctx)
-        if artifacts:
-            yield (
-                "event: artifact\n"
-                f"data: {json.dumps({'type': 'artifact', 'artifacts': artifacts})}\n\n"
-            )
+        # Artifacts are decided by Gemini tool call (or tight fallback if LLM fails)
+        # and emitted AFTER streamed text so text appears first.
+        artifacts: List[Dict[str, Any]] = []
 
         qvec = None
         try:
@@ -467,6 +507,7 @@ class ChatOrchestrator:
             prompt = _build_prompt_payload(role, ctx, kb_hits, query, artifacts)
             contents = _build_gemini_contents(prior_turns, prompt)
             config = _generation_config(role, model_name, limits["max_output_tokens"])
+            requested_calls: List[Dict[str, Any]] = []
             for api_key in keys:
                 try:
                     client = genai.Client(api_key=api_key)
@@ -479,6 +520,9 @@ class ChatOrchestrator:
                         if txt:
                             chunks.append(txt)
                             yield f"data: {json.dumps({'type': 'chunk', 'text': txt})}\n\n"
+                        for fc in getattr(part, "function_calls", None) or []:
+                            if getattr(fc, "name", None) == "request_artifact":
+                                requested_calls.append(dict(getattr(fc, "args", None) or {}))
                         usage = getattr(part, "usage_metadata", None)
                         if usage is not None:
                             in_tokens = int(getattr(usage, "prompt_token_count", 0) or in_tokens)
@@ -496,8 +540,33 @@ class ChatOrchestrator:
                 # DEGRADED fallback: already-emitted cards still render.
                 logger.error("All Mark chat API keys failed during stream; keeping SQL artifacts")
                 llm_status = "FALLBACK"
+                if not chunks:
+                    fallback_msg = "Mark is experiencing issues at the moment, please try again later."
+                    chunks.append(fallback_msg)
+                    yield f"data: {json.dumps({'type': 'chunk', 'text': fallback_msg})}\n\n"
 
-        reply_text = "".join(chunks).strip() or "I could not generate a response right now."
+            if requested_calls:
+                req_types = [str(c.get("artifact_type")) for c in requested_calls if c.get("artifact_type")]
+                subj = next((c.get("subject") for c in requested_calls if c.get("subject")), None)
+                ex_name = next((c.get("exam_name") for c in requested_calls if c.get("exam_name")), None)
+                artifacts = build_artifacts(
+                    role,
+                    query,
+                    ctx,
+                    requested_types=req_types,
+                    subject=subj,
+                    exam_name=ex_name,
+                )
+            elif llm_status == "FALLBACK":
+                artifacts = build_artifacts(role, query, ctx)
+
+            if artifacts:
+                yield (
+                    "event: artifact\n"
+                    f"data: {json.dumps({'type': 'artifact', 'artifacts': artifacts})}\n\n"
+                )
+
+        reply_text = "".join(chunks).strip() or "Mark is experiencing issues at the moment, please try again later."
         chat_op = (
             "ROOT_ADMIN_CHAT"
             if role == "ROOT_ADMIN"

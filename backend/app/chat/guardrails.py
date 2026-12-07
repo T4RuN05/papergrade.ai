@@ -159,7 +159,7 @@ def validate_chat_input(query: str) -> str:
 
 
 ROLE_CHAT_LIMITS: Dict[str, Dict[str, int]] = {
-    "STUDENT": {"max_output_tokens": 800, "max_turns_per_session": 20, "max_turns_per_24h": 40},
+    "STUDENT": {"max_output_tokens": 1500, "max_turns_per_session": 20, "max_turns_per_24h": 40},
     "PARENT": {"max_output_tokens": 1000, "max_turns_per_session": 25, "max_turns_per_24h": 50},
     "BRANCH_MANAGER": {"max_output_tokens": 1500, "max_turns_per_session": 40, "max_turns_per_24h": 100},
     "INSTITUTE_DIRECTOR": {"max_output_tokens": 1500, "max_turns_per_session": 40, "max_turns_per_24h": 100},

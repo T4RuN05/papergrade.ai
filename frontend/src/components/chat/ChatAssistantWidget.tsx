@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import dynamic from "next/dynamic";
 import { usePathname, useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { History, Lock, Plus, Send, Sparkles, X } from "lucide-react";
+import { ArrowDown, History, Lock, Plus, Send, Sparkles, X } from "lucide-react";
 import { api, API_BASE, getAuthToken } from "@/lib/api";
 import { useSlideDrawer } from "@/hooks/useSlideDrawer";
 import { useDrawerDrag } from "@/hooks/useDrawerDrag";
@@ -143,7 +143,7 @@ const ChatMessageBubble = React.memo(function ChatMessageBubble({
           </div>
         ) : null}
         {msg.sender === "ASSISTANT" && msg.artifacts && msg.artifacts.length > 0 ? (
-          <ArtifactRenderer artifacts={msg.artifacts} />
+          <ArtifactRenderer artifacts={msg.artifacts} onNavigate={onNavigate} />
         ) : null}
       </div>
     </div>
@@ -161,6 +161,7 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
   const [sessionLocked, setSessionLocked] = useState(false);
   const [open, setOpen] = useState(false);
   const [peekCollapsed, setPeekCollapsed] = useState(false);
+  const [showScrollDown, setShowScrollDown] = useState(false);
   const [vvRect, setVvRect] = useState<{ top: number; height: number } | null>(null);
   const baseSheetHeightRef = useRef<number | null>(null);
   const [input, setInput] = useState("");
@@ -305,6 +306,10 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
   }, [open, peekCollapsed, resetStyles]);
 
   useEffect(() => {
+    const el = listRef.current;
+    if (!el) return;
+    const isNearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+    if (!isNearBottom) return;
     const scrollToBottom = () => {
       if (listRef.current) {
         listRef.current.scrollTop = listRef.current.scrollHeight;
@@ -560,7 +565,7 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
                   }
                 : undefined
             }
-            className={`relative pointer-events-auto sm:w-[380px] sm:h-[520px] flex flex-col bg-surface border border-hairline shadow-2xl sm:shadow-notion-modal overflow-hidden origin-bottom-right transition-all duration-[340ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            className={`relative pointer-events-auto sm:w-[380px] sm:h-[520px] flex flex-col bg-surface border border-hairline shadow-2xl sm:shadow-notion-modal overflow-hidden origin-bottom-right will-change-transform [contain:layout_style_paint] transition-[transform,opacity] duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
               peekCollapsed
                 ? "w-[calc(100%-20px)] h-[24vh] mx-2.5 mb-2.5 rounded-[28px] sm:w-[380px] sm:mx-0 sm:mb-0 sm:rounded-xl cursor-grab touch-none"
                 : "w-full h-[82dvh] rounded-t-2xl sm:rounded-xl"
@@ -626,7 +631,14 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
                 {/* Left pane: Active Chat */}
                 <div className="w-1/2 h-full flex flex-col min-h-0">
                   {/* Smart-scroll message list */}
-                  <div ref={listRef} className="flex-1 overflow-y-auto overscroll-contain p-3.5 space-y-3 text-xs">
+                  <div
+                    ref={listRef}
+                    onScroll={() => {
+                      const el = listRef.current;
+                      if (!el) return;
+                      setShowScrollDown(el.scrollHeight - el.scrollTop - el.clientHeight > 120);
+                    }}
+                    className="flex-1 overflow-y-auto overscroll-contain p-3.5 pb-8 space-y-3 text-xs">
                     {messages
                       .filter((m) => m.text !== "" || m.sender === "USER" || (m.artifacts?.length ?? 0) > 0)
                       .map((m) => (
@@ -679,6 +691,22 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
                       </div>
                     </div>
                   ) : (
+                    <>
+                    {showScrollDown && (
+                      <div className="sticky bottom-2 flex justify-center pointer-events-none z-10">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const el = listRef.current;
+                            if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+                          }}
+                          aria-label="Scroll to latest message"
+                          className="pointer-events-auto h-8 w-8 rounded-full border border-hairline bg-surface/95 backdrop-blur-sm shadow-md flex items-center justify-center text-ink-muted hover:text-ink hover:bg-canvas-soft transition-transform active:scale-95"
+                        >
+                          <ArrowDown className="h-4 w-4" />
+                        </button>
+                      </div>
+                    )}
                     <form onSubmit={handleSend} className="p-3 border-t border-hairline bg-surface">
                       <div
                         className={`relative overflow-hidden rounded-3xl bg-canvas-soft border border-hairline px-3.5 pt-1.5 transition-[padding] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
@@ -720,6 +748,7 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
                         </div>
                       </div>
                     </form>
+                    </>
                   )}
                   </div>
                 </div>

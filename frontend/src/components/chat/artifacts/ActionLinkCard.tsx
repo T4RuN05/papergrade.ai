@@ -5,7 +5,13 @@ import Link from "next/link";
 import { ArrowUpRight, Lock } from "lucide-react";
 import { isAllowedRoute, type ActionData } from "./types";
 
-export default function ActionLinkCard({ data }: { data: ActionData }) {
+export default function ActionLinkCard({
+  data,
+  onNavigate,
+}: {
+  data: ActionData;
+  onNavigate?: (href: string) => void;
+}) {
   const actions = data.actions.filter((action) => isAllowedRoute(action.href));
   if (actions.length === 0) return null;
 
@@ -50,7 +56,7 @@ export default function ActionLinkCard({ data }: { data: ActionData }) {
                 {content}
               </span>
             ) : (
-              <Link href={action.href} className="block">
+              <Link href={action.href} onClick={() => onNavigate?.(action.href)} className="block">
                 {content}
               </Link>
             )}

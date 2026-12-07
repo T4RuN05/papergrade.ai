@@ -262,12 +262,33 @@ export default function VoiceMicButton({ value, onChange, disabled = false }: Vo
       }
       appendText(full);
     };
+    let started = false;
+    const startWatchdog = setTimeout(() => {
+      if (started) return;
+      try {
+        rec.abort();
+      } catch {}
+      recognitionRef.current = null;
+      virtualTier1Ref.current = false;
+      if (tier2Supported) {
+        void startTier2();
+      } else {
+        setPhase("idle");
+        setNotice("Voice pack is downloading or unavailable. Please type your message for now.");
+      }
+    }, 2000);
+    rec.onstart = () => {
+      started = true;
+      clearTimeout(startWatchdog);
+    };
     rec.onend = () => {
+      clearTimeout(startWatchdog);
       recognitionRef.current = null;
       virtualTier1Ref.current = false;
       setPhase("idle");
     };
     rec.onerror = (event: any) => {
+      clearTimeout(startWatchdog);
       const code = event?.error || "";
       recognitionRef.current = null;
       virtualTier1Ref.current = false;
@@ -365,18 +386,24 @@ export default function VoiceMicButton({ value, onChange, disabled = false }: Vo
         type="button"
         onClick={handleMic}
         disabled={disabled || busy}
-        className={`flex h-8 w-8 items-center justify-center rounded-md transition-colors disabled:opacity-40 ${
-          recording ? "bg-[#C53030]/10 text-[#C53030] dark:text-[#FC8181]" : "text-ink-muted hover:bg-canvas hover:text-ink"
+        className={`relative flex h-8 w-8 items-center justify-center transition-colors disabled:opacity-40 ${
+          recording
+            ? "rounded-full bg-[#C53030]/15 text-[#C53030] dark:text-[#FC8181]"
+            : "rounded-md text-ink-muted hover:bg-canvas hover:text-ink"
         }`}
         aria-label={recording ? "Stop voice input" : "Start voice input"}
         title={recording ? "Stop and transcribe" : "Voice input"}
       >
+        {recording && (
+          <>
+            <span className="absolute inset-0 rounded-full border-2 border-[#C53030]/50 animate-ping" />
+            <span className="absolute -inset-1 rounded-full border border-[#C53030]/25 animate-pulse" />
+          </>
+        )}
         {busy ? (
           <Loader2 className="h-4 w-4 animate-spin" />
-        ) : recording ? (
-          <MicOff className="h-4 w-4" />
         ) : (
-          <Mic className="h-4 w-4" />
+          <Mic className="h-4 w-4 relative z-10" />
         )}
       </button>
     </div>
