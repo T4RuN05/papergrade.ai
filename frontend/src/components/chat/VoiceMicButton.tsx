@@ -73,6 +73,50 @@ export default function VoiceMicButton({ value, onChange, disabled = false }: Vo
   const startedAtRef = useRef(0);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const virtualTier1Ref = useRef(false);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const [bars, setBars] = useState<[number, number, number]>([6, 10, 6]);
+
+  const stopAnalyser = useCallback(() => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      try {
+        void audioCtxRef.current.close();
+      } catch {}
+      audioCtxRef.current = null;
+    }
+    setBars([6, 10, 6]);
+  }, []);
+
+  const startAnalyser = useCallback((stream: MediaStream) => {
+    stopAnalyser();
+    try {
+      const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!AC) return;
+      const ctx = new AC();
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 64;
+      analyser.smoothingTimeConstant = 0.6;
+      const source = ctx.createMediaStreamSource(stream);
+      source.connect(analyser);
+      const data = new Uint8Array(analyser.frequencyBinCount);
+      audioCtxRef.current = ctx;
+
+      const tick = () => {
+        analyser.getByteFrequencyData(data);
+        // Sample 3 voice-band frequency buckets and map 0..255 -> 4..16px
+        const b0 = Math.max(4, Math.min(16, Math.round(4 + ((data[1] + data[2]) / 510) * 14)));
+        const b1 = Math.max(4, Math.min(18, Math.round(4 + ((data[3] + data[4] + data[5]) / 765) * 16)));
+        const b2 = Math.max(4, Math.min(16, Math.round(4 + ((data[6] + data[7]) / 510) * 14)));
+        setBars([b0, b1, b2]);
+        rafRef.current = requestAnimationFrame(tick);
+      };
+      rafRef.current = requestAnimationFrame(tick);
+    } catch {}
+  }, [stopAnalyser]);
 
   useEffect(() => {
     setLang(readStoredLang());
@@ -85,6 +129,7 @@ export default function VoiceMicButton({ value, onChange, disabled = false }: Vo
   }, []);
 
   const releaseMic = useCallback(() => {
+    stopAnalyser();
     if (timerRef.current) {
       clearInterval(timerRef.current);
       timerRef.current = null;
@@ -183,6 +228,7 @@ export default function VoiceMicButton({ value, onChange, disabled = false }: Vo
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       streamRef.current = stream;
+      startAnalyser(stream);
       const mime = pickMimeType();
       const recorder = new MediaRecorder(stream, {
         ...(mime ? { mimeType: mime } : {}),
@@ -365,12 +411,6 @@ export default function VoiceMicButton({ value, onChange, disabled = false }: Vo
           {notice}
         </div>
       )}
-      {recording && (
-        <span className="flex items-center gap-1 text-[11px] font-mono tabular-nums text-ink-muted">
-          <span className="h-1.5 w-1.5 rounded-full bg-[#C53030] dark:bg-[#FC8181]" />
-          {formatClock(seconds)} / {formatClock(MAX_SECONDS)}
-        </span>
-      )}
       {busy && <span className="text-[11px] text-ink-faint">Transcribing…</span>}
       <button
         type="button"
@@ -388,22 +428,42 @@ export default function VoiceMicButton({ value, onChange, disabled = false }: Vo
         disabled={disabled || busy}
         className={`relative flex h-8 w-8 items-center justify-center transition-colors disabled:opacity-40 ${
           recording
-            ? "rounded-full bg-[#C53030]/15 text-[#C53030] dark:text-[#FC8181]"
+            ? "rounded-full bg-[#E5484D] text-white shadow-sm"
             : "rounded-md text-ink-muted hover:bg-canvas hover:text-ink"
         }`}
         aria-label={recording ? "Stop voice input" : "Start voice input"}
         title={recording ? "Stop and transcribe" : "Voice input"}
       >
         {recording && (
-          <>
-            <span className="absolute inset-0 rounded-full border-2 border-[#C53030]/50 animate-ping" />
-            <span className="absolute -inset-1 rounded-full border border-[#C53030]/25 animate-pulse" />
-          </>
+          <svg
+            className="pointer-events-none absolute -inset-[3px] h-[38px] w-[38px] -rotate-90"
+            viewBox="0 0 36 36"
+            aria-hidden="true"
+          >
+            <circle
+              cx="18"
+              cy="18"
+              r="16"
+              fill="none"
+              stroke="#FCA5A5"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeDasharray="100.53"
+              strokeDashoffset={(100.53 * Math.min(seconds, MAX_SECONDS)) / MAX_SECONDS}
+              className="transition-[stroke-dashoffset] duration-200 linear"
+            />
+          </svg>
         )}
         {busy ? (
           <Loader2 className="h-4 w-4 animate-spin" />
+        ) : recording ? (
+          <span className="flex items-center justify-center gap-[2.5px] h-4" aria-hidden="true">
+            <span className="w-[2.5px] rounded-full bg-white transition-[height] duration-75" style={{ height: `${bars[0]}px` }} />
+            <span className="w-[2.5px] rounded-full bg-white transition-[height] duration-75" style={{ height: `${bars[1]}px` }} />
+            <span className="w-[2.5px] rounded-full bg-white transition-[height] duration-75" style={{ height: `${bars[2]}px` }} />
+          </span>
         ) : (
-          <Mic className="h-4 w-4 relative z-10" />
+          <Mic className="h-4 w-4" />
         )}
       </button>
     </div>
