@@ -619,15 +619,40 @@ class _ToolCallOnlyPart:
     usage_metadata = None
 
 
+_FOLLOWUP_PROSE = (
+    "You lost 8 marks on unattempted steps in the POSL test, which is more than any "
+    "single science topic cost you."
+)
+
+
+class _FollowupProsePart:
+    text = _FOLLOWUP_PROSE
+    function_calls = None
+    usage_metadata = None
+
+
 class _ToolCallOnlyClient:
+    """First turn: a bare function call. Follow-up turn: prose, as the real model does."""
+
+    last = None
+
     def __init__(self, *args, **kwargs):
         self.models = self
+        self.requests = []
+        self._content_turns = 0
+        self._stream_turns = 0
+        _ToolCallOnlyClient.last = self
 
     def generate_content(self, **kwargs):
-        return _ToolCallOnlyPart()
+        self.requests.append(kwargs)
+        self._content_turns += 1
+        return _ToolCallOnlyPart() if self._content_turns == 1 else _FollowupProsePart()
 
     def generate_content_stream(self, **kwargs):
-        return iter([_ToolCallOnlyPart()])
+        self.requests.append(kwargs)
+        self._stream_turns += 1
+        part = _ToolCallOnlyPart() if self._stream_turns == 1 else _FollowupProsePart()
+        return iter([part])
 
 
 def test_ask_endpoint_uses_tool_calls_like_stream(monkeypatch, sqlite_factory):
@@ -653,7 +678,108 @@ def test_ask_endpoint_uses_tool_calls_like_stream(monkeypatch, sqlite_factory):
     result = ChatOrchestrator.ask(current_user=user, query="hello there")
 
     assert [a["type"] for a in result["artifacts"]] == ["structured_data_table"]
-    assert "experiencing issues" not in (result["reply"] or "").lower()
+    assert result["reply"] == _FOLLOWUP_PROSE
+    assert "breakdown from your records" not in result["reply"].lower()
+
+    # The second pass must disable function calling and be a small turn: the question
+    # plus the card figures, with no system prompt, context payload or history replay.
+    followup = _ToolCallOnlyClient.last.requests[1]
+    assert followup["config"].tools is None
+    assert followup["config"].tool_config.function_calling_config.mode == "NONE"
+    assert followup["config"].system_instruction == orchestrator._FOLLOWUP_SYSTEM
+    assert len(followup["contents"]) == 1
+    last_turn = followup["contents"][-1]
+    assert last_turn.role == "user"
+    instruction = " ".join((p.text or "") for p in last_turn.parts)
+    assert "hello there" in instruction
+    assert "VERIFIED FIGURES" in instruction
+    assert len(instruction) < 1800
+    # Far smaller than replaying the first turn's full prompt.
+    first_prompt = " \n ".join(
+        (p.text or "") for p in _ToolCallOnlyClient.last.requests[0]["contents"][-1].parts
+    )
+    assert len(instruction) < len(first_prompt) / 2
+
+
+def test_followup_turn_carries_only_card_figures():
+    card = {
+        "type": "structured_data_table",
+        "title": "Question breakdown",
+        "data": {
+            "columns": [{"key": "q", "label": "Question"}, {"key": "marks", "label": "Marks"}],
+            "rows": [{"q": "Q1", "marks": 3.5}, {"q": "Q2", "marks": 0}],
+        },
+    }
+    contents = orchestrator._followup_contents("Question by question", [card], False)
+    assert len(contents) == 1 and contents[0].role == "user"
+    text = "".join(p.text or "" for p in contents[0].parts)
+    assert "Question breakdown" in text
+    assert "Q1" in text and "3.5" in text
+    assert len(text) < 500
+
+    nav = orchestrator._followup_contents(
+        "where do I see my checked paper",
+        [],
+        True,
+        [("View checked paper", "/student/exams")],
+    )
+    nav_text = "".join(p.text or "" for p in nav[0].parts)
+    assert "/student/exams" in nav_text
+    assert "No card is attached" in nav_text
+
+
+def test_navigation_intent_detection():
+    assert orchestrator._is_navigation_query("where do I see his checked paper")
+    assert orchestrator._is_navigation_query("how do I download the pdf")
+    assert orchestrator._is_navigation_query("where is my revaluation page")
+    assert orchestrator._is_navigation_query("which page has the exam history")
+    # Study and analysis questions must not be treated as navigation.
+    assert not orchestrator._is_navigation_query("how do I get better at physics")
+    assert not orchestrator._is_navigation_query("where did he lose marks in 3.8 flash")
+    assert not orchestrator._is_navigation_query("how many chapters are there in 12th physics")
+
+
+def test_navigation_question_gets_prose_not_a_brief_card(monkeypatch, sqlite_factory):
+    Session = sqlite_factory
+
+    @contextmanager
+    def _session():
+        with _local_session(Session) as db:
+            yield db
+
+    monkeypatch.setattr(orchestrator, "get_chat_session", _session)
+    monkeypatch.setattr(
+        orchestrator,
+        "build_role_context",
+        lambda db, cu, student_id=None, branch_id=None, query="": _CTX["STUDENT"],
+    )
+    monkeypatch.setattr(orchestrator, "embed_query", lambda query: None)
+    monkeypatch.setattr(orchestrator, "get_ordered_chat_keys", lambda: ["fake-key"])
+    monkeypatch.setattr(orchestrator.genai, "Client", _ToolCallOnlyClient)
+
+    user = {"sub": "usr_nav", "role": "STUDENT", "institute_id": "inst_test_institute"}
+    # Gemini wrongly asks for a printable brief; the server must drop the card and
+    # still answer the navigation question in prose.
+    result = ChatOrchestrator.ask(
+        current_user=user, query="where do I see my checked paper"
+    )
+    assert result["artifacts"] == []
+    assert result["reply"] == _FOLLOWUP_PROSE
+
+    events = list(
+        ChatOrchestrator.ask_stream(
+            current_user=user, query="where do I see my checked paper"
+        )
+    )
+    assert not any("event: artifact" in event for event in events)
+    payloads = [
+        json.loads(line[6:])
+        for event in events
+        for line in event.splitlines()
+        if line.startswith("data: ")
+    ]
+    text = "".join(p.get("text") or "" for p in payloads if p.get("type") == "chunk")
+    assert _FOLLOWUP_PROSE in text
 
 
 class _TextOnlyPart:
