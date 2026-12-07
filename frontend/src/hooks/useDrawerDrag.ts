@@ -9,24 +9,30 @@ interface UseDrawerDragOptions {
   disabled?: boolean;
 }
 
-const SLOP_PX = 6;
+const HANDLE_SLOP_PX = 4;
+const BODY_SLOP_PX = 10;
 const SCROLLABLE_OVERFLOW_RE = /(auto|scroll|overlay)/;
 
-function findVerticalScrollerAt(
+function hasScrolledVerticalAncestor(
   target: EventTarget | null,
   boundary: HTMLElement
-): HTMLElement | null {
+): { hasScroller: boolean; anyScrolled: boolean } {
   let node = target instanceof HTMLElement ? target : null;
-  while (node && node !== boundary) {
+  let hasScroller = false;
+  while (node) {
     if (node.scrollHeight > node.clientHeight + 2) {
       const style = window.getComputedStyle(node);
       if (SCROLLABLE_OVERFLOW_RE.test(style.overflowY)) {
-        return node;
+        hasScroller = true;
+        if (node.scrollTop > 1) {
+          return { hasScroller: true, anyScrolled: true };
+        }
       }
     }
+    if (node === boundary) break;
     node = node.parentElement;
   }
-  return null;
+  return { hasScroller, anyScrolled: false };
 }
 
 function shouldIgnoreTarget(target: EventTarget | null): boolean {
@@ -34,7 +40,7 @@ function shouldIgnoreTarget(target: EventTarget | null): boolean {
   if (!el) return false;
   return Boolean(
     el.closest(
-      "input, textarea, select, option, [contenteditable='true'], [data-no-swipe='true'], .sortable-page-card"
+      "input, textarea, select, option, [contenteditable='true'], [data-no-swipe='true'], [data-prevent-swipe], [data-drawer-ignore='true'], .sortable-page-card"
     )
   );
 }
@@ -68,11 +74,22 @@ export function useDrawerDrag({
 
   // Touch gesture state machine: idle -> undecided -> sheet | scroll | ignore
   const gestureModeRef = useRef<"idle" | "undecided" | "sheet" | "scroll" | "ignore">("idle");
-  const activeScrollerRef = useRef<HTMLElement | null>(null);
+  const isHandleTouchRef = useRef<boolean>(false);
+  const hasScrollerAtStartRef = useRef<boolean>(false);
+  const touchTargetRef = useRef<EventTarget | null>(null);
   const isPointerDraggingRef = useRef<boolean>(false);
   const isClosingRef = useRef<boolean>(false);
+  const animTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearPendingAnimTimer = useCallback(() => {
+    if (animTimerRef.current !== null) {
+      clearTimeout(animTimerRef.current);
+      animTimerRef.current = null;
+    }
+  }, []);
 
   const resetStyles = useCallback(() => {
+    clearPendingAnimTimer();
     if (sheetElRef.current) {
       sheetElRef.current.style.transform = "";
       sheetElRef.current.style.transition = "";
@@ -83,27 +100,33 @@ export function useDrawerDrag({
       backdropRef.current.style.transition = "";
     }
     gestureModeRef.current = "idle";
-    activeScrollerRef.current = null;
+    isHandleTouchRef.current = false;
+    hasScrollerAtStartRef.current = false;
+    touchTargetRef.current = null;
     isPointerDraggingRef.current = false;
     isClosingRef.current = false;
     startYRef.current = null;
     currentYRef.current = null;
     lastVelocityRef.current = 0;
-  }, []);
+  }, [clearPendingAnimTimer]);
 
-  const engageSheetTransform = useCallback((originY: number) => {
-    dragOriginYRef.current = originY;
-    startTimeRef.current = Date.now();
-    prevYRef.current = originY;
-    prevTimeRef.current = startTimeRef.current;
-    lastVelocityRef.current = 0;
+  const engageSheetTransform = useCallback(
+    (originY: number) => {
+      clearPendingAnimTimer();
+      dragOriginYRef.current = originY;
+      startTimeRef.current = Date.now();
+      prevYRef.current = originY;
+      prevTimeRef.current = startTimeRef.current;
+      lastVelocityRef.current = 0;
 
-    if (sheetElRef.current) {
-      // Clear active CSS entrance animation so inline transform tracks finger 1:1
-      sheetElRef.current.style.animation = "none";
-      sheetElRef.current.style.transition = "none";
-    }
-  }, []);
+      if (sheetElRef.current) {
+        // Clear active CSS entrance animation so inline transform tracks finger 1:1
+        sheetElRef.current.style.animation = "none";
+        sheetElRef.current.style.transition = "none";
+      }
+    },
+    [clearPendingAnimTimer]
+  );
 
   const applyDragTransform = useCallback((clientY: number) => {
     currentYRef.current = clientY;
@@ -136,7 +159,9 @@ export function useDrawerDrag({
     const peakVelocity = Math.max(avgVelocity, lastVelocityRef.current);
 
     gestureModeRef.current = "idle";
-    activeScrollerRef.current = null;
+    isHandleTouchRef.current = false;
+    hasScrollerAtStartRef.current = false;
+    touchTargetRef.current = null;
     isPointerDraggingRef.current = false;
     startYRef.current = null;
     currentYRef.current = null;
@@ -145,6 +170,7 @@ export function useDrawerDrag({
       deltaY > dismissThresholdRef.current ||
       (deltaY > 40 && peakVelocity > velocityThresholdRef.current);
 
+    clearPendingAnimTimer();
     if (shouldDismiss) {
       isClosingRef.current = true;
       if (sheetElRef.current) {
@@ -155,7 +181,8 @@ export function useDrawerDrag({
         backdropRef.current.style.transition = "opacity 0.2s ease-out";
         backdropRef.current.style.opacity = "0";
       }
-      setTimeout(() => {
+      animTimerRef.current = setTimeout(() => {
+        animTimerRef.current = null;
         onCloseRef.current(true); // fromDrag = true (bypass re-animating)
       }, 220);
     } else {
@@ -167,15 +194,17 @@ export function useDrawerDrag({
         backdropRef.current.style.transition = "opacity 0.25s ease-out";
         backdropRef.current.style.opacity = "";
       }
-      setTimeout(() => {
+      animTimerRef.current = setTimeout(() => {
+        animTimerRef.current = null;
         if (sheetElRef.current && !isClosingRef.current) {
           sheetElRef.current.style.transform = "";
           sheetElRef.current.style.transition = "";
-          sheetElRef.current.style.animation = "";
+          // Keep inline animation suppressed so `.animate-drawer-in` never replays after snap-back
+          sheetElRef.current.style.animation = "none";
         }
       }, 280);
     }
-  }, []);
+  }, [clearPendingAnimTimer]);
 
   // Native non-passive touch listeners across the entire bottom-sheet element
   const cleanupTouchListenersRef = useRef<(() => void) | null>(null);
@@ -189,7 +218,7 @@ export function useDrawerDrag({
       if (!node) return;
 
       const onTouchStart = (e: TouchEvent) => {
-        if (disabledRef.current || isClosingRef.current) return;
+        if (disabledRef.current || isClosingRef.current || isPointerDraggingRef.current) return;
         if (typeof window !== "undefined" && window.innerWidth >= 640) return;
         if (e.touches.length !== 1) {
           gestureModeRef.current = "ignore";
@@ -201,15 +230,26 @@ export function useDrawerDrag({
         }
 
         const t = e.touches[0];
+        const targetEl = e.target instanceof HTMLElement ? e.target : null;
+        isHandleTouchRef.current = Boolean(targetEl?.closest("[data-drawer-handle='true']"));
+        touchTargetRef.current = e.target;
+        const { hasScroller, anyScrolled } = hasScrolledVerticalAncestor(e.target, node);
+        hasScrollerAtStartRef.current = hasScroller;
+        if (anyScrolled && !isHandleTouchRef.current) {
+          gestureModeRef.current = "scroll";
+          return;
+        }
+
         startXRef.current = t.clientX;
         startYRef.current = t.clientY;
         currentYRef.current = t.clientY;
-        activeScrollerRef.current = findVerticalScrollerAt(e.target, node);
         gestureModeRef.current = "undecided";
       };
 
       const onTouchMove = (e: TouchEvent) => {
-        if (disabledRef.current || isClosingRef.current || e.touches.length !== 1) return;
+        if (disabledRef.current || isClosingRef.current || isPointerDraggingRef.current || e.touches.length !== 1) {
+          return;
+        }
         const mode = gestureModeRef.current;
         if (mode === "idle" || mode === "ignore" || mode === "scroll") return;
 
@@ -218,10 +258,11 @@ export function useDrawerDrag({
           if (startYRef.current === null) return;
           const dx = t.clientX - startXRef.current;
           const dy = t.clientY - startYRef.current;
+          const slop = isHandleTouchRef.current || !hasScrollerAtStartRef.current ? HANDLE_SLOP_PX : BODY_SLOP_PX;
 
-          if (Math.abs(dx) < SLOP_PX && Math.abs(dy) < SLOP_PX) return;
+          if (Math.abs(dx) < slop && Math.abs(dy) < slop) return;
 
-          // Horizontal swipe -> leave alone
+          // Horizontal swipe -> leave alone so nested carousels/tabs handle it cleanly
           if (Math.abs(dx) > Math.abs(dy) * 1.15) {
             gestureModeRef.current = "ignore";
             return;
@@ -233,24 +274,34 @@ export function useDrawerDrag({
             return;
           }
 
-          // Swiping down inside a scrollable container that isn't at top -> scroll up first
-          const scroller = activeScrollerRef.current;
-          if (scroller && scroller.scrollTop > 1) {
+          // Re-verify no ancestor vertical scroller moved off top since touchstart
+          if (!isHandleTouchRef.current) {
+            const { anyScrolled } = hasScrolledVerticalAncestor(touchTargetRef.current, node);
+            if (anyScrolled) {
+              gestureModeRef.current = "scroll";
+              return;
+            }
+          }
+
+          // If native compositor scroll already claimed this gesture, do not fight it with JS translate
+          if (!e.cancelable) {
             gestureModeRef.current = "scroll";
             return;
           }
 
-          // Otherwise: either non-scrollable area OR scroller already at top (scrollTop <= 1)!
-          // Smoothly pull the drawer down from anywhere inside it.
           gestureModeRef.current = "sheet";
           engageSheetTransform(t.clientY);
-          if (e.cancelable) e.preventDefault();
+          e.preventDefault();
           applyDragTransform(t.clientY);
           return;
         }
 
         if (mode === "sheet") {
-          if (e.cancelable) e.preventDefault();
+          if (!e.cancelable) {
+            finishSheetDrag();
+            return;
+          }
+          e.preventDefault();
           applyDragTransform(t.clientY);
         }
       };
@@ -258,7 +309,9 @@ export function useDrawerDrag({
       const onTouchEndOrCancel = () => {
         const mode = gestureModeRef.current;
         gestureModeRef.current = "idle";
-        activeScrollerRef.current = null;
+        isHandleTouchRef.current = false;
+        hasScrollerAtStartRef.current = false;
+        touchTargetRef.current = null;
         if (mode === "sheet") {
           finishSheetDrag();
         } else {
@@ -305,6 +358,7 @@ export function useDrawerDrag({
   const handlePointerDown = useCallback(
     (e: React.PointerEvent) => {
       if (e.pointerType === "touch" || disabledRef.current || isClosingRef.current) return;
+      if (gestureModeRef.current !== "idle") return;
       if (typeof window !== "undefined" && window.innerWidth >= 640) return;
       if (e.button !== 0) return;
       try {

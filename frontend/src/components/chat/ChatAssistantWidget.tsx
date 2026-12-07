@@ -521,7 +521,7 @@ export function ChatAssistantWidget() {
             }`}
           >
             {/* Mobile Drag Handle + Header (combined drag zone on mobile) */}
-            <div {...handleProps} className="sm:cursor-default cursor-grab active:cursor-grabbing touch-none select-none shrink-0">
+            <div {...handleProps} data-drawer-handle="true" className="sm:cursor-default cursor-grab active:cursor-grabbing touch-none select-none shrink-0">
               <div className="sm:hidden flex justify-center pt-2.5 pb-1">
                 <div className="w-10 h-1 rounded-full bg-ink-muted/30" />
               </div>

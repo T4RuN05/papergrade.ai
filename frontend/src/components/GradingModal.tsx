@@ -320,6 +320,7 @@ export function GradingModal({
         {/* Mobile Drawer Drag Handle Pill */}
         <div
           {...handleProps}
+          data-drawer-handle="true"
           className="sm:hidden w-full flex items-center justify-center pt-3 pb-2 cursor-grab active:cursor-grabbing touch-none select-none shrink-0"
           title="Drag down to close"
           aria-label="Drag down to close"

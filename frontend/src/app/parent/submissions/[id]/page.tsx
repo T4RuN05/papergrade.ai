@@ -268,6 +268,7 @@ export default function ParentSubmissionViewerPage() {
             {/* Mobile Drawer Drag Handle Pill */}
             <div
               {...handleProps}
+              data-drawer-handle="true"
               className="sm:hidden flex justify-center pt-0.5 pb-1.5 cursor-grab active:cursor-grabbing touch-none"
             >
               <div className="w-10 h-1 rounded-full bg-hairline" />

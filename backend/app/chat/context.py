@@ -24,30 +24,36 @@ def _get_student_extras(db: Session, student_id: str, batch_id: Optional[str]) -
     """Load missed/upcoming exams and revaluation requests for a student."""
     missed_or_upcoming: List[Dict[str, Any]] = []
     if batch_id:
-        batch_exams = db.scalars(
-            select(Exam).where(Exam.batch_id == batch_id).order_by(desc(Exam.created_at)).limit(15)
-        ).all()
-        submitted_exam_ids = set(
-            db.scalars(select(Submission.exam_id).where(Submission.student_id == student_id)).all()
-        )
-        for ex in batch_exams:
-            if ex.id not in submitted_exam_ids:
-                missed_or_upcoming.append({
-                    "exam_id": ex.id,
-                    "title": ex.title,
-                    "subject": ex.subject,
-                    "status": ex.status,
-                })
+        batch = db.get(Batch, batch_id)
+        if batch and batch.branch_id:
+            batch_exams = db.scalars(
+                select(Exam).where(Exam.branch_id == batch.branch_id).order_by(desc(Exam.created_at)).limit(25)
+            ).all()
+            submitted_exam_ids = set(
+                db.scalars(select(Submission.exam_id).where(Submission.student_id == student_id)).all()
+            )
+            for ex in batch_exams:
+                if ex.id not in submitted_exam_ids:
+                    if ex.batch_scope == "SELECTED_BATCHES" and ex.batch_ids and batch_id not in str(ex.batch_ids):
+                        continue
+                    missed_or_upcoming.append({
+                        "exam_id": ex.id,
+                        "title": ex.title,
+                        "subject": ex.subject,
+                        "status": ex.status,
+                    })
+                    if len(missed_or_upcoming) >= 15:
+                        break
 
     revals = db.execute(
         select(RevaluationRequest, Submission.exam_id)
         .join(Submission, Submission.id == RevaluationRequest.submission_id)
         .where(Submission.student_id == student_id)
-        .order_by(desc(RevaluationRequest.created_at))
+        .order_by(desc(RevaluationRequest.requested_at))
         .limit(5)
     ).all()
     revaluation_requests = [
-        {"id": r.id, "exam_id": eid, "status": r.status, "reason": r.reason}
+        {"id": r.id, "exam_id": eid, "status": r.status, "reason": r.student_reason}
         for r, eid in revals
     ]
     return {
@@ -73,9 +79,9 @@ def _get_scoped_entity_lookup(
     # 1. Exam rankings + rubric summary
     exam_stmt = select(Exam).order_by(desc(Exam.created_at)).limit(25)
     if branch_id:
-        exam_stmt = select(Exam).join(Batch, Batch.id == Exam.batch_id).where(Batch.branch_id == branch_id).order_by(desc(Exam.created_at)).limit(25)
+        exam_stmt = select(Exam).where(Exam.branch_id == branch_id).order_by(desc(Exam.created_at)).limit(25)
     elif institute_id:
-        exam_stmt = select(Exam).join(Batch, Batch.id == Exam.batch_id).join(Branch, Branch.id == Batch.branch_id).where(Branch.institute_id == institute_id).order_by(desc(Exam.created_at)).limit(25)
+        exam_stmt = select(Exam).where(Exam.institute_id == institute_id).order_by(desc(Exam.created_at)).limit(25)
     exams = db.scalars(exam_stmt).all()
 
     matched_exams = [e for e in exams if e.title and e.title.lower() in q_lower]

@@ -182,6 +182,7 @@ export function DocumentViewer({
 
   const touchStartXRef = useRef<number | null>(null);
   const touchStartYRef = useRef<number | null>(null);
+  const touchAxisRef = useRef<"x" | "y" | null>(null);
   const touchStartTimeRef = useRef<number>(0);
   const lastTapTimeRef = useRef<number>(0);
   const isPinchingRef = useRef<boolean>(false);
@@ -356,6 +357,7 @@ export function DocumentViewer({
       if (e.touches.length === 1) {
         touchStartXRef.current = e.touches[0].clientX;
         touchStartYRef.current = e.touches[0].clientY;
+        touchAxisRef.current = null;
         touchStartTimeRef.current = Date.now();
         panStartRef.current = { ...panRef.current };
         setIsSwiping(false);
@@ -402,9 +404,21 @@ export function DocumentViewer({
         const newY = panStartRef.current.y + deltaY;
         setPan(clampPan(newX, newY, zoomScaleRef.current));
       } else {
-        // Fit mode: slide between pages
-        if (!isSwipingRef.current && Math.abs(deltaX) > 8) {
-          if (Math.abs(deltaX) > Math.abs(deltaY) * 1.1) {
+        // Fit mode: lock to vertical page scroll vs horizontal page swipe so they never fight
+        if (touchAxisRef.current === "y") {
+          return;
+        }
+        if (touchAxisRef.current === null) {
+          if (Math.abs(deltaY) > 7 && Math.abs(deltaY) >= Math.abs(deltaX)) {
+            touchAxisRef.current = "y";
+            return;
+          }
+          if (Math.abs(deltaX) > 7 && Math.abs(deltaX) > Math.abs(deltaY) * 1.15) {
+            if (!e.cancelable) {
+              touchAxisRef.current = "y";
+              return;
+            }
+            touchAxisRef.current = "x";
             setIsSwiping(true);
             isSwipingRef.current = true;
           }
@@ -481,6 +495,7 @@ export function DocumentViewer({
 
         touchStartXRef.current = null;
         touchStartYRef.current = null;
+        touchAxisRef.current = null;
       }
     };
 

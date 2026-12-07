@@ -492,7 +492,7 @@ export function ModalCard({
       />
       <div
         ref={sheetRef}
-        className={`relative w-full ${maxWidth} max-h-[92vh] sm:max-h-[88vh] flex flex-col bg-surface rounded-t-lg sm:rounded-lg shadow-notion-modal border-t border-x sm:border border-hairline z-10 overflow-hidden ${
+        className={`relative w-full ${maxWidth} max-h-[92vh] sm:max-h-[88vh] flex flex-col bg-surface rounded-t-lg sm:rounded-lg shadow-notion-modal border-t border-x sm:border border-hairline z-10 overflow-hidden overscroll-contain ${
           isExiting ? "animate-drawer-out" : "animate-drawer-in"
         } ${className}`}
         role="dialog"
@@ -502,6 +502,7 @@ export function ModalCard({
         {/* Mobile Drawer Drag Handle Pill */}
         <div
           {...handleProps}
+          data-drawer-handle="true"
           className="sm:hidden w-full flex items-center justify-center pt-3 pb-2 cursor-grab active:cursor-grabbing touch-none select-none shrink-0"
           title="Drag down to close"
           aria-label="Drag down to close"

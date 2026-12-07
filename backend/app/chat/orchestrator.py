@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import uuid
 from typing import Any, Dict, Generator, List, Optional
+
+logger = logging.getLogger(__name__)
 
 from google import genai
 from google.genai import types
@@ -67,8 +70,14 @@ class ChatOrchestrator:
         with get_chat_session() as db:
             allowed, err_msg, locked = check_session_and_daily_limits(db, uid, session_id, role)
             if not allowed:
-                yield f"data: {json.dumps({'type': 'error', 'message': err_msg, 'session_locked': locked})}\n\n"
-                return
+                return {
+                    "session_id": session_id,
+                    "role": role,
+                    "reply": err_msg,
+                    "sources": [],
+                    "session_locked": locked,
+                    "error": True,
+                }
             ctx = build_role_context(db, current_user, student_id=student_id, branch_id=branch_id, query=query)
             if not session_id:
                 prune_user_chat_sessions(db, uid, role)
@@ -213,6 +222,27 @@ class ChatOrchestrator:
         branch_id: Optional[str] = None,
     ) -> Generator[str, None, None]:
         """Stream assistant response as Server-Sent Events (no DB session held across LLM I/O)."""
+        try:
+            yield from ChatOrchestrator._ask_stream_impl(
+                current_user=current_user,
+                query=query,
+                session_id=session_id,
+                student_id=student_id,
+                branch_id=branch_id,
+            )
+        except Exception:
+            logger.exception("ChatOrchestrator.ask_stream failed")
+            yield f"data: {json.dumps({'type': 'error', 'message': 'Unable to generate a response right now. Please try again.'})}\n\n"
+
+    @staticmethod
+    def _ask_stream_impl(
+        *,
+        current_user: Dict[str, Any],
+        query: str,
+        session_id: Optional[str] = None,
+        student_id: Optional[str] = None,
+        branch_id: Optional[str] = None,
+    ) -> Generator[str, None, None]:
         uid = current_user.get("sub") or current_user.get("user_id") or current_user.get("id")
         role = current_user.get("role") or "STUDENT"
         inst_id = current_user.get("institute_id")
@@ -221,8 +251,14 @@ class ChatOrchestrator:
         with get_chat_session() as db:
             allowed, err_msg, locked = check_session_and_daily_limits(db, uid, session_id, role)
             if not allowed:
-                yield f"data: {json.dumps({'type': 'error', 'message': err_msg, 'session_locked': locked})}\n\n"
-                return
+                return {
+                    "session_id": session_id,
+                    "role": role,
+                    "reply": err_msg,
+                    "sources": [],
+                    "session_locked": locked,
+                    "error": True,
+                }
             ctx = build_role_context(db, current_user, student_id=student_id, branch_id=branch_id, query=query)
             if not session_id:
                 prune_user_chat_sessions(db, uid, role)
