@@ -309,3 +309,111 @@ export function useEmailLogs(params: {
     staleTime: 15 * 1000,
   });
 }
+
+// ============================================================================
+// 13. ANALYTICS QUERIES (Student, Parent, Branch, Executive, AI Briefings)
+// Snapshot-backed data: a 60s fresh window makes portal <-> analytics
+// navigation instant while still revalidating stale rolls in the background.
+// ============================================================================
+
+export function useStudentAnalytics() {
+  return useQuery({
+    queryKey: queryKeys.analytics.student(),
+    queryFn: () => api.getStudentAnalytics(),
+    placeholderData: keepPreviousData,
+    staleTime: 60 * 1000,
+  });
+}
+
+export function useParentAnalytics(studentId?: string, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.analytics.parent(studentId),
+    queryFn: () => api.getParentAnalytics(studentId as string),
+    enabled: enabled && Boolean(studentId),
+    placeholderData: keepPreviousData,
+    staleTime: 60 * 1000,
+  });
+}
+
+export function useParentPortalState(studentId?: string) {
+  return useQuery({
+    queryKey: queryKeys.analytics.parentPortalState(studentId),
+    queryFn: () => api.getParentPortalState(studentId),
+    placeholderData: keepPreviousData,
+    staleTime: 30 * 1000,
+  });
+}
+
+export function useParentPastSubmissions(params: {
+  studentId?: string;
+  page?: number;
+  limit?: number;
+  enabled?: boolean;
+}) {
+  const page = params.page || 1;
+  const limit = params.limit || 50;
+  return useQuery({
+    queryKey: queryKeys.analytics.parentPastSubmissions(params.studentId, page, limit),
+    queryFn: () => api.getParentPastSubmissions({ ...params, page, limit }),
+    enabled: params.enabled !== false,
+    placeholderData: keepPreviousData,
+    staleTime: 60 * 1000,
+  });
+}
+
+export function useBranchAnalytics(branchId?: string, batchId?: string, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.analytics.branch(branchId, batchId),
+    queryFn: () => api.getBranchAnalytics(branchId, batchId),
+    enabled,
+    placeholderData: keepPreviousData,
+    staleTime: 60 * 1000,
+  });
+}
+
+export function useExamItemAnalysis(examId?: string, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.analytics.itemAnalysis(examId || "none"),
+    queryFn: () => api.getExamItemAnalysis(examId as string),
+    enabled: enabled && Boolean(examId),
+    placeholderData: keepPreviousData,
+    staleTime: 60 * 1000,
+  });
+}
+
+export function useExecutiveAnalytics(enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.analytics.executive(),
+    queryFn: () => api.getExecutiveAnalytics(),
+    enabled,
+    placeholderData: keepPreviousData,
+    staleTime: 60 * 1000,
+  });
+}
+
+/**
+ * AI briefing text is generated server-side and is expensive, so keep it fresh
+ * for five minutes and share it across every page that shows the same scope.
+ */
+export function useAiOverview(params: {
+  scope_type: string;
+  scope_id?: string;
+  exam_id?: string;
+  lang?: string;
+  enabled?: boolean;
+}) {
+  const scopeId = params.scope_id || "";
+  return useQuery({
+    queryKey: queryKeys.analytics.aiOverview(params.scope_type, scopeId, params.exam_id, params.lang),
+    queryFn: () =>
+      api.getAiOverview({
+        scope_type: params.scope_type,
+        scope_id: scopeId,
+        exam_id: params.exam_id,
+        lang: params.lang,
+      }),
+    enabled: (params.enabled !== false) && Boolean(scopeId),
+    staleTime: 5 * 60 * 1000,
+    refetchOnWindowFocus: false,
+  });
+}

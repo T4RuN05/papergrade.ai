@@ -108,7 +108,24 @@ export const queryKeys = {
       ["reports", "technical", statusFilter || "ALL", roleFilter || "ALL", branchId || "all"] as const,
   },
 
-  // 12. Email Audit Log
+  // 12. Analytics (Student, Parent, Branch, Executive, Item Analysis, AI Briefings)
+  analytics: {
+    all: () => ["analytics"] as const,
+    student: () => ["analytics", "student"] as const,
+    parent: (studentId?: string) => ["analytics", "parent", studentId || "active"] as const,
+    parentPortalState: (studentId?: string) =>
+      ["analytics", "parent-portal-state", studentId || "active"] as const,
+    parentPastSubmissions: (studentId: string | undefined, page: number, limit: number) =>
+      ["analytics", "parent-past-submissions", studentId || "active", page, limit] as const,
+    branch: (branchId?: string, batchId?: string) =>
+      ["analytics", "branch", branchId || "all", batchId || "all"] as const,
+    itemAnalysis: (examId: string) => ["analytics", "item-analysis", examId] as const,
+    executive: () => ["analytics", "executive"] as const,
+    aiOverview: (scopeType: string, scopeId: string, examId?: string, lang?: string) =>
+      ["analytics", "ai-overview", scopeType, scopeId, examId || "all", lang || "en"] as const,
+  },
+
+  // 13. Email Audit Log
   emailLogs: {
     all: () => ["emailLogs"] as const,
     list: (direction?: string, emailType?: string, status?: string, search?: string, page?: number) =>

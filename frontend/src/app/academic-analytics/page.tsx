@@ -1,9 +1,14 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { AlertTriangle, Building2, Users } from "lucide-react";
-import { api } from "@/lib/api";
 import { useTenant } from "@/lib/TenantContext";
+import {
+  useAiOverview,
+  useBranchAnalytics,
+  useExamItemAnalysis,
+  useExecutiveAnalytics,
+} from "@/lib/queries";
 import { AnimatedNumber, FeatureCard, NumberFlowGroup, Skeleton } from "@/components/ui";
 import { ScoreBandsBarChart } from "@/components/analytics/RechartsAnalytics";
 import { AiBriefingCard } from "@/components/analytics/AiBriefingCard";
@@ -30,58 +35,27 @@ export default function StaffAnalyticsPage() {
       window.history.replaceState({}, "", url.toString());
     }
   };
-  const [branchData, setBranchData] = useState<any>(null);
-  const [itemAnalysis, setItemAnalysis] = useState<any>(null);
-  const [execData, setExecData] = useState<any>(null);
-  const [overview, setOverview] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
+  // Each tab only runs the query it needs; both stay cached for instant tab flips.
+  const branchQuery = useBranchAnalytics(selectedBranch?.id, undefined, tab === "branch");
+  const execQuery = useExecutiveAnalytics(tab === "executive" && canViewExecutive);
 
-  useEffect(() => {
-    let active = true;
-    async function load() {
-      setLoading(true);
-      try {
-        if (tab === "branch") {
-          const res = await api.getBranchAnalytics(selectedBranch?.id);
-          if (!active) return;
-          setBranchData(res);
-          if (res?.latest_exam?.exam_id) {
-            api.getExamItemAnalysis(res.latest_exam.exam_id).then((ia) => {
-              if (active) setItemAnalysis(ia);
-            }).catch(() => null);
-          } else {
-            setItemAnalysis(null);
-          }
-          if (res?.branch_id) {
-            const ai = await api
-              .getAiOverview({
-                scope_type: "BRANCH_WEEKLY",
-                scope_id: res.branch_id,
-              })
-              .catch(() => null);
-            if (active) setOverview(ai);
-          }
-        } else if (canViewExecutive) {
-          const res = await api.getExecutiveAnalytics();
-          if (!active) return;
-          setExecData(res);
-          const ai = await api
-            .getAiOverview({
-              scope_type: "INSTITUTE_WEEKLY",
-              scope_id: res?.institute_id || selectedBranch?.institute_id || "all",
-            })
-            .catch(() => null);
-          if (active) setOverview(ai);
-        }
-      } finally {
-        if (active) setLoading(false);
-      }
-    }
-    load();
-    return () => {
-      active = false;
-    };
-  }, [tab, selectedBranch?.id, canViewExecutive]);
+  const branchData = branchQuery.data ?? null;
+  const execData = execQuery.data ?? null;
+  const latestExamId = branchData?.latest_exam?.exam_id as string | undefined;
+
+  const itemAnalysisQuery = useExamItemAnalysis(latestExamId, tab === "branch" && Boolean(latestExamId));
+  const itemAnalysis = itemAnalysisQuery.data ?? null;
+
+  const branchScopeId = branchData?.branch_id as string | undefined;
+  const executiveScopeId = (execData?.institute_id || selectedBranch?.institute_id || "all") as string;
+  const overviewQuery = useAiOverview({
+    scope_type: tab === "branch" ? "BRANCH_WEEKLY" : "INSTITUTE_WEEKLY",
+    scope_id: tab === "branch" ? branchScopeId : executiveScopeId,
+    enabled: tab === "branch" ? Boolean(branchScopeId) : canViewExecutive,
+  });
+  const overview = overviewQuery.data ?? null;
+
+  const loading = tab === "branch" ? branchQuery.isPending : execQuery.isPending;
 
   return (
     <div className="max-w-6xl mx-auto space-y-6 pb-16">

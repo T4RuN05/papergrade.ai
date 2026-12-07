@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo } from "react";
 import { Target } from "lucide-react";
-import { api } from "@/lib/api";
+import { useAiOverview, useStudentAnalytics, useStudentPortalState } from "@/lib/queries";
 import {
   AnimatedNumber,
   FeatureCard,
@@ -15,40 +15,22 @@ import { StudentMarksTrajectory } from "@/components/student/StudentMarksTraject
 import { AiBriefingCard } from "@/components/analytics/AiBriefingCard";
 
 export default function StudentAnalyticsPage() {
-  const [data, setData] = useState<any>(null);
-  const [submissions, setSubmissions] = useState<any[]>([]);
-  const [overview, setOverview] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
+  const analyticsQuery = useStudentAnalytics();
+  const portalQuery = useStudentPortalState();
 
-  useEffect(() => {
-    let active = true;
-    async function load() {
-      try {
-        const [res, portalRes] = await Promise.all([
-          api.getStudentAnalytics(),
-          api.getStudentPortalState().catch(() => null),
-        ]);
-        if (!active) return;
-        setData(res);
-        setSubmissions(portalRes?.submissions || []);
-        if (res?.student_id) {
-          const ai = await api
-            .getAiOverview({
-              scope_type: "STUDENT_EXAM",
-              scope_id: res.student_id,
-            })
-            .catch(() => null);
-          if (active) setOverview(ai);
-        }
-      } finally {
-        if (active) setLoading(false);
-      }
-    }
-    load();
-    return () => {
-      active = false;
-    };
-  }, []);
+  const data = analyticsQuery.data ?? null;
+  const submissions = portalQuery.data?.submissions || [];
+
+  // Dependent query: starts as soon as the analytics payload exposes the student id,
+  // instead of blocking the whole page behind the AI call.
+  const overviewQuery = useAiOverview({
+    scope_type: "STUDENT_EXAM",
+    scope_id: data?.student_id,
+    enabled: Boolean(data?.student_id),
+  });
+  const overview = overviewQuery.data ?? null;
+
+  const loading = analyticsQuery.isPending || portalQuery.isPending;
 
   const autopsyRows = useMemo(() => {
     const rows: Array<{ bucket: string; lost_marks: number }> = data?.lost_marks_autopsy || [];

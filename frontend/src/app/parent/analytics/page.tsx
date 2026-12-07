@@ -1,8 +1,13 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo } from "react";
 import { Target } from "lucide-react";
-import { api, getAuthToken } from "@/lib/api";
+import {
+  useAiOverview,
+  useParentAnalytics,
+  useParentPastSubmissions,
+  useParentPortalState,
+} from "@/lib/queries";
 import {
   AnimatedNumber,
   FeatureCard,
@@ -15,58 +20,33 @@ import { StudentMarksTrajectory } from "@/components/student/StudentMarksTraject
 import { AiBriefingCard } from "@/components/analytics/AiBriefingCard";
 
 export default function ParentAnalyticsPage() {
-  const [data, setData] = useState<any>(null);
-  const [submissions, setSubmissions] = useState<any[]>([]);
-  const [overview, setOverview] = useState<any>(null);
-  const [studentName, setStudentName] = useState<string>("");
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    if (!getAuthToken()) {
-      window.location.replace("/parent/login");
-      return;
-    }
-
-    let active = true;
-    async function load() {
-      try {
-        const requestedSid =
-          typeof window !== "undefined"
-            ? new URLSearchParams(window.location.search).get("student_id") || undefined
-            : undefined;
-        const [portalRes, pastRes] = await Promise.all([
-          api.getParentPortalState(requestedSid),
-          api.getParentPastSubmissions({ studentId: requestedSid, page: 1, limit: 50 }).catch(() => null),
-        ]);
-        if (!active) return;
-
-        const activeStudent = portalRes?.active_student;
-        const activeId = activeStudent?.id || requestedSid;
-        setStudentName(activeStudent?.full_name || "");
-
-        if (pastRes && Array.isArray(pastRes.items)) {
-          setSubmissions(pastRes.items);
-        }
-
-        if (activeId) {
-          const [analyticsRes, aiRes] = await Promise.all([
-            api.getParentAnalytics(activeId).catch(() => null),
-            api.getAiOverview({ scope_type: "PARENT_EXAM", scope_id: activeId }).catch(() => null),
-          ]);
-          if (active) {
-            setData(analyticsRes);
-            setOverview(aiRes);
-          }
-        }
-      } finally {
-        if (active) setLoading(false);
-      }
-    }
-    load();
-    return () => {
-      active = false;
-    };
+  // The linked child comes from ?student_id; the parent portal passes it explicitly so
+  // the page renders the child the parent was viewing rather than the default one.
+  const requestedSid = useMemo(() => {
+    if (typeof window === "undefined") return undefined;
+    return new URLSearchParams(window.location.search).get("student_id") || undefined;
   }, []);
+
+  const portalQuery = useParentPortalState(requestedSid);
+  const pastQuery = useParentPastSubmissions({ studentId: requestedSid, page: 1, limit: 50 });
+
+  const activeId = portalQuery.data?.active_student?.id || requestedSid;
+  const studentName = portalQuery.data?.active_student?.full_name || "";
+  const analyticsQuery = useParentAnalytics(activeId);
+  const data = analyticsQuery.data ?? null;
+  const submissions = Array.isArray(pastQuery.data?.items) ? pastQuery.data.items : [];
+
+  const overviewQuery = useAiOverview({
+    scope_type: "PARENT_EXAM",
+    scope_id: activeId,
+    enabled: Boolean(activeId),
+  });
+  const overview = overviewQuery.data ?? null;
+
+  const loading =
+    portalQuery.isPending ||
+    pastQuery.isPending ||
+    (Boolean(activeId) && analyticsQuery.isPending);
 
   const autopsyRows = useMemo(() => {
     const rows: Array<{ bucket: string; lost_marks: number }> = data?.lost_marks_autopsy || [];
