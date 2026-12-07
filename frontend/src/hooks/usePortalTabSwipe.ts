@@ -4,6 +4,13 @@ import { useState, useRef, useEffect, useCallback } from "react";
 
 export type PortalTab = "dashboard" | "exams";
 
+/** Portal the hook is mounted in; never rewrite a parent swipe to a student URL. */
+function portalBasePath(): "/parent/portal" | "/student/portal" {
+  return typeof window !== "undefined" && window.location.pathname.startsWith("/parent")
+    ? "/parent/portal"
+    : "/student/portal";
+}
+
 interface UsePortalTabSwipeOptions {
   initialTab?: PortalTab;
   isModalOpen?: boolean;
@@ -55,10 +62,7 @@ export function usePortalTabSwipe(options: UsePortalTabSwipeOptions = {}) {
           newTab === "exams" ? "translate3d(100%, 0, 0)" : "translate3d(0%, 0, 0)";
       }
 
-      const basePath =
-        typeof window !== "undefined" && window.location.pathname.startsWith("/parent")
-          ? "/parent/portal"
-          : "/student/portal";
+      const basePath = portalBasePath();
       const newUrl = newTab === "exams" ? `${basePath}?tab=exams` : basePath;
       window.history.replaceState(null, "", newUrl);
 
@@ -241,7 +245,8 @@ export function usePortalTabSwipe(options: UsePortalTabSwipeOptions = {}) {
     if (targetTab !== currentTab) {
       setActiveTab(targetTab);
       activeTabRef.current = targetTab;
-      const newUrl = targetTab === "exams" ? "/student/portal?tab=exams" : "/student/portal";
+      const basePath = portalBasePath();
+      const newUrl = targetTab === "exams" ? `${basePath}?tab=exams` : basePath;
       window.history.replaceState(null, "", newUrl);
       if (typeof window !== "undefined") {
         window.dispatchEvent(new CustomEvent("papergrade:tab-changed", { detail: targetTab }));
