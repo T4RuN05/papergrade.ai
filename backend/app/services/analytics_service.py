@@ -475,8 +475,13 @@ def get_parent_analytics(db: Session, parent_user_id: str, student_id: str) -> D
         )
         if snap and snap.submitted_count >= 10:
             item["batch_average_pct"] = round(snap.mean_pct, 1)
+            median_pct = getattr(snap, "median_pct", None)
+            item["batch_median_pct"] = round(float(median_pct), 1) if median_pct is not None else None
+            item["batch_sample_n"] = int(snap.submitted_count)
         else:
             item["batch_average_pct"] = None
+            item["batch_median_pct"] = None
+            item["batch_sample_n"] = int(snap.submitted_count) if snap else 0
 
     # Traffic-light pulse
     last3 = [t["percentage"] for t in trajectory[-3:]]

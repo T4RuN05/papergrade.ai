@@ -218,10 +218,25 @@ def _get_scoped_entity_lookup(
             or (s.roll_number and s.roll_number.lower() in q_lower)
         ][:3]
         if matched_students:
-            targeted["matched_students"] = [
+            profiles = [
                 _get_student_full_profile(db, s.id, query=query, role="BRANCH_MANAGER", include_pii=False)
                 for s in matched_students
             ]
+            targeted["matched_students"] = profiles
+            # PII for server-side artifact hydration ONLY. `_build_prompt_payload`
+            # never serializes this key, so student names never reach the LLM.
+            targeted["artifact_pii"] = {
+                "matched_students": [
+                    {
+                        "student_id": s.id,
+                        "name": s.full_name,
+                        "roll_number": s.roll_number,
+                        "student_profile": prof.get("student_profile", {}),
+                        "recent_published_submissions": (prof.get("recent_published_submissions") or [])[:4],
+                    }
+                    for s, prof in zip(matched_students, profiles)
+                ]
+            }
 
     # 3. Batch roster lookup
     batch_stmt = select(Batch).limit(25)
@@ -536,6 +551,26 @@ def _get_student_full_profile(
     }
 
 
+def _get_item_analysis_summary(db: Session, exam_id: str, exam_title: str) -> Optional[Dict[str, Any]]:
+    """Compact exam_analytics_snapshots digest for staff cards (D_q floors already applied)."""
+    try:
+        data = analytics_service.get_exam_item_analysis(db, exam_id)
+    except Exception:
+        return None
+    if not data:
+        return None
+    return {
+        "exam_id": exam_id,
+        "exam_title": exam_title,
+        "submitted_count": int(data.get("submitted_count") or 0),
+        "mean_pct": data.get("mean_pct", 0.0),
+        "median_pct": data.get("median_pct", 0.0),
+        "question_stats": (data.get("question_stats") or [])[:12],
+        "criterion_stats": (data.get("criterion_stats") or [])[:8],
+        "integrity_stats": data.get("integrity_stats") or {},
+    }
+
+
 def build_role_context(
     db: Session,
     current_user: Dict[str, Any],
@@ -597,14 +632,25 @@ def build_role_context(
 
     if role == "BRANCH_MANAGER":
         target_br = current_user.get("branch_id") or branch_id or ""
+        extra = _get_scoped_entity_lookup(db, query=query, institute_id=inst_id, branch_id=target_br)
+        matched_exams = extra.get("matched_exam_rankings") or []
+        if matched_exams:
+            item = _get_item_analysis_summary(db, matched_exams[0]["exam_id"], matched_exams[0]["title"])
+            if item:
+                extra["item_analysis"] = item
         return {
             "role": "BRANCH_MANAGER",
             "analytics": analytics_service.get_branch_analytics(db, inst_id or "", target_br),
-            **_get_scoped_entity_lookup(db, query=query, institute_id=inst_id, branch_id=target_br),
+            **extra,
         }
 
     if role == "INSTITUTE_DIRECTOR":
         extra = _get_scoped_entity_lookup(db, query=query, institute_id=inst_id, branch_id=branch_id)
+        matched_exams = extra.get("matched_exam_rankings") or []
+        if matched_exams:
+            item = _get_item_analysis_summary(db, matched_exams[0]["exam_id"], matched_exams[0]["title"])
+            if item:
+                extra["item_analysis"] = item
         if branch_id:
             return {
                 "role": role,

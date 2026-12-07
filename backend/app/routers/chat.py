@@ -1,5 +1,6 @@
 """Multi-Role RAG Assistant Router (Feature-flagged via CHAT_ENABLED=0 by default)."""
 
+import json
 import os
 from typing import Any, Dict, Optional
 
@@ -123,10 +124,25 @@ def list_session_messages(
             .order_by(asc(ChatMessage.created_at))
             .limit(100)
         ).all()
+        def _artifacts(raw: Optional[str]):
+            if not raw:
+                return []
+            try:
+                parsed = json.loads(raw)
+            except (TypeError, ValueError):
+                return []
+            return parsed if isinstance(parsed, list) else []
+
         return {
             "session_id": session_id,
             "messages": [
-                {"id": r.id, "sender": r.sender, "text": r.content, "created_at": r.created_at}
+                {
+                    "id": r.id,
+                    "sender": r.sender,
+                    "text": r.content,
+                    "artifacts": _artifacts(r.artifacts_json),
+                    "created_at": r.created_at,
+                }
                 for r in rows
             ],
         }

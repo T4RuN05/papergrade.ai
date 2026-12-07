@@ -12,6 +12,8 @@ import { useDrawerDrag } from "@/hooks/useDrawerDrag";
 import { useToast } from "@/lib/ToastContext";
 import { LiquidGlass } from "@/components/ui/liquid-glass";
 import { Skeleton } from "@/components/ui";
+import ArtifactRenderer from "@/components/chat/artifacts/ArtifactRenderer";
+import { isArtifact, type Artifact } from "@/components/chat/artifacts/types";
 import "katex/dist/katex.min.css";
 
 const RichMarkdown = dynamic(
@@ -70,6 +72,7 @@ interface ChatMsg {
   id: string;
   sender: "USER" | "ASSISTANT";
   text: string;
+  artifacts?: Artifact[];
 }
 
 function StreamingWords({ text }: { text: string }) {
@@ -115,21 +118,32 @@ const ChatMessageBubble = React.memo(function ChatMessageBubble({
       }}
     >
       <div
-        className={`leading-relaxed ${
-          msg.sender === "USER"
-            ? "max-w-[85%] rounded-2xl px-3.5 py-2.5 bg-canvas-soft border border-hairline text-ink"
-            : "w-full px-0.5 py-1 text-ink-secondary"
+        className={`flex min-w-0 flex-col gap-1 ${
+          msg.sender === "USER" ? "max-w-[85%] items-end" : "w-full items-stretch"
         }`}
       >
-        {msg.sender === "ASSISTANT" ? (
-          isStreaming ? (
-            <StreamingWords text={msg.text} />
-          ) : (
-            <RichMarkdown text={msg.text} onNavigate={onNavigate} />
-          )
-        ) : (
-          msg.text
-        )}
+        {msg.text ? (
+          <div
+            className={`leading-relaxed ${
+              msg.sender === "USER"
+                ? "max-w-full rounded-2xl px-3.5 py-2.5 bg-canvas-soft border border-hairline text-ink"
+                : "w-full px-0.5 py-1 text-ink-secondary"
+            }`}
+          >
+            {msg.sender === "ASSISTANT" ? (
+              isStreaming ? (
+                <StreamingWords text={msg.text} />
+              ) : (
+                <RichMarkdown text={msg.text} onNavigate={onNavigate} />
+              )
+            ) : (
+              msg.text
+            )}
+          </div>
+        ) : null}
+        {msg.sender === "ASSISTANT" && msg.artifacts && msg.artifacts.length > 0 ? (
+          <ArtifactRenderer artifacts={msg.artifacts} />
+        ) : null}
       </div>
     </div>
   );
@@ -453,6 +467,7 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
             id: m.id,
             sender: m.sender,
             text: m.text,
+            artifacts: Array.isArray(m.artifacts) ? m.artifacts.filter(isArtifact) : [],
           }))
         );
         setShowHistory(false);
@@ -523,6 +538,11 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
           const payload = JSON.parse(trimmed.slice(5).trim());
           if (payload.type === "meta" && payload.session_id) {
             setSessionId(payload.session_id);
+          } else if (payload.type === "artifact" && Array.isArray(payload.artifacts)) {
+            const cards = payload.artifacts.filter(isArtifact);
+            setMessages((prev) =>
+              prev.map((m) => (m.id === assistantId ? { ...m, artifacts: cards } : m))
+            );
           } else if (payload.type === "chunk" && payload.text) {
             setMessages((prev) =>
               prev.map((m) => (m.id === assistantId ? { ...m, text: m.text + payload.text } : m))
@@ -727,7 +747,7 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
                   {/* Smart-scroll message list */}
                   <div ref={listRef} className="flex-1 overflow-y-auto overscroll-contain p-3.5 space-y-3 text-xs">
                     {messages
-                      .filter((m) => m.text !== "" || m.sender === "USER")
+                      .filter((m) => m.text !== "" || m.sender === "USER" || (m.artifacts?.length ?? 0) > 0)
                       .map((m) => (
                         <ChatMessageBubble
                           key={m.id}
