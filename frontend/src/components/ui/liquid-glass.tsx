@@ -263,14 +263,12 @@ export function LiquidGlass({
       <span
         aria-hidden="true"
         data-liquid-glass-backdrop="true"
+        className="ring-1 ring-inset ring-white/55 dark:ring-white/15 opacity-95 dark:opacity-35"
         style={{
           ...layer,
           zIndex: -1,
           backgroundImage: field ? `url("${field.reflection}")` : undefined,
           backgroundSize: "100% 100%",
-          boxShadow: rim
-            ? `inset 0 0 0 1px rgba(255,255,255,${0.25 + rim * 0.5}), inset 0 0 3px rgba(255,255,255,${rim * 0.36})`
-            : undefined,
         }}
       />
       {children}
