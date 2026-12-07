@@ -251,7 +251,7 @@ export function RouteGuard({ children }: RouteGuardProps) {
   // Zero-flicker barrier: prevent mounting unauthorized protected route components
   if (targetRedirect) {
     const isStudentBounced = role === "STUDENT" && isAdminRoute;
-    const isStaffBounced = role && role !== "STUDENT" && isStudentRoute;
+    const isStaffBounced = role && role !== "STUDENT" && role !== "PARENT" && isStudentRoute;
 
     return (
       <div className="min-h-screen flex items-center justify-center bg-canvas-soft text-ink p-4">

@@ -15,6 +15,7 @@ from google.genai import types
 
 from backend.app.chat.artifacts import build_artifacts, narrative_hint
 from backend.app.chat.context import build_role_context
+from backend.app.chat.key_pool import get_ordered_chat_keys, mark_key_unhealthy
 from backend.app.chat.guardrails import (
     check_pre_llm_refusal,
     check_session_and_daily_limits,
@@ -23,7 +24,6 @@ from backend.app.chat.guardrails import (
     prune_user_chat_sessions,
 )
 from backend.app.chat.vector_store import embed_query, search_kb
-from backend.app.config import settings
 from backend.app.db.base import get_iso_now
 from backend.app.db.models import ApiUsageEvent, ChatMessage, ChatSession
 from backend.app.db.session import get_chat_session
@@ -250,30 +250,37 @@ class ChatOrchestrator:
                 db.commit()
 
         # 4. Network I/O: LLM generation (no DB session held)
-        api_key = os.getenv("GEMINI_API_KEY") or getattr(settings, "GEMINI_API_KEY", None)
+        keys = get_ordered_chat_keys()
         model_name = os.getenv("CHAT_MODEL", "gemini-3.5-flash-lite")
         reply_text = "I could not generate a response right now."
         in_tokens = 0
         out_tokens = 0
         llm_status = "SKIPPED"
-        if api_key:
-            try:
-                client = genai.Client(api_key=api_key)
-                prompt = _build_prompt_payload(role, ctx, kb_hits, query, artifacts)
-                resp = client.models.generate_content(
-                    model=model_name,
-                    contents=_build_gemini_contents(prior_turns, prompt),
-                    config=_generation_config(role, model_name),
-                )
-                reply_text = (resp.text or "").strip() or reply_text
-                llm_status = "SUCCESS"
-                usage = getattr(resp, "usage_metadata", None)
-                if usage is not None:
-                    in_tokens = int(getattr(usage, "prompt_token_count", 0) or 0)
-                    out_tokens = int(getattr(usage, "candidates_token_count", 0) or 0)
-            except Exception:
+        if keys:
+            prompt = _build_prompt_payload(role, ctx, kb_hits, query, artifacts)
+            contents = _build_gemini_contents(prior_turns, prompt)
+            config = _generation_config(role, model_name)
+            for api_key in keys:
+                try:
+                    client = genai.Client(api_key=api_key)
+                    resp = client.models.generate_content(
+                        model=model_name,
+                        contents=contents,
+                        config=config,
+                    )
+                    reply_text = (resp.text or "").strip() or reply_text
+                    llm_status = "SUCCESS"
+                    usage = getattr(resp, "usage_metadata", None)
+                    if usage is not None:
+                        in_tokens = int(getattr(usage, "prompt_token_count", 0) or 0)
+                        out_tokens = int(getattr(usage, "candidates_token_count", 0) or 0)
+                    break
+                except Exception as exc:
+                    mark_key_unhealthy(api_key)
+                    logger.warning("Mark LLM call failed for key ...%s (%s); trying next key", api_key[-4:], exc)
+            else:
                 # DEGRADED fallback: verified SQL artifacts still return normally.
-                logger.exception("Mark LLM call failed; serving SQL artifacts only")
+                logger.error("All Mark chat API keys failed; serving SQL artifacts only")
                 llm_status = "FALLBACK"
 
         chat_op = (
@@ -448,35 +455,46 @@ class ChatOrchestrator:
                 )
                 db.commit()
 
-        api_key = os.getenv("GEMINI_API_KEY") or getattr(settings, "GEMINI_API_KEY", None)
+        keys = get_ordered_chat_keys()
         model_name = os.getenv("CHAT_MODEL", "gemini-3.5-flash-lite")
         chunks: List[str] = []
         in_tokens = 0
         out_tokens = 0
         llm_status = "SKIPPED"
 
-        if api_key:
+        if keys:
             limits = get_role_limits(role)
-            try:
-                client = genai.Client(api_key=api_key)
-                prompt = _build_prompt_payload(role, ctx, kb_hits, query, artifacts)
-                for part in client.models.generate_content_stream(
-                    model=model_name,
-                    contents=_build_gemini_contents(prior_turns, prompt),
-                    config=_generation_config(role, model_name, limits["max_output_tokens"]),
-                ):
-                    txt = getattr(part, "text", None) or ""
-                    if txt:
-                        chunks.append(txt)
-                        yield f"data: {json.dumps({'type': 'chunk', 'text': txt})}\n\n"
-                    usage = getattr(part, "usage_metadata", None)
-                    if usage is not None:
-                        in_tokens = int(getattr(usage, "prompt_token_count", 0) or in_tokens)
-                        out_tokens = int(getattr(usage, "candidates_token_count", 0) or out_tokens)
-                llm_status = "SUCCESS"
-            except Exception:
+            prompt = _build_prompt_payload(role, ctx, kb_hits, query, artifacts)
+            contents = _build_gemini_contents(prior_turns, prompt)
+            config = _generation_config(role, model_name, limits["max_output_tokens"])
+            for api_key in keys:
+                try:
+                    client = genai.Client(api_key=api_key)
+                    for part in client.models.generate_content_stream(
+                        model=model_name,
+                        contents=contents,
+                        config=config,
+                    ):
+                        txt = getattr(part, "text", None) or ""
+                        if txt:
+                            chunks.append(txt)
+                            yield f"data: {json.dumps({'type': 'chunk', 'text': txt})}\n\n"
+                        usage = getattr(part, "usage_metadata", None)
+                        if usage is not None:
+                            in_tokens = int(getattr(usage, "prompt_token_count", 0) or in_tokens)
+                            out_tokens = int(getattr(usage, "candidates_token_count", 0) or out_tokens)
+                    llm_status = "SUCCESS"
+                    break
+                except Exception as exc:
+                    mark_key_unhealthy(api_key)
+                    logger.warning("Mark LLM stream failed for key ...%s (%s)", api_key[-4:], exc)
+                    if chunks:
+                        # Already streamed partial text to client; keep SQL artifacts and stop.
+                        llm_status = "FALLBACK"
+                        break
+            else:
                 # DEGRADED fallback: already-emitted cards still render.
-                logger.exception("Mark LLM stream failed; keeping SQL artifacts")
+                logger.error("All Mark chat API keys failed during stream; keeping SQL artifacts")
                 llm_status = "FALLBACK"
 
         reply_text = "".join(chunks).strip() or "I could not generate a response right now."

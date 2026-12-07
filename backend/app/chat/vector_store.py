@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-import os
 from typing import Any, Dict, List, Optional
 
 from google import genai
@@ -11,7 +10,7 @@ from google.genai import types
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
-from backend.app.config import settings
+from backend.app.chat.key_pool import get_ordered_chat_keys, mark_key_unhealthy
 from backend.app.db.models import KbChunk, KbDocument
 
 
@@ -21,19 +20,28 @@ def _l2_normalize(vec: List[float]) -> List[float]:
 
 
 def embed_query(query: str) -> Optional[List[float]]:
-    api_key = os.getenv("GEMINI_API_KEY") or getattr(settings, "GEMINI_API_KEY", None)
-    if not api_key or not query.strip():
+    keys = get_ordered_chat_keys()
+    if not keys or not query.strip():
         return None
-    client = genai.Client(api_key=api_key)
-    res = client.models.embed_content(
-        model="gemini-embedding-001",
-        contents=query.strip(),
-        config=types.EmbedContentConfig(
-            task_type="RETRIEVAL_QUERY",
-            output_dimensionality=768,
-        ),
-    )
-    return _l2_normalize(list(res.embeddings[0].values))
+    last_exc: Optional[Exception] = None
+    for api_key in keys:
+        try:
+            client = genai.Client(api_key=api_key)
+            res = client.models.embed_content(
+                model="gemini-embedding-001",
+                contents=query.strip(),
+                config=types.EmbedContentConfig(
+                    task_type="RETRIEVAL_QUERY",
+                    output_dimensionality=768,
+                ),
+            )
+            return _l2_normalize(list(res.embeddings[0].values))
+        except Exception as exc:
+            last_exc = exc
+            mark_key_unhealthy(api_key)
+    if last_exc is not None:
+        raise last_exc
+    return None
 
 
 def search_kb(
