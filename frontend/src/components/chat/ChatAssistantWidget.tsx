@@ -532,10 +532,14 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
         buffer += decoder.decode(value, { stream: true });
         const lines = buffer.split("\n\n");
         buffer = lines.pop() || "";
-        for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed.startsWith("data:")) continue;
-          const payload = JSON.parse(trimmed.slice(5).trim());
+        for (const frame of lines) {
+          // SSE frames may carry an `event:` line before `data:`; read the data line itself.
+          const dataLine = frame
+            .split("\n")
+            .map((l) => l.trim())
+            .find((l) => l.startsWith("data:"));
+          if (!dataLine) continue;
+          const payload = JSON.parse(dataLine.slice(5).trim());
           if (payload.type === "meta" && payload.session_id) {
             setSessionId(payload.session_id);
           } else if (payload.type === "artifact" && Array.isArray(payload.artifacts)) {
