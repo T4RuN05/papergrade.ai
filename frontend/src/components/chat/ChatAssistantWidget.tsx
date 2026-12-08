@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import dynamic from "next/dynamic";
 import { usePathname, useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, History, Lock, Plus, Send, Sparkles, X } from "lucide-react";
+import { ArrowDown, Check, Copy, History, Lock, Plus, Send, Sparkles, X } from "lucide-react";
 import { api, API_BASE, getAuthToken } from "@/lib/api";
 import { useSlideDrawer } from "@/hooks/useSlideDrawer";
 import { useDrawerDrag } from "@/hooks/useDrawerDrag";
@@ -99,6 +99,42 @@ function StreamingWords({ text }: { text: string }) {
 const MAX_INPUT_HEIGHT = 112;
 const INPUT_RESERVED_RIGHT = 88;
 
+function CopyResponseButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(
+    () => () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    },
+    []
+  );
+
+  const handleCopy = useCallback(async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = setTimeout(() => setCopied(false), 1600);
+    } catch {
+      // Clipboard can be blocked; leave the button unchanged.
+    }
+  }, [text]);
+
+  return (
+    <button
+      type="button"
+      onClick={handleCopy}
+      aria-label={copied ? "Response copied" : "Copy response"}
+      title={copied ? "Copied" : "Copy response"}
+      className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] text-ink-faint transition-colors hover:bg-canvas-soft hover:text-ink active:scale-95"
+    >
+      {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+      <span>{copied ? "Copied" : "Copy"}</span>
+    </button>
+  );
+}
+
 const ChatMessageBubble = React.memo(function ChatMessageBubble({
   msg,
   isStreaming,
@@ -110,6 +146,7 @@ const ChatMessageBubble = React.memo(function ChatMessageBubble({
 }) {
   return (
     <div
+      data-user-turn={msg.sender === "USER" ? "true" : undefined}
       className={`flex ${msg.sender === "USER" ? "justify-end origin-bottom-right" : "justify-start"}`}
       style={{
         animation:
@@ -144,6 +181,11 @@ const ChatMessageBubble = React.memo(function ChatMessageBubble({
         ) : null}
         {msg.sender === "ASSISTANT" && msg.artifacts && msg.artifacts.length > 0 ? (
           <ArtifactRenderer artifacts={msg.artifacts} onNavigate={onNavigate} />
+        ) : null}
+        {msg.sender === "ASSISTANT" && msg.text && !isStreaming ? (
+          <div className="flex justify-start px-0.5">
+            <CopyResponseButton text={msg.text} />
+          </div>
         ) : null}
       </div>
     </div>
@@ -192,7 +234,25 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const [expandedComposer, setExpandedComposer] = useState(false);
+  const [controlsWidth, setControlsWidth] = useState(0);
   const mirrorRef = useRef<HTMLDivElement | null>(null);
+  const controlsRef = useRef<HTMLDivElement | null>(null);
+  const pendingRevealRef = useRef(false);
+  const followStreamRef = useRef(true);
+  const programmaticScrollUntilRef = useRef(0);
+
+  // The language toggle + mic + send cluster is absolutely positioned, so the
+  // textarea must reserve its real width (not a guessed constant); otherwise
+  // text slides under the "EN" toggle before the layout expands.
+  useEffect(() => {
+    const node = controlsRef.current;
+    if (!node) return;
+    const update = () => setControlsWidth(node.offsetWidth);
+    update();
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
+    observer?.observe(node);
+    return () => observer?.disconnect();
+  }, [sessionLocked, enabled, open]);
 
   // Grow/shrink the textarea from a hidden mirror so height can transition
   // smoothly in both directions (scrollHeight alone cannot measure shrink).
@@ -203,7 +263,8 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
     const width = el.clientWidth;
     if (width <= 0) return;
 
-    const reservedWidth = Math.max(40, width - INPUT_RESERVED_RIGHT);
+    const reservedRight = controlsWidth > 0 ? controlsWidth + 8 : INPUT_RESERVED_RIGHT;
+    const reservedWidth = Math.max(40, width - reservedRight);
     mirror.style.width = `${reservedWidth}px`;
     mirror.textContent = "\u200b";
     const singleLine = mirror.scrollHeight;
@@ -217,7 +278,7 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
     const target = Math.min(Math.max(contentHeight, singleLine), MAX_INPUT_HEIGHT);
     el.style.height = `${target}px`;
     el.style.overflowY = contentHeight > MAX_INPUT_HEIGHT ? "auto" : "hidden";
-  }, [input]);
+  }, [input, controlsWidth]);
 
   const [messages, setMessages] = useState<ChatMsg[]>([
     {
@@ -310,8 +371,37 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
   useEffect(() => {
     const el = listRef.current;
     if (!el) return;
+
+    // After the user sends, lift their turn toward the top of the viewport so
+    // the answer is not squeezed into the last sliver of space. The scroll
+    // clamps at the end, so short chats stay put.
+    if (pendingRevealRef.current) {
+      pendingRevealRef.current = false;
+      const reveal = () => {
+        const node = listRef.current;
+        if (!node) return;
+        const turns = node.querySelectorAll<HTMLElement>("[data-user-turn='true']");
+        const last = turns[turns.length - 1];
+        if (!last) return;
+        const max = node.scrollHeight - node.clientHeight;
+        const offset = last.getBoundingClientRect().top - node.getBoundingClientRect().top;
+        const target = Math.min(node.scrollTop + offset - 10, max);
+        // The reveal scrolls away from the bottom on purpose; keep the scroll
+        // handler from treating it as the user opting out of stream-following.
+        programmaticScrollUntilRef.current = Date.now() + 900;
+        node.scrollTo({ top: Math.max(0, target), behavior: "smooth" });
+      };
+      const raf = requestAnimationFrame(reveal);
+      const t = setTimeout(reveal, 120);
+      return () => {
+        cancelAnimationFrame(raf);
+        clearTimeout(t);
+      };
+    }
+
     const isNearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
-    if (!isNearBottom) return;
+    const shouldFollow = sending ? followStreamRef.current : isNearBottom;
+    if (!shouldFollow) return;
     const scrollToBottom = () => {
       if (listRef.current) {
         listRef.current.scrollTop = listRef.current.scrollHeight;
@@ -383,6 +473,8 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
     const q = input.trim();
     if (!q || sending) return;
     setInput("");
+    pendingRevealRef.current = true;
+    followStreamRef.current = true;
     const assistantId = `a_${Date.now()}`;
     setMessages((prev) => [
       ...prev,
@@ -489,10 +581,10 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
         }
         @keyframes markThinkingShimmer {
           0% {
-            background-position: 150% 0;
+            background-position: 200% 0;
           }
           100% {
-            background-position: -150% 0;
+            background-position: -200% 0;
           }
         }
       `}</style>
@@ -567,7 +659,7 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
                   }
                 : undefined
             }
-            className={`relative pointer-events-auto sm:w-[380px] sm:h-[520px] flex flex-col bg-surface border border-hairline shadow-2xl sm:shadow-notion-modal overflow-hidden origin-bottom-right will-change-transform [contain:layout_style_paint] transition-[transform,opacity] duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            className={`relative pointer-events-auto sm:w-[380px] sm:h-[520px] flex flex-col bg-surface border border-hairline shadow-2xl sm:shadow-notion-modal overflow-hidden origin-bottom-right will-change-transform [contain:layout_style_paint] transition-[transform,opacity,width,height,margin,border-radius] duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
               peekCollapsed
                 ? "w-[calc(100%-20px)] h-[24vh] mx-2.5 mb-2.5 rounded-[28px] sm:w-[380px] sm:mx-0 sm:mb-0 sm:rounded-xl cursor-grab touch-none"
                 : "w-full h-[82dvh] rounded-t-2xl sm:rounded-xl"
@@ -631,16 +723,28 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
                 }`}
               >
                 {/* Left pane: Active Chat */}
-                <div className="w-1/2 h-full flex flex-col min-h-0">
-                  {/* Smart-scroll message list */}
+                <div className="relative w-1/2 h-full min-h-0 overflow-hidden">
+                  {/* Smart-scroll message list. It runs the full pane height and
+                      fades out under the composer, so replies slide behind the
+                      composer instead of being boxed above it. */}
                   <div
                     ref={listRef}
                     onScroll={() => {
                       const el = listRef.current;
                       if (!el) return;
-                      setShowScrollDown(el.scrollHeight - el.scrollTop - el.clientHeight > 120);
+                      const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+                      setShowScrollDown(distance > 120);
+                      if (Date.now() >= programmaticScrollUntilRef.current) {
+                        followStreamRef.current = distance < 160;
+                      }
                     }}
-                    className="flex-1 overflow-y-auto overscroll-contain p-3.5 pb-8 space-y-3 text-xs">
+                    className="absolute inset-0 overflow-y-auto overscroll-contain px-3.5 pt-3.5 pb-[156px] space-y-3 text-xs"
+                    style={{
+                      maskImage:
+                        "linear-gradient(to bottom, transparent 0px, #000 12px, #000 calc(100% - 108px), transparent 100%)",
+                      WebkitMaskImage:
+                        "linear-gradient(to bottom, transparent 0px, #000 12px, #000 calc(100% - 108px), transparent 100%)",
+                    }}>
                     {messages
                       .filter((m) => m.text !== "" || m.sender === "USER" || (m.artifacts?.length ?? 0) > 0)
                       .map((m) => (
@@ -660,7 +764,7 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
                             backgroundImage:
                               "linear-gradient(90deg, rgba(140,140,150,0.65) 0%, rgba(140,140,150,0.65) 35%, #2383E2 50%, rgba(140,140,150,0.65) 65%, rgba(140,140,150,0.65) 100%)",
                             backgroundSize: "200% 100%",
-                            animation: "markThinkingShimmer 1.6s linear infinite",
+                            animation: "markThinkingShimmer 2.4s linear infinite",
                           }}
                         >
                           Thinking…
@@ -669,15 +773,15 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
                     )}
                   </div>
 
-                  {/* Gemini-style inline Composer or Session Lock Blob */}
+                  {/* Gemini-style composer floats over the message list */}
                   <div
-                    className="shrink-0"
+                    className="pointer-events-none absolute inset-x-0 bottom-0 z-20"
                     style={{
                       paddingBottom: "env(safe-area-inset-bottom, 0px)",
                     }}
                   >
                   {sessionLocked ? (
-                    <div className="p-3 border-t border-hairline">
+                    <div className="pointer-events-auto p-3 bg-gradient-to-t from-surface via-surface/95 to-transparent">
                       <div className="flex items-center justify-between gap-2 rounded-2xl bg-canvas-soft border border-hairline px-3.5 py-2.5 text-xs">
                         <div className="flex items-center gap-2 text-ink-muted">
                           <Lock className="h-3.5 w-3.5 shrink-0" />
@@ -695,7 +799,7 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
                   ) : (
                     <>
                     {showScrollDown && (
-                      <div className="sticky bottom-2 flex justify-center pointer-events-none z-10">
+                      <div className="relative flex justify-center pb-1 pointer-events-none">
                         <button
                           type="button"
                           onClick={() => {
@@ -709,7 +813,7 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
                         </button>
                       </div>
                     )}
-                    <form onSubmit={handleSend} className="p-3 pt-4 bg-gradient-to-t from-surface via-surface/85 to-transparent">
+                    <form onSubmit={handleSend} className="pointer-events-auto relative p-3 pt-2">
                       <div
                         className={`relative overflow-hidden rounded-3xl bg-canvas-soft border border-hairline px-3.5 pt-1.5 transition-[padding] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                           expandedComposer ? "pb-[46px]" : "pb-1.5"
@@ -747,11 +851,16 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
                             }
                           }}
                           placeholder="Ask Mark…"
-                          className={`relative z-10 block w-full resize-none bg-transparent text-[13px] text-ink placeholder:text-ink-faint outline-none focus:outline-none focus-visible:outline-none focus:ring-0 overflow-y-auto py-1.5 leading-relaxed transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                          className={`relative z-10 block w-full resize-none bg-transparent text-[13px] text-ink placeholder:text-ink-faint outline-none focus:outline-none focus-visible:outline-none focus:ring-0 overflow-y-auto py-1.5 leading-relaxed break-words [overflow-wrap:anywhere] transition-[padding,height] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                             expandedComposer ? "pr-0" : "pr-[88px]"
                           }`}
+                          style={
+                            expandedComposer
+                              ? undefined
+                              : { paddingRight: controlsWidth > 0 ? controlsWidth + 8 : INPUT_RESERVED_RIGHT }
+                          }
                         />
-                        <div className="absolute bottom-1.5 right-3.5 z-10 flex items-center gap-1.5">
+                        <div ref={controlsRef} className="absolute bottom-1.5 right-3.5 z-10 flex items-center gap-1.5">
                           <VoiceMicButton value={input} onChange={setInput} disabled={sending} onAudioLevel={setVoiceLevel} onRecordingChange={setVoiceRecording} />
                           <button
                             type="submit"

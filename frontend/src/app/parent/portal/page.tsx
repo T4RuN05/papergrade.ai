@@ -447,7 +447,7 @@ export default function ParentPortalPage() {
           user={activeStudent}
           isLoading={isColdLoading}
           readOnly={true}
-          eyebrow="Parent Workspace • Read-Only"
+          eyebrow="Parent Workspace"
           extraContent={
             <>
               {activeStudent?.batch_name && (
