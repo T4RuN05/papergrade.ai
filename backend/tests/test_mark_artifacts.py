@@ -474,6 +474,72 @@ def test_staff_discrimination_omitted_below_fifteen():
     assert "low-confidence" in (table_ok["meta"].get("caveat") or "").lower()
 
 
+def test_branch_batch_comparison_card_compares_batches_not_one_exam():
+    # Regression: "CET-1 vs CET-2" fell through to the single-exam score bands, so
+    # the card showed one exam while the prose compared two batches.
+    ctx = _branch_ctx()
+    ctx["analytics"]["batches"] = [
+        {"batch_name": "CET - 1", "students": 29, "students_with_results": 28, "mean_pct": 34.7, "pass_pct": 32.1},
+        {"batch_name": "CET - 2", "students": 31, "students_with_results": 30, "mean_pct": 80.4, "pass_pct": 100.0},
+    ]
+    cards = build_artifacts("BRANCH_MANAGER", "Compare CET-1 and CET-2 batch results side by side", ctx)
+    bar = next(c for c in cards if c["type"] == "comparison_bar_chart")
+    assert bar["title"] == "Batch comparison"
+    assert [(b["label"], b["value"]) for b in bar["data"]["bars"]] == [("CET - 1", 34.7), ("CET - 2", 80.4)]
+
+    # A single batch cannot be compared; the score-band card stays the fallback.
+    ctx["analytics"]["batches"] = ctx["analytics"]["batches"][:1]
+    single = build_artifacts("BRANCH_MANAGER", "Compare CET-1 and CET-2 batch results side by side", ctx)
+    assert next(c for c in single if c["type"] == "comparison_bar_chart")["title"] == "Score-band distribution"
+
+
+def test_subject_filter_never_relabels_the_latest_exam_snapshot():
+    # Live bug: asking for the Maths distribution rendered the latest Physics exam's
+    # bands under a "Maths" answer. An unverifiable filter must withhold the card.
+    ctx = _branch_ctx()
+    ctx["recent_published_submissions"] = [
+        {"submission_id": "sub_1", "exam_title": "Physics Midterm", "subject": "Physics", "percentage": 61.0}
+    ]
+    wrong = build_artifacts(
+        "BRANCH_MANAGER",
+        "Maths ke exam ka score distribution dikhao",
+        ctx,
+        requested_types=["comparison_bar_chart"],
+        subject="Maths",
+    )
+    assert wrong == []
+
+    right = build_artifacts(
+        "BRANCH_MANAGER",
+        "Physics Midterm ka score distribution dikhao",
+        ctx,
+        requested_types=["comparison_bar_chart"],
+        subject="Physics",
+    )
+    assert [c["type"] for c in right] == ["comparison_bar_chart"]
+
+
+def test_howto_support_question_never_gets_a_brief_or_kpi_card():
+    # Live bug: "Google Drive kaise connect karein?" was answered with a Batch debrief
+    # card plus off-topic batch numbers; the answer should be the steps themselves.
+    cards = build_artifacts(
+        "BRANCH_MANAGER",
+        "Students apne student portal se apna Google Drive kaise connect karein?",
+        _branch_ctx(),
+        requested_types=["printable_brief_card", "kpi_summary_strip"],
+    )
+    assert cards == []
+
+    # A data card on the same how-to turn is still allowed.
+    mixed = build_artifacts(
+        "BRANCH_MANAGER",
+        "Item analysis table dikhao, aur bachche kaise improve karein?",
+        _branch_ctx(),
+        requested_types=["structured_data_table"],
+    )
+    assert [c["type"] for c in mixed] == ["structured_data_table"]
+
+
 def test_purged_document_suppresses_checked_pdf_link():
     cards = build_artifacts("STUDENT", "Open my checked paper link", _student_ctx(purged=True))
     for card in cards:

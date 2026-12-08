@@ -259,6 +259,16 @@ _ACADEMIC_RE = re.compile(
 )
 
 
+# "Drive kaise connect karein?" is a support walkthrough, not a data question.
+_HOWTO_RE = re.compile(
+    r"\b(?:kaise|kese|kaisay)\b|\bhow\s+(?:to|do|can|should|does)\b|\bsteps?\s+(?:to|for)\b",
+    re.IGNORECASE,
+)
+# Narrative cards restate data; on a how-to they replace the answer instead of adding
+# to it. Data cards (table/chart) may still be genuinely useful for a mixed question.
+_HOWTO_BLOCKED = ("printable_brief_card", "kpi_summary_strip")
+
+
 def _academic_intent(q: str) -> bool:
     return bool(_ACADEMIC_RE.search(q))
 
@@ -850,6 +860,48 @@ def _branch_bands(ctx: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     )
 
 
+def _branch_batch_comparison(ctx: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Side-by-side batch means.
+
+    A "CET-1 vs CET-2" question used to fall through to the single-exam score
+    bands, so the card showed one exam's distribution while the prose compared
+    two batches — the card contradicted the answer.
+    """
+    analytics = ctx.get("analytics") or {}
+    rows = [
+        b
+        for b in (analytics.get("batches") or [])
+        if b.get("batch_name") and b.get("mean_pct") is not None
+    ]
+    if len(rows) < 2:
+        return None
+    shown = rows[:8]
+    bars = [
+        BarItem(
+            label=_short(b.get("batch_name"), 22),
+            value=_num(b.get("mean_pct")),
+            tone=(
+                "positive"
+                if _num(b.get("mean_pct")) >= 60
+                else ("warning" if _num(b.get("mean_pct")) >= 40 else "alert")
+            ),
+        )
+        for b in shown
+    ]
+    papers = sum(int(_num(b.get("students_with_results"))) for b in shown)
+    return _card(
+        "comparison_bar_chart",
+        "Batch comparison",
+        BarData(orientation="horizontal", unit="%", bars=bars),
+        subtitle=f"Average score by batch • {analytics.get('window_basis') or 'recent published exams'}",
+        meta=ArtifactMeta(
+            source="sql",
+            sample_n=papers or None,
+            caveat="Each bar is the batch's average percentage, not one exam's score bands.",
+        ),
+    )
+
+
 def _branch_difficulty(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     stats = item.get("question_stats") or []
     if not stats:
@@ -1062,22 +1114,31 @@ def _branch_actions(ctx: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     return _card("action_link_card", "Branch actions", ActionData(actions=actions[:3]))
 
 
-def _branch_cards(ctx: Dict[str, Any], q: str, focus: Optional[str]) -> Dict[str, Optional[Dict[str, Any]]]:
+def _branch_cards(
+    ctx: Dict[str, Any], q: str, focus: Optional[str], exam_scoped_ok: bool = True
+) -> Dict[str, Optional[Dict[str, Any]]]:
     item = _item_analysis(ctx)
     wants_rubric = bool(re.search(r"rubric|criterion|failure", q))
     wants_difficulty = bool(re.search(r"difficulty|discriminat|question|item", q))
+    wants_bands = bool(re.search(r"band|distribution|spread|histogram", q))
     if wants_rubric and item.get("criterion_stats"):
         comparison = _branch_rubric(item)
     elif wants_difficulty and item.get("question_stats"):
         comparison = _branch_difficulty(item)
-    else:
+    elif wants_bands:
         comparison = _branch_bands(ctx)
+    else:
+        # A branch comparison is about its batches: one exam's score bands answered
+        # "CET-1 vs CET-2" and "show that comparison as a graph" with the wrong scope.
+        comparison = _branch_batch_comparison(ctx) or _branch_bands(ctx)
+    # Exam-scoped cards all read the branch's latest-exam snapshot, so they are
+    # withheld when the user's subject/exam filter cannot be honoured for it.
     return {
         "trend_line_chart": None,
-        "comparison_bar_chart": comparison,
+        "comparison_bar_chart": comparison if exam_scoped_ok else None,
         "structured_data_table": _branch_table(ctx, q),
-        "kpi_summary_strip": _branch_kpi(ctx),
-        "printable_brief_card": _branch_brief(ctx),
+        "kpi_summary_strip": _branch_kpi(ctx) if exam_scoped_ok else None,
+        "printable_brief_card": _branch_brief(ctx) if exam_scoped_ok else None,
         "action_link_card": _branch_actions(ctx),
     }
 
@@ -1309,6 +1370,41 @@ def _filter_context_for_artifacts(
     return filtered
 
 
+def _filter_is_verifiable(
+    ctx: Dict[str, Any], subject: Optional[str] = None, exam_name: Optional[str] = None
+) -> bool:
+    """Can this subject/exam filter actually re-scope the exam-scoped cards?
+
+    Live bug: "Maths ka score distribution" rendered the latest (Physics) exam's
+    bands — card subtitle "3.8 Flash" — while the prose said "Maths", so the card
+    contradicted itself. Branch aggregates come from one exam's snapshot; when the
+    filter provably points at a different exam they are withheld rather than
+    relabelled. Nothing to check against means no proof either way, so keep them.
+    """
+    needles = [n for n in ((subject or "").strip().lower(), (exam_name or "").strip().lower()) if n]
+    if not needles:
+        return True
+    analytics = ctx.get("analytics") or {}
+    title = str((analytics.get("latest_exam") or {}).get("title") or "").strip().lower()
+    item_title = str((ctx.get("item_analysis") or {}).get("exam_title") or "").strip().lower()
+    hay = " ".join(t for t in (title, item_title) if t)
+    if any(n in hay for n in needles):
+        return True
+    rows = [
+        r
+        for r in (ctx.get("recent_published_submissions") or [])
+        if isinstance(r, dict)
+        and (not title or str(r.get("exam_title") or "").strip().lower() == title)
+    ]
+    if not rows:
+        return True
+    for row in rows:
+        blob = f"{row.get('subject') or ''} {row.get('exam_title') or ''}".strip().lower()
+        if any(n in blob for n in needles):
+            return True
+    return False
+
+
 def build_artifacts(
     role: Optional[str],
     query: Optional[str],
@@ -1326,6 +1422,7 @@ def build_artifacts(
     if requested_types is None and (not q or not _academic_intent(q)):
         return []
 
+    exam_scoped_ok = _filter_is_verifiable(ctx, subject=subject, exam_name=exam_name)
     ctx = _filter_context_for_artifacts(ctx, subject=subject, exam_name=exam_name)
     # The model's exam/subject pick doubles as the focus for question-level cards.
     focus = focus or exam_name or subject
@@ -1335,13 +1432,15 @@ def build_artifacts(
     elif normalized_role == "PARENT":
         available = _parent_cards(ctx, q, focus)
     elif normalized_role == "BRANCH_MANAGER":
-        available = _branch_cards(ctx, q, focus)
+        available = _branch_cards(ctx, q, focus, exam_scoped_ok)
     elif normalized_role == "INSTITUTE_DIRECTOR":
         available = _director_cards(ctx, q, focus)
     else:
         return []
 
     prefs = requested_types if requested_types is not None else _preferences(q)
+    if _HOWTO_RE.search(q):
+        prefs = [p for p in prefs if p not in _HOWTO_BLOCKED]
     return _select(available, prefs)
 
 

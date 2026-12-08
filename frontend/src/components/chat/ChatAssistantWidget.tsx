@@ -13,7 +13,7 @@ import { useToast } from "@/lib/ToastContext";
 import { LiquidGlass } from "@/components/ui/liquid-glass";
 import { Skeleton } from "@/components/ui";
 import ArtifactRenderer from "@/components/chat/artifacts/ArtifactRenderer";
-import VoiceMicButton from "@/components/chat/VoiceMicButton";
+import VoiceMicButton, { type VoiceMicHandle } from "@/components/chat/VoiceMicButton";
 import { isArtifact, type Artifact } from "@/components/chat/artifacts/types";
 import "katex/dist/katex.min.css";
 
@@ -97,7 +97,9 @@ function StreamingWords({ text }: { text: string }) {
 }
 
 const MAX_INPUT_HEIGHT = 112;
-const INPUT_RESERVED_RIGHT = 88;
+// Language toggle + mic + send = 100px at rest; this is only the pre-measure
+// fallback for the first frame, so it must never be narrower than the cluster.
+const INPUT_RESERVED_RIGHT = 112;
 
 function CopyResponseButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
@@ -232,6 +234,7 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
   });
   const { toast } = useToast();
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const micRef = useRef<VoiceMicHandle | null>(null);
 
   const [expandedComposer, setExpandedComposer] = useState(false);
   const [controlsWidth, setControlsWidth] = useState(0);
@@ -242,17 +245,29 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
   const programmaticScrollUntilRef = useRef(0);
 
   // The language toggle + mic + send cluster is absolutely positioned, so the
-  // textarea must reserve its real width (not a guessed constant); otherwise
-  // text slides under the "EN" toggle before the layout expands.
-  useEffect(() => {
-    const node = controlsRef.current;
-    if (!node) return;
+  // textarea must reserve its real width (not a guessed constant), otherwise the
+  // last line slides under the "EN" toggle instead of wrapping around it. The
+  // sheet only mounts a frame after `open` flips (useSlideDrawer), so an effect
+  // keyed on `open` measured a null node and never re-ran; a callback ref
+  // measures the moment the cluster actually mounts.
+  const controlsObserverRef = useRef<ResizeObserver | null>(null);
+  const setControlsRef = useCallback((node: HTMLDivElement | null) => {
+    controlsRef.current = node;
+    controlsObserverRef.current?.disconnect();
+    controlsObserverRef.current = null;
+    if (!node) {
+      setControlsWidth(0);
+      return;
+    }
     const update = () => setControlsWidth(node.offsetWidth);
     update();
-    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
-    observer?.observe(node);
-    return () => observer?.disconnect();
-  }, [sessionLocked, enabled, open]);
+    if (typeof ResizeObserver !== "undefined") {
+      const observer = new ResizeObserver(update);
+      observer.observe(node);
+      controlsObserverRef.current = observer;
+    }
+  }, []);
+  useEffect(() => () => controlsObserverRef.current?.disconnect(), []);
 
   // Grow/shrink the textarea from a hidden mirror so height can transition
   // smoothly in both directions (scrollHeight alone cannot measure shrink).
@@ -456,6 +471,7 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
   };
 
   const startNewChat = () => {
+    micRef.current?.stop();
     setSessionId(undefined);
     setSessionLocked(false);
     setMessages([
@@ -472,6 +488,9 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
     e?.preventDefault();
     const q = input.trim();
     if (!q || sending) return;
+    // Sending ends dictation: a live mic keeps appending its transcript to the
+    // composer, which re-filled the box with stale text after the turn started.
+    micRef.current?.stop();
     setInput("");
     pendingRevealRef.current = true;
     followStreamRef.current = true;
@@ -860,8 +879,8 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
                               : { paddingRight: controlsWidth > 0 ? controlsWidth + 8 : INPUT_RESERVED_RIGHT }
                           }
                         />
-                        <div ref={controlsRef} className="absolute bottom-1.5 right-3.5 z-10 flex items-center gap-1.5">
-                          <VoiceMicButton value={input} onChange={setInput} disabled={sending} onAudioLevel={setVoiceLevel} onRecordingChange={setVoiceRecording} />
+                        <div ref={setControlsRef} className="absolute bottom-1.5 right-3.5 z-10 flex items-center gap-1.5">
+                          <VoiceMicButton ref={micRef} value={input} onChange={setInput} disabled={sending} onAudioLevel={setVoiceLevel} onRecordingChange={setVoiceRecording} />
                           <button
                             type="submit"
                             disabled={!input.trim() || sending}

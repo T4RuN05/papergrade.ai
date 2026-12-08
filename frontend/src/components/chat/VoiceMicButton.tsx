@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { Loader2, Mic, MicOff } from "lucide-react";
 import { API_BASE, getAuthHeaders, parseErrorDetail } from "@/lib/api";
 
@@ -59,7 +59,15 @@ export interface VoiceMicButtonProps {
  * Tier 1: Browser Web Speech API (no server cost). Tier 2: MediaRecorder →
  * POST /api/chat/transcribe (iOS Safari, in-app browsers, Firefox Android).
  */
-export default function VoiceMicButton({ value, onChange, disabled = false, onAudioLevel, onRecordingChange }: VoiceMicButtonProps) {
+export interface VoiceMicHandle {
+  /** Stop listening/recording and discard anything not yet transcribed. */
+  stop: () => void;
+}
+
+const VoiceMicButton = forwardRef<VoiceMicHandle, VoiceMicButtonProps>(function VoiceMicButton(
+  { value, onChange, disabled = false, onAudioLevel, onRecordingChange },
+  ref,
+) {
   const [lang, setLang] = useState<VoiceLang>("en-IN");
   const [phase, setPhase] = useState<Phase>("idle");
   const [seconds, setSeconds] = useState(0);
@@ -79,6 +87,9 @@ export default function VoiceMicButton({ value, onChange, disabled = false, onAu
   const rafRef = useRef<number | null>(null);
   const levelRef = useRef(0);
   const baselineRef = useRef(0);
+  // Bumped by stop(): an in-flight transcription that started under an older
+  // generation must never write its text into a composer that already sent.
+  const generationRef = useRef(0);
   const [bars, setBars] = useState<[number, number, number]>([5, 6, 5]);
 
   const stopAnalyser = useCallback(() => {
@@ -205,6 +216,40 @@ export default function VoiceMicButton({ value, onChange, disabled = false, onAu
     }
   }, []);
 
+  /** Hard stop: no upload, no transcript, mic released. Used when the user sends. */
+  const stopVoice = useCallback(() => {
+    generationRef.current += 1;
+    baseRef.current = "";
+    const rec = recognitionRef.current;
+    recognitionRef.current = null;
+    virtualTier1Ref.current = false;
+    if (rec) {
+      try {
+        // Detach first: `onend`/`onerror` would otherwise keep reporting state
+        // for a session the composer no longer owns.
+        rec.onresult = null;
+        rec.onend = null;
+        rec.onerror = null;
+        rec.onspeechstart = null;
+        rec.abort();
+      } catch {}
+    }
+    chunksRef.current = [];
+    const recorder = recorderRef.current;
+    recorderRef.current = null;
+    if (recorder) {
+      try {
+        recorder.onstop = null;
+        recorder.stop();
+      } catch {}
+    }
+    releaseMic();
+    setNotice(null);
+    setPhase("idle");
+  }, [releaseMic]);
+
+  useImperativeHandle(ref, () => ({ stop: stopVoice }), [stopVoice]);
+
   useEffect(() => {
     return () => {
       stopRecognition();
@@ -228,6 +273,7 @@ export default function VoiceMicButton({ value, onChange, disabled = false, onAu
         setPhase("idle");
         return;
       }
+      const generation = generationRef.current;
       setPhase("transcribing");
       try {
         const form = new FormData();
@@ -244,16 +290,19 @@ export default function VoiceMicButton({ value, onChange, disabled = false, onAu
           try {
             detail = await res.json();
           } catch {}
+          if (generation !== generationRef.current) return;
           setNotice(parseErrorDetail(detail, "Could not transcribe that clip. Please type your message."));
           return;
         }
         const data = await res.json();
+        if (generation !== generationRef.current) return;
         if (data?.text) appendText(String(data.text));
         else setNotice("No speech detected. Please try again a little closer to the mic.");
       } catch {
+        if (generation !== generationRef.current) return;
         setNotice("Could not reach the transcription service. Please type your message.");
       } finally {
-        setPhase("idle");
+        if (generation === generationRef.current) setPhase("idle");
       }
     },
     [appendText, lang],
@@ -561,4 +610,6 @@ export default function VoiceMicButton({ value, onChange, disabled = false, onAu
       </button>
     </div>
   );
-}
+});
+
+export default VoiceMicButton;

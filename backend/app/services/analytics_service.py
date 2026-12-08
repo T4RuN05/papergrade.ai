@@ -32,6 +32,7 @@ from backend.app.db.models import (
     ExamAnalyticsSnapshot,
     ExamBatch,
     AnalyticsAiSummary,
+    GoogleStorageConnection,
     ParentStudent,
     RevaluationRequest,
     Student,
@@ -509,6 +510,31 @@ def get_parent_analytics(db: Session, parent_user_id: str, student_id: str) -> D
     return payload
 
 
+def _submission_pct(sub: Submission, exam_total: Optional[float]) -> Optional[float]:
+    """Percentage for one paper, tolerating a corrupt exam total.
+
+    The stored submission percentage is authoritative; the exam row is only a
+    fallback. One test-institute exam carries total_marks=2 while its submissions
+    were out of 50, which made a CET-2 batch mean 2008.9% and hid every at-risk
+    student in that batch.
+    """
+    stored = getattr(sub, "percentage", None)
+    if stored is not None:
+        try:
+            value = float(stored)
+        except (TypeError, ValueError):
+            value = None
+        if value is not None and 0.0 <= value <= 100.0:
+            return round(value, 1)
+    awarded = float(getattr(sub, "total_awarded_marks", 0) or 0.0)
+    max_marks = float(getattr(sub, "max_marks", 0) or 0.0)
+    if max_marks > 0:
+        return round(min(100.0, max(0.0, awarded / max_marks * 100.0)), 1)
+    if exam_total:
+        return round(min(100.0, max(0.0, awarded / float(exam_total) * 100.0)), 1)
+    return None
+
+
 def get_branch_analytics(
     db: Session,
     institute_id: str,
@@ -582,13 +608,11 @@ def get_branch_analytics(
     stu_pcts: Dict[str, List[Tuple[str, float]]] = defaultdict(list)
     for s in subs:
         ex = exam_map.get(s.exam_id)
-        if ex and ex.total_marks:
-            stu_pcts[s.student_id].append(
-                (
-                    exam_order.get(s.exam_id, ""),
-                    round((float(s.total_awarded_marks or 0.0) / float(ex.total_marks)) * 100.0, 1),
-                )
-            )
+        if not ex:
+            continue
+        pct = _submission_pct(s, ex.total_marks)
+        if pct is not None:
+            stu_pcts[s.student_id].append((exam_order.get(s.exam_id, ""), pct))
 
     at_risk: List[Dict[str, Any]] = []
     for st in students:
@@ -614,8 +638,85 @@ def get_branch_analytics(
         })
     at_risk.sort(key=lambda row: (row["average_pct"], str(row["full_name"] or "")))
 
+    # "Who is consistently doing well" had no list at all, only the at-risk radar.
+    performers: List[Dict[str, Any]] = []
+    for st in students:
+        series = sorted(stu_pcts.get(st.id, []), key=lambda row: row[0])
+        if len(series) < 2:
+            continue
+        plist = [pct for _, pct in series]
+        avg_p = round(sum(plist) / len(plist), 1)
+        if avg_p < 60.0:
+            continue
+        performers.append(
+            {
+                "student_id": st.id,
+                "full_name": st.full_name,
+                "roll_number": st.roll_number,
+                "average_pct": avg_p,
+                "lowest_pct": round(min(plist), 1),
+                "exams_count": len(plist),
+                "trend_delta_pp": round(plist[-1] - plist[0], 1),
+                "consistent": bool(min(plist) >= 50.0),
+            }
+        )
+    performers.sort(key=lambda row: row["average_pct"], reverse=True)
+
     parent_adopted = sum(1 for st in students if getattr(st, "parent_phone", None))
     adoption_pct = round((parent_adopted / len(students)) * 100.0, 1) if students else 0.0
+
+    student_ids = [st.id for st in students]
+    user_ids = [st.user_id for st in students if getattr(st, "user_id", None)]
+    # "How many in my branch connected Google Drive / linked a parent account" had no
+    # field at all, so Mark answered "not in context" to two everyday questions.
+    drive_connected = (
+        db.scalar(
+            select(func.count(func.distinct(GoogleStorageConnection.user_id)))
+            .where(GoogleStorageConnection.user_id.in_(user_ids))
+            .where(GoogleStorageConnection.is_active == 1)
+        )
+        or 0
+        if user_ids
+        else 0
+    )
+    parent_linked = (
+        db.scalar(
+            select(func.count(func.distinct(ParentStudent.student_id)))
+            .where(ParentStudent.student_id.in_(student_ids))
+            .where(ParentStudent.is_active == 1)
+        )
+        or 0
+        if student_ids
+        else 0
+    )
+
+    # Per-batch performance, so "CET 2 batch ka performance" is answerable without
+    # guessing which batch the manager means.
+    batch_rows = db.scalars(select(Batch).where(Batch.branch_id == branch_id)).all()
+    batch_stats: List[Dict[str, Any]] = []
+    for batch in batch_rows:
+        members = [st for st in students if st.batch_id == batch.id]
+        averages: List[float] = []
+        for st in members:
+            series = stu_pcts.get(st.id) or []
+            if series:
+                averages.append(round(sum(pct for _, pct in series) / len(series), 1))
+        batch_stats.append(
+            {
+                "batch_id": batch.id,
+                "batch_name": batch.name,
+                "students": len(members),
+                "students_with_results": len(averages),
+                "mean_pct": round(sum(averages) / len(averages), 1) if averages else None,
+                "pass_pct": round(
+                    100.0 * sum(1 for value in averages if value >= 40.0) / len(averages), 1
+                )
+                if averages
+                else None,
+                "at_risk_count": sum(1 for row in at_risk if row["student_id"] in {m.id for m in members}),
+            }
+        )
+    batch_stats.sort(key=lambda row: str(row["batch_name"] or ""))
 
     payload = {
         "branch_id": branch_id,
@@ -636,7 +737,12 @@ def get_branch_analytics(
             {"band": "80%+", "count": bands.get("80_plus", 0)},
         ],
         "at_risk_students": at_risk[:25],
+        "top_performers": performers[:5],
         "parent_adoption_pct": adoption_pct,
+        "parent_linked_students": int(parent_linked),
+        "drive_connected_students": int(drive_connected),
+        "batches": batch_stats,
+        "window_basis": "last 10 published exams",
         "total_students": len(students),
     }
     payload["data_hash"] = _sha256_json(payload)

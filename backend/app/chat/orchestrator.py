@@ -8,6 +8,7 @@ import os
 import re
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, Generator, List, Optional
 
 logger = logging.getLogger(__name__)
@@ -16,7 +17,7 @@ from google import genai
 from google.genai import types
 
 from backend.app.chat.artifacts import build_artifacts, narrative_hint
-from backend.app.chat.context import build_role_context
+from backend.app.chat.context import _normalize_entity_text, build_role_context
 from backend.app.chat.key_pool import get_ordered_chat_keys, mark_key_unhealthy
 from backend.app.chat.guardrails import (
     check_pre_llm_refusal,
@@ -33,6 +34,27 @@ from backend.app.db.session import get_chat_session
 # The single outage line. Serving it means the turn failed, whatever the key pool said.
 _OUTAGE_REPLY = "Mark is experiencing issues at the moment, please try again later."
 
+# The KB embedding is an independent network round trip (~0.6-2.6s live). It runs in
+# parallel with the role-context DB reads instead of before them, so the user only
+# waits for the slower of the two, not for both.
+_EMBED_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="mark-embed")
+
+
+def _start_embed(query: str):
+    try:
+        return _EMBED_POOL.submit(embed_query, query)
+    except Exception:  # pragma: no cover - a dead pool must not fail the turn
+        return None
+
+
+def _resolve_embed(future, timeout: float = 10.0) -> Optional[List[float]]:
+    if future is None:
+        return None
+    try:
+        return future.result(timeout=timeout)
+    except Exception:
+        return None
+
 
 def _system_prompt(role: str) -> str:
     base = (
@@ -48,7 +70,16 @@ def _system_prompt(role: str) -> str:
         "Answer in the same language and script mix the user wrote in — including Hinglish, Minglish (Marathi + English) or any other blend — matching their mix rather than switching to plain English, while keeping exam names, criterion verdicts, numbers, and portal link paths exactly as given. "
         "Whenever you list things or explain something in points, always use proper Markdown list format: numbered lists (1. 2. 3.) for steps, sequences or ranked items, and bullet points (- item) for unordered points — one item per line with a blank line before the list and no inline '1)' or '•' run-on text inside a paragraph. "
         "Where-to-find and how-to questions (seeing, opening, downloading or checking a paper, result, PDF or revaluation) are answered in prose with the exact portal route — never by requesting a card. "
-        "Never name a submission, student or exam identifier that is absent from the context, and never describe a record the context does not contain: if the user names an id you cannot find, say that record was not found."
+        "Never name a submission, student or exam identifier that is absent from the context, and never describe a record the context does not contain: if the user names an id you cannot find, say that record was not found. "
+        "When asked whether a named student has a pending revaluation, read REVALUATION_SUMMARY.recent and match student_name: if that student is not listed, say they have no revaluation request (only mention others if the user asks for the branch summary). Never say revaluation data is unavailable when REVALUATION_SUMMARY is present. "
+        "If the person the user names has no exact match but MATCHED_STUDENTS contains closely-spelled names, answer for the closest one and say which name you used ('Priya Deshmukh ke liye...'); do not reply that nothing was found while a close match is right there in the context. "
+        "If a candidate's name word appears verbatim in the question (voice input often turns 'Priya ne last' into 'Priya Ne Lash'), treat that candidate as the intended student and answer their question directly instead of asking or hedging. "
+        "Never print context field names, JSON keys or internal column names in a reply ('drive_connected_students:', 'mean_pct:', 'publication_status:'); translate them into normal words. "
+        "For 'how many exams has this student taken' use total_results_count (published_results_count + pending_results_count) from MATCHED_STUDENTS. Never count, add up or infer the count from the submission rows shown — they are a shortened sample on purpose. "
+        "For batch-level performance use the batches list in ANALYTICS_CONTEXT (students, mean_pct, pass_pct, at_risk_count) and for top students use top_performers; never describe a batch from a roster alone."
+        "For navigation, reporting or 'where do I click' questions, use only the exact paths in PORTAL_ROUTES. Never invent a route, never send a staff user to /analytics or /admin/reports (branch managers are redirected away from both). A technical issue is reported with the 'Report Technical Issue' button at the bottom of the left sidebar — that has no URL, so describe the button and never write it as a link. "
+        "Always write every route as a clickable markdown link like [Marks & Inspection](/marks) — never as a bare path, a backticked path, or plain text. "
+        "One link per page name: never nest a link inside another link ([Marks & Inspection]([Marks & Inspection](/marks)) is broken)."
     )
     if role == "STUDENT":
         return (
@@ -212,6 +243,102 @@ def _prompt_submissions(subs: List[Dict[str, Any]]) -> str:
     )
 
 
+# The analytics object is the densest block in the prompt. Its long at-risk list used
+# to be serialised first and push `batches` past the char budget, so a batch question
+# was answered without the batch's own numbers. Compact facts go first, the long list
+# is capped for the prompt only (cards still read the full object).
+_PROMPT_ANALYTICS_ORDER = (
+    "branch_id", "institute_id", "total_students", "published_exams_count",
+    "score_bands", "latest_exam", "batches", "top_performers",
+    "drive_connected_students", "parent_linked_students", "parent_adoption_pct",
+    "window_basis", "at_risk_students", "branches", "institutes",
+)
+_PROMPT_AT_RISK_LIMIT = 10
+
+
+def _prompt_analytics(value: Any) -> Any:
+    if not isinstance(value, dict):
+        return value
+    ordered: Dict[str, Any] = {
+        key: value[key] for key in _PROMPT_ANALYTICS_ORDER if key in value
+    }
+    for key, item in value.items():
+        if key not in ordered and key != "data_hash":
+            ordered[key] = item
+    if isinstance(ordered.get("at_risk_students"), list):
+        ordered["at_risk_students"] = ordered["at_risk_students"][:_PROMPT_AT_RISK_LIMIT]
+    return ordered
+
+
+def _pick_intended_student(
+    query: str, students: List[Dict[str, Any]]
+) -> Optional[Dict[str, Any]]:
+    """The candidate whose name the question actually contains (earliest word wins).
+
+    Live: "Priya Ne Lash kaun sa exam diya tha" (voice input for 'Priya ne last…')
+    put Diya Sharma first, capped MATCHED_STUDENTS to two profiles, and dropped
+    Priya Deshmukh entirely before the model read it.
+    """
+    q_norm = _normalize_entity_text(query)
+    q_tokens = q_norm.split()
+    if not q_tokens:
+        return None
+    positions: Dict[str, int] = {}
+    for index, token in enumerate(q_tokens):
+        positions.setdefault(token, index)
+    candidates = []
+    for student in students[:4]:
+        profile = student.get("student_profile") or {}
+        name = profile.get("full_name")
+        if not name:
+            continue
+        norm_name = _normalize_entity_text(name)
+        if norm_name and norm_name in q_norm:
+            return None  # the full name is already in the question
+        for token in norm_name.split():
+            if len(token) >= 4 and token in positions:
+                candidates.append((positions[token], student))
+                break
+    if not candidates:
+        return None
+    candidates.sort(key=lambda row: row[0])
+    return candidates[0][1]
+
+
+def _prioritize_matched(
+    query: str, students: List[Dict[str, Any]]
+) -> List[Dict[str, Any]]:
+    """Keep the student the question names inside the prompt's two-profile cap."""
+    intended = _pick_intended_student(query, students)
+    if intended is None or not students or students[0] is intended:
+        return students
+    return [intended] + [s for s in students if s is not intended]
+
+
+def _intended_student_note(query: str, ctx: Dict[str, Any]) -> str:
+    """Name that student once, at the end of the prompt, so the answer is deterministic."""
+    students = ctx.get("matched_students") or []
+    intended = _pick_intended_student(query, students)
+    if intended is None:
+        return ""
+    profile = intended.get("student_profile") or {}
+    name = profile.get("full_name")
+    roll = profile.get("roll_number")
+    token = next(
+        (
+            word
+            for word in _normalize_entity_text(query).split()
+            if word and word in _normalize_entity_text(name or "").split() and len(word) >= 4
+        ),
+        "",
+    )
+    return (
+        f"\n\nINTENDED_STUDENT: the question names '{token}', which is "
+        f"{name} (roll {roll}). Answer about that student directly and name them "
+        "once; do not say the record is missing."
+    )
+
+
 def _build_prompt_payload(
     role: str,
     ctx: Dict[str, Any],
@@ -222,14 +349,17 @@ def _build_prompt_payload(
     # Defense in depth: artifact_pii is server-side hydration data (names, roll
     # numbers) and must never be serialized into the LLM prompt.
     ctx = {k: v for k, v in ctx.items() if k != "artifact_pii"}
+    # ANALYTICS is deliberately absent here: ANALYTICS_CONTEXT below already carries
+    # the same object, and shipping it twice cost ~1-2k input tokens on every staff
+    # turn (every token is latency and money on a 10k-token prompt).
     extra_block = (
-        f"ANALYTICS:\n{_json_budgeted(ctx.get('analytics', {}), 4500, 'analytics')}\n\n"
+        f"PORTAL_ROUTES:\n{_json_budgeted(ctx.get('portal_routes', {}), 800, 'routes')}\n\n"
         f"ITEM_ANALYSIS:\n{_json_budgeted(ctx.get('item_analysis', {}), 3000, 'item analysis')}\n\n"
         f"SYSTEM_SNAPSHOT:\n{_json_budgeted(ctx.get('system_snapshot', {}), 5000, 'snapshot')}\n\n"
         f"MATCHED_EXAM_RANKINGS:\n{_json_budgeted(ctx.get('matched_exam_rankings', []), 4000, 'exam rankings')}\n\n"
-        f"MATCHED_STUDENTS:\n{_json_budgeted([{'student_profile': s.get('student_profile'), 'published_results_count': s.get('published_results_count'), 'pending_results_count': s.get('pending_results_count'), 'recent_published_submissions': [_compact_submission(sub, brief=True) for sub in (s.get('recent_published_submissions') or [])[:3]]} if isinstance(s, dict) else s for s in (ctx.get('matched_students') or [])], 24000, 'matched students')}\n\n"
+        f"MATCHED_STUDENTS:\n{_json_budgeted([{'student_profile': s.get('student_profile'), 'published_results_count': s.get('published_results_count'), 'pending_results_count': s.get('pending_results_count'), 'total_results_count': int(s.get('published_results_count') or 0) + int(s.get('pending_results_count') or 0), 'recent_published_submissions': [_compact_submission(sub, brief=True) for sub in (s.get('recent_published_submissions') or [])[:2]]} if isinstance(s, dict) else s for s in _prioritize_matched(query, ctx.get('matched_students') or [])[:2]], 12000, 'matched students')}\n\n"
         f"MATCHED_BATCH_ROSTERS:\n{_json_budgeted(ctx.get('matched_batch_rosters', []), 3000, 'rosters')}\n\n"
-        f"REVALUATION_SUMMARY:\n{_json_budgeted(ctx.get('revaluation_summary', {}), 2000, 'revaluation')}\n\n"
+        f"REVALUATION_SUMMARY:\n{_json_budgeted(ctx.get('revaluation_summary', {}), 2500, 'revaluation')}\n\n"
         if role in ("ROOT_ADMIN", "INSTITUTE_DIRECTOR", "BRANCH_MANAGER")
         else (
             f"PORTAL_ROUTES:\n{_json_budgeted(ctx.get('portal_routes', {}), 800, 'routes')}\n\n"
@@ -265,12 +395,13 @@ def _build_prompt_payload(
         f"{extra_block}"
         f"STUDENT_PROFILE:\n{_json_budgeted(ctx.get('student_profile', {}), 1500, 'profile')}\n\n"
         f"SUBMISSION_STATUS_SUMMARY:\n{_json_budgeted(ctx.get('submission_status_summary', {}), 1200, 'submission status')}\n\n"
-        f"ANALYTICS_CONTEXT:\n{_json_budgeted(ctx.get('analytics', {}), 5000, 'analytics')}\n\n"
+        f"ANALYTICS_CONTEXT:\n{_json_budgeted(_prompt_analytics(ctx.get('analytics', {})), 6500, 'analytics')}\n\n"
         f"RECENT_PUBLISHED_SUBMISSIONS_AND_QUESTIONS:\n{_prompt_submissions(ctx.get('recent_published_submissions', []))}\n\n"
         f"KNOWLEDGE_BASE_EXCERPTS:\n{_json_budgeted(kb_hits, 3000, 'excerpts')}\n\n"
         f"USER_QUESTION: {query.strip()}"
         + (f"\n\n{narrative_hint(artifacts)}" if artifacts else "")
         + (f"\n\nLANGUAGE_DIRECTIVE: {_language_directive(query)}" if _language_directive(query) else "")
+        + _intended_student_note(query, ctx)
         + missing_notes
     )
 
@@ -299,7 +430,8 @@ _ARTIFACT_TOOL = types.Tool(
             description=(
                 "Request a verified, server-hydrated visual UI card ONLY when a chart, table, KPI strip, "
                 "brief, or action link genuinely adds clarity: use comparison_bar_chart ONLY when comparing "
-                "two or more exams, branches, or subjects; use structured_data_table for question-level "
+                "two or more exams, batches, branches, or subjects, or when the user explicitly asks to see a "
+                "chart/graph of score-band or category counts; use structured_data_table for question-level "
                 "breakdowns. Do NOT call for greetings, syllabus/textbook questions, "
                 "where-to-find / how-to-open navigation questions, or simple advice. "
                 "After a call, the server attaches the card and asks you once more for a short prose answer; "
@@ -335,8 +467,31 @@ _ARTIFACT_TOOL = types.Tool(
 )
 
 
-def _generation_config(role: str, model_name: str, max_output_tokens: Optional[int] = None):
-    """Static system prompt first (cache-friendly) + Gemini 3.x LOW thinking."""
+# One provider attempt may not hang forever: the live session had single turns of
+# 39s and 67s because a stalled stream was waited on until the socket gave up.
+_LLM_TIMEOUT_MS = int(os.getenv("CHAT_LLM_TIMEOUT_MS", "45000"))
+# Never surface a fragment: hold the first characters until a real answer exists,
+# so a stream that dies after "P" retries transparently instead of printing "P".
+_STREAM_REVEAL_CHARS = 32
+
+
+def _chat_client(api_key: str):
+    try:
+        return genai.Client(
+            api_key=api_key,
+            http_options=types.HttpOptions(timeout=_LLM_TIMEOUT_MS),
+        )
+    except TypeError:  # older google-genai without http_options
+        return genai.Client(api_key=api_key)
+
+
+def _generation_config(
+    role: str,
+    model_name: str,
+    max_output_tokens: Optional[int] = None,
+    thinking_level: str = "LOW",
+):
+    """Static system prompt first (cache-friendly) + Gemini 3.x thinking budget."""
     kwargs: Dict[str, Any] = {
         "system_instruction": _system_prompt(role),
         "temperature": 0.2,
@@ -348,10 +503,8 @@ def _generation_config(role: str, model_name: str, max_output_tokens: Optional[i
     # Only Gemini 3.x/4.x accept thinking_level. Never send it to gemini-2.x or
     # OpenAI-compatible models (Qwen etc.) routed through the same client.
     if (model_name or "").strip().lower().startswith(("gemini-3", "gemini-4")):
-        # LOW, never MINIMAL: stateless multi-turn history has no thought signatures,
-        # and thinking tokens are billed inside max_output_tokens.
         try:
-            kwargs["thinking_config"] = types.ThinkingConfig(thinking_level="LOW")
+            kwargs["thinking_config"] = types.ThinkingConfig(thinking_level=thinking_level)
         except TypeError:  # older google-genai without thinking_level
             logger.warning("google-genai lacks thinking_level; falling back to default thinking")
     return types.GenerateContentConfig(**kwargs)
@@ -387,8 +540,14 @@ _FOLLOWUP_SYSTEM = (
 
 
 def _followup_config(role: str, model_name: str, max_output_tokens: Optional[int] = None):
-    """Config for the post-tool-call turn: small prompt, function calling disabled."""
-    base = _generation_config(role, model_name, max_output_tokens)
+    """Config for the post-tool-call turn: small prompt, no tools, minimal thinking.
+
+    This turn writes 2-5 sentences from figures the server already computed, so it
+    does not need LOW thinking; MINIMAL roughly halves its latency.
+    """
+    base = _generation_config(
+        role, model_name, max_output_tokens or 400, thinking_level="MINIMAL"
+    )
     disabled = types.ToolConfig(
         function_calling_config=types.FunctionCallingConfig(mode="NONE")
     )
@@ -523,6 +682,100 @@ def _navigation_routes(
 _SUB_ID_RE = re.compile(r"\bsub_[A-Za-z0-9]{6,}\b")
 _MD_LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
 
+# Live bug: navigation answers came back as bare paths
+# ("aap /analytics?exam=exam_a9... par ja sakte hain") instead of clickable links, so the
+# manager had to copy a path by hand. Every portal path is linkified server-side, so the
+# reply is clickable whatever the model writes.
+_ROUTE_LABELS = {
+    "/branch/batches": "Batches & Roster",
+    "/exams": "Exams & Rubrics",
+    "/marks": "Marks & Inspection",
+    "/revaluation": "Revaluation",
+    "/academic-analytics": "Academic Analytics",
+    "/analytics": "Academic Analytics",
+    "/telemetry": "Telemetry",
+    "/grading": "Grading Queue",
+    "/help": "Help",
+    "/overview": "Admin Overview",
+    "/batches": "Batches & Roster",
+    "/student/portal": "Student Portal",
+    "/student/portal?tab=exams": "Past Exams",
+    "/student/analytics": "Analytics",
+    "/student/revaluation": "Revaluations",
+    "/parent/portal": "Parent Portal",
+    "/parent/portal?tab=exams": "Past Exams",
+    "/parent/analytics": "Analytics",
+    "/parent/revaluation": "Revaluations",
+}
+
+_PATH_PREFIXES = (
+    "student", "parent", "branch", "admin", "exams", "marks", "revaluation",
+    "academic-analytics", "analytics", "telemetry", "help", "overview", "batches",
+    "grading", "settings",
+)
+_BARE_PATH_RE = re.compile(
+    r"(?<![\w(])(?<!\]\()(/"
+    + r"(?:" + "|".join(_PATH_PREFIXES) + r")"
+    + r"(?:/[A-Za-z0-9_-]+)*(?:\?[^\s<>\"'`)\].,;:!]*)?)([.,;:!]*)"
+)
+_BACKTICK_PATH_RE = re.compile(r"`(/[^`\s]+)`")
+
+
+def _path_label(path: str) -> str:
+    clean = path.rstrip("/") or "/"
+    if clean in _ROUTE_LABELS:
+        return _ROUTE_LABELS[clean]
+    base = clean.split("?")[0]
+    if base in _ROUTE_LABELS:
+        return _ROUTE_LABELS[base]
+    if base.startswith("/student/submissions/") or base.startswith("/parent/submissions/"):
+        return "Open paper"
+    if base.startswith("/exams/"):
+        return "Open exam"
+    segment = base.rsplit("/", 1)[-1] or "Open page"
+    return segment.replace("-", " ").replace("_", " ").title()
+
+
+def _linkify_portal_paths(text: str) -> str:
+    """Turn every bare portal path into a clickable markdown link.
+
+    Existing markdown links are protected first so a second pass can never
+    double-wrap them, and a path wrapped in backticks becomes a real link too.
+    """
+    if not text:
+        return text
+    # A model that copies the prompt's example into its own link produced
+    # "[Marks & Inspection]([Marks & Inspection](/marks))" - broken markdown.
+    text = re.sub(r"\[([^\]]+)\]\(\[([^\]]+)\]\(([^)]+)\)\)", r"[\1](\3)", text)
+    # A link whose target is a sentence ("[Report Technical Issue](the 'Report…'
+    # button)") is worse than no link: drop the href and keep the label.
+    text = re.sub(
+        r"\[([^\]]+)\]\(([^)]*\s[^)]*)\)",
+        lambda m: m.group(0)
+        if m.group(2).strip().lower().startswith(("http://", "https://", "mailto:"))
+        else m.group(1),
+        text,
+    )
+    if "/" not in text:
+        return text
+    text = _BACKTICK_PATH_RE.sub(r"\1", text)
+    protected_links: List[str] = []
+
+    def _protect(match: re.Match) -> str:
+        protected_links.append(match.group(0))
+        return f"\x00MDL{len(protected_links) - 1}\x00"
+
+    protected = _MD_LINK_RE.sub(_protect, text)
+
+    def _link(match: re.Match) -> str:
+        path, trailing = match.group(1), match.group(2) or ""
+        return f"[{_path_label(path)}]({path}){trailing}"
+
+    protected = _BARE_PATH_RE.sub(_link, protected)
+    return re.sub(
+        r"\x00MDL(\d+)\x00", lambda m: protected_links[int(m.group(1))], protected
+    )
+
 
 def _known_submission_ids(ctx: Dict[str, Any]) -> set[str]:
     ids: set[str] = set()
@@ -580,6 +833,29 @@ def _sanitize_submission_links(text: str, ctx: Dict[str, Any], role: str) -> str
     return re.sub(r"\x00LINK(\d+)\x00", _restore, protected)
 
 
+_NESTED_LINK = re.compile(r"\[[^\]]*\]\(\[")
+_NESTED_LINK_COMPLETE = re.compile(r"\[[^\]]*\]\(\[[^\]]*\]\([^)]*\)\)")
+
+
+def _unclosed_link_start(text: str) -> Optional[int]:
+    """Index of the earliest '[' whose markdown link is still incomplete."""
+    earliest = None
+    for match in _NESTED_LINK.finditer(text):
+        # "[A]([B](/x))" is only complete once both closing parens have arrived,
+        # so the whole chain is held and repaired in one piece.
+        if _NESTED_LINK_COMPLETE.match(text, match.start()):
+            continue
+        if earliest is None or match.start() < earliest:
+            earliest = match.start()
+    if earliest is not None:
+        return earliest
+    open_link = text.rfind("](")
+    if open_link != -1 and text.find(")", open_link) == -1:
+        start = text.rfind("[", 0, open_link)
+        return start if start != -1 else open_link
+    return None
+
+
 class _StreamLinkGuard:
     """Incrementally sanitize chunks without splitting a `sub_` id or markdown link."""
 
@@ -606,16 +882,39 @@ class _StreamLinkGuard:
                 # Only hold an id with no delimiter yet: it may still be growing.
                 if not re.search(r"[\s)\]}>.,;:!?\"']", tail):
                     hold = max(hold, len(self.buffer) - index)
-            open_link = self.buffer.rfind("](")
-            close_link = self.buffer.rfind(")")
-            if open_link != -1 and open_link > close_link:
-                # Hold the entire unfinished link, not just its sub_* tail, so the
-                # sanitizer can still recognise and rewrite the completed link.
-                link_start = self.buffer.rfind("[", 0, open_link)
-                hold = max(hold, len(self.buffer) - (link_start if link_start != -1 else open_link))
+            unclosed = _unclosed_link_start(self.buffer)
+            if unclosed is not None:
+                # Hold the entire link chain, outermost first. Comparing the last
+                # "](" with the last ")" released a nested link's outer prefix one
+                # character early and the user saw [A]([A](/x)) with a stray ")".
+                hold = max(hold, len(self.buffer) - unclosed)
+            else:
+                open_bracket = self.buffer.rfind("[")
+                if open_bracket != -1 and "]" not in self.buffer[open_bracket:]:
+                    # A label still being written ("... [Marks & Ins") must not stream
+                    # out early, or the finished link cannot be repaired.
+                    hold = max(hold, len(self.buffer) - open_bracket)
+                completed_label = re.search(r"\[[^\]]*\]$", self.buffer)
+                if completed_label:
+                    # "... [Marks & Inspection]" may be about to become a link; hold it
+                    # one chunk so the "(path)" arrives in the same piece.
+                    hold = max(hold, len(self.buffer) - completed_label.start())
+        if not final:
+            # Hold a path that may still be growing, so a chunk boundary never emits
+            # half a route ("[Batches & Roster](/branch/bat" + "ches)").
+            tail_path = re.search(r"(?:^|[\s(\[*\"'`])(/\S*)$", self.buffer)
+            if tail_path:
+                path_start = tail_path.start(1)
+                # A finished link target ("...[Marks & Inspection](/marks)") also ends in a
+                # path. Holding from there split a complete link in two and produced
+                # "[A]([A](/marks))" plus a stray ")".
+                if self.buffer[max(0, path_start - 2):path_start] != "](":
+                    hold = max(hold, len(self.buffer) - path_start)
         cut = len(self.buffer) - hold
         emit, self.buffer = self.buffer[:cut], self.buffer[cut:]
-        cleaned = _sanitize_submission_links(emit, self.ctx, self.role)
+        cleaned = _linkify_portal_paths(
+            _sanitize_submission_links(emit, self.ctx, self.role)
+        )
         if final:
             # A stream can end mid-id; never leave a dangling "sub_ab" fragment.
             cleaned = re.sub(r"sub_[A-Za-z0-9]{0,5}$", "", cleaned).rstrip()
@@ -625,19 +924,46 @@ class _StreamLinkGuard:
 _LEAD_IN_STUB = "Here's the breakdown from your records."
 _PARTIAL_NOTE = " (response was cut off — please ask again for the rest.)"
 
+# Only the provider's own finish reason can prove a reply was cut. The old check
+# looked at the last character, so three complete answers that ended on a digit or
+# a path ("Pending results: 4", "Route: /revaluation") were persisted with a
+# cut-off note and success=0 - the user saw "truncated" replies that were whole.
+_COMPLETE_FINISH_REASONS = {"STOP", "UNSPECIFIED", "FINISH_REASON_UNSPECIFIED", "1"}
 
-def _looks_truncated(text: str) -> bool:
-    """True when a reply is long enough that a mid-word cut is more likely than style."""
-    t = (text or "").rstrip()
-    if len(t) < 40:
+
+def _finish_reason_text(value: Any) -> str:
+    if value is None:
+        return ""
+    name = getattr(value, "name", None) or str(value)
+    return str(name).upper().replace("FINISHREASON.", "").strip()
+
+
+def _looks_truncated(
+    text: str,
+    finish_reason: Any = None,
+    interrupted: bool = False,
+) -> bool:
+    """True only when the provider says the reply was cut, or the stream broke."""
+    if not (text or "").strip():
         return False
-    return t[-1] not in ".!?)]}\"'”’*|"
+    if interrupted:
+        return True
+    reason = _finish_reason_text(finish_reason)
+    if not reason:
+        return False
+    return reason not in _COMPLETE_FINISH_REASONS
 
 
-def _mark_truncated(text: str) -> tuple[str, str]:
+def _mark_truncated(
+    text: str,
+    finish_reason: Any = None,
+    interrupted: bool = False,
+) -> tuple[str, str]:
     """Append one explicit cut-off note; return (text, appended_note_or_empty)."""
     t = (text or "").rstrip()
-    if not t or t.endswith(_PARTIAL_NOTE.strip()) or not _looks_truncated(t):
+    if not t or t.endswith(_PARTIAL_NOTE.strip()):
+        return t, ""
+    if not _looks_truncated(t, finish_reason=finish_reason, interrupted=interrupted):
         return t, ""
     return t + _PARTIAL_NOTE, _PARTIAL_NOTE
 
@@ -662,11 +988,81 @@ def _deterministic_lead_in(
     return ""
 
 
+def _followup_facts(ctx: Dict[str, Any], role: str) -> List[str]:
+    """A short verified-facts block for the post-tool-call prose turn.
+
+    The follow-up used to see only the card's numbers, so a card raised on a student
+    question answered about score bands and never named the student. These lines are
+    copied from the same context the first turn used, nothing is inferred.
+    """
+    facts: List[str] = []
+    for student in (ctx.get("matched_students") or [])[:2]:
+        profile = student.get("student_profile") or {}
+        name = profile.get("full_name")
+        if not name:
+            continue
+        published = int(student.get("published_results_count") or 0)
+        pending = int(student.get("pending_results_count") or 0)
+        facts.append(
+            f"{name} (roll {profile.get('roll_number')}): published results {published}, "
+            f"pending {pending}, total exams {published + pending}"
+        )
+        for sub in (student.get("recent_published_submissions") or [])[:2]:
+            facts.append(
+                f"  {sub.get('exam_title')} ({sub.get('subject')}): "
+                f"{sub.get('awarded_marks')}/{sub.get('max_marks')} ({sub.get('percentage')}%)"
+            )
+    reval = ctx.get("revaluation_summary") or {}
+    if reval:
+        names = sorted(
+            {
+                str(row.get("student_name"))
+                for row in (reval.get("recent") or [])
+                if row.get("student_name")
+            }
+        )
+        facts.append(
+            f"Revaluations: total {reval.get('total')}, by_status {reval.get('by_status')}, "
+            f"students {', '.join(names) if names else 'none'}"
+        )
+    analytics = ctx.get("analytics") or {}
+    batches = analytics.get("batches") or []
+    if batches:
+        facts.append(
+            "Batches: "
+            + "; ".join(
+                f"{b.get('batch_name')} students={b.get('students')} "
+                f"mean={b.get('mean_pct')}% pass={b.get('pass_pct')}% at_risk={b.get('at_risk_count')}"
+                for b in batches[:4]
+            )
+        )
+    if analytics.get("drive_connected_students") is not None:
+        facts.append(
+            f"Students with Google Drive connected: {analytics.get('drive_connected_students')}; "
+            f"parents linked: {analytics.get('parent_linked_students')} of "
+            f"{analytics.get('total_students')} (adoption {analytics.get('parent_adoption_pct')}%)"
+        )
+    performers = analytics.get("top_performers") or []
+    if performers:
+        facts.append(
+            "Top performers: "
+            + "; ".join(
+                f"{p.get('full_name')} avg {p.get('average_pct')}% over {p.get('exams_count')} exams"
+                for p in performers[:3]
+            )
+        )
+    routes = ctx.get("portal_routes") or {}
+    if routes:
+        facts.append("Routes: " + ", ".join(f"{k}={v}" for k, v in routes.items()))
+    return [line[:220] for line in facts][:10]
+
+
 def _followup_contents(
     query: str,
     artifacts: List[Dict[str, Any]],
     navigation: bool,
     routes: Optional[List[tuple[str, str]]] = None,
+    facts: Optional[List[str]] = None,
 ) -> List[types.Content]:
     """Small second turn that forces a prose answer after request_artifact.
 
@@ -703,6 +1099,10 @@ def _followup_contents(
                "area of the portal holds it, without inventing a URL.")
             + " Do not ask the user which page they mean, and do not offer a card."
         )
+    if facts:
+        lines.extend(["", "VERIFIED FACTS (the only allowed facts):"])
+        lines.extend(f"- {fact}" for fact in facts)
+        lines.append("Answer the question from these facts and the figures above.")
     directive = _language_directive(query)
     if directive:
         lines.extend(["", directive])
@@ -738,6 +1138,9 @@ class ChatOrchestrator:
                 db.add(ChatMessage(id=f"chm_{uuid.uuid4().hex[:12]}", session_id=session_id, user_id=uid, sender="ASSISTANT", content=ref_msg, created_at=get_iso_now()))
                 db.commit()
             return {"session_id": session_id, "role": role, "reply": ref_msg, "sources": [], "refusal_code": ref_code}
+
+        # 0b. Start the KB embedding now; it overlaps with the context reads below.
+        embed_future = _start_embed(query)
 
         # 1. Short DB read: load role context + persist user message, then close session
         with get_chat_session() as db:
@@ -785,12 +1188,8 @@ class ChatOrchestrator:
         artifacts: List[Dict[str, Any]] = []
         requested_calls: List[Dict[str, Any]] = []
 
-        # 2. Network I/O: embed query (no DB session held)
-        qvec = None
-        try:
-            qvec = embed_query(query)
-        except Exception:
-            qvec = None
+        # 2. Network I/O: collect the embedding started in step 0b (no DB held)
+        qvec = _resolve_embed(embed_future)
 
         # 3. Short DB read: vector search + embed telemetry
         kb_hits: List[Dict[str, Any]] = []
@@ -825,6 +1224,7 @@ class ChatOrchestrator:
         has_text = False
         partial_reply = False
         llm_client = None
+        finish_reason = None
         contents: List[types.Content] = []
         llm_started = time.perf_counter()
         if keys:
@@ -834,7 +1234,7 @@ class ChatOrchestrator:
             for api_key in keys:
                 requested_calls = []  # never carry cards over from a failed key attempt
                 try:
-                    client = genai.Client(api_key=api_key)
+                    client = _chat_client(api_key)
                     resp = client.models.generate_content(
                         model=model_name,
                         contents=contents,
@@ -843,6 +1243,9 @@ class ChatOrchestrator:
                     text = (resp.text or "").strip()
                     has_text = bool(text)
                     reply_text = text or reply_text
+                    candidates = getattr(resp, "candidates", None) or []
+                    if candidates:
+                        finish_reason = getattr(candidates[0], "finish_reason", None)
                     for fc in getattr(resp, "function_calls", None) or []:
                         if getattr(fc, "name", None) == "request_artifact":
                             requested_calls.append(dict(getattr(fc, "args", None) or {}))
@@ -896,9 +1299,13 @@ class ChatOrchestrator:
                     followup = llm_client.models.generate_content(
                         model=model_name,
                         contents=_followup_contents(
-                            query, artifacts, wants_navigation, followup_routes
+                            query,
+                            artifacts,
+                            wants_navigation,
+                            followup_routes,
+                            facts=_followup_facts(ctx, role),
                         ),
-                        config=_followup_config(role, model_name),
+                        config=_followup_config(role, model_name, 400),
                     )
                     followup_text = (followup.text or "").strip()
                     if followup_text:
@@ -925,10 +1332,16 @@ class ChatOrchestrator:
         # A reply cut off mid-sentence (token ceiling / provider stop) is never persisted
         # as a finished answer: append one explicit note and record a failed turn.
         if has_text and reply_text.strip() != _OUTAGE_REPLY:
-            reply_text, partial_note = _mark_truncated(reply_text)
+            reply_text, partial_note = _mark_truncated(
+                reply_text, finish_reason=finish_reason
+            )
             if partial_note:
                 partial_reply = True
-            reply_text = _sanitize_empty_submission_links(_sanitize_submission_links(reply_text, ctx, role))
+            reply_text = _linkify_portal_paths(
+                _sanitize_empty_submission_links(
+                    _sanitize_submission_links(reply_text, ctx, role)
+                )
+            )
 
         llm_duration_ms = int((time.perf_counter() - llm_started) * 1000)
         # A key answering with empty text still leaves the user with the outage line:
@@ -954,7 +1367,9 @@ class ChatOrchestrator:
                     created_at=get_iso_now(),
                 )
             )
-            if llm_status == "SUCCESS":
+            if llm_status in ("SUCCESS", "FALLBACK"):
+                # FALLBACK turns were never recorded, so a stream that died after one
+                # character left no trace at all in telemetry.
                 db.add(
                     ApiUsageEvent(
                         id=f"use_{uuid.uuid4().hex[:12]}",
@@ -967,7 +1382,9 @@ class ChatOrchestrator:
                         input_tokens=in_tokens,
                         output_tokens=out_tokens,
                         duration_ms=llm_duration_ms,
-                        success=0 if (served_outage or partial_reply) else 1,
+                        success=0
+                        if (served_outage or partial_reply or llm_status != "SUCCESS")
+                        else 1,
                         pricing_version="v1",
                     )
                 )
@@ -1035,6 +1452,9 @@ class ChatOrchestrator:
             yield f"data: {json.dumps({'type': 'done', 'session_id': session_id, 'sources': [], 'session_locked': False})}\n\n"
             return
 
+        # 0b. Overlap the KB embedding with the context reads below.
+        embed_future = _start_embed(query)
+
         with get_chat_session() as db:
             allowed, err_msg, locked = check_session_and_daily_limits(db, uid, session_id, role)
             if not allowed:
@@ -1075,11 +1495,7 @@ class ChatOrchestrator:
         # and emitted AFTER streamed text so text appears first.
         artifacts: List[Dict[str, Any]] = []
 
-        qvec = None
-        try:
-            qvec = embed_query(query)
-        except Exception:
-            qvec = None
+        qvec = _resolve_embed(embed_future)
 
         kb_hits: List[Dict[str, Any]] = []
         if qvec:
@@ -1106,15 +1522,42 @@ class ChatOrchestrator:
         keys = get_ordered_chat_keys()
         model_name = os.getenv("CHAT_MODEL", "gemini-3.5-flash-lite")
         chunks: List[str] = []
+        sent_chars = 0
         in_tokens = 0
         out_tokens = 0
         llm_status = "SKIPPED"
         partial_reply = False
+        interrupted = False
+        finish_reason = None
         requested_calls: List[Dict[str, Any]] = []
         llm_client = None
         contents: List[types.Content] = []
         link_guard = _StreamLinkGuard(ctx, role)
         stream_had_text = False
+
+        def _chunk_event(text: str) -> str:
+            return f"data: {json.dumps({'type': 'chunk', 'text': text})}\n\n"
+
+        def _reveal(force: bool = False) -> Optional[str]:
+            """Return text not yet sent. Nothing is revealed before a real answer exists."""
+            nonlocal sent_chars
+            joined = "".join(chunks)
+            if len(joined) <= sent_chars:
+                return None
+            if not force and len(joined) < _STREAM_REVEAL_CHARS:
+                return None
+            segment = joined[sent_chars:]
+            sent_chars = len(joined)
+            return segment
+
+        def _reset_stream() -> None:
+            """Drop a fragment the user never saw so the next key can answer cleanly."""
+            nonlocal link_guard, stream_had_text, interrupted, sent_chars
+            chunks.clear()
+            sent_chars = 0
+            interrupted = False
+            link_guard = _StreamLinkGuard(ctx, role)
+            stream_had_text = False
 
         llm_started = time.perf_counter()
         if keys:
@@ -1125,7 +1568,7 @@ class ChatOrchestrator:
             for api_key in keys:
                 requested_calls = []  # never carry cards over from a failed key attempt
                 try:
-                    client = genai.Client(api_key=api_key)
+                    client = _chat_client(api_key)
                     for part in client.models.generate_content_stream(
                         model=model_name,
                         contents=contents,
@@ -1137,10 +1580,15 @@ class ChatOrchestrator:
                             safe_txt = link_guard.feed(txt)
                             if safe_txt:
                                 chunks.append(safe_txt)
-                                yield f"data: {json.dumps({'type': 'chunk', 'text': safe_txt})}\n\n"
+                                segment = _reveal()
+                                if segment:
+                                    yield _chunk_event(segment)
                         for fc in getattr(part, "function_calls", None) or []:
                             if getattr(fc, "name", None) == "request_artifact":
                                 requested_calls.append(dict(getattr(fc, "args", None) or {}))
+                        part_candidates = getattr(part, "candidates", None) or []
+                        if part_candidates and getattr(part_candidates[0], "finish_reason", None):
+                            finish_reason = part_candidates[0].finish_reason
                         usage = getattr(part, "usage_metadata", None)
                         if usage is not None:
                             in_tokens = int(getattr(usage, "prompt_token_count", 0) or in_tokens)
@@ -1151,19 +1599,22 @@ class ChatOrchestrator:
                 except Exception as exc:
                     mark_key_unhealthy(api_key)
                     logger.warning("Mark LLM stream failed for key ...%s (%s)", api_key[-4:], exc)
-                    if len("".join(chunks)) >= 80 or stream_had_text:
-                        # Already streamed substantial text to client; keep SQL artifacts and stop.
+                    if sent_chars > 0:
+                        # The user already sees text; restarting would duplicate the answer.
+                        interrupted = True
+                        partial_reply = True
                         llm_status = "FALLBACK"
                         break
-                    chunks.clear()
+                    # Nothing was revealed yet: a "P"/"Branch" fragment is not an
+                    # answer, so discard it and let the next key answer the question.
+                    logger.warning("Mark stream produced no usable text; retrying on next key")
+                    _reset_stream()
             else:
                 # DEGRADED fallback: already-emitted cards still render.
                 logger.error("All Mark chat API keys failed during stream; keeping SQL artifacts")
                 llm_status = "FALLBACK"
                 if not chunks and not stream_had_text:
-                    fallback_msg = _OUTAGE_REPLY
-                    chunks.append(fallback_msg)
-                    yield f"data: {json.dumps({'type': 'chunk', 'text': fallback_msg})}\n\n"
+                    chunks.append(_OUTAGE_REPLY)
 
         # Same card decision as /ask: tool call first, then the query's preferences
         # (which also covers a DEGRADED outage and a keyless deployment).
@@ -1203,11 +1654,13 @@ class ChatOrchestrator:
                     for part in llm_client.models.generate_content_stream(
                         model=model_name,
                         contents=_followup_contents(
-                            query, artifacts, wants_navigation, followup_routes
+                            query,
+                            artifacts,
+                            wants_navigation,
+                            followup_routes,
+                            facts=_followup_facts(ctx, role),
                         ),
-                        config=_followup_config(
-                            role, model_name, get_role_limits(role)["max_output_tokens"]
-                        ),
+                        config=_followup_config(role, model_name, 400),
                     ):
                         txt = getattr(part, "text", None) or ""
                         if txt:
@@ -1216,7 +1669,9 @@ class ChatOrchestrator:
                             safe_txt = link_guard.feed(txt)
                             if safe_txt:
                                 chunks.append(safe_txt)
-                                yield f"data: {json.dumps({'type': 'chunk', 'text': safe_txt})}\n\n"
+                                segment = _reveal()
+                                if segment:
+                                    yield _chunk_event(segment)
                         usage = getattr(part, "usage_metadata", None)
                         if usage is not None:
                             in_tokens += int(getattr(usage, "prompt_token_count", 0) or 0)
@@ -1236,25 +1691,31 @@ class ChatOrchestrator:
             # Never leave this turn unanswered: a synthetic sentence from verified figures
             # stops the next user turn from being answered with this stale question.
             lead = _deterministic_lead_in(artifacts, followup_routes) or _LEAD_IN_STUB
-            safe_lead = link_guard.feed(lead)
-            if safe_lead:
-                chunks.append(safe_lead)
-                yield f"data: {json.dumps({'type': 'chunk', 'text': safe_lead})}\n\n"
+            chunks.append(link_guard.feed(lead))
 
         # Flush any text held back while checking for a partial sub_* id or link.
-        safe_tail = link_guard.flush()
-        if safe_tail:
-            chunks.append(safe_tail)
-            yield f"data: {json.dumps({'type': 'chunk', 'text': safe_tail})}\n\n"
+        chunks.append(link_guard.flush())
+
+        # The first characters were held back on purpose; send them now that the
+        # answer is known to be real.
+        tail_segment = _reveal(force=True)
+        if tail_segment:
+            yield _chunk_event(tail_segment)
 
         reply_text = "".join(chunks).strip()
-        # A stream that dies mid-sentence must not be persisted as a complete answer.
+        # A stream that died mid-sentence must not be persisted as a complete answer.
         if reply_text and reply_text != _OUTAGE_REPLY:
-            reply_text, partial_note = _mark_truncated(reply_text)
+            reply_text, partial_note = _mark_truncated(
+                reply_text, finish_reason=finish_reason, interrupted=interrupted
+            )
             if partial_note:
                 partial_reply = True
-                yield f"data: {json.dumps({'type': 'chunk', 'text': partial_note})}\n\n"
-            reply_text = _sanitize_empty_submission_links(_sanitize_submission_links(reply_text, ctx, role))
+                yield _chunk_event(partial_note)
+            reply_text = _linkify_portal_paths(
+                _sanitize_empty_submission_links(
+                    _sanitize_submission_links(reply_text, ctx, role)
+                )
+            )
         reply_text = reply_text or _OUTAGE_REPLY
 
         if artifacts:
@@ -1284,7 +1745,9 @@ class ChatOrchestrator:
                     created_at=get_iso_now(),
                 )
             )
-            if llm_status == "SUCCESS":
+            if llm_status in ("SUCCESS", "FALLBACK"):
+                # FALLBACK used to be invisible: a stream that died after one character
+                # left no telemetry row at all, so the failure could not be measured.
                 db.add(
                     ApiUsageEvent(
                         id=f"use_{uuid.uuid4().hex[:12]}",
@@ -1297,7 +1760,9 @@ class ChatOrchestrator:
                         input_tokens=in_tokens,
                         output_tokens=out_tokens,
                         duration_ms=llm_duration_ms,
-                        success=0 if (served_outage or partial_reply) else 1,
+                        success=0
+                        if (served_outage or partial_reply or llm_status != "SUCCESS")
+                        else 1,
                         estimated_cost_usd=compute_chat_cost_usd(model_name, in_tokens, out_tokens),
                         pricing_version="2027-01-01",
                     )

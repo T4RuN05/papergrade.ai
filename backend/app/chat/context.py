@@ -38,35 +38,100 @@ _ENTITY_STOPWORDS = {
     "marks", "mark", "score", "scores", "grade", "grades", "result", "results",
     "last", "time", "times", "latest", "recent", "exam", "exams", "test", "tests",
     "paper", "papers", "subject", "subjects", "chapter", "chapters",
-    "branch", "batch", "student", "students", "teacher", "class",
+    "branch", "batch", "batches", "student", "students", "teacher", "class",
     "average", "mean", "median", "total", "percentage", "percent", "rank",
-    "show", "tell", "give", "list", "compare", "analysis", "report",
+    "show", "tell", "give", "list", "compare", "analysis", "report", "reports",
     "kitne", "kaun", "kaise", "kya", "kyu", "hai", "hain", "tha", "thi",
     "bata", "batao", "dikhao", "karo", "kar", "ke", "ka", "ki", "me", "mein",
     "nahi", "nhi", "aur", "par", "se", "ko", "mera", "meri", "mere",
     "please", "about", "record", "records", "details", "status",
+    # Generic nouns that used to fuzzy-match real people: "students" scored 0.93
+    # against the synthetic name "Test Student 23" and injected three junk
+    # profiles into every branch-level question.
+    "parent", "parents", "account", "accounts", "drive", "link", "links",
+    "connected", "perform", "performance", "progress", "risk", "radar",
+    "pending", "request", "requests", "revaluation", "glitch", "issue",
+    "problems", "help", "page", "tab", "portal", "open", "navigate",
 }
 _FUZZY_MIN_RATIO = 0.82
 
 
+def _normalize_entity_text(text: str) -> str:
+    """Case/punctuation-insensitive form used for batch, exam and name matching.
+
+    Live failure: "CET – 1" (en dash) and "CET 2" never matched the stored
+    names "CET - 1"/"CET - 2" because the lookup was a raw substring compare.
+    """
+    lowered = (text or "").lower()
+    for dash in ("\u2013", "\u2014", "\u2212", "\u2010", "\u2011", "\u2012", "\u2015"):
+        lowered = lowered.replace(dash, "-")
+    lowered = re.sub(r"[^a-z0-9]+", " ", lowered)
+    return re.sub(r"\s+", " ", lowered).strip()
+
+
+def _is_generic_word(word: str) -> bool:
+    """True for question words and domain nouns that must never resolve to a person."""
+    if not word:
+        return True
+    if word in _ENTITY_STOPWORDS:
+        return True
+    # Plural form of a stopword ("students", "parents", "exams").
+    return len(word) > 3 and word.endswith("s") and word[:-1] in _ENTITY_STOPWORDS
+
+
+def _entity_name_matches(name: Optional[str], q_lower: str, q_words: List[str]) -> float:
+    """0 when the query does not name this exam/batch, else a match strength.
+
+    Compares normalized text so "CET 2", "CET-2" and "CET – 2" all hit the
+    stored "CET - 2", instead of requiring the stored string verbatim.
+    """
+    haystack = _normalize_entity_text(q_lower)
+    needle = _normalize_entity_text(name or "")
+    if not needle or not haystack:
+        return 0.0
+    if needle in haystack:
+        return 1.0
+    if needle.replace(" ", "") and needle.replace(" ", "") in haystack.replace(" ", ""):
+        return 0.98
+    name_tokens = [t for t in needle.split() if t]
+    hay_tokens = set(haystack.split())
+    if name_tokens and all(t in hay_tokens for t in name_tokens):
+        return 0.95
+    return 0.0
+
+
 def _student_match_score(student: Any, q_lower: str, q_words: List[str]) -> float:
     """0 when no name-like match; exact roll/substring wins over fuzzy typo matches."""
-    roll = (student.roll_number or "").lower()
-    if roll and roll in q_lower:
+    q_norm = _normalize_entity_text(q_lower)
+    roll = _normalize_entity_text(student.roll_number or "")
+    if roll and roll in q_norm:
         return 1.0
-    full = (student.full_name or "").lower()
+    full = _normalize_entity_text(student.full_name or "")
     if not full:
         return 0.0
-    tokens = [t for t in re.split(r"[^a-z0-9]+", full) if t]
+    # A whole-name mention ("Test Student 27") is always a match, even when the
+    # individual tokens are generic words. A one-word name still has to be a real
+    # name: a student literally called "Test" matched every query containing "test".
+    tokens = [t for t in full.split() if t]
+    q_tokens = set(q_norm.split())
+    if tokens and all(t in q_tokens for t in tokens):
+        if len(tokens) >= 2 or (len(full) >= 4 and not _is_generic_word(full)):
+            return 1.0
     score = 0.0
     for word in q_words:
-        if len(word) < 3 or word in _ENTITY_STOPWORDS:
+        if len(word) < 3 or _is_generic_word(word):
             continue
-        if word in tokens or word in full:
+        if word in tokens or (len(word) >= 4 and not _is_generic_word(word) and word in full):
             score = max(score, 0.99)
             continue
         for token in tokens:
+            if len(token) < 4 or _is_generic_word(token):
+                continue
             if abs(len(token) - len(word)) > 2:
+                continue
+            # Typos keep the initial letter; without this "krdiya" scored 0.82
+            # against the surname "Diya".
+            if token[0] != word[0]:
                 continue
             ratio = difflib.SequenceMatcher(None, word, token).ratio()
             if ratio >= _FUZZY_MIN_RATIO:
@@ -290,9 +355,21 @@ def _get_scoped_entity_lookup(
         exam_stmt = select(Exam).where(Exam.institute_id == institute_id).order_by(desc(Exam.created_at)).limit(25)
     exams = db.scalars(exam_stmt).all()
 
-    matched_exams = [e for e in exams if e.title and e.title.lower() in q_lower]
-    if not matched_exams and q_words:
-        matched_exams = [e for e in exams if e.title and any(w in e.title.lower() for w in q_words)][:2]
+    scored_exams = []
+    for exam in exams:
+        score = _entity_name_matches(exam.title, q_lower, q_words)
+        if score:
+            scored_exams.append((score, exam))
+    if not scored_exams and q_words:
+        # Loose fallback on meaningful title words only: "test"/"paper" used to
+        # pull the newest exam into every unrelated question.
+        meaningful = [w for w in q_words if len(w) >= 4 and not _is_generic_word(w)]
+        for exam in exams:
+            title_tokens = _normalize_entity_text(exam.title).split()
+            if meaningful and any(w in title_tokens for w in meaningful):
+                scored_exams.append((0.5, exam))
+    scored_exams.sort(key=lambda pair: pair[0], reverse=True)
+    matched_exams = [exam for _score, exam in scored_exams[:2]]
     if matched_exams:
         exam_rankings = []
         for ex in matched_exams[:2]:
@@ -341,19 +418,28 @@ def _get_scoped_entity_lookup(
             def _phonetic(s: str) -> str:
                 return s.replace("oo", "u").replace("ee", "i").replace("aa", "a").replace("w", "v")
 
+            # Same guard as _student_match_score: this pass is what re-introduced
+            # "students" -> "Test Student 23" and "cet" -> "test" after the token
+            # scorer had already rejected them.
+            name_words = [w for w in q_words if len(w) >= 4 and not _is_generic_word(w)]
             for s in all_students:
-                name_tokens = (s.full_name or "").lower().split()
+                name_tokens = [
+                    tok
+                    for tok in (s.full_name or "").lower().split()
+                    if len(tok) >= 4 and not _is_generic_word(tok)
+                ]
+                if not name_tokens or not name_words:
+                    continue
                 best = max(
                     (
                         SequenceMatcher(None, _phonetic(w), _phonetic(tok)).ratio()
-                        for w in q_words
-                        if len(w) >= 3
+                        for w in name_words
                         for tok in name_tokens
-                        if len(tok) >= 3
+                        if w[0] == tok[0]
                     ),
                     default=0.0,
                 )
-                if best >= 0.78:
+                if best >= 0.80:
                     scored_students.append((best, s))
         scored_students.sort(key=lambda pair: pair[0], reverse=True)
         matched_students = [s for _score, s in scored_students[:3]]
@@ -385,7 +471,13 @@ def _get_scoped_entity_lookup(
     elif institute_id:
         batch_stmt = select(Batch).join(Branch, Branch.id == Batch.branch_id).where(Branch.institute_id == institute_id).limit(25)
     batches = db.scalars(batch_stmt).all()
-    matched_batches = [b for b in batches if b.name and b.name.lower() in q_lower][:2]
+    scored_batches = [
+        (score, b)
+        for b in batches
+        if (score := _entity_name_matches(b.name, q_lower, q_words))
+    ]
+    scored_batches.sort(key=lambda pair: pair[0], reverse=True)
+    matched_batches = [b for _score, b in scored_batches[:2]]
     if matched_batches:
         rosters = []
         for b in matched_batches:
@@ -475,6 +567,34 @@ def _get_root_admin_system_snapshot(db: Session, query: str = "") -> Dict[str, A
         "revaluation_summary": _get_staff_revaluation_summary(db),
         **targeted,
     }
+
+
+# Routes a branch manager can actually open. RouteGuard redirects /analytics and
+# /admin/reports to /branch/batches for this role, so Mark must never send them there:
+# it did exactly that ("report a technical glitch -> /analytics?exam=...").
+_STAFF_PORTAL_ROUTES: Dict[str, Dict[str, str]] = {
+    "BRANCH_MANAGER": {
+        "batches_and_students": "/branch/batches",
+        "exams_and_rubrics": "/exams",
+        "marks_and_inspection": "/marks",
+        "revaluation": "/revaluation",
+        "academic_analytics": "/academic-analytics",
+        "help": "/help",
+    },
+    "INSTITUTE_DIRECTOR": {
+        "batches_and_students": "/branch/batches",
+        "exams_and_rubrics": "/exams",
+        "marks_and_inspection": "/marks",
+        "revaluation": "/revaluation",
+        "academic_analytics": "/academic-analytics",
+        "telemetry": "/telemetry",
+        "help": "/help",
+    },
+}
+
+
+def _staff_portal_routes(role: str) -> Dict[str, str]:
+    return dict(_STAFF_PORTAL_ROUTES.get(role) or {})
 
 
 _DETAIL_LEVELS = ("OFF", "MARKS", "CRITERIA", "FULL")
@@ -941,6 +1061,7 @@ def build_role_context(
             extra["item_analysis"] = item
         return {
             "role": "BRANCH_MANAGER",
+            "portal_routes": _staff_portal_routes("BRANCH_MANAGER"),
             "analytics": analytics,
             "revaluation_summary": _get_staff_revaluation_summary(
                 db, inst_id, branch_id=target_br
@@ -965,6 +1086,7 @@ def build_role_context(
                 extra["item_analysis"] = item
             return {
                 "role": role,
+                "portal_routes": _staff_portal_routes(role),
                 "analytics": analytics,
                 "revaluation_summary": _get_staff_revaluation_summary(
                     db, inst_id, branch_id=branch_id
@@ -973,6 +1095,7 @@ def build_role_context(
             }
         return {
             "role": role,
+            "portal_routes": _staff_portal_routes(role),
             "analytics": analytics_service.get_executive_analytics(db, inst_id),
             "revaluation_summary": _get_staff_revaluation_summary(db, inst_id),
             **extra,
