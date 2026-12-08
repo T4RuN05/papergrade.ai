@@ -340,7 +340,7 @@ def _get_scoped_entity_lookup(
         matched_students = [s for _score, s in scored_students[:3]]
         if matched_students:
             profiles = [
-                _get_student_full_profile(db, s.id, query=query, role="BRANCH_MANAGER", include_pii=False)
+                _get_student_full_profile(db, s.id, query=query, role="BRANCH_MANAGER", include_pii=True)
                 for s in matched_students
             ]
             targeted["matched_students"] = profiles
@@ -956,16 +956,6 @@ def build_role_context(
             "role": role,
             "analytics": analytics_service.get_executive_analytics(db, inst_id),
             "revaluation_summary": _get_staff_revaluation_summary(db, inst_id),
-            **extra,
-        }
-
-    if role == "ROOT_ADMIN":
-        extra = _get_scoped_entity_lookup(db, query=query, institute_id=None, branch_id=None)
-        return {
-            "role": "ROOT_ADMIN",
-            "system_snapshot": _get_root_admin_system_snapshot(db, query=query),
-            "analytics": analytics_service.get_executive_analytics(db, inst_id),
-            "revaluation_summary": _get_staff_revaluation_summary(db, institute_id=None),
             **extra,
         }
 
