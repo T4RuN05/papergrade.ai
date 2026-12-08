@@ -338,11 +338,14 @@ def _get_scoped_entity_lookup(
                 scored_students.append((score, s))
         if not scored_students:
             from difflib import SequenceMatcher
+            def _phonetic(s: str) -> str:
+                return s.replace("oo", "u").replace("ee", "i").replace("aa", "a").replace("w", "v")
+
             for s in all_students:
                 name_tokens = (s.full_name or "").lower().split()
                 best = max(
                     (
-                        SequenceMatcher(None, w, tok).ratio()
+                        SequenceMatcher(None, _phonetic(w), _phonetic(tok)).ratio()
                         for w in q_words
                         if len(w) >= 3
                         for tok in name_tokens
