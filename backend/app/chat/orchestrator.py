@@ -227,7 +227,7 @@ def _build_prompt_payload(
         f"ITEM_ANALYSIS:\n{_json_budgeted(ctx.get('item_analysis', {}), 3000, 'item analysis')}\n\n"
         f"SYSTEM_SNAPSHOT:\n{_json_budgeted(ctx.get('system_snapshot', {}), 5000, 'snapshot')}\n\n"
         f"MATCHED_EXAM_RANKINGS:\n{_json_budgeted(ctx.get('matched_exam_rankings', []), 4000, 'exam rankings')}\n\n"
-        f"MATCHED_STUDENTS:\n{_json_budgeted([{'student_profile': s.get('student_profile'), 'published_results_count': s.get('published_results_count'), 'pending_results_count': s.get('pending_results_count'), 'recent_published_submissions': [_compact_submission(sub, brief=True) for sub in (s.get('recent_published_submissions') or [])[:5]]} if isinstance(s, dict) else s for s in (ctx.get('matched_students') or [])], 12000, 'matched students')}\n\n"
+        f"MATCHED_STUDENTS:\n{_json_budgeted([{'student_profile': s.get('student_profile'), 'published_results_count': s.get('published_results_count'), 'pending_results_count': s.get('pending_results_count'), 'recent_published_submissions': [_compact_submission(sub, brief=True) for sub in (s.get('recent_published_submissions') or [])[:3]]} if isinstance(s, dict) else s for s in (ctx.get('matched_students') or [])], 24000, 'matched students')}\n\n"
         f"MATCHED_BATCH_ROSTERS:\n{_json_budgeted(ctx.get('matched_batch_rosters', []), 3000, 'rosters')}\n\n"
         f"REVALUATION_SUMMARY:\n{_json_budgeted(ctx.get('revaluation_summary', {}), 2000, 'revaluation')}\n\n"
         if role in ("ROOT_ADMIN", "INSTITUTE_DIRECTOR", "BRANCH_MANAGER")
