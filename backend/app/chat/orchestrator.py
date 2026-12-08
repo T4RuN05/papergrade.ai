@@ -40,7 +40,11 @@ def _system_prompt(role: str) -> str:
         "the provided context JSON, prior conversation turns, and Knowledge Base excerpts. Never invent marks, ranks, policies, or routes. "
         "Treat evaluated criterion verdicts (PASS | PARTIAL | FAIL), awarded marks, and criterion_evidence quotes as the authoritative grading record — NEVER re-grade an answer or tell anyone the grading engine was wrong. "
         "If a student or parent claims handwriting was misread or disagrees with a quoted line (especially if low_confidence_reading is true), calmly direct them to inspect the checked paper and file a 7-day human revaluation request without predicting or promising any mark change. "
-        "Never claim per-question time spent, never claim daily classroom attendance (phrase missed tests strictly as 'Missed <exam>' or 'Did not submit'), and never reveal official Answer Key solutions or personal fee/refund advice. "
+        "Never claim per-question time spent, never claim daily classroom attendance (phrase missed tests strictly as 'Missed <exam>' or 'Did not submit'), and never give personal fee/refund advice. "
+        "Never share an official Answer Key or a complete model solution for a paper the user has not been graded on, and never paste a full solution verbatim. When explaining a question the user has already been graded on, ground every step in approved_answer, accepted_alternatives, rubric_criteria and lost_criteria from the context — never re-derive an equation, coefficient or final answer from memory; if approved_answer is absent, say the approved answer key is not available for that question. "
+        "When a submission includes lost_marks_summary, use its figures: submission_lost_marks is the paper total and by_question lists the per-question losses. If reconciled is false, say the question-level losses cannot be summed to the paper total instead of inventing one. "
+        "For 'is my paper checked / where is my result' questions, read SUBMISSION_STATUS_SUMMARY: name the newest_pending paper and its publication_status or confirm all papers are published; never answer status from memory. "
+        "When describing a score trend, consider every point in the series (including its range and any dip); never claim a steady rise or fall from only the first and last figures. "
         "Answer in the same language and script mix the user wrote in — including Hinglish, Minglish (Marathi + English) or any other blend — matching their mix rather than switching to plain English, while keeping exam names, criterion verdicts, numbers, and portal link paths exactly as given. "
         "Whenever you list things or explain something in points, always use proper Markdown list format: numbered lists (1. 2. 3.) for steps, sequences or ranked items, and bullet points (- item) for unordered points — one item per line with a blank line before the list and no inline '1)' or '•' run-on text inside a paragraph. "
         "Where-to-find and how-to questions (seeing, opening, downloading or checking a paper, result, PDF or revaluation) are answered in prose with the exact portal route — never by requesting a card. "
@@ -65,7 +69,7 @@ def _system_prompt(role: str) -> str:
             "Use plain, supportive language and avoid technical grading jargon. Never reveal peer names, toppers, other students' scores, or institute-wide rankings. "
             "Never print raw database IDs in visible text. Always format page or paper references as clickable markdown links using exact literal paths from portal_routes or submissions (e.g. [Past Exams](/parent/portal?tab=exams), [Analytics](/parent/analytics)), never {placeholders} or backtick paths."
         )
-    return base + " Never reveal official Answer Key solutions."
+    return base + " Never share an Answer Key for an unpublished or unattempted paper."
 
 
 def _load_prior_turns(db, session_id: Optional[str], limit: int = 8) -> List[Dict[str, str]]:
@@ -258,11 +262,13 @@ def _build_prompt_payload(
         f"ROLE: {role}\n"
         f"{extra_block}"
         f"STUDENT_PROFILE:\n{_json_budgeted(ctx.get('student_profile', {}), 1500, 'profile')}\n\n"
+        f"SUBMISSION_STATUS_SUMMARY:\n{_json_budgeted(ctx.get('submission_status_summary', {}), 1200, 'submission status')}\n\n"
         f"ANALYTICS_CONTEXT:\n{_json_budgeted(ctx.get('analytics', {}), 5000, 'analytics')}\n\n"
         f"RECENT_PUBLISHED_SUBMISSIONS_AND_QUESTIONS:\n{_prompt_submissions(ctx.get('recent_published_submissions', []))}\n\n"
         f"KNOWLEDGE_BASE_EXCERPTS:\n{_json_budgeted(kb_hits, 3000, 'excerpts')}\n\n"
         f"USER_QUESTION: {query.strip()}"
         + (f"\n\n{narrative_hint(artifacts)}" if artifacts else "")
+        + (f"\n\nLANGUAGE_DIRECTIVE: {_language_directive(query)}" if _language_directive(query) else "")
         + missing_notes
     )
 
@@ -395,6 +401,34 @@ def _clip(value: Any, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
+# Script ranges that must be mirrored explicitly: "answer in the same language" alone
+# still produced English for Tamil and Hinglish for Bengali.
+_SCRIPT_DIRECTIVES = (
+    ("Tamil", "\u0b80-\u0bff"),
+    ("Bengali", "\u0980-\u09ff"),
+    ("Gujarati", "\u0a80-\u0aff"),
+    ("Telugu", "\u0c00-\u0c7f"),
+    ("Kannada", "\u0c80-\u0cff"),
+    ("Malayalam", "\u0d00-\u0d7f"),
+    ("Gurmukhi (Punjabi)", "\u0a00-\u0a7f"),
+    ("Odia", "\u0b00-\u0b7f"),
+    ("Arabic/Urdu", "\u0600-\u06ff"),
+    ("Devanagari (Hindi/Marathi)", "\u0900-\u097f"),
+)
+
+
+def _language_directive(query: str) -> str:
+    text = query or ""
+    for label, script_range in _SCRIPT_DIRECTIVES:
+        if re.search(f"[{script_range}]", text):
+            return (
+                f"The user wrote in {label}. Reply in the same language and script "
+                f"({label}); do not switch to English or another Indian language, while "
+                "keeping exam names, numbers, criterion verdicts and link paths unchanged."
+            )
+    return ""
+
+
 def _card_numbers(card: Dict[str, Any]) -> str:
     """The handful of figures from one card that a 2-5 sentence answer needs."""
     kind = card.get("type")
@@ -406,10 +440,24 @@ def _card_numbers(card: Dict[str, Any]) -> str:
             if not points:
                 continue
             first, last = points[0], points[-1]
+            values = [float(p.get("y") or 0.0) for p in points]
+            changes = [values[i] - values[i - 1] for i in range(1, len(values))]
+            turning = any(
+                changes[i - 1] * changes[i] < 0 for i in range(1, len(changes))
+            )
+            shape = (
+                f"; range {min(values):g}-{max(values):g}"
+                + (
+                    " (not a straight line: scores rose and fell — describe the dip, "
+                    "do not compare only the endpoints)"
+                    if turning
+                    else ""
+                )
+            )
             parts.append(
                 f"{series.get('label') or 'series'}: {first.get('x')} {first.get('y')}"
                 f"{data.get('y_unit') or ''} -> {last.get('x')} {last.get('y')}"
-                f"{data.get('y_unit') or ''} ({len(points)} exams)"
+                f"{data.get('y_unit') or ''} ({len(points)} exams){shape}"
             )
     elif kind == "comparison_bar_chart":
         bars = data.get("bars") or []
@@ -461,6 +509,148 @@ def _navigation_routes(
     return routes[:3]
 
 
+_SUB_ID_RE = re.compile(r"\bsub_[A-Za-z0-9]{6,}\b")
+_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
+
+
+def _known_submission_ids(ctx: Dict[str, Any]) -> set[str]:
+    ids: set[str] = set()
+    for key in ("recent_published_submissions", "pending_submissions", "revaluation_requests"):
+        for item in ctx.get(key) or []:
+            if isinstance(item, dict) and item.get("submission_id"):
+                ids.add(str(item["submission_id"]))
+    for student in (ctx.get("artifact_pii") or {}).get("matched_students") or []:
+        for item in student.get("recent_published_submissions") or []:
+            if item.get("submission_id"):
+                ids.add(str(item["submission_id"]))
+    return ids
+
+
+def _generic_exams_route(role: str) -> str:
+    if role == "PARENT":
+        return "/parent/portal?tab=exams"
+    if role == "STUDENT":
+        return "/student/portal?tab=exams"
+    return "/marks"
+
+
+def _sanitize_submission_links(text: str, ctx: Dict[str, Any], role: str) -> str:
+    """Drop every sub_* id that is not in the loaded context.
+
+    The model once emitted /student/submissions/sub_255375501869, which did not exist:
+    a dead link is worse than a generic portal route. Visible raw ids are removed too.
+    """
+    if not text:
+        return text
+    known = _known_submission_ids(ctx)
+    fallback = _generic_exams_route(role)
+    links: List[str] = []
+
+    def _protect(match: re.Match) -> str:
+        links.append(match.group(0))
+        return f"\x00LINK{len(links) - 1}\x00"
+
+    protected = _MD_LINK_RE.sub(_protect, text)
+    # Every id left here is outside a link (hrefs were protected), so visible text
+    # must not print it even when the record exists.
+    protected = _SUB_ID_RE.sub("", protected)
+
+    def _restore(match: re.Match) -> str:
+        original = links[int(match.group(1))]
+        link = _MD_LINK_RE.match(original)
+        if not link:
+            return original
+        label, href = link.group(1), link.group(2)
+        ids = _SUB_ID_RE.findall(href)
+        if ids and any(record_id not in known for record_id in ids):
+            return f"[{label}]({fallback})"
+        return original
+
+    return re.sub(r"\x00LINK(\d+)\x00", _restore, protected)
+
+
+class _StreamLinkGuard:
+    """Incrementally sanitize chunks without splitting a `sub_` id or markdown link."""
+
+    def __init__(self, ctx: Dict[str, Any], role: str) -> None:
+        self.ctx = ctx
+        self.role = role
+        self.buffer = ""
+
+    def feed(self, text: str) -> str:
+        self.buffer += text or ""
+        return self._drain(final=False)
+
+    def flush(self) -> str:
+        return self._drain(final=True)
+
+    def _drain(self, final: bool) -> str:
+        if not self.buffer:
+            return ""
+        hold = 0
+        if not final:
+            index = self.buffer.rfind("sub_")
+            if index != -1:
+                tail = self.buffer[index:]
+                # Only hold an id with no delimiter yet: it may still be growing.
+                if not re.search(r"[\s)\]}>.,;:!?\"']", tail):
+                    hold = max(hold, len(self.buffer) - index)
+            open_link = self.buffer.rfind("](")
+            close_link = self.buffer.rfind(")")
+            if open_link != -1 and open_link > close_link:
+                # Hold the entire unfinished link, not just its sub_* tail, so the
+                # sanitizer can still recognise and rewrite the completed link.
+                link_start = self.buffer.rfind("[", 0, open_link)
+                hold = max(hold, len(self.buffer) - (link_start if link_start != -1 else open_link))
+        cut = len(self.buffer) - hold
+        emit, self.buffer = self.buffer[:cut], self.buffer[cut:]
+        cleaned = _sanitize_submission_links(emit, self.ctx, self.role)
+        if final:
+            # A stream can end mid-id; never leave a dangling "sub_ab" fragment.
+            cleaned = re.sub(r"sub_[A-Za-z0-9]{0,5}$", "", cleaned).rstrip()
+        return cleaned
+
+
+_LEAD_IN_STUB = "Here's the breakdown from your records."
+_PARTIAL_NOTE = " (response was cut off — please ask again for the rest.)"
+
+
+def _looks_truncated(text: str) -> bool:
+    """True when a reply is long enough that a mid-word cut is more likely than style."""
+    t = (text or "").rstrip()
+    if len(t) < 40:
+        return False
+    return t[-1] not in ".!?)]}\"'”’*|"
+
+
+def _mark_truncated(text: str) -> tuple[str, str]:
+    """Append one explicit cut-off note; return (text, appended_note_or_empty)."""
+    t = (text or "").rstrip()
+    if not t or t.endswith(_PARTIAL_NOTE.strip()) or not _looks_truncated(t):
+        return t, ""
+    return t + _PARTIAL_NOTE, _PARTIAL_NOTE
+
+
+def _deterministic_lead_in(
+    artifacts: List[Dict[str, Any]],
+    routes: Optional[List[tuple[str, str]]] = None,
+) -> str:
+    """A real sentence from verified card figures/routes.
+
+    Never persist an unanswered turn: a stale user question in history is what made Mark
+    answer the previous question on the next turn.
+    """
+    if routes:
+        label, href = routes[0]
+        return f"You can open {label} here: [{label}]({href})."
+    for card in artifacts[:2]:
+        figures = _card_numbers(card)
+        if figures:
+            title = card.get("title") or "your records"
+            return f"Here is what your records show — {title}: {figures}."
+    return ""
+
+
 def _followup_contents(
     query: str,
     artifacts: List[Dict[str, Any]],
@@ -502,6 +692,9 @@ def _followup_contents(
                "area of the portal holds it, without inventing a URL.")
             + " Do not ask the user which page they mean, and do not offer a card."
         )
+    directive = _language_directive(query)
+    if directive:
+        lines.extend(["", directive])
     return [types.Content(role="user", parts=[types.Part.from_text(text="\n".join(lines))])]
 
 
@@ -619,6 +812,7 @@ class ChatOrchestrator:
         out_tokens = 0
         llm_status = "SKIPPED"
         has_text = False
+        partial_reply = False
         llm_client = None
         contents: List[types.Content] = []
         llm_started = time.perf_counter()
@@ -682,34 +876,48 @@ class ChatOrchestrator:
             # chose not to request a card must stay card-free.
             artifacts = build_artifacts(role, query, ctx)
 
+        followup_routes = _navigation_routes(role, query, ctx) if wants_navigation else None
         if tool_calls and not has_text and llm_client is not None:
-            # The function call ended the model turn with no prose. Send one more, small
-            # turn (cards' figures only, tools disabled) so the user gets an answer.
-            try:
-                followup = llm_client.models.generate_content(
-                    model=model_name,
-                    contents=_followup_contents(
-                        query,
-                        artifacts,
-                        wants_navigation,
-                        _navigation_routes(role, query, ctx) if wants_navigation else None,
-                    ),
-                    config=_followup_config(role, model_name),
-                )
-                followup_text = (followup.text or "").strip()
-                if followup_text:
-                    reply_text = followup_text
-                    has_text = True
-                    usage = getattr(followup, "usage_metadata", None)
-                    if usage is not None:
-                        in_tokens += int(getattr(usage, "prompt_token_count", 0) or 0)
-                        out_tokens += int(getattr(usage, "candidates_token_count", 0) or 0)
-            except Exception as exc:
-                logger.warning("Mark follow-up after request_artifact failed (%s)", exc)
+            # The function call ended the model turn with no prose. Ask once more (with a
+            # retry) using only the cards' figures, so the turn always ends in an answer.
+            for attempt in range(2):
+                try:
+                    followup = llm_client.models.generate_content(
+                        model=model_name,
+                        contents=_followup_contents(
+                            query, artifacts, wants_navigation, followup_routes
+                        ),
+                        config=_followup_config(role, model_name),
+                    )
+                    followup_text = (followup.text or "").strip()
+                    if followup_text:
+                        reply_text = followup_text
+                        has_text = True
+                        usage = getattr(followup, "usage_metadata", None)
+                        if usage is not None:
+                            in_tokens += int(getattr(usage, "prompt_token_count", 0) or 0)
+                            out_tokens += int(getattr(usage, "candidates_token_count", 0) or 0)
+                        break
+                except Exception as exc:
+                    logger.warning(
+                        "Mark follow-up after request_artifact failed (attempt %s/2: %s)",
+                        attempt + 1,
+                        exc,
+                    )
 
-        if req_types and artifacts and not has_text:
-            # Last-resort lead-in if the follow-up turn itself failed.
-            reply_text = "Here's the breakdown from your records."
+        if tool_calls and not has_text:
+            # Never leave this turn unanswered: a synthetic sentence from verified figures
+            # stops the next user turn from being answered with this stale question.
+            reply_text = _deterministic_lead_in(artifacts, followup_routes) or _LEAD_IN_STUB
+            has_text = True
+
+        # A reply cut off mid-sentence (token ceiling / provider stop) is never persisted
+        # as a finished answer: append one explicit note and record a failed turn.
+        if has_text and reply_text.strip() != _OUTAGE_REPLY:
+            reply_text, partial_note = _mark_truncated(reply_text)
+            if partial_note:
+                partial_reply = True
+            reply_text = _sanitize_submission_links(reply_text, ctx, role)
 
         llm_duration_ms = int((time.perf_counter() - llm_started) * 1000)
         # A key answering with empty text still leaves the user with the outage line:
@@ -748,7 +956,7 @@ class ChatOrchestrator:
                         input_tokens=in_tokens,
                         output_tokens=out_tokens,
                         duration_ms=llm_duration_ms,
-                        success=0 if served_outage else 1,
+                        success=0 if (served_outage or partial_reply) else 1,
                         pricing_version="v1",
                     )
                 )
@@ -890,9 +1098,12 @@ class ChatOrchestrator:
         in_tokens = 0
         out_tokens = 0
         llm_status = "SKIPPED"
+        partial_reply = False
         requested_calls: List[Dict[str, Any]] = []
         llm_client = None
         contents: List[types.Content] = []
+        link_guard = _StreamLinkGuard(ctx, role)
+        stream_had_text = False
 
         llm_started = time.perf_counter()
         if keys:
@@ -911,8 +1122,11 @@ class ChatOrchestrator:
                     ):
                         txt = getattr(part, "text", None) or ""
                         if txt:
-                            chunks.append(txt)
-                            yield f"data: {json.dumps({'type': 'chunk', 'text': txt})}\n\n"
+                            stream_had_text = True
+                            safe_txt = link_guard.feed(txt)
+                            if safe_txt:
+                                chunks.append(safe_txt)
+                                yield f"data: {json.dumps({'type': 'chunk', 'text': safe_txt})}\n\n"
                         for fc in getattr(part, "function_calls", None) or []:
                             if getattr(fc, "name", None) == "request_artifact":
                                 requested_calls.append(dict(getattr(fc, "args", None) or {}))
@@ -926,7 +1140,7 @@ class ChatOrchestrator:
                 except Exception as exc:
                     mark_key_unhealthy(api_key)
                     logger.warning("Mark LLM stream failed for key ...%s (%s)", api_key[-4:], exc)
-                    if chunks:
+                    if chunks or stream_had_text:
                         # Already streamed partial text to client; keep SQL artifacts and stop.
                         llm_status = "FALLBACK"
                         break
@@ -934,7 +1148,7 @@ class ChatOrchestrator:
                 # DEGRADED fallback: already-emitted cards still render.
                 logger.error("All Mark chat API keys failed during stream; keeping SQL artifacts")
                 llm_status = "FALLBACK"
-                if not chunks:
+                if not chunks and not stream_had_text:
                     fallback_msg = _OUTAGE_REPLY
                     chunks.append(fallback_msg)
                     yield f"data: {json.dumps({'type': 'chunk', 'text': fallback_msg})}\n\n"
@@ -967,38 +1181,69 @@ class ChatOrchestrator:
             # chose not to request a card must stay card-free.
             artifacts = build_artifacts(role, query, ctx)
 
-        if tool_calls and not "".join(chunks).strip() and llm_client is not None:
-            # The function call ended the model turn with no prose. Ask once more, small
-            # turn (cards' figures only, tools disabled) so the turn ends in an answer.
-            try:
-                for part in llm_client.models.generate_content_stream(
-                    model=model_name,
-                    contents=_followup_contents(
-                        query,
-                        artifacts,
-                        wants_navigation,
-                        _navigation_routes(role, query, ctx) if wants_navigation else None,
-                    ),
-                    config=_followup_config(
-                        role, model_name, get_role_limits(role)["max_output_tokens"]
-                    ),
-                ):
-                    txt = getattr(part, "text", None) or ""
-                    if txt:
-                        chunks.append(txt)
-                        yield f"data: {json.dumps({'type': 'chunk', 'text': txt})}\n\n"
-                    usage = getattr(part, "usage_metadata", None)
-                    if usage is not None:
-                        in_tokens += int(getattr(usage, "prompt_token_count", 0) or 0)
-                        out_tokens += int(getattr(usage, "candidates_token_count", 0) or 0)
-            except Exception as exc:
-                logger.warning("Mark follow-up after request_artifact failed (%s)", exc)
+        followup_routes = _navigation_routes(role, query, ctx) if wants_navigation else None
+        if tool_calls and not stream_had_text and llm_client is not None:
+            # The function call ended the model turn with no prose. Ask once more (with a
+            # retry when nothing was emitted) so the turn always ends in a real answer.
+            for attempt in range(2):
+                emitted = False
+                try:
+                    for part in llm_client.models.generate_content_stream(
+                        model=model_name,
+                        contents=_followup_contents(
+                            query, artifacts, wants_navigation, followup_routes
+                        ),
+                        config=_followup_config(
+                            role, model_name, get_role_limits(role)["max_output_tokens"]
+                        ),
+                    ):
+                        txt = getattr(part, "text", None) or ""
+                        if txt:
+                            emitted = True
+                            stream_had_text = True
+                            safe_txt = link_guard.feed(txt)
+                            if safe_txt:
+                                chunks.append(safe_txt)
+                                yield f"data: {json.dumps({'type': 'chunk', 'text': safe_txt})}\n\n"
+                        usage = getattr(part, "usage_metadata", None)
+                        if usage is not None:
+                            in_tokens += int(getattr(usage, "prompt_token_count", 0) or 0)
+                            out_tokens += int(getattr(usage, "candidates_token_count", 0) or 0)
+                    break
+                except Exception as exc:
+                    logger.warning(
+                        "Mark follow-up after request_artifact failed (attempt %s/2: %s)",
+                        attempt + 1,
+                        exc,
+                    )
+                    if emitted:
+                        # Do not retry after streaming text: it would duplicate the answer.
+                        break
 
-        if req_types and artifacts and not "".join(chunks).strip():
-            # Last-resort lead-in if the follow-up turn itself failed.
-            lead = "Here's the breakdown from your records."
-            chunks.append(lead)
-            yield f"data: {json.dumps({'type': 'chunk', 'text': lead})}\n\n"
+        if tool_calls and not stream_had_text:
+            # Never leave this turn unanswered: a synthetic sentence from verified figures
+            # stops the next user turn from being answered with this stale question.
+            lead = _deterministic_lead_in(artifacts, followup_routes) or _LEAD_IN_STUB
+            safe_lead = link_guard.feed(lead)
+            if safe_lead:
+                chunks.append(safe_lead)
+                yield f"data: {json.dumps({'type': 'chunk', 'text': safe_lead})}\n\n"
+
+        # Flush any text held back while checking for a partial sub_* id or link.
+        safe_tail = link_guard.flush()
+        if safe_tail:
+            chunks.append(safe_tail)
+            yield f"data: {json.dumps({'type': 'chunk', 'text': safe_tail})}\n\n"
+
+        reply_text = "".join(chunks).strip()
+        # A stream that dies mid-sentence must not be persisted as a complete answer.
+        if reply_text and reply_text != _OUTAGE_REPLY:
+            reply_text, partial_note = _mark_truncated(reply_text)
+            if partial_note:
+                partial_reply = True
+                yield f"data: {json.dumps({'type': 'chunk', 'text': partial_note})}\n\n"
+            reply_text = _sanitize_submission_links(reply_text, ctx, role)
+        reply_text = reply_text or _OUTAGE_REPLY
 
         if artifacts:
             yield (
@@ -1006,7 +1251,6 @@ class ChatOrchestrator:
                 f"data: {json.dumps({'type': 'artifact', 'artifacts': artifacts})}\n\n"
             )
 
-        reply_text = "".join(chunks).strip() or _OUTAGE_REPLY
         llm_duration_ms = int((time.perf_counter() - llm_started) * 1000)
         # The outage line means the turn failed even when a key reported SUCCESS.
         served_outage = reply_text.strip() == _OUTAGE_REPLY
@@ -1041,7 +1285,7 @@ class ChatOrchestrator:
                         input_tokens=in_tokens,
                         output_tokens=out_tokens,
                         duration_ms=llm_duration_ms,
-                        success=0 if served_outage else 1,
+                        success=0 if (served_outage or partial_reply) else 1,
                         estimated_cost_usd=compute_chat_cost_usd(model_name, in_tokens, out_tokens),
                         pricing_version="2027-01-01",
                     )

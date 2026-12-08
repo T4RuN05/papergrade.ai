@@ -304,11 +304,38 @@ _AUTOPSY_TONES = {
 }
 
 
+def _trend_shape(values: List[float]) -> Dict[str, Any]:
+    """First/last alone hid a 12-point dip inside a 6-exam band."""
+    if not values:
+        return {}
+    changes = [values[i] - values[i - 1] for i in range(1, len(values))]
+    turning = any(
+        changes[i - 1] * changes[i] < 0 for i in range(1, len(changes))
+    )
+    return {
+        "first": round(values[0], 1),
+        "last": round(values[-1], 1),
+        "min": round(min(values), 1),
+        "max": round(max(values), 1),
+        "range": round(max(values) - min(values), 1),
+        "non_monotonic": turning,
+    }
+
+
 def _student_trend(traj: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     points = [t for t in traj if t.get("percentage") is not None]
     if len(points) < 2:
         return None
     points = points[-6:]
+    values = [_num(p.get("percentage")) for p in points]
+    shape = _trend_shape(values)
+    caveat = None
+    if shape.get("non_monotonic"):
+        caveat = (
+            f"Scores ranged {shape['min']:g}%–{shape['max']:g}% (a {shape['range']:g}-point "
+            "spread) and did not move in one direction; never describe the trend from the "
+            "first and last points alone."
+        )
     return _card(
         "trend_line_chart",
         "Your score trend",
@@ -324,7 +351,11 @@ def _student_trend(traj: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
                 )
             ],
         ),
-        subtitle=f"{len(points)} most recent published exams",
+        subtitle=(
+            f"{len(points)} most recent published exams • "
+            f"range {shape['min']:g}%–{shape['max']:g}%"
+        ),
+        meta=ArtifactMeta(source="snapshot", caveat=caveat),
     )
 
 
@@ -583,18 +614,30 @@ def _parent_trend(ctx: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     if bench_points:
         series.append(TrendSeries(key="benchmark", label="Batch Avg", variant="benchmark", points=bench_points))
 
+    shape = _trend_shape([_num(t.get("percentage")) for t in traj])
     subtitle = "Latest published exams"
     if bench_points:
         subtitle += " • Batch benchmark shown where n ≥ 10"
-    caveat = None
+    if shape:
+        subtitle += f" • range {shape['min']:g}%–{shape['max']:g}%"
+    caveats: List[str] = []
+    if shape.get("non_monotonic"):
+        caveats.append(
+            f"Scores ranged {shape['min']:g}%–{shape['max']:g}% (a {shape['range']:g}-point "
+            "spread) and did not move in one direction; never describe the trend from the "
+            "first and last points alone."
+        )
     if skewed:
-        caveat = "Batch mean and median differ by more than 3 points, so the benchmark may hide a skewed score spread."
+        caveats.append(
+            "Batch mean and median differ by more than 3 points, so the benchmark may hide "
+            "a skewed score spread."
+        )
     return _card(
         "trend_line_chart",
         "Progress over time",
         TrendData(x_label="Exam", y_unit="%", series=series),
         subtitle=subtitle,
-        meta=ArtifactMeta(source="snapshot", caveat=caveat),
+        meta=ArtifactMeta(source="snapshot", caveat=" ".join(caveats) or None),
     )
 
 

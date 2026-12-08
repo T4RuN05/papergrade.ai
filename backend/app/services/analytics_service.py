@@ -516,6 +516,14 @@ def get_branch_analytics(
     batch_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Layer 1 branch manager analytics: score bands, at-risk radar, integrity KPIs."""
+    # The display list stays capped, but the count must be the true number of
+    # published exams: counting a .limit(10) list reported 10 for a branch with 14.
+    published_exams_count = db.scalar(
+        select(func.count(Exam.id))
+        .where(Exam.institute_id == institute_id)
+        .where(Exam.branch_id == branch_id)
+        .where(Exam.is_published == 1)
+    ) or 0
     exams = db.scalars(
         select(Exam)
         .where(Exam.institute_id == institute_id)
@@ -611,7 +619,7 @@ def get_branch_analytics(
 
     payload = {
         "branch_id": branch_id,
-        "published_exams_count": len(exams),
+        "published_exams_count": int(published_exams_count),
         "latest_exam": {
             "exam_id": exams[0].id,
             "title": exams[0].title,

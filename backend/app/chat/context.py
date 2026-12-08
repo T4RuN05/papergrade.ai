@@ -1,9 +1,10 @@
 """Role Context Adapters for Multi-Role RAG Assistant (Consumes Layer 1 Analytics)."""
 
+import difflib
 import json
 import re
 from typing import Any, Dict, List, Optional
-from sqlalchemy import desc, select
+from sqlalchemy import desc, func, select
 from sqlalchemy.orm import Session
 
 from backend.app.db.models import (
@@ -27,6 +28,50 @@ from backend.app.db.models import (
 )
 from backend.app.services import analytics_service
 from backend.app.services.retention_service import RetentionService
+
+
+# Entity lookup is typo tolerant, but only for name-like tokens: Hinglish/English
+# question words must never be mistaken for a student's name.
+_ENTITY_STOPWORDS = {
+    "the", "and", "for", "with", "this", "that", "from", "have", "has", "had",
+    "what", "when", "where", "which", "who", "whom", "whose", "why", "how",
+    "marks", "mark", "score", "scores", "grade", "grades", "result", "results",
+    "last", "time", "times", "latest", "recent", "exam", "exams", "test", "tests",
+    "paper", "papers", "subject", "subjects", "chapter", "chapters",
+    "branch", "batch", "student", "students", "teacher", "class",
+    "average", "mean", "median", "total", "percentage", "percent", "rank",
+    "show", "tell", "give", "list", "compare", "analysis", "report",
+    "kitne", "kaun", "kaise", "kya", "kyu", "hai", "hain", "tha", "thi",
+    "bata", "batao", "dikhao", "karo", "kar", "ke", "ka", "ki", "me", "mein",
+    "nahi", "nhi", "aur", "par", "se", "ko", "mera", "meri", "mere",
+    "please", "about", "record", "records", "details", "status",
+}
+_FUZZY_MIN_RATIO = 0.82
+
+
+def _student_match_score(student: Any, q_lower: str, q_words: List[str]) -> float:
+    """0 when no name-like match; exact roll/substring wins over fuzzy typo matches."""
+    roll = (student.roll_number or "").lower()
+    if roll and roll in q_lower:
+        return 1.0
+    full = (student.full_name or "").lower()
+    if not full:
+        return 0.0
+    tokens = [t for t in re.split(r"[^a-z0-9]+", full) if t]
+    score = 0.0
+    for word in q_words:
+        if len(word) < 3 or word in _ENTITY_STOPWORDS:
+            continue
+        if word in tokens or word in full:
+            score = max(score, 0.99)
+            continue
+        for token in tokens:
+            if abs(len(token) - len(word)) > 2:
+                continue
+            ratio = difflib.SequenceMatcher(None, word, token).ratio()
+            if ratio >= _FUZZY_MIN_RATIO:
+                score = max(score, ratio)
+    return score
 
 
 def _get_student_extras(
@@ -139,9 +184,37 @@ def _get_student_extras(
         ).all()
     )
 
+    status_rows = db.execute(
+        select(Submission.publication_status, func.count(Submission.id))
+        .where(Submission.student_id == student_id)
+        .group_by(Submission.publication_status)
+    ).all()
+    status_counts = {
+        str(status or "").upper(): int(count or 0) for status, count in status_rows
+    }
+    newest_pending = pending_submissions[0] if pending_submissions else None
+    submission_status_summary = {
+        "total_submissions": sum(status_counts.values()),
+        "published": status_counts.get("PUBLISHED", 0),
+        "pending_or_unpublished": sum(
+            count for status, count in status_counts.items() if status != "PUBLISHED"
+        ),
+        "by_publication_status": status_counts,
+        "newest_pending": {
+            "exam_title": newest_pending.get("exam_title"),
+            "publication_status": newest_pending.get("publication_status"),
+            "submission_status": newest_pending.get("submission_status"),
+            "submitted_at": newest_pending.get("submitted_at"),
+            "route": newest_pending.get("route"),
+        }
+        if newest_pending
+        else None,
+    }
+
     return {
         "live_windows": live_windows,
         "pending_submissions": pending_submissions,
+        "submission_status_summary": submission_status_summary,
         "missed_or_upcoming_exams": missed_or_upcoming,
         "revaluation_requests": revaluation_requests,
         "drive_backup_summary": {
@@ -258,11 +331,13 @@ def _get_scoped_entity_lookup(
         elif institute_id:
             stu_stmt = select(Student).join(Batch, Batch.id == Student.batch_id).join(Branch, Branch.id == Batch.branch_id).where(Branch.institute_id == institute_id).limit(200)
         all_students = db.scalars(stu_stmt).all()
-        matched_students = [
-            s for s in all_students
-            if (s.full_name and any(w in s.full_name.lower() for w in q_words))
-            or (s.roll_number and s.roll_number.lower() in q_lower)
-        ][:3]
+        scored_students = []
+        for s in all_students:
+            score = _student_match_score(s, q_lower, q_words)
+            if score > 0:
+                scored_students.append((score, s))
+        scored_students.sort(key=lambda pair: pair[0], reverse=True)
+        matched_students = [s for _score, s in scored_students[:3]]
         if matched_students:
             profiles = [
                 _get_student_full_profile(db, s.id, query=query, role="BRANCH_MANAGER", include_pii=False)
@@ -495,9 +570,92 @@ def _question_payload(
     question_text = str(info.get("question_text") or info.get("title") or "").strip()
     if question_text:
         payload["question_text"] = question_text[:240]
+    # The approved rubric is the only source of truth for explaining a graded
+    # question. Without it the model re-derived a different equation and answer
+    # (k=-6 instead of k=-2) from memory.
+    approved_answer = str(info.get("official_answer") or "").strip()
+    if approved_answer:
+        payload["approved_answer"] = approved_answer[:600]
+    alternatives = [
+        str(a).strip()[:280]
+        for a in (info.get("accepted_alternatives") or [])
+        if str(a).strip()
+    ]
+    if alternatives:
+        payload["accepted_alternatives"] = alternatives[:3]
+    if detail_level in ("CRITERIA", "FULL"):
+        rubric_criteria = [
+            {
+                "description": str(c.get("description") or "")[:160],
+                "marks": c.get("marks"),
+            }
+            for c in (info.get("criteria") or [])
+            if c.get("description")
+        ]
+        if rubric_criteria:
+            payload["rubric_criteria"] = rubric_criteria[:8]
     # The raw transcription stays out of chat by directive: what the student wrote is
     # quoted only through criterion_evidence in lost_criteria.
     return payload
+
+
+def _lost_marks_summary(sub: Submission, answers: List[Answer]) -> Dict[str, Any]:
+    """Deterministic per-question lost marks, reconciled against the paper total.
+
+    Prose that was left to add up loose rows omitted some questions and produced a
+    total that did not match the submission (9 lost vs 8). Compute it once here and
+    flag when the answer maxima do not even add up to the paper's max.
+    """
+    scored = [a for a in answers if not bool(a.is_extra_attempt)]
+    answer_max_total = round(sum(float(a.max_marks or 0.0) for a in scored), 1)
+    submission_max = round(float(sub.max_marks or 0.0), 1)
+    awarded = round(float(sub.total_awarded_marks or 0.0), 1)
+    submission_lost = round(max(0.0, submission_max - awarded), 1)
+
+    rows: List[Dict[str, Any]] = []
+    lost_total = 0.0
+    for a in scored:
+        lost = round(max(0.0, float(a.max_marks or 0.0) - float(a.awarded_marks or 0.0)), 1)
+        if lost <= 0:
+            continue
+        lost_total += lost
+        rows.append(
+            {
+                "question_id": a.question_id,
+                "subquestion_id": a.subquestion_id,
+                "lost_marks": lost,
+                "awarded_marks": round(float(a.awarded_marks or 0.0), 1),
+                "max_marks": round(float(a.max_marks or 0.0), 1),
+                "is_missing": bool(a.is_missing),
+            }
+        )
+    lost_total = round(lost_total, 1)
+    max_matches = abs(answer_max_total - submission_max) <= 0.5
+    lost_matches = abs(lost_total - submission_lost) <= 0.5
+    rows.sort(key=lambda r: r["lost_marks"], reverse=True)
+
+    note = None
+    if not max_matches:
+        note = (
+            f"Per-question maximum marks total {answer_max_total:g}, but the paper's "
+            f"maximum is {submission_max:g}; question-level losses cannot be summed "
+            "to the paper total."
+        )
+    elif not lost_matches:
+        note = (
+            f"Per-question losses total {lost_total:g}, but the paper lost "
+            f"{submission_lost:g}; use the paper total for the overall figure."
+        )
+
+    return {
+        "submission_max_marks": submission_max,
+        "answers_max_total": answer_max_total,
+        "submission_lost_marks": submission_lost,
+        "questions_lost_total": lost_total,
+        "reconciled": bool(max_matches and lost_matches),
+        "integrity_note": note,
+        "by_question": rows,
+    }
 
 
 def _get_student_full_profile(
@@ -512,6 +670,22 @@ def _get_student_full_profile(
         return {}
     batch = db.scalar(select(Batch).where(Batch.id == stu.batch_id)) if stu.batch_id else None
     branch = db.scalar(select(Branch).where(Branch.id == batch.branch_id)) if (batch and batch.branch_id) else None
+
+    # Whether a student exists at all matters as much as their published results:
+    # "not in your records" is wrong for a student whose papers are still awaiting
+    # publication (Aarav Mehta). Count every status, not just PUBLISHED.
+    status_counts = {
+        str(status or "").upper(): int(count or 0)
+        for status, count in db.execute(
+            select(Submission.publication_status, func.count(Submission.id))
+            .where(Submission.student_id == student_id)
+            .group_by(Submission.publication_status)
+        ).all()
+    }
+    published_results_count = status_counts.get("PUBLISHED", 0)
+    pending_results_count = sum(
+        count for status, count in status_counts.items() if status != "PUBLISHED"
+    )
 
     subs = db.execute(
         select(
@@ -623,6 +797,9 @@ def _get_student_full_profile(
             "is_document_purged": bool(sub.is_document_purged or ex_purged),
             "route": f"{sub_prefix}/{sub.id}",
             "questions": questions,
+            "lost_marks_summary": _lost_marks_summary(
+                sub, ans_by_sub.get(sub.id, [])
+            ),
         }
         if rank_info:
             entry["batch_rank"] = rank_info["batch_rank"]
@@ -643,6 +820,8 @@ def _get_student_full_profile(
 
     return {
         "student_profile": profile,
+        "published_results_count": published_results_count,
+        "pending_results_count": pending_results_count,
         "recent_published_submissions": question_details,
     }
 
@@ -729,14 +908,19 @@ def build_role_context(
     if role == "BRANCH_MANAGER":
         target_br = current_user.get("branch_id") or branch_id or ""
         extra = _get_scoped_entity_lookup(db, query=query, institute_id=inst_id, branch_id=target_br)
+        analytics = analytics_service.get_branch_analytics(db, inst_id or "", target_br)
         matched_exams = extra.get("matched_exam_rankings") or []
-        if matched_exams:
-            item = _get_item_analysis_summary(db, matched_exams[0]["exam_id"], matched_exams[0]["title"])
-            if item:
-                extra["item_analysis"] = item
+        # Item analysis must be answerable for "which question was most wrong":
+        # attach the matched exam, or the latest published exam when none matched.
+        item_exam = matched_exams[0] if matched_exams else (analytics.get("latest_exam") or {})
+        item = _get_item_analysis_summary(
+            db, item_exam.get("exam_id"), item_exam.get("title")
+        ) if item_exam.get("exam_id") else None
+        if item:
+            extra["item_analysis"] = item
         return {
             "role": "BRANCH_MANAGER",
-            "analytics": analytics_service.get_branch_analytics(db, inst_id or "", target_br),
+            "analytics": analytics,
             "revaluation_summary": _get_staff_revaluation_summary(
                 db, inst_id, branch_id=target_br
             ),
@@ -751,9 +935,16 @@ def build_role_context(
             if item:
                 extra["item_analysis"] = item
         if branch_id:
+            analytics = analytics_service.get_branch_analytics(db, inst_id or "", branch_id)
+            item_exam = matched_exams[0] if matched_exams else (analytics.get("latest_exam") or {})
+            item = _get_item_analysis_summary(
+                db, item_exam.get("exam_id"), item_exam.get("title")
+            ) if (not extra.get("item_analysis") and item_exam.get("exam_id")) else None
+            if item:
+                extra["item_analysis"] = item
             return {
                 "role": role,
-                "analytics": analytics_service.get_branch_analytics(db, inst_id or "", branch_id),
+                "analytics": analytics,
                 "revaluation_summary": _get_staff_revaluation_summary(
                     db, inst_id, branch_id=branch_id
                 ),
