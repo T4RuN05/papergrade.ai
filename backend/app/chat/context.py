@@ -336,6 +336,22 @@ def _get_scoped_entity_lookup(
             score = _student_match_score(s, q_lower, q_words)
             if score > 0:
                 scored_students.append((score, s))
+        if not scored_students:
+            from difflib import SequenceMatcher
+            for s in all_students:
+                name_tokens = (s.full_name or "").lower().split()
+                best = max(
+                    (
+                        SequenceMatcher(None, w, tok).ratio()
+                        for w in q_words
+                        if len(w) >= 3
+                        for tok in name_tokens
+                        if len(tok) >= 3
+                    ),
+                    default=0.0,
+                )
+                if best >= 0.78:
+                    scored_students.append((best, s))
         scored_students.sort(key=lambda pair: pair[0], reverse=True)
         matched_students = [s for _score, s in scored_students[:3]]
         if matched_students:
