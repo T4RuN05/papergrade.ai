@@ -223,6 +223,8 @@ def _build_prompt_payload(
     # numbers) and must never be serialized into the LLM prompt.
     ctx = {k: v for k, v in ctx.items() if k != "artifact_pii"}
     extra_block = (
+        f"ANALYTICS:\n{_json_budgeted(ctx.get('analytics', {}), 4500, 'analytics')}\n\n"
+        f"ITEM_ANALYSIS:\n{_json_budgeted(ctx.get('item_analysis', {}), 3000, 'item analysis')}\n\n"
         f"SYSTEM_SNAPSHOT:\n{_json_budgeted(ctx.get('system_snapshot', {}), 5000, 'snapshot')}\n\n"
         f"MATCHED_EXAM_RANKINGS:\n{_json_budgeted(ctx.get('matched_exam_rankings', []), 4000, 'exam rankings')}\n\n"
         f"MATCHED_STUDENTS:\n{_json_budgeted(ctx.get('matched_students', []), 4000, 'matched students')}\n\n"
@@ -282,15 +284,24 @@ def _build_gemini_contents(prior_turns: List[Dict[str, str]], prompt: str) -> Li
     return contents
 
 
+_EMPTY_SUB_LINK_RE = re.compile(r"\((/(?:student|parent))/submissions/\)")
+
+
+def _sanitize_empty_submission_links(text: str) -> str:
+    """Fix links where the model stripped sub_... leaving a trailing-slash /submissions/."""
+    return _EMPTY_SUB_LINK_RE.sub(r"(\1/portal?tab=exams)", text)
+
+
 _ARTIFACT_TOOL = types.Tool(
     function_declarations=[
         types.FunctionDeclaration(
             name="request_artifact",
             description=(
                 "Request a verified, server-hydrated visual UI card ONLY when a chart, table, KPI strip, "
-                "brief, or action link genuinely adds clarity (e.g. score trends, exam comparisons, "
-                "question-by-question breakdowns). Do NOT call for greetings, syllabus/textbook questions, "
-                "where-to-find / how-to-open navigation questions, or simple text explanations. "
+                "brief, or action link genuinely adds clarity: use comparison_bar_chart ONLY when comparing "
+                "two or more exams, branches, or subjects; use structured_data_table for question-level "
+                "breakdowns. Do NOT call for greetings, syllabus/textbook questions, "
+                "where-to-find / how-to-open navigation questions, or simple advice. "
                 "After a call, the server attaches the card and asks you once more for a short prose answer; "
                 "the call itself is never the final reply."
             ),
@@ -917,7 +928,7 @@ class ChatOrchestrator:
             reply_text, partial_note = _mark_truncated(reply_text)
             if partial_note:
                 partial_reply = True
-            reply_text = _sanitize_submission_links(reply_text, ctx, role)
+            reply_text = _sanitize_empty_submission_links(_sanitize_submission_links(reply_text, ctx, role))
 
         llm_duration_ms = int((time.perf_counter() - llm_started) * 1000)
         # A key answering with empty text still leaves the user with the outage line:
@@ -1140,10 +1151,11 @@ class ChatOrchestrator:
                 except Exception as exc:
                     mark_key_unhealthy(api_key)
                     logger.warning("Mark LLM stream failed for key ...%s (%s)", api_key[-4:], exc)
-                    if chunks or stream_had_text:
-                        # Already streamed partial text to client; keep SQL artifacts and stop.
+                    if len("".join(chunks)) >= 80 or stream_had_text:
+                        # Already streamed substantial text to client; keep SQL artifacts and stop.
                         llm_status = "FALLBACK"
                         break
+                    chunks.clear()
             else:
                 # DEGRADED fallback: already-emitted cards still render.
                 logger.error("All Mark chat API keys failed during stream; keeping SQL artifacts")
@@ -1242,7 +1254,7 @@ class ChatOrchestrator:
             if partial_note:
                 partial_reply = True
                 yield f"data: {json.dumps({'type': 'chunk', 'text': partial_note})}\n\n"
-            reply_text = _sanitize_submission_links(reply_text, ctx, role)
+            reply_text = _sanitize_empty_submission_links(_sanitize_submission_links(reply_text, ctx, role))
         reply_text = reply_text or _OUTAGE_REPLY
 
         if artifacts:

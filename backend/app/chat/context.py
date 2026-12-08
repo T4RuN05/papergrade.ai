@@ -907,6 +907,8 @@ def build_role_context(
 
     if role == "BRANCH_MANAGER":
         target_br = current_user.get("branch_id") or branch_id or ""
+        if not target_br and uid:
+            target_br = db.scalar(select(User.branch_id).where(User.id == uid)) or ""
         extra = _get_scoped_entity_lookup(db, query=query, institute_id=inst_id, branch_id=target_br)
         analytics = analytics_service.get_branch_analytics(db, inst_id or "", target_br)
         matched_exams = extra.get("matched_exam_rankings") or []
@@ -954,6 +956,16 @@ def build_role_context(
             "role": role,
             "analytics": analytics_service.get_executive_analytics(db, inst_id),
             "revaluation_summary": _get_staff_revaluation_summary(db, inst_id),
+            **extra,
+        }
+
+    if role == "ROOT_ADMIN":
+        extra = _get_scoped_entity_lookup(db, query=query, institute_id=None, branch_id=None)
+        return {
+            "role": "ROOT_ADMIN",
+            "system_snapshot": _get_root_admin_system_snapshot(db, query=query),
+            "analytics": analytics_service.get_executive_analytics(db, inst_id),
+            "revaluation_summary": _get_staff_revaluation_summary(db, institute_id=None),
             **extra,
         }
 
