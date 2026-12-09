@@ -141,7 +141,11 @@ export function AnnotationBoundingBox({
       }}
       onMouseEnter={isDimmed ? undefined : onMouseEnter}
       onMouseLeave={isDimmed ? undefined : onMouseLeave}
-      className={`absolute rounded-xs box-border transition-all duration-150 ${
+      className={`absolute rounded-xs box-border ${
+        isActivelyDragging
+          ? "transition-none will-change-[left,top,width,height]"
+          : "transition-[background-color,border-color,opacity,box-shadow] duration-150"
+      } ${
         isDimmed
           ? "border-zinc-400/50 dark:border-zinc-600/50 bg-zinc-400/5 dark:bg-zinc-800/10 grayscale opacity-30 pointer-events-none border-dashed"
           : isModified

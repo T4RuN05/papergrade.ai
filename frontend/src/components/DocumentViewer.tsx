@@ -754,6 +754,20 @@ export function DocumentViewer({
 
   // Window drag move and up listeners for bounding boxes
   useEffect(() => {
+    let rafId: number | null = null;
+    let pendingPatch: { regionId: string; box: { x: number; y: number; width: number; height: number; page_number: number; isModified: boolean } } | null = null;
+
+    const flushPatch = () => {
+      rafId = null;
+      if (!pendingPatch) return;
+      const { regionId, box } = pendingPatch;
+      pendingPatch = null;
+      setDraftCoords((prev) => ({
+        ...prev,
+        [regionId]: box,
+      }));
+    };
+
     const handlePointerMove = (e: MouseEvent | TouchEvent) => {
       const session = dragSessionRef.current;
       if (!session) return;
@@ -795,9 +809,9 @@ export function DocumentViewer({
         }
       }
 
-      setDraftCoords((prev) => ({
-        ...prev,
-        [session.regionId]: {
+      pendingPatch = {
+        regionId: session.regionId,
+        box: {
           x: Number(nextX.toFixed(4)),
           y: Number(nextY.toFixed(4)),
           width: Number(nextW.toFixed(4)),
@@ -805,10 +819,17 @@ export function DocumentViewer({
           page_number: currentPage,
           isModified: true,
         },
-      }));
+      };
+      if (rafId === null) {
+        rafId = requestAnimationFrame(flushPatch);
+      }
     };
 
     const handlePointerUp = () => {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        flushPatch();
+      }
       dragSessionRef.current = null;
       setActiveDragRegionId(null);
     };
@@ -819,6 +840,7 @@ export function DocumentViewer({
     window.addEventListener("touchend", handlePointerUp);
 
     return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
       window.removeEventListener("mousemove", handlePointerMove);
       window.removeEventListener("mouseup", handlePointerUp);
       window.removeEventListener("touchmove", handlePointerMove);
