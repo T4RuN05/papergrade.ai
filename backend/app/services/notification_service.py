@@ -787,6 +787,52 @@ def notify_branch_managers(
     return len(uids)
 
 
+def notify_institute_directors(
+    cursor,
+    institute_id: Optional[str],
+    notif_type: str,
+    title: str,
+    message: str,
+    link_url: Optional[str] = None,
+    exclude_user_id: Optional[str] = None,
+) -> int:
+    """Dispatch notifications to all active Institute Directors for an institute."""
+    if not institute_id:
+        return 0
+    if _is_prod_c25_scope_in_test(cursor, institute_id=institute_id):
+        logger.warning("Blocked test-mode institute director notification targeting production CATCH 25.")
+        return 0
+    if _is_test_institute_scope(cursor, institute_id=institute_id):
+        logger.info("Suppressed TEST INSTITUTE director notification during the batch pilot.")
+        return 0
+    now = get_iso_now()
+    if isinstance(cursor, Session):
+        stmt = select(User.id).where(
+            User.role == "INSTITUTE_DIRECTOR",
+            User.institute_id == institute_id,
+            User.is_active == 1,
+        )
+        uids = _filter_non_c25_users_in_test(
+            cursor, [uid for uid in cursor.scalars(stmt).all() if uid and uid != exclude_user_id]
+        )
+        if not uids:
+            return 0
+        for uid in uids:
+            cursor.add(Notification(
+                id=f"notif_{uuid.uuid4().hex[:12]}",
+                user_id=uid,
+                type=notif_type,
+                title=title,
+                message=message,
+                link_url=link_url,
+                is_read=0,
+                created_at=now,
+            ))
+        dispatch_webpush_for_users(uids, title, message, link_url)
+        return len(uids)
+    return 0
+
+
 def notify_root_admins(
     cursor,
     notif_type: str,
@@ -1222,6 +1268,19 @@ def background_dispatch_results_published(
                     message=f"Branch '{branch_name}' published results for '{exam_title}' ({published_subs_count} papers).",
                     link_url=f"/exams/{exam_id}",
                     exclude_user_id=publisher_id
+                )
+
+            # Notify Institute Directors (single exam-level notification across the institute)
+            exam_inst_id = session.scalar(select(Exam.institute_id).where(Exam.id == exam_id))
+            if exam_inst_id:
+                notify_institute_directors(
+                    cursor=session,
+                    institute_id=exam_inst_id,
+                    notif_type="RESULT_PUBLISHED",
+                    title="Exam Results Published",
+                    message=f"Results for '{exam_title}' ({branch_name}) have been published ({published_subs_count} papers).",
+                    link_url=f"/exams/{exam_id}",
+                    exclude_user_id=publisher_id,
                 )
     except Exception as e:
         logger.error(f"Failed in background_dispatch_results_published: {e}", exc_info=True)

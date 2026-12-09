@@ -432,8 +432,8 @@ _ARTIFACT_TOOL = types.Tool(
                 "brief, or action link genuinely adds clarity: use comparison_bar_chart ONLY when comparing "
                 "two or more exams, batches, branches, or subjects, or when the user explicitly asks to see a "
                 "chart/graph of score-band or category counts; use structured_data_table for question-level "
-                "breakdowns. Do NOT call for greetings, syllabus/textbook questions, "
-                "where-to-find / how-to-open navigation questions, or simple advice. "
+                "breakdowns, at-risk student tables, pending queues, or exam lists. Do NOT call for greetings, "
+                "syllabus/textbook questions, where-to-find / how-to-open navigation questions, or simple advice. "
                 "After a call, the server attaches the card and asks you once more for a short prose answer; "
                 "the call itself is never the final reply."
             ),

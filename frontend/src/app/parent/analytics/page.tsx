@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useMemo } from "react";
-import { Target } from "lucide-react";
 import {
   useAiOverview,
   useParentAnalytics,
@@ -11,17 +10,18 @@ import {
 import {
   AnimatedNumber,
   FeatureCard,
-  MathText,
   NumberFlowGroup,
   PageBackBar,
   Skeleton,
 } from "@/components/ui";
 import { StudentMarksTrajectory } from "@/components/student/StudentMarksTrajectory";
 import { AiBriefingCard } from "@/components/analytics/AiBriefingCard";
+import {
+  LostMarksAutopsyCard,
+  TopRecoveryOpportunitiesCard,
+} from "@/components/analytics/LostMarksAutopsyCard";
 
 export default function ParentAnalyticsPage() {
-  // The linked child comes from ?student_id; the parent portal passes it explicitly so
-  // the page renders the child the parent was viewing rather than the default one.
   const requestedSid = useMemo(() => {
     if (typeof window === "undefined") return undefined;
     return new URLSearchParams(window.location.search).get("student_id") || undefined;
@@ -47,16 +47,6 @@ export default function ParentAnalyticsPage() {
     portalQuery.isPending ||
     pastQuery.isPending ||
     (Boolean(activeId) && analyticsQuery.isPending);
-
-  const autopsyRows = useMemo(() => {
-    const rows: Array<{ bucket: string; lost_marks: number }> = data?.lost_marks_autopsy || [];
-    const maxLost = Math.max(1, ...rows.map((r) => Number(r.lost_marks) || 0));
-    return rows.map((r) => ({
-      ...r,
-      lost_marks: Number(r.lost_marks) || 0,
-      pct: Math.round(((Number(r.lost_marks) || 0) / maxLost) * 100),
-    }));
-  }, [data]);
 
   return (
     <div className="min-h-screen bg-canvas-soft text-ink pb-20 relative">
@@ -92,25 +82,41 @@ export default function ParentAnalyticsPage() {
                 <FeatureCard className="p-3.5">
                   <div className="text-[11px] text-ink-muted">Average Score</div>
                   <div className="text-lg font-bold text-ink mt-1 font-mono tabular-nums">
-                    <AnimatedNumber value={Number(data?.average_pct ?? 0)} format={{ maximumFractionDigits: 1 }} suffix="%" />
+                    <AnimatedNumber
+                      value={Number(data?.average_pct ?? 0)}
+                      format={{ maximumFractionDigits: 1 }}
+                      suffix="%"
+                    />
                   </div>
                 </FeatureCard>
                 <FeatureCard className="p-3.5">
                   <div className="text-[11px] text-ink-muted">Consistency</div>
                   <div className="text-lg font-bold text-ink mt-1 font-mono tabular-nums">
-                    <AnimatedNumber value={Number(data?.consistency_score ?? 0)} format={{ maximumFractionDigits: 1 }} suffix="%" />
+                    <AnimatedNumber
+                      value={Number(data?.consistency_score ?? 0)}
+                      format={{ maximumFractionDigits: 1 }}
+                      suffix="%"
+                    />
                   </div>
                 </FeatureCard>
                 <FeatureCard className="p-3.5">
                   <div className="text-[11px] text-ink-muted">Attempt Rate</div>
                   <div className="text-lg font-bold text-ink mt-1 font-mono tabular-nums">
-                    <AnimatedNumber value={Number(data?.attempt_rate_pct ?? 0)} format={{ maximumFractionDigits: 1 }} suffix="%" />
+                    <AnimatedNumber
+                      value={Number(data?.attempt_rate_pct ?? 0)}
+                      format={{ maximumFractionDigits: 1 }}
+                      suffix="%"
+                    />
                   </div>
                 </FeatureCard>
                 <FeatureCard className="p-3.5">
                   <div className="text-[11px] text-ink-muted">Accuracy</div>
                   <div className="text-lg font-bold text-ink mt-1 font-mono tabular-nums">
-                    <AnimatedNumber value={Number(data?.accuracy_pct ?? 0)} format={{ maximumFractionDigits: 1 }} suffix="%" />
+                    <AnimatedNumber
+                      value={Number(data?.accuracy_pct ?? 0)}
+                      format={{ maximumFractionDigits: 1 }}
+                      suffix="%"
+                    />
                   </div>
                 </FeatureCard>
               </div>
@@ -119,57 +125,14 @@ export default function ParentAnalyticsPage() {
             <StudentMarksTrajectory submissions={submissions} />
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <FeatureCard className="p-4 space-y-3 overflow-hidden">
-                <div className="flex items-center gap-2 text-xs font-semibold text-ink">
-                  <Target className="h-4 w-4 text-amber-600 shrink-0" />
-                  <span>Lost-Marks Autopsy</span>
-                </div>
-                {autopsyRows.length === 0 ? (
-                  <p className="text-xs text-ink-muted py-6 text-center">No lost-marks breakdown yet.</p>
-                ) : (
-                  <div className="space-y-3 pt-1">
-                    {autopsyRows.map((row) => (
-                      <div key={row.bucket} className="space-y-1.5">
-                        <div className="flex items-center justify-between gap-2 text-xs">
-                          <span className="font-medium text-ink truncate">{row.bucket}</span>
-                          <span className="font-mono tabular-nums text-amber-600 shrink-0">
-                            −{row.lost_marks} marks
-                          </span>
-                        </div>
-                        <div className="h-2 w-full rounded-full bg-canvas-soft overflow-hidden">
-                          <div
-                            className="h-full rounded-full bg-amber-500 transition-all duration-500"
-                            style={{ width: `${row.pct}%` }}
-                          />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </FeatureCard>
-
-              {(data?.top_recovery_opportunities || []).length > 0 && (
-                <FeatureCard className="p-4 space-y-2.5 overflow-hidden">
-                  <h2 className="text-xs font-semibold text-ink uppercase tracking-wide">
-                    Top Marks Recovery Opportunities
-                  </h2>
-                  <div className="space-y-2">
-                    {data.top_recovery_opportunities.map((item: any, idx: number) => (
-                      <div
-                        key={idx}
-                        className="flex items-start justify-between gap-3 text-xs border-t border-hairline pt-2.5"
-                      >
-                        <div className="text-ink-secondary min-w-0 flex-1 break-words leading-relaxed">
-                          <MathText text={String(item.criterion || "")} />
-                        </div>
-                        <span className="font-mono tabular-nums font-semibold text-amber-600 shrink-0 whitespace-nowrap pt-0.5">
-                          −{item.lost_marks} marks
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </FeatureCard>
-              )}
+              <LostMarksAutopsyCard
+                rows={data?.lost_marks_autopsy || data?.root_cause_bars || []}
+                mode="parent"
+                studentId={activeId}
+              />
+              <TopRecoveryOpportunitiesCard
+                items={data?.top_recovery_opportunities || []}
+              />
             </div>
           </div>
         )}

@@ -29,6 +29,7 @@ from backend.app.services.auth import (
 from backend.app.services.notification_service import (
     send_notification,
     notify_branch_managers,
+    notify_institute_directors,
     notify_root_admins,
     get_branch_name,
 )
@@ -197,6 +198,15 @@ def request_revaluation(
         title="New Revaluation Request",
         message=f"Student {roll} requested revaluation for '{exam_title}' on question(s) {q_str}.",
         link_url="/revaluation"
+    )
+
+    notify_institute_directors(
+        cursor=db,
+        institute_id=exam.institute_id,
+        notif_type="REVALUATION_REQUESTED",
+        title="New Revaluation Request",
+        message=f"{branch_name} • Student {roll} requested revaluation for '{exam_title}' on question(s) {q_str}.",
+        link_url="/revaluation",
     )
 
     notify_root_admins(

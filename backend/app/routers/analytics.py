@@ -229,6 +229,21 @@ def get_student_analytics_endpoint(
         return analytics_service.get_student_analytics(db, stu.id)
 
 
+@router.get("/student/autopsy")
+def get_student_autopsy_endpoint(
+    bucket: str = Query(...),
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    if current_user.get("role") != "STUDENT":
+        raise HTTPException(status_code=403, detail="Student access required")
+    uid = current_user.get("sub") or current_user.get("user_id") or current_user.get("id")
+    with get_session() as db:
+        stu = db.scalar(sa_select(StudentModel).where(StudentModel.user_id == uid))
+        if not stu:
+            raise HTTPException(status_code=404, detail="Student profile not found")
+        return analytics_service.get_student_autopsy_items(db, stu.id, bucket)
+
+
 @router.get("/parent")
 def get_parent_analytics_endpoint(
     student_id: str = Query(...),
@@ -242,6 +257,27 @@ def get_parent_analytics_endpoint(
             return analytics_service.get_parent_analytics(db, uid, student_id)
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail=str(exc))
+
+
+@router.get("/parent/autopsy")
+def get_parent_autopsy_endpoint(
+    student_id: str = Query(...),
+    bucket: str = Query(...),
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    if current_user.get("role") != "PARENT":
+        raise HTTPException(status_code=403, detail="Parent access required")
+    uid = current_user.get("sub") or current_user.get("user_id") or current_user.get("id")
+    with get_session() as db:
+        from backend.app.db.models import ParentStudentLink
+        link = db.scalar(
+            sa_select(ParentStudentLink)
+            .where(ParentStudentLink.parent_user_id == uid)
+            .where(ParentStudentLink.student_id == student_id)
+        )
+        if not link:
+            raise HTTPException(status_code=403, detail="Parent not linked to this student")
+        return analytics_service.get_student_autopsy_items(db, student_id, bucket)
 
 
 @router.get("/branch")

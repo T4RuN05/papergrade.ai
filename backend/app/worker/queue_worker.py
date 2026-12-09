@@ -27,7 +27,7 @@ from backend.app.gemini.client import (
     gemini_client,
     AllGeminiKeysExhaustedError,
 )
-from backend.app.services.notification_service import notify_branch_managers, notify_root_admins
+from backend.app.services.notification_service import notify_branch_managers, notify_institute_directors, notify_root_admins
 
 
 class WorkerState(str, Enum):
@@ -594,6 +594,15 @@ class PersistentQueueWorker:
                         title="AI Grading Completed",
                         message=f"Evaluation complete for '{ex_title}' ({exam_completed} graded, {exam_failed} failed). Papers are ready for faculty verification.",
                         link_url=f"/exams/{exam_id}"
+                    )
+                    # Notify Institute Directors (single exam-level notification)
+                    notify_institute_directors(
+                        cursor=session,
+                        institute_id=ex.institute_id,
+                        notif_type="GRADING_COMPLETED",
+                        title="AI Grading Completed",
+                        message=f"Evaluation complete for '{ex_title}' ({exam_completed} graded, {exam_failed} failed).",
+                        link_url=f"/exams/{exam_id}",
                     )
                     # Notify Root Admins
                     notify_root_admins(

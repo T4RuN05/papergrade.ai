@@ -431,7 +431,7 @@ def get_student_analytics(db: Session, student_id: str) -> Dict[str, Any]:
     buckets["unattempted"] = round(unattempted_loss, 1)
 
     non_extra_ids = {a.id for a in non_extra if int(a.is_missing or 0) == 0}
-    recovery_candidates: List[Dict[str, Any]] = []
+    topic_agg: Dict[tuple, Dict[str, Any]] = {}
     for c in criteria:
         if c.answer_id not in non_extra_ids:
             continue
@@ -446,31 +446,45 @@ def get_student_analytics(db: Session, student_id: str) -> Dict[str, Any]:
         ans_obj = ans_by_id.get(c.answer_id)
         sub_obj = sub_by_id.get(ans_obj.submission_id) if ans_obj else None
         ex_obj = exams.get(sub_obj.exam_id) if sub_obj else None
-        bucket_items[bucket_key].append({
-            "submission_id": ans_obj.submission_id if ans_obj else None,
-            "exam_title": ex_obj.title if ex_obj else "Exam",
-            "subject": ex_obj.subject if ex_obj else "",
-            "question_number": str(getattr(ans_obj, "question_id", None) or getattr(ans_obj, "question_number", "") or "") if ans_obj else "",
-            "awarded_marks": round(float(c.awarded_marks or 0.0), 1),
-            "max_marks": round(float(c.max_marks or 0.0), 1),
-            "lost_marks": round(lost, 1),
-            "reason": c.description or getattr(c, "feedback", None) or c.criterion_id or "Criterion deduction",
-        })
-        recovery_candidates.append({
-            "criterion": c.description or c.criterion_id,
-            "lost_marks": round(lost, 1),
-            "skill_tag": skill,
-            "exam_title": ex_obj.title if ex_obj else "",
-            "subject": ex_obj.subject if ex_obj else "",
-            "question_number": str(getattr(ans_obj, "question_id", None) or getattr(ans_obj, "question_number", "") or "") if ans_obj else "",
-        })
+        bucket_items[bucket_key].append(1)
+
+        subj = (ex_obj.subject if ex_obj else "") or "General"
+        topic_label = (skill or bucket_key).replace("_", " ").title()
+        agg_key = (subj, topic_label)
+        entry = topic_agg.get(agg_key)
+        if not entry:
+            entry = {
+                "subject": subj,
+                "topic": topic_label,
+                "skill_tag": skill,
+                "lost_marks": 0.0,
+                "question_ids": set(),
+                "exam_ids": set(),
+            }
+            topic_agg[agg_key] = entry
+        entry["lost_marks"] += lost
+        if ans_obj:
+            entry["question_ids"].add(ans_obj.id)
+        if ex_obj:
+            entry["exam_ids"].add(ex_obj.id)
 
     for k in buckets:
         buckets[k] = round(buckets[k], 1)
-        bucket_items[k].sort(key=lambda x: x["lost_marks"], reverse=True)
 
+    recovery_candidates = [
+        {
+            "subject": v["subject"],
+            "topic": v["topic"],
+            "skill_tag": v["skill_tag"],
+            "lost_marks": round(v["lost_marks"], 1),
+            "question_count": len(v["question_ids"]),
+            "exam_count": len(v["exam_ids"]),
+            "criterion": f"{v['topic']} ({len(v['question_ids'])} question{'s' if len(v['question_ids']) != 1 else ''} across {len(v['exam_ids'])} exam{'s' if len(v['exam_ids']) != 1 else ''})",
+        }
+        for v in topic_agg.values()
+    ]
     recovery_candidates.sort(key=lambda x: x["lost_marks"], reverse=True)
-    top_recovery = recovery_candidates[:3]
+    top_recovery = recovery_candidates[:4]
 
     payload = {
         "student_id": student_id,
@@ -481,15 +495,115 @@ def get_student_analytics(db: Session, student_id: str) -> Dict[str, Any]:
         "accuracy_pct": accuracy,
         "trajectory": trajectory,
         "lost_marks_autopsy": [
-            {"bucket": "Unattempted", "marks": buckets["unattempted"], "lost_marks": buckets["unattempted"], "items": bucket_items["unattempted"]},
-            {"bucket": "Concept Gaps", "marks": buckets["concept_gaps"], "lost_marks": buckets["concept_gaps"], "items": bucket_items["concept_gaps"]},
-            {"bucket": "Execution Slips", "marks": buckets["execution_slips"], "lost_marks": buckets["execution_slips"], "items": bucket_items["execution_slips"]},
-            {"bucket": "Presentation", "marks": buckets["presentation"], "lost_marks": buckets["presentation"], "items": bucket_items["presentation"]},
+            {"bucket": "Unattempted", "marks": buckets["unattempted"], "lost_marks": buckets["unattempted"], "count": len(bucket_items["unattempted"])},
+            {"bucket": "Concept Gaps", "marks": buckets["concept_gaps"], "lost_marks": buckets["concept_gaps"], "count": len(bucket_items["concept_gaps"])},
+            {"bucket": "Execution Slips", "marks": buckets["execution_slips"], "lost_marks": buckets["execution_slips"], "count": len(bucket_items["execution_slips"])},
+            {"bucket": "Presentation", "marks": buckets["presentation"], "lost_marks": buckets["presentation"], "count": len(bucket_items["presentation"])},
         ],
         "top_recovery_opportunities": top_recovery,
     }
     payload["data_hash"] = _sha256_json(payload)
     return payload
+
+
+def get_student_autopsy_items(
+    db: Session, student_id: str, bucket: str
+) -> Dict[str, Any]:
+    """On-demand granular lost-marks items for one autopsy bucket."""
+    bucket_map = {
+        "unattempted": "unattempted",
+        "concept gaps": "concept_gaps",
+        "concept_gaps": "concept_gaps",
+        "execution slips": "execution_slips",
+        "execution_slips": "execution_slips",
+        "presentation": "presentation",
+    }
+    target_key = bucket_map.get((bucket or "").strip().lower())
+    if not target_key:
+        return {"bucket": bucket, "items": [], "total_lost_marks": 0.0}
+
+    subs = db.scalars(
+        select(Submission)
+        .where(Submission.student_id == student_id)
+        .where(Submission.status == "COMPLETED")
+        .order_by(desc(Submission.submitted_at))
+    ).all()
+    if not subs:
+        return {"bucket": bucket, "items": [], "total_lost_marks": 0.0}
+
+    exam_ids = list({s.exam_id for s in subs})
+    exams = {
+        e.id: e
+        for e in db.scalars(select(Exam).where(Exam.id.in_(exam_ids))).all()
+        if e.is_published
+    }
+    pub_subs = [s for s in subs if s.exam_id in exams]
+    if not pub_subs:
+        return {"bucket": bucket, "items": [], "total_lost_marks": 0.0}
+
+    sub_by_id = {s.id: s for s in pub_subs}
+    answers = db.scalars(
+        select(Answer).where(Answer.submission_id.in_(list(sub_by_id.keys())))
+    ).all()
+    non_extra = [a for a in answers if int(getattr(a, "is_extra_attempt", 0) or 0) == 0]
+    items: List[Dict[str, Any]] = []
+
+    if target_key == "unattempted":
+        for a in non_extra:
+            if int(a.is_missing or 0) != 1:
+                continue
+            lost = max(0.0, float(a.max_marks or 0.0) - float(a.awarded_marks or 0.0))
+            if lost <= 0:
+                continue
+            sub_obj = sub_by_id.get(a.submission_id)
+            ex_obj = exams.get(sub_obj.exam_id) if sub_obj else None
+            items.append({
+                "submission_id": a.submission_id,
+                "exam_title": ex_obj.title if ex_obj else "Exam",
+                "subject": ex_obj.subject if ex_obj else "",
+                "question_number": str(getattr(a, "question_id", None) or getattr(a, "question_number", "") or ""),
+                "awarded_marks": round(float(a.awarded_marks or 0.0), 1),
+                "max_marks": round(float(a.max_marks or 0.0), 1),
+                "lost_marks": round(lost, 1),
+                "reason": "Unattempted question",
+            })
+    else:
+        ans_by_id = {a.id: a for a in non_extra if int(a.is_missing or 0) == 0}
+        if ans_by_id:
+            criteria = db.scalars(
+                select(CriterionScore).where(CriterionScore.answer_id.in_(list(ans_by_id.keys())))
+            ).all()
+            for c in criteria:
+                lost = max(0.0, float(c.max_marks or 0.0) - float(c.awarded_marks or 0.0))
+                if lost <= 0:
+                    continue
+                b_key, _skill = _classify_criterion_bucket(
+                    getattr(c, "description", None),
+                    getattr(c, "skill_tag", None),
+                )
+                if b_key != target_key:
+                    continue
+                ans_obj = ans_by_id.get(c.answer_id)
+                sub_obj = sub_by_id.get(ans_obj.submission_id) if ans_obj else None
+                ex_obj = exams.get(sub_obj.exam_id) if sub_obj else None
+                items.append({
+                    "submission_id": ans_obj.submission_id if ans_obj else None,
+                    "exam_title": ex_obj.title if ex_obj else "Exam",
+                    "subject": ex_obj.subject if ex_obj else "",
+                    "question_number": str(getattr(ans_obj, "question_id", None) or getattr(ans_obj, "question_number", "") or "") if ans_obj else "",
+                    "awarded_marks": round(float(c.awarded_marks or 0.0), 1),
+                    "max_marks": round(float(c.max_marks or 0.0), 1),
+                    "lost_marks": round(lost, 1),
+                    "reason": c.description or getattr(c, "feedback", None) or c.criterion_id or "Criterion deduction",
+                })
+
+    items.sort(key=lambda x: x["lost_marks"], reverse=True)
+    return {
+        "bucket": bucket,
+        "count": len(items),
+        "total_lost_marks": round(sum(i["lost_marks"] for i in items), 1),
+        "items": items,
+    }
 
 
 def get_parent_analytics(db: Session, parent_user_id: str, student_id: str) -> Dict[str, Any]:
@@ -544,6 +658,8 @@ def get_parent_analytics(db: Session, parent_user_id: str, student_id: str) -> D
         "accuracy_pct": float(student_data.get("accuracy_pct") or 0.0),
         "trajectory": trajectory,
         "root_cause_bars": student_data["lost_marks_autopsy"],
+        "lost_marks_autopsy": student_data["lost_marks_autopsy"],
+        "top_recovery_opportunities": student_data["top_recovery_opportunities"],
     }
     payload["data_hash"] = _sha256_json(payload)
     return payload
@@ -873,10 +989,13 @@ def get_or_generate_ai_overview(
     from backend.app.db.models import ApiUsageEvent
     from backend.app.db.session import get_session
 
+    from backend.app.chat.key_pool import get_ordered_chat_keys, mark_key_unhealthy
+
     exam_key = exam_id or "ALL"
     base_hash = payload.get("data_hash") or _sha256_json(payload)
-    data_hash = _sha256_json({"v": 2, "scope_type": scope_type, "base": base_hash})
-    api_key = os.getenv("GEMINI_API_KEY") or getattr(settings, "GEMINI_API_KEY", None)
+    data_hash = _sha256_json({"v": 3, "scope_type": scope_type, "base": base_hash})
+    keys = get_ordered_chat_keys()
+    has_keys = bool(keys)
 
     def _read_cache(sess: Session):
         return sess.scalar(
@@ -894,7 +1013,7 @@ def get_or_generate_ai_overview(
             cached = _read_cache(read_db)
 
     if cached and cached.data_hash == data_hash and (
-        cached.model_name != "deterministic-v1" or not api_key
+        cached.model_name != "deterministic-v1" or not has_keys
     ):
         return {
             "cached": True,
@@ -904,66 +1023,69 @@ def get_or_generate_ai_overview(
             **json.loads(cached.summary_json),
         }
 
-    # Try live Gemini 3.5 Flash Lite generation (no DB session held across HTTP call)
+    # Try live Gemini 3.5 Flash Lite generation with multi-key failover (no DB session held)
     model_used = "deterministic-v1"
     summary: Optional[Dict[str, Any]] = None
     in_tokens = 0
     out_tokens = 0
 
-    if api_key:
-        try:
-            from google import genai
-            from google.genai import types
+    if keys:
+        from google import genai
+        from google.genai import types
 
-            model_name = os.getenv("CHAT_MODEL", "gemini-3.5-flash-lite")
-            lang_name = {"en": "English", "hi": "Hindi (Devanagari)", "mr": "Marathi (Devanagari)"}.get(
-                lang, "English"
+        model_name = os.getenv("CHAT_MODEL", "gemini-3.5-flash-lite")
+        lang_name = {"en": "English", "hi": "Hindi (Devanagari)", "mr": "Marathi (Devanagari)"}.get(
+            lang, "English"
+        )
+        audience_rule = (
+            "Audience: The student themselves. Address the student directly as 'you' / 'your' (NEVER say 'your child', 'the student', or refer to them in the third person)."
+            if scope_type == "STUDENT_EXAM"
+            else (
+                "Audience: The student's parent/guardian. Refer to student_name or 'your child' naturally."
+                if scope_type == "PARENT_EXAM"
+                else "Audience: Academic administrator/director. Refer to branch_name and exam titles concisely."
             )
-            client = genai.Client(api_key=api_key)
-            audience_rule = (
-                "Audience: The student themselves. Address the student directly as 'you' / 'your' (NEVER say 'your child', 'the student', or refer to them in the third person)."
-                if scope_type == "STUDENT_EXAM"
-                else (
-                    "Audience: The student's parent/guardian. Refer to student_name or 'your child' naturally."
-                    if scope_type == "PARENT_EXAM"
-                    else "Audience: Academic administrator/director. Refer to branch_name and exam titles concisely."
+        )
+        prompt = (
+            f"Generate a concise academic analytics briefing in {lang_name} for scope={scope_type}.\n"
+            f"{audience_rule}\n"
+            f"Never cite raw database IDs like stu_test_001 or br_....\n"
+            f"Return ONLY valid JSON with keys:\n"
+            f'- "headline": short 1-sentence summary citing exact % or marks from the data\n'
+            f'- "status_badge": one of IMPROVING | STEADY | ATTENTION_NEEDED\n'
+            f'- "bullets": array of 2-3 short, factual bullet strings strictly from the JSON numbers (include top lost-marks autopsy bucket & recovery topic when present)\n'
+            f'- "action_items": array of 1-2 actionable next steps\n\n'
+            f"ANALYTICS_DATA:\n{json.dumps(payload, default=str)[:5500]}"
+        )
+        for api_key in keys:
+            try:
+                client = genai.Client(api_key=api_key)
+                resp = client.models.generate_content(
+                    model=model_name,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        temperature=0.2,
+                        max_output_tokens=600,
+                        response_mime_type="application/json",
+                    ),
                 )
-            )
-            prompt = (
-                f"Generate a concise academic analytics briefing in {lang_name} for scope={scope_type}.\n"
-                f"{audience_rule}\n"
-                f"Never cite raw database IDs like stu_test_001 or br_....\n"
-                f"Return ONLY valid JSON with keys:\n"
-                f'- "headline": short 1-sentence summary citing exact % or marks from the data\n'
-                f'- "status_badge": one of IMPROVING | STEADY | ATTENTION_NEEDED\n'
-                f'- "bullets": array of 2-3 short, factual bullet strings strictly from the JSON numbers\n'
-                f'- "action_items": array of 1-2 actionable next steps\n\n'
-                f"ANALYTICS_DATA:\n{json.dumps(payload, default=str)[:5500]}"
-            )
-            resp = client.models.generate_content(
-                model=model_name,
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    temperature=0.2,
-                    max_output_tokens=600,
-                    response_mime_type="application/json",
-                ),
-            )
-            parsed = json.loads((resp.text or "{}").strip())
-            if isinstance(parsed, dict) and parsed.get("headline") and isinstance(parsed.get("bullets"), list):
-                summary = {
-                    "headline": str(parsed["headline"]),
-                    "status_badge": str(parsed.get("status_badge") or "STEADY"),
-                    "bullets": [str(b) for b in parsed["bullets"][:4]],
-                    "action_items": [str(a) for a in (parsed.get("action_items") or [])[:3]],
-                }
-                model_used = model_name
-                usage = getattr(resp, "usage_metadata", None)
-                if usage is not None:
-                    in_tokens = int(getattr(usage, "prompt_token_count", 0) or 0)
-                    out_tokens = int(getattr(usage, "candidates_token_count", 0) or 0)
-        except Exception as exc:
-            logging.getLogger(__name__).warning("AI Overview Gemini fallback (%s): %s", scope_type, exc)
+                parsed = json.loads((resp.text or "{}").strip())
+                if isinstance(parsed, dict) and parsed.get("headline") and isinstance(parsed.get("bullets"), list):
+                    summary = {
+                        "headline": str(parsed["headline"]),
+                        "status_badge": str(parsed.get("status_badge") or "STEADY"),
+                        "bullets": [str(b) for b in parsed["bullets"][:4]],
+                        "action_items": [str(a) for a in (parsed.get("action_items") or [])[:3]],
+                    }
+                    model_used = model_name
+                    usage = getattr(resp, "usage_metadata", None)
+                    if usage is not None:
+                        in_tokens = int(getattr(usage, "prompt_token_count", 0) or 0)
+                        out_tokens = int(getattr(usage, "candidates_token_count", 0) or 0)
+                    break
+            except Exception as exc:
+                mark_key_unhealthy(api_key)
+                logging.getLogger(__name__).warning("AI Overview key ...%s failed (%s): %s", api_key[-4:], scope_type, exc)
 
     if summary is None:
         # Deterministic fallback if API unavailable or invalid JSON
@@ -1012,15 +1134,30 @@ def get_or_generate_ai_overview(
                 ],
             }
         else:
+            autopsy = payload.get("lost_marks_autopsy") or payload.get("root_cause_bars") or []
+            top_bucket = max(autopsy, key=lambda b: float(b.get("lost_marks", b.get("marks", 0)) or 0), default=None)
+            top_opp = (payload.get("top_recovery_opportunities") or [None])[0]
+            bullets = [
+                f"Across {cnt} published exam(s), attempt rate is {payload.get('attempt_rate_pct', 0)}% with {payload.get('accuracy_pct', 0)}% accuracy."
+                if payload.get("attempt_rate_pct") is not None
+                else f"Computed deterministically from {cnt} published exam(s).",
+            ]
+            if top_bucket and float(top_bucket.get("lost_marks", top_bucket.get("marks", 0)) or 0) > 0:
+                bullets.append(
+                    f"Largest lost-marks driver: {top_bucket['bucket']} (−{top_bucket.get('lost_marks', top_bucket.get('marks'))} marks)."
+                )
+            if top_opp:
+                bullets.append(
+                    f"Top recovery opportunity: {top_opp.get('subject', '')} {top_opp.get('topic', top_opp.get('criterion', ''))} (−{top_opp.get('lost_marks')} marks)."
+                )
             summary = {
-                "headline": f"Performance snapshot: {avg}% average",
+                "headline": f"Performance snapshot: {avg}% average across {cnt} exam(s)",
                 "status_badge": payload.get("pulse", "STEADY"),
-                "bullets": [
-                    f"Computed deterministically from {cnt} published exam(s).",
-                    "All metrics are derived from permanent relational grading records.",
-                ],
+                "bullets": bullets[:3],
                 "action_items": [
-                    "Review top lost-marks criteria to target next-exam recovery.",
+                    f"Focus first on {top_opp.get('subject', '')} — {top_opp.get('topic', 'key weak topics')} to recover up to {top_opp.get('lost_marks')} marks."
+                    if top_opp
+                    else "Review top lost-marks categories to target next-exam recovery.",
                 ],
             }
 

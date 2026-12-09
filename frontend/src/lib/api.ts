@@ -2067,12 +2067,28 @@ export const api = {
     return safeJson(res, "Failed to load student analytics");
   },
 
+  async getStudentAutopsy(bucket: string): Promise<any> {
+    const res = await fetch(
+      `${API_BASE}/api/analytics/student/autopsy?bucket=${encodeURIComponent(bucket)}`,
+      { headers: getAuthHeaders() }
+    );
+    return safeJson(res, "Failed to load lost-marks details");
+  },
+
   async getParentAnalytics(studentId: string): Promise<any> {
     const res = await fetch(
       `${API_BASE}/api/analytics/parent?student_id=${encodeURIComponent(studentId)}`,
       { headers: getAuthHeaders() }
     );
     return safeJson(res, "Failed to load parent analytics");
+  },
+
+  async getParentAutopsy(studentId: string, bucket: string): Promise<any> {
+    const res = await fetch(
+      `${API_BASE}/api/analytics/parent/autopsy?student_id=${encodeURIComponent(studentId)}&bucket=${encodeURIComponent(bucket)}`,
+      { headers: getAuthHeaders() }
+    );
+    return safeJson(res, "Failed to load lost-marks details");
   },
 
   async getBranchAnalytics(branchId?: string, batchId?: string): Promise<any> {
