@@ -394,18 +394,40 @@ def get_student_analytics(db: Session, student_id: str) -> Dict[str, Any]:
     attempt_rate = round(min(100.0, (attempted_max / total_exam_marks) * 100.0), 1) if trajectory else 0.0
     accuracy = round(min(100.0, (attempted_awarded / attempted_max) * 100.0), 1) if attempted_max > 0 else 0.0
 
-    # Lost-marks autopsy (4 buckets)
+    # Lost-marks autopsy (4 buckets + granular per-category question items)
+    sub_by_id = {s.id: s for s in published_subs}
+    ans_by_id = {a.id: a for a in non_extra}
     buckets = {
         "unattempted": 0.0,
         "concept_gaps": 0.0,
         "execution_slips": 0.0,
         "presentation": 0.0,
     }
-    unattempted_loss = sum(
-        max(0.0, float(a.max_marks or 0.0) - float(a.awarded_marks or 0.0))
-        for a in non_extra
-        if int(a.is_missing or 0) == 1
-    )
+    bucket_items: Dict[str, List[Dict[str, Any]]] = {
+        "unattempted": [],
+        "concept_gaps": [],
+        "execution_slips": [],
+        "presentation": [],
+    }
+    unattempted_loss = 0.0
+    for a in non_extra:
+        if int(a.is_missing or 0) == 1:
+            lost = max(0.0, float(a.max_marks or 0.0) - float(a.awarded_marks or 0.0))
+            if lost <= 0:
+                continue
+            unattempted_loss += lost
+            sub_obj = sub_by_id.get(a.submission_id)
+            ex_obj = exams.get(sub_obj.exam_id) if sub_obj else None
+            bucket_items["unattempted"].append({
+                "submission_id": a.submission_id,
+                "exam_title": ex_obj.title if ex_obj else "Exam",
+                "subject": ex_obj.subject if ex_obj else "",
+                "question_number": a.question_number,
+                "awarded_marks": round(float(a.awarded_marks or 0.0), 1),
+                "max_marks": round(float(a.max_marks or 0.0), 1),
+                "lost_marks": round(lost, 1),
+                "reason": "Unattempted question",
+            })
     buckets["unattempted"] = round(unattempted_loss, 1)
 
     non_extra_ids = {a.id for a in non_extra if int(a.is_missing or 0) == 0}
@@ -421,6 +443,19 @@ def get_student_analytics(db: Session, student_id: str) -> Dict[str, Any]:
             getattr(c, "skill_tag", None),
         )
         buckets[bucket_key] += lost
+        ans_obj = ans_by_id.get(c.answer_id)
+        sub_obj = sub_by_id.get(ans_obj.submission_id) if ans_obj else None
+        ex_obj = exams.get(sub_obj.exam_id) if sub_obj else None
+        bucket_items[bucket_key].append({
+            "submission_id": ans_obj.submission_id if ans_obj else None,
+            "exam_title": ex_obj.title if ex_obj else "Exam",
+            "subject": ex_obj.subject if ex_obj else "",
+            "question_number": ans_obj.question_number if ans_obj else "",
+            "awarded_marks": round(float(c.awarded_marks or 0.0), 1),
+            "max_marks": round(float(c.max_marks or 0.0), 1),
+            "lost_marks": round(lost, 1),
+            "reason": c.description or getattr(c, "feedback", None) or c.criterion_id or "Criterion deduction",
+        })
         recovery_candidates.append({
             "criterion": c.description or c.criterion_id,
             "lost_marks": round(lost, 1),
@@ -429,6 +464,7 @@ def get_student_analytics(db: Session, student_id: str) -> Dict[str, Any]:
 
     for k in buckets:
         buckets[k] = round(buckets[k], 1)
+        bucket_items[k].sort(key=lambda x: x["lost_marks"], reverse=True)
 
     recovery_candidates.sort(key=lambda x: x["lost_marks"], reverse=True)
     top_recovery = recovery_candidates[:3]
@@ -442,10 +478,10 @@ def get_student_analytics(db: Session, student_id: str) -> Dict[str, Any]:
         "accuracy_pct": accuracy,
         "trajectory": trajectory,
         "lost_marks_autopsy": [
-            {"bucket": "Unattempted", "marks": buckets["unattempted"]},
-            {"bucket": "Concept Gaps", "marks": buckets["concept_gaps"]},
-            {"bucket": "Execution Slips", "marks": buckets["execution_slips"]},
-            {"bucket": "Presentation", "marks": buckets["presentation"]},
+            {"bucket": "Unattempted", "marks": buckets["unattempted"], "lost_marks": buckets["unattempted"], "items": bucket_items["unattempted"]},
+            {"bucket": "Concept Gaps", "marks": buckets["concept_gaps"], "lost_marks": buckets["concept_gaps"], "items": bucket_items["concept_gaps"]},
+            {"bucket": "Execution Slips", "marks": buckets["execution_slips"], "lost_marks": buckets["execution_slips"], "items": bucket_items["execution_slips"]},
+            {"bucket": "Presentation", "marks": buckets["presentation"], "lost_marks": buckets["presentation"], "items": bucket_items["presentation"]},
         ],
         "top_recovery_opportunities": top_recovery,
     }

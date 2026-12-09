@@ -113,6 +113,7 @@ export default function ExamsPage() {
   // Search & Filter State
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedSubject, setSelectedSubject] = useState<string>("ALL");
+  const [selectedBatch, setSelectedBatch] = useState<string>("ALL");
   const [selectedStatus, setSelectedStatus] = useState<string>("ALL");
 
   const checkIsRubricApproved = useCallback((exam: Exam) => Boolean(
@@ -132,6 +133,27 @@ export default function ExamsPage() {
     return Array.from(subjects).sort((a, b) => a.localeCompare(b));
   }, [exams]);
 
+  const availableBatches = useMemo(() => {
+    const map = new Map<string, string>();
+    let hasWholeBranch = false;
+    exams.forEach((e) => {
+      if (e.batch_scope === "SPECIFIC" && e.scoped_batches && e.scoped_batches.length > 0) {
+        e.scoped_batches.forEach((b) => {
+          if (b.id && b.name) map.set(b.id, b.name.trim());
+        });
+      } else {
+        hasWholeBranch = true;
+      }
+    });
+    const list = Array.from(map.entries())
+      .map(([id, name]) => ({ id, name }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    if (hasWholeBranch) {
+      list.unshift({ id: "WHOLE_BRANCH", name: "Whole Branch" });
+    }
+    return list;
+  }, [exams]);
+
   const filteredExams = useMemo(() => {
     return exams.filter((exam) => {
       // 1. Subject filter
@@ -140,6 +162,18 @@ export default function ExamsPage() {
         (exam.subject || "").trim().toLowerCase() !== selectedSubject.toLowerCase()
       ) {
         return false;
+      }
+
+      // 1b. Batch filter
+      if (selectedBatch === "WHOLE_BRANCH") {
+        if (exam.batch_scope === "SPECIFIC" && exam.scoped_batches && exam.scoped_batches.length > 0) {
+          return false;
+        }
+      } else if (selectedBatch !== "ALL") {
+        const matchesBatch =
+          exam.batch_scope === "SPECIFIC" &&
+          Boolean(exam.scoped_batches?.some((b) => b.id === selectedBatch));
+        if (!matchesBatch) return false;
       }
 
       // 2. Status filter
@@ -175,7 +209,7 @@ export default function ExamsPage() {
 
       return titleMatch || subjectMatch || idMatch || batchMatch;
     });
-  }, [exams, searchQuery, selectedSubject, selectedStatus, windowsMap, checkIsRubricApproved]);
+  }, [exams, searchQuery, selectedSubject, selectedBatch, selectedStatus, windowsMap, checkIsRubricApproved]);
 
   const canDeleteExam = (exam: Exam) => Boolean(
     isRootAdmin ||
@@ -375,7 +409,7 @@ export default function ExamsPage() {
   };
 
   const hasActiveFilters = Boolean(
-    searchQuery || selectedSubject !== "ALL" || selectedStatus !== "ALL"
+    searchQuery || selectedSubject !== "ALL" || selectedBatch !== "ALL" || selectedStatus !== "ALL"
   );
 
   return (
@@ -472,6 +506,18 @@ export default function ExamsPage() {
               />
             )}
 
+            {availableBatches.length > 0 && (
+              <AppleSelect
+                value={selectedBatch}
+                onChange={(val) => setSelectedBatch(val)}
+                options={[
+                  { value: "ALL", label: "All Batches" },
+                  ...availableBatches.map((b) => ({ value: b.id, label: b.name })),
+                ]}
+                className="w-full sm:w-auto sm:min-w-[140px]"
+              />
+            )}
+
             <AppleSelect
               value={selectedStatus}
               onChange={(val) => setSelectedStatus(val)}
@@ -494,6 +540,7 @@ export default function ExamsPage() {
                 onClick={() => {
                   setSearchQuery("");
                   setSelectedSubject("ALL");
+                  setSelectedBatch("ALL");
                   setSelectedStatus("ALL");
                 }}
                 className="notion-btn-utility justify-center px-3 text-xs shrink-0"

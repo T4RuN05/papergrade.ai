@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useMemo } from "react";
-import { Target } from "lucide-react";
+import React, { useMemo, useState } from "react";
+import Link from "next/link";
+import { ArrowUpRight, ChevronDown, Target } from "lucide-react";
 import { useAiOverview, useStudentAnalytics, useStudentPortalState } from "@/lib/queries";
 import {
   AnimatedNumber,
@@ -32,14 +33,34 @@ export default function StudentAnalyticsPage() {
 
   const loading = analyticsQuery.isPending || portalQuery.isPending;
 
+  const [expandedBucket, setExpandedBucket] = useState<string | null>(null);
+
   const autopsyRows = useMemo(() => {
-    const rows: Array<{ bucket: string; lost_marks: number }> = data?.lost_marks_autopsy || [];
-    const maxLost = Math.max(1, ...rows.map((r) => Number(r.lost_marks) || 0));
-    return rows.map((r) => ({
-      ...r,
-      lost_marks: Number(r.lost_marks) || 0,
-      pct: Math.round(((Number(r.lost_marks) || 0) / maxLost) * 100),
-    }));
+    const rows: Array<{
+      bucket: string;
+      marks?: number;
+      lost_marks?: number;
+      items?: Array<{
+        submission_id?: string | null;
+        exam_title: string;
+        subject?: string;
+        question_number: string;
+        awarded_marks: number;
+        max_marks: number;
+        lost_marks: number;
+        reason: string;
+      }>;
+    }> = data?.lost_marks_autopsy || [];
+    const maxLost = Math.max(1, ...rows.map((r) => Number(r.lost_marks ?? r.marks) || 0));
+    return rows.map((r) => {
+      const lost = Number(r.lost_marks ?? r.marks) || 0;
+      return {
+        ...r,
+        lost_marks: lost,
+        items: Array.isArray(r.items) ? r.items : [],
+        pct: Math.round((lost / maxLost) * 100),
+      };
+    });
   }, [data]);
 
   return (
@@ -112,22 +133,97 @@ export default function StudentAnalyticsPage() {
                 <p className="text-xs text-ink-muted py-6 text-center">No lost-marks breakdown yet.</p>
               ) : (
                 <div className="space-y-3 pt-1">
-                  {autopsyRows.map((row) => (
-                    <div key={row.bucket} className="space-y-1.5">
-                      <div className="flex items-center justify-between gap-2 text-xs">
-                        <span className="font-medium text-ink truncate">{row.bucket}</span>
-                        <span className="font-mono tabular-nums text-amber-600 shrink-0">
-                          −{row.lost_marks} marks
-                        </span>
+                  {autopsyRows.map((row) => {
+                    const isOpen = expandedBucket === row.bucket;
+                    const hasItems = row.items.length > 0;
+                    return (
+                      <div key={row.bucket} className="space-y-1.5">
+                        <button
+                          type="button"
+                          onClick={() => hasItems && setExpandedBucket(isOpen ? null : row.bucket)}
+                          disabled={!hasItems}
+                          className={`w-full text-left space-y-1.5 rounded-md transition-colors ${
+                            hasItems ? "cursor-pointer hover:opacity-90" : "cursor-default"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="font-medium text-ink truncate flex items-center gap-1.5">
+                              <span>{row.bucket}</span>
+                              {hasItems && (
+                                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-canvas-soft border border-hairline text-ink-muted">
+                                  {row.items.length}
+                                </span>
+                              )}
+                            </span>
+                            <span className="flex items-center gap-1 font-mono tabular-nums text-amber-600 shrink-0">
+                              <span>−{row.lost_marks} marks</span>
+                              {hasItems && (
+                                <ChevronDown
+                                  className={`h-3.5 w-3.5 text-ink-muted transition-transform duration-200 ${
+                                    isOpen ? "rotate-180" : ""
+                                  }`}
+                                />
+                              )}
+                            </span>
+                          </div>
+                          <div className="h-2 w-full rounded-full bg-canvas-soft overflow-hidden">
+                            <div
+                              className="h-full rounded-full bg-amber-500 transition-all duration-500"
+                              style={{ width: `${row.pct}%` }}
+                            />
+                          </div>
+                        </button>
+
+                        {isOpen && hasItems && (
+                          <div className="mt-2 space-y-2 pl-1 pt-1">
+                            {row.items.map((item, idx) => (
+                              <div
+                                key={`${row.bucket}-${idx}`}
+                                className="rounded-md border border-hairline bg-canvas-soft/70 p-2.5 space-y-1.5 text-xs"
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      {item.question_number && (
+                                        <span className="font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded bg-surface border border-hairline text-ink">
+                                          {item.question_number}
+                                        </span>
+                                      )}
+                                      <span className="font-medium text-ink truncate">
+                                        {item.exam_title}
+                                      </span>
+                                    </div>
+                                    {item.subject && (
+                                      <div className="text-[10px] text-ink-muted mt-0.5">
+                                        {item.subject}
+                                      </div>
+                                    )}
+                                  </div>
+                                  <span className="font-mono tabular-nums text-[11px] font-semibold text-amber-600 shrink-0 whitespace-nowrap">
+                                    −{item.lost_marks}m
+                                  </span>
+                                </div>
+                                <div className="text-[11px] text-ink-secondary leading-relaxed break-words">
+                                  <MathText text={String(item.reason || "")} />
+                                </div>
+                                {item.submission_id && (
+                                  <div className="pt-0.5 flex justify-end">
+                                    <Link
+                                      href={`/student/submissions/${item.submission_id}`}
+                                      className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
+                                    >
+                                      <span>View Paper</span>
+                                      <ArrowUpRight className="h-3 w-3" />
+                                    </Link>
+                                  </div>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
-                      <div className="h-2 w-full rounded-full bg-canvas-soft overflow-hidden">
-                        <div
-                          className="h-full rounded-full bg-amber-500 transition-all duration-500"
-                          style={{ width: `${row.pct}%` }}
-                        />
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </FeatureCard>
