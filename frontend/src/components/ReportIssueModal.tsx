@@ -7,26 +7,46 @@ import {
   X,
   CheckCircle2,
   Clock,
-  RotateCcw,
   Image as ImageIcon,
   Send,
-  Loader2,
   FileText,
-  LifeBuoy,
+  MessageSquareWarning,
+  MessageSquare,
+  ChevronLeft,
+  ChevronRight,
+  Sparkles,
 } from "lucide-react";
 import { api } from "@/lib/api";
-import { ModalCard, ButtonPrimary, ButtonUtility, BadgePill, AppleSelect, Skeleton } from "./ui";
+import { ModalCard, ButtonPrimary, ButtonUtility, AppleSelect, Skeleton } from "./ui";
 import { useToast } from "@/lib/ToastContext";
+
+export type MarkReportPreset = {
+  sessionRef: string;
+  referenceType: "TURN" | "SESSION";
+  turnRef?: string;
+  queryPreview: string;
+  answerPreview: string;
+  capturedAt?: string;
+};
 
 interface ReportIssueModalProps {
   isOpen: boolean;
   onClose: () => void;
   userRole?: string;
+  preset?: MarkReportPreset | null;
 }
 
 const MAX_SCREENSHOTS = 3;
 const MAX_FILE_SIZE_BYTES = 500 * 1024; // 500 KB
 const MAX_DESC_CHARS = 1000;
+
+const AI_CATEGORY = "AI_ASSISTANT_ANSWER";
+const CHAT_CAPABLE_ROLES = new Set([
+  "STUDENT",
+  "PARENT",
+  "BRANCH_MANAGER",
+  "INSTITUTE_DIRECTOR",
+]);
 
 const ISSUE_CATEGORIES = [
   { value: "PDF_UPLOAD", label: "PDF Upload / Submission Problem" },
@@ -35,6 +55,33 @@ const ISSUE_CATEGORIES = [
   { value: "UI_BUG", label: "Page Visual Glitch / Mobile Layout" },
   { value: "OTHER", label: "Other Technical Issue" },
 ];
+
+const AI_CATEGORY_OPTION = {
+  value: AI_CATEGORY,
+  label: "AI Assistant Response",
+};
+
+const AI_REASONS = [
+  { value: "WRONG_FACT", label: "Wrong fact, mark, or number" },
+  { value: "MISSING_CONTEXT", label: "Missed the paper / student / context" },
+  { value: "WRONG_LANGUAGE", label: "Wrong language or script" },
+  { value: "UNSAFE", label: "Unsafe or overpromised" },
+  { value: "BROKEN_LINK_CARD", label: "Broken link or card" },
+  { value: "OTHER", label: "Something else" },
+];
+
+type Evidence = {
+  sessionRef: string;
+  referenceType: "TURN" | "SESSION";
+  turnRef?: string;
+  queryPreview: string;
+  answerPreview: string;
+  capturedAt?: string;
+};
+
+function reasonLabel(value?: string | null) {
+  return AI_REASONS.find((r) => r.value === value)?.label || value || "";
+}
 
 function HistorySkeleton() {
   return (
@@ -55,7 +102,58 @@ function HistorySkeleton() {
   );
 }
 
-export function ReportIssueModal({ isOpen, onClose, userRole }: ReportIssueModalProps) {
+function EvidenceCard({
+  evidence,
+  onChange,
+}: {
+  evidence: Evidence;
+  onChange?: () => void;
+}) {
+  return (
+    <div className="rounded-lg border border-hairline bg-canvas-soft/60 p-2.5 space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-ink">
+          <MessageSquareWarning className="h-3.5 w-3.5 text-primary" />
+          Conversation evidence
+        </span>
+        {onChange && (
+          <button
+            type="button"
+            onClick={onChange}
+            className="text-[10.5px] font-semibold text-primary hover:underline"
+          >
+            Change
+          </button>
+        )}
+      </div>
+      <div className="space-y-1.5">
+        <div>
+          <span className="text-[10px] font-semibold uppercase tracking-wide text-ink-muted">
+            Your question
+          </span>
+          <p className="text-[11px] text-ink-secondary whitespace-pre-wrap break-words leading-relaxed">
+            {evidence.queryPreview || "—"}
+          </p>
+        </div>
+        <div>
+          <span className="text-[10px] font-semibold uppercase tracking-wide text-ink-muted">
+            Assistant answer
+          </span>
+          <p className="text-[11px] text-ink-secondary whitespace-pre-wrap break-words leading-relaxed max-h-32 overflow-y-auto">
+            {evidence.answerPreview || "—"}
+          </p>
+        </div>
+        {evidence.referenceType === "SESSION" && (
+          <p className="text-[10px] text-ink-muted">
+            Reporting the whole conversation. The full session is attached as evidence.
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function ReportIssueModal({ isOpen, onClose, userRole, preset }: ReportIssueModalProps) {
   const { toast } = useToast();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -66,6 +164,23 @@ export function ReportIssueModal({ isOpen, onClose, userRole }: ReportIssueModal
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [filePreviews, setFilePreviews] = useState<string[]>([]);
   const filePreviewsRef = useRef<string[]>([]);
+
+  // AI answer reporting state
+  const [reason, setReason] = useState("");
+  const [evidence, setEvidence] = useState<Evidence | null>(null);
+  const [sessions, setSessions] = useState<any[]>([]);
+  const [turns, setTurns] = useState<any[]>([]);
+  const [pickedSession, setPickedSession] = useState<any | null>(null);
+  const [loadingSessions, setLoadingSessions] = useState(false);
+  const [loadingTurns, setLoadingTurns] = useState(false);
+  const [pickerError, setPickerError] = useState<string | null>(null);
+
+  const canUseAi = !!userRole && CHAT_CAPABLE_ROLES.has(userRole);
+  const isAi = category === AI_CATEGORY;
+
+  const categoryOptions = canUseAi
+    ? [...ISSUE_CATEGORIES, AI_CATEGORY_OPTION]
+    : ISSUE_CATEGORIES;
 
   useEffect(() => {
     filePreviewsRef.current = filePreviews;
@@ -108,7 +223,6 @@ export function ReportIssueModal({ isOpen, onClose, userRole }: ReportIssueModal
   const handleTouchStart = (e: React.TouchEvent) => {
     if (e.touches.length !== 1) return;
     const target = e.target as HTMLElement;
-    // Don't intercept swipe when user is typing, interacting with form inputs or buttons
     if (target.closest("input, textarea, select, button, label, .no-swipe")) {
       touchStartX.current = null;
       touchStartY.current = null;
@@ -165,12 +279,49 @@ export function ReportIssueModal({ isOpen, onClose, userRole }: ReportIssueModal
     }
   }, []);
 
+  const loadSessions = useCallback(async () => {
+    try {
+      setLoadingSessions(true);
+      setPickerError(null);
+      const res = await api.listReportChatSessions();
+      setSessions(res.sessions || []);
+    } catch (err: any) {
+      setPickerError(err.message || "Could not load your conversations.");
+    } finally {
+      setLoadingSessions(false);
+    }
+  }, []);
+
+  const loadTurns = useCallback(async (sessionRef: string) => {
+    try {
+      setLoadingTurns(true);
+      setPickerError(null);
+      const res = await api.listReportChatTurns(sessionRef);
+      setTurns(res.turns || []);
+    } catch (err: any) {
+      setPickerError(err.message || "Could not load this conversation.");
+    } finally {
+      setLoadingTurns(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (isOpen) {
       setActiveTab("submit");
       setSubject("");
       setDescription("");
       setSelectedFiles([]);
+      setCategory(preset ? AI_CATEGORY : "PDF_UPLOAD");
+      setReason("");
+      setSessions([]);
+      setTurns([]);
+      setPickedSession(null);
+      setPickerError(null);
+      if (preset) {
+        setEvidence({ ...preset });
+      } else {
+        setEvidence(null);
+      }
       setFilePreviews((prev) => {
         prev.forEach((url) => URL.revokeObjectURL(url));
         return [];
@@ -182,7 +333,28 @@ export function ReportIssueModal({ isOpen, onClose, userRole }: ReportIssueModal
         return prev.length > 0 ? [] : prev;
       });
     }
-  }, [isOpen, loadHistory]);
+  }, [isOpen, loadHistory, preset]);
+
+  // Load sessions lazily when the AI category is selected without a preset.
+  useEffect(() => {
+    if (isOpen && isAi && !preset && !pickedSession && !evidence && sessions.length === 0) {
+      loadSessions();
+    }
+  }, [isOpen, isAi, preset, pickedSession, evidence, sessions.length, loadSessions]);
+
+  const handleCategoryChange = (val: string) => {
+    setCategory(val);
+    if (val !== AI_CATEGORY) {
+      setReason("");
+      setEvidence(null);
+      setPickedSession(null);
+      setTurns([]);
+    } else if (!preset) {
+      setEvidence(null);
+      setPickedSession(null);
+      setTurns([]);
+    }
+  };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
@@ -231,7 +403,6 @@ export function ReportIssueModal({ isOpen, onClose, userRole }: ReportIssueModal
       setFilePreviews((prev) => [...prev, ...validNewPreviews]);
     }
 
-    // Reset file input so user can choose same file again if needed
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
     }
@@ -245,20 +416,78 @@ export function ReportIssueModal({ isOpen, onClose, userRole }: ReportIssueModal
     });
   };
 
+  const pickSession = async (session: any) => {
+    setPickedSession(session);
+    setEvidence(null);
+    setTurns([]);
+    await loadTurns(session.session_ref);
+  };
+
+  const pickTurn = (turn: any) => {
+    if (!pickedSession) return;
+    setEvidence({
+      sessionRef: pickedSession.session_ref,
+      referenceType: "TURN",
+      turnRef: turn.turn_ref,
+      queryPreview: turn.query,
+      answerPreview: turn.answer_excerpt,
+      capturedAt: turn.created_at,
+    });
+  };
+
+  const pickWholeSession = () => {
+    if (!pickedSession) return;
+    setEvidence({
+      sessionRef: pickedSession.session_ref,
+      referenceType: "SESSION",
+      queryPreview: pickedSession.last_query_preview,
+      answerPreview: pickedSession.last_answer_preview,
+      capturedAt: pickedSession.updated_at,
+    });
+  };
+
+  const resetAiPicker = () => {
+    if (preset) {
+      setEvidence({ ...preset });
+      return;
+    }
+    setEvidence(null);
+    setPickedSession(null);
+    setTurns([]);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
     const cleanSubject = subject.trim();
     const cleanDesc = description.trim();
 
-    if (!cleanSubject) {
-      toast.warning("Please provide a short summary of the issue.", { title: "Subject Required" });
-      return;
-    }
-
-    if (!cleanDesc) {
-      toast.warning("Please describe what went wrong in detail.", { title: "Description Required" });
-      return;
+    if (isAi) {
+      if (!reason) {
+        toast.warning("Please choose what went wrong with the assistant answer.", {
+          title: "Reason Required",
+        });
+        return;
+      }
+      if (!evidence) {
+        toast.warning("Please select the AI answer you want to report.", {
+          title: "Answer Required",
+        });
+        return;
+      }
+      if (reason === "OTHER" && !cleanDesc) {
+        toast.warning("Please describe what went wrong.", { title: "Details Required" });
+        return;
+      }
+    } else {
+      if (!cleanSubject) {
+        toast.warning("Please provide a short summary of the issue.", { title: "Subject Required" });
+        return;
+      }
+      if (!cleanDesc) {
+        toast.warning("Please describe what went wrong in detail.", { title: "Description Required" });
+        return;
+      }
     }
 
     if (cleanDesc.length > MAX_DESC_CHARS) {
@@ -275,6 +504,15 @@ export function ReportIssueModal({ isOpen, onClose, userRole }: ReportIssueModal
       formData.append("category", category);
       formData.append("description", cleanDesc);
 
+      if (isAi && evidence) {
+        formData.append("subcategory", reason);
+        formData.append("reference_type", evidence.referenceType);
+        formData.append("session_ref", evidence.sessionRef);
+        if (evidence.referenceType === "TURN") {
+          formData.append("turn_ref", evidence.turnRef || "");
+        }
+      }
+
       selectedFiles.forEach((file) => {
         formData.append("screenshots", file);
       });
@@ -285,19 +523,20 @@ export function ReportIssueModal({ isOpen, onClose, userRole }: ReportIssueModal
         duration: 5000,
       });
 
-      // Reset form
       setSubject("");
       setDescription("");
       setSelectedFiles([]);
       setFilePreviews([]);
+      setReason("");
+      setEvidence(null);
+      setPickedSession(null);
+      setTurns([]);
 
-      // Reload reports and switch tab to history
       await loadHistory();
       setActiveTab("history");
     } catch (err: any) {
-      toast.error(err.message || "Failed to submit technical report.", {
-        title: "Submission Error",
-      });
+      const msg = err.message || "Failed to submit technical report.";
+      toast.error(msg, { title: "Submission Error" });
     } finally {
       setIsSubmitting(false);
     }
@@ -306,6 +545,13 @@ export function ReportIssueModal({ isOpen, onClose, userRole }: ReportIssueModal
   const charsRemaining = MAX_DESC_CHARS - description.length;
   const isNearLimit = charsRemaining <= 100;
   const isOverLimit = charsRemaining < 0;
+
+  const canSubmit =
+    !isSubmitting &&
+    !isOverLimit &&
+    (isAi
+      ? !!reason && !!evidence && (reason !== "OTHER" || !!description.trim())
+      : !!subject.trim() && !!description.trim());
 
   return (
     <ModalCard
@@ -317,7 +563,6 @@ export function ReportIssueModal({ isOpen, onClose, userRole }: ReportIssueModal
       <div className="flex flex-col w-full max-w-full text-xs">
         {/* Navigation Tabs with Smooth Animated Gliding Pill */}
         <div className="relative flex items-center p-1 rounded-lg bg-canvas-soft border border-hairline shrink-0 mb-3">
-          {/* Animated Sliding Pill */}
           <div
             className={`absolute top-1 bottom-1 w-[calc(50%-4px)] rounded-md bg-surface border border-hairline transition-transform duration-250 ease-out pointer-events-none ${
               activeTab === "submit" ? "translate-x-0" : "translate-x-[calc(100%+0px)]"
@@ -382,7 +627,7 @@ export function ReportIssueModal({ isOpen, onClose, userRole }: ReportIssueModal
                   : "h-0 max-h-0 overflow-hidden opacity-0 pointer-events-none"
               }`}
             >
-              <form onSubmit={handleSubmit} className="space-y-3.5">
+              <form onSubmit={handleSubmit} className="space-y-3.5 max-h-[68vh] overflow-y-auto pr-1">
                 {/* Category & Subject */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div className="space-y-1">
@@ -392,8 +637,8 @@ export function ReportIssueModal({ isOpen, onClose, userRole }: ReportIssueModal
                     <AppleSelect
                       size="sm"
                       value={category}
-                      onChange={(val) => setCategory(val)}
-                      options={ISSUE_CATEGORIES.map((cat) => ({
+                      onChange={handleCategoryChange}
+                      options={categoryOptions.map((cat) => ({
                         value: cat.value,
                         label: cat.label,
                       }))}
@@ -403,25 +648,170 @@ export function ReportIssueModal({ isOpen, onClose, userRole }: ReportIssueModal
 
                   <div className="space-y-1">
                     <label className="font-semibold text-ink text-[11px] block">
-                      Subject / Summary <span className="text-rose-500">*</span>
+                      Subject / Summary {isAi ? "(optional)" : <span className="text-rose-500">*</span>}
                     </label>
                     <input
                       type="text"
                       value={subject}
                       onChange={(e) => setSubject(e.target.value)}
-                      placeholder="e.g. Blank page on Physics Q2 upload"
+                      placeholder={isAi ? "Auto-generated if left blank" : "e.g. Blank page on Physics Q2 upload"}
                       maxLength={120}
                       className="w-full px-2.5 py-1.5 rounded-xs border border-[#dddddd] dark:border-[#333333] bg-surface text-xs text-ink placeholder:text-ink-faint focus:outline-none focus:border-primary"
-                      required
+                      required={!isAi}
                     />
                   </div>
                 </div>
+
+                {isAi && (
+                  <div className="space-y-3">
+                    <div className="space-y-1.5">
+                      <label className="font-semibold text-ink text-[11px] block">
+                        What went wrong? <span className="text-rose-500">*</span>
+                      </label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {AI_REASONS.map((r) => (
+                          <button
+                            key={r.value}
+                            type="button"
+                            onClick={() => setReason(r.value)}
+                            className={`px-2.5 py-1 rounded-full border text-[10.5px] font-medium transition-colors ${
+                              reason === r.value
+                                ? "bg-primary text-white border-primary"
+                                : "bg-surface text-ink-secondary border-hairline hover:border-primary/50"
+                            }`}
+                          >
+                            {r.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {evidence ? (
+                      <EvidenceCard
+                        evidence={evidence}
+                        onChange={preset ? undefined : resetAiPicker}
+                      />
+                    ) : pickedSession ? (
+                      <div className="rounded-lg border border-hairline bg-surface p-2.5 space-y-2 no-swipe">
+                        <div className="flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPickedSession(null);
+                              setTurns([]);
+                            }}
+                            className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-ink-secondary hover:text-ink"
+                          >
+                            <ChevronLeft className="h-3 w-3" /> All conversations
+                          </button>
+                          <button
+                            type="button"
+                            onClick={pickWholeSession}
+                            className="text-[10.5px] font-semibold text-primary hover:underline"
+                          >
+                            Report whole conversation
+                          </button>
+                        </div>
+                        {loadingTurns ? (
+                          <div className="flex items-center justify-center py-6 text-ink-muted">
+                            <Sparkles className="h-4 w-4 animate-pulse mr-2" /> Loading answers…
+                          </div>
+                        ) : turns.length === 0 ? (
+                          <p className="text-[11px] text-ink-muted py-3 text-center">
+                            No reportable answers in this conversation.
+                          </p>
+                        ) : (
+                          <div className="space-y-1.5 max-h-52 overflow-y-auto pr-1">
+                            {turns.map((t) => (
+                              <button
+                                key={t.turn_ref}
+                                type="button"
+                                onClick={() => pickTurn(t)}
+                                className="w-full text-left p-2 rounded-md border border-hairline bg-canvas-soft/50 hover:border-primary/50 hover:bg-canvas-soft transition-colors"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-[10px] font-semibold text-ink-muted">
+                                    Turn {t.index}
+                                  </span>
+                                  {t.artifact_types?.length > 0 && (
+                                    <span className="inline-flex items-center gap-1 text-[9.5px] text-ink-muted">
+                                      <MessageSquare className="h-2.5 w-2.5" /> {t.artifact_types.length} card(s)
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[11px] font-medium text-ink truncate mt-0.5">
+                                  {t.query}
+                                </div>
+                                <div className="text-[10.5px] text-ink-muted line-clamp-2 mt-0.5">
+                                  {t.answer_excerpt}
+                                </div>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="rounded-lg border border-hairline bg-surface p-2.5 space-y-2 no-swipe">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-ink">
+                            <MessageSquare className="h-3.5 w-3.5 text-primary" />
+                            Choose a conversation
+                          </span>
+                          <span className="text-[10px] text-ink-muted">Recent first</span>
+                        </div>
+                        {loadingSessions ? (
+                          <div className="flex items-center justify-center py-6 text-ink-muted">
+                            <Sparkles className="h-4 w-4 animate-pulse mr-2" /> Loading conversations…
+                          </div>
+                        ) : pickerError ? (
+                          <div className="py-4 text-center space-y-2">
+                            <p className="text-[11px] text-rose-600">{pickerError}</p>
+                            <ButtonUtility size="sm" onClick={loadSessions}>
+                              Retry
+                            </ButtonUtility>
+                          </div>
+                        ) : sessions.length === 0 ? (
+                          <p className="text-[11px] text-ink-muted py-4 text-center">
+                            No assistant conversations yet.
+                          </p>
+                        ) : (
+                          <div className="space-y-1.5 max-h-52 overflow-y-auto pr-1">
+                            {sessions.map((s) => (
+                              <button
+                                key={s.session_ref}
+                                type="button"
+                                onClick={() => pickSession(s)}
+                                className="w-full text-left p-2 rounded-md border border-hairline bg-canvas-soft/50 hover:border-primary/50 hover:bg-canvas-soft transition-colors"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-[11px] font-medium text-ink truncate">
+                                    {s.title}
+                                  </span>
+                                  <ChevronRight className="h-3.5 w-3.5 text-ink-muted shrink-0" />
+                                </div>
+                                <div className="text-[10px] text-ink-muted mt-0.5">
+                                  {s.turn_count} turn(s)
+                                  {s.updated_at ? ` • ${new Date(s.updated_at).toLocaleDateString()}` : ""}
+                                </div>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Description Textarea with Live 1000 chars counter */}
                 <div className="space-y-1">
                   <div className="flex items-center justify-between">
                     <label className="font-semibold text-ink text-[11px]">
-                      Detailed Description <span className="text-rose-500">*</span>
+                      {isAi ? "Additional details" : "Detailed Description"}{" "}
+                      {isAi
+                        ? reason === "OTHER"
+                          ? <span className="text-rose-500">*</span>
+                          : "(optional)"
+                        : <span className="text-rose-500">*</span>}
                     </label>
                     <span
                       className={`text-[10px] font-mono font-semibold ${
@@ -438,11 +828,15 @@ export function ReportIssueModal({ isOpen, onClose, userRole }: ReportIssueModal
                   <textarea
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
-                    placeholder="Explain what steps caused the problem, what you expected, and any error message you saw..."
+                    placeholder={
+                      isAi
+                        ? "Anything else the reviewer should know? (optional)"
+                        : "Explain what steps caused the problem, what you expected, and any error message you saw..."
+                    }
                     maxLength={MAX_DESC_CHARS}
-                    rows={4}
+                    rows={3}
                     className="w-full p-2.5 rounded-xs border border-[#dddddd] dark:border-[#333333] bg-surface text-xs text-ink placeholder:text-ink-faint focus:outline-none focus:border-primary leading-relaxed resize-none"
-                    required
+                    required={!isAi || reason === "OTHER"}
                   />
                 </div>
 
@@ -466,7 +860,6 @@ export function ReportIssueModal({ isOpen, onClose, userRole }: ReportIssueModal
                     Optional: Upload up to 3 images (Max 500KB each)
                   </p>
 
-                  {/* Thumbnail Previews */}
                   {filePreviews.length > 0 && (
                     <div className="grid grid-cols-3 gap-2 p-2 rounded-lg bg-canvas-soft border border-hairline">
                       {filePreviews.map((previewUrl, idx) => (
@@ -495,7 +888,6 @@ export function ReportIssueModal({ isOpen, onClose, userRole }: ReportIssueModal
                     </div>
                   )}
 
-                  {/* Upload Drop/Button */}
                   {selectedFiles.length < MAX_SCREENSHOTS && (
                     <div>
                       <input
@@ -536,7 +928,7 @@ export function ReportIssueModal({ isOpen, onClose, userRole }: ReportIssueModal
                     type="submit"
                     isLoading={isSubmitting}
                     icon={<Send className="h-3.5 w-3.5" />}
-                    disabled={!subject.trim() || !description.trim() || isOverLimit}
+                    disabled={!canSubmit}
                     className="w-full sm:w-auto justify-center"
                   >
                     <span>{isSubmitting ? "Submitting..." : "Submit Technical Report"}</span>
@@ -571,6 +963,7 @@ export function ReportIssueModal({ isOpen, onClose, userRole }: ReportIssueModal
                     {myReports.map((rep) => {
                       const isResolved = rep.status === "RESOLVED";
                       const isInProgress = rep.status === "IN_PROGRESS";
+                      const isAiReport = rep.origin === "AI_ASSISTANT" || rep.category === AI_CATEGORY;
                       const dateStr = rep.created_at
                         ? new Date(rep.created_at).toLocaleDateString(undefined, {
                             month: "short",
@@ -593,10 +986,17 @@ export function ReportIssueModal({ isOpen, onClose, userRole }: ReportIssueModal
                               <div className="text-[10px] text-ink-muted mt-0.5">
                                 Category:{" "}
                                 <span className="font-medium text-ink-secondary">
-                                  {rep.category?.replace(/_/g, " ")}
+                                  {isAiReport ? "AI Assistant Response" : rep.category?.replace(/_/g, " ")}
                                 </span>{" "}
                                 • {dateStr}
                               </div>
+                              {isAiReport && rep.subcategory && (
+                                <div className="mt-1">
+                                  <span className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-primary/10 text-primary text-[9.5px] font-semibold">
+                                    {reasonLabel(rep.subcategory)}
+                                  </span>
+                                </div>
+                              )}
                             </div>
 
                             <span
@@ -614,11 +1014,23 @@ export function ReportIssueModal({ isOpen, onClose, userRole }: ReportIssueModal
                             </span>
                           </div>
 
-                          <p className="text-[11px] text-ink-secondary leading-relaxed bg-canvas-soft/60 p-2 rounded border border-hairline/60">
-                            {rep.description}
-                          </p>
+                          {isAiReport && rep.evidence_preview?.query ? (
+                            <div className="text-[11px] text-ink-secondary leading-relaxed bg-canvas-soft/60 p-2 rounded border border-hairline/60 space-y-1">
+                              <p className="line-clamp-2">
+                                <span className="font-semibold text-ink-muted">Q: </span>
+                                {rep.evidence_preview.query}
+                              </p>
+                              <p className="line-clamp-2">
+                                <span className="font-semibold text-ink-muted">A: </span>
+                                {rep.evidence_preview.answer_excerpt}
+                              </p>
+                            </div>
+                          ) : (
+                            <p className="text-[11px] text-ink-secondary leading-relaxed bg-canvas-soft/60 p-2 rounded border border-hairline/60">
+                              {rep.description}
+                            </p>
+                          )}
 
-                          {/* Attached Screenshots indicator */}
                           {rep.screenshots && rep.screenshots.length > 0 && (
                             <div className="flex items-center gap-1.5 text-[10.5px] text-ink-muted">
                               <ImageIcon className="h-3.5 w-3.5 text-primary" />
@@ -626,7 +1038,6 @@ export function ReportIssueModal({ isOpen, onClose, userRole }: ReportIssueModal
                             </div>
                           )}
 
-                          {/* Admin Resolution Notes */}
                           {rep.admin_notes && (
                             <div className="p-2 rounded bg-emerald-50/80 border border-emerald-200 text-emerald-950 text-[11px] space-y-0.5">
                               <span className="font-bold text-emerald-900 block flex items-center gap-1">

@@ -1934,7 +1934,29 @@ export const api = {
     return safeJson(res, "Failed to load reports");
   },
 
-  async listTechnicalReports(status?: string, role?: string, branchId?: string): Promise<{
+  async listReportChatSessions(q?: string): Promise<{ sessions: any[] }> {
+    const params = new URLSearchParams();
+    if (q && q.trim()) params.set("q", q.trim());
+    const qs = params.toString();
+    const res = await fetch(`${API_BASE}/api/reports/chat-options/sessions${qs ? `?${qs}` : ""}`, {
+      headers: { ...getAuthHeaders() },
+      cache: "no-store",
+    });
+    return safeJson(res, "Failed to load conversations");
+  },
+
+  async listReportChatTurns(sessionRef: string): Promise<{ session: any; turns: any[] }> {
+    const res = await fetch(
+      `${API_BASE}/api/reports/chat-options/sessions/${encodeURIComponent(sessionRef)}/turns`,
+      {
+        headers: { ...getAuthHeaders() },
+        cache: "no-store",
+      }
+    );
+    return safeJson(res, "Failed to load conversation turns");
+  },
+
+  async listTechnicalReports(status?: string, role?: string, branchId?: string, origin?: string, category?: string): Promise<{
     stats: { total: number; open: number; in_progress: number; resolved: number };
     reports: any[];
   }> {
@@ -1942,6 +1964,8 @@ export const api = {
     if (status && status !== "ALL") params.append("status", status);
     if (role && role !== "ALL") params.append("role", role);
     if (branchId && branchId !== "ALL") params.append("branch_id", branchId);
+    if (origin && origin !== "ALL") params.append("origin", origin);
+    if (category && category !== "ALL") params.append("category", category);
 
     const query = params.toString() ? `?${params.toString()}` : "";
     const res = await fetch(`${API_BASE}/api/reports${query}`, {

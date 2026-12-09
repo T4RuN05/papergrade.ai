@@ -62,6 +62,7 @@ class TechnicalReport(Base, UpdatedTimestampMixin):
         Index("idx_tech_rep_user", "user_id"),
         Index("idx_tech_rep_branch", "branch_id"),
         Index("idx_tech_rep_status", "status"),
+        Index("idx_tech_rep_origin", "origin"),
     )
 
     id: Mapped[str] = mapped_column(Text, primary_key=True, default=lambda: f"tr_{uuid.uuid4().hex[:12]}")
@@ -71,7 +72,11 @@ class TechnicalReport(Base, UpdatedTimestampMixin):
     user_email: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     user_roll: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     branch_id: Mapped[Optional[str]] = mapped_column(Text, ForeignKey("branches.id", ondelete="SET NULL"), nullable=True)
+    institute_id: Mapped[Optional[str]] = mapped_column(Text, ForeignKey("institutes.id", ondelete="SET NULL"), nullable=True)
     category: Mapped[str] = mapped_column(Text, nullable=False)
+    subcategory: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    origin: Mapped[str] = mapped_column(Text, nullable=False, default="GENERAL", server_default="GENERAL")
+    dedupe_key: Mapped[Optional[str]] = mapped_column(Text, unique=True, nullable=True)
     subject: Mapped[str] = mapped_column(Text, nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False)
     screenshots_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
@@ -84,6 +89,28 @@ class TechnicalReport(Base, UpdatedTimestampMixin):
     user: Mapped["User"] = relationship("User", foreign_keys=[user_id])
     resolver: Mapped[Optional["User"]] = relationship("User", foreign_keys=[resolved_by])
     branch: Mapped[Optional["Branch"]] = relationship("Branch")
+
+
+class TechnicalReportContext(Base, TimestampMixin):
+    """Immutable conversation evidence captured when an AI answer is reported.
+
+    Internal only: the raw chat/session/message ids in this row are never returned
+    by the public report APIs and never rendered in the UI.
+    """
+    __tablename__ = "technical_report_contexts"
+
+    report_id: Mapped[str] = mapped_column(
+        Text,
+        ForeignKey("technical_reports.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    reference_type: Mapped[str] = mapped_column(Text, nullable=False)
+    chat_session_id: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    user_message_id: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    assistant_message_id: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    turn_index: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    snapshot_json: Mapped[str] = mapped_column(Text, nullable=False)
+
 
 
 class AuditLog(Base):
@@ -307,6 +334,7 @@ __all__ = [
     "CampaignRecipient",
     "CampaignMedia",
     "TechnicalReport",
+    "TechnicalReportContext",
     "AuditLog",
     "ApiUsageEvent",
     "UserQuotaSetting",

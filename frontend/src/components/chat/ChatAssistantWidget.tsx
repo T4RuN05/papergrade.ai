@@ -5,8 +5,8 @@ import { createPortal } from "react-dom";
 import dynamic from "next/dynamic";
 import { usePathname, useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, Check, Copy, History, Lock, Plus, Send, Sparkles, X } from "lucide-react";
-import { api, API_BASE, getAuthToken } from "@/lib/api";
+import { ArrowDown, Check, Copy, Flag, History, Lock, Plus, Send, Sparkles, X } from "lucide-react";
+import { api, API_BASE, getAuthToken, getStoredUser } from "@/lib/api";
 import { useSlideDrawer } from "@/hooks/useSlideDrawer";
 import { useDrawerDrag } from "@/hooks/useDrawerDrag";
 import { useToast } from "@/lib/ToastContext";
@@ -15,6 +15,7 @@ import { Skeleton } from "@/components/ui";
 import ArtifactRenderer from "@/components/chat/artifacts/ArtifactRenderer";
 import VoiceMicButton, { type VoiceMicHandle } from "@/components/chat/VoiceMicButton";
 import { isArtifact, type Artifact } from "@/components/chat/artifacts/types";
+import type { MarkReportPreset } from "@/components/ReportIssueModal";
 import "katex/dist/katex.min.css";
 
 const RichMarkdown = dynamic(
@@ -74,7 +75,14 @@ interface ChatMsg {
   sender: "USER" | "ASSISTANT";
   text: string;
   artifacts?: Artifact[];
+  userMessageId?: string;
+  assistantMessageId?: string;
 }
+
+const ReportIssueModal = dynamic(
+  () => import("@/components/ReportIssueModal").then((mod) => mod.ReportIssueModal),
+  { ssr: false }
+);
 
 function StreamingWords({ text }: { text: string }) {
   const words = text.split(/\s+/).filter(Boolean);
@@ -141,10 +149,12 @@ const ChatMessageBubble = React.memo(function ChatMessageBubble({
   msg,
   isStreaming,
   onNavigate,
+  onReport,
 }: {
   msg: ChatMsg;
   isStreaming: boolean;
   onNavigate: (href: string) => void;
+  onReport?: (msg: ChatMsg) => void;
 }) {
   return (
     <div
@@ -185,8 +195,20 @@ const ChatMessageBubble = React.memo(function ChatMessageBubble({
           <ArtifactRenderer artifacts={msg.artifacts} onNavigate={onNavigate} />
         ) : null}
         {msg.sender === "ASSISTANT" && msg.text && !isStreaming ? (
-          <div className="flex justify-start px-0.5">
+          <div className="flex items-center justify-start gap-1 px-0.5">
             <CopyResponseButton text={msg.text} />
+            {onReport && msg.assistantMessageId ? (
+              <button
+                type="button"
+                onClick={() => onReport(msg)}
+                aria-label="Report this answer"
+                title="Report this answer"
+                className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] text-ink-faint transition-colors hover:bg-canvas-soft hover:text-ink active:scale-95"
+              >
+                <Flag className="h-3.5 w-3.5" />
+                <span>Report</span>
+              </button>
+            ) : null}
           </div>
         ) : null}
       </div>
@@ -213,6 +235,7 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [sessionId, setSessionId] = useState<string | undefined>(undefined);
+  const [reportPreset, setReportPreset] = useState<MarkReportPreset | null>(null);
   const [streamingMsgId, setStreamingMsgId] = useState<string | null>(null);
   const [showHistory, setShowHistory] = useState(false);
   const queryClient = useQueryClient();
@@ -441,10 +464,37 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
     [router]
   );
 
+  const handleReportMessage = useCallback(
+    (msg: ChatMsg) => {
+      if (!sessionId) return;
+      const idx = messages.findIndex((m) => m.id === msg.id);
+      let query = "";
+      for (let i = (idx >= 0 ? idx : messages.length) - 1; i >= 0; i -= 1) {
+        if (messages[i].sender === "USER") {
+          query = messages[i].text;
+          break;
+        }
+      }
+      setReportPreset({
+        sessionRef: sessionId,
+        referenceType: "TURN",
+        turnRef: msg.assistantMessageId || msg.id,
+        queryPreview: query,
+        answerPreview: msg.text,
+      });
+    },
+    [messages, sessionId]
+  );
+
   if (!enabled || !mounted) return null;
 
   const isWaitingForFirstToken =
     sending && Boolean(streamingMsgId) && messages.some((m) => m.id === streamingMsgId && m.text === "");
+
+  const storedRole = getStoredUser()?.role as string | undefined;
+  const canReportAnswer =
+    !!storedRole &&
+    ["STUDENT", "PARENT", "BRANCH_MANAGER", "INSTITUTE_DIRECTOR"].includes(storedRole);
 
   const openSession = async (sid: string) => {
     try {
@@ -461,6 +511,8 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
             sender: m.sender,
             text: m.text,
             artifacts: Array.isArray(m.artifacts) ? m.artifacts.filter(isArtifact) : [],
+            userMessageId: m.sender === "USER" ? m.id : undefined,
+            assistantMessageId: m.sender === "ASSISTANT" ? m.id : undefined,
           }))
         );
         setShowHistory(false);
@@ -495,9 +547,10 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
     pendingRevealRef.current = true;
     followStreamRef.current = true;
     const assistantId = `a_${Date.now()}`;
+    const userId = `u_${Date.now()}`;
     setMessages((prev) => [
       ...prev,
-      { id: `u_${Date.now()}`, sender: "USER", text: q },
+      { id: userId, sender: "USER", text: q },
       { id: assistantId, sender: "ASSISTANT", text: "" },
     ]);
     setSending(true);
@@ -537,6 +590,19 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
           const payload = JSON.parse(dataLine.slice(5).trim());
           if (payload.type === "meta" && payload.session_id) {
             setSessionId(payload.session_id);
+            if (payload.assistant_message_id || payload.user_message_id) {
+              setMessages((prev) =>
+                prev.map((m) => {
+                  if (m.id === assistantId) {
+                    return { ...m, assistantMessageId: payload.assistant_message_id };
+                  }
+                  if (m.id === userId) {
+                    return { ...m, userMessageId: payload.user_message_id };
+                  }
+                  return m;
+                })
+              );
+            }
           } else if (payload.type === "artifact" && Array.isArray(payload.artifacts)) {
             const cards = payload.artifacts.filter(isArtifact);
             setMessages((prev) =>
@@ -772,6 +838,7 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
                           msg={m}
                           isStreaming={m.id === streamingMsgId}
                           onNavigate={handleNavigate}
+                          onReport={canReportAnswer ? handleReportMessage : undefined}
                         />
                       ))}
                     {isWaitingForFirstToken && (
@@ -941,6 +1008,13 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
           </div>
         </div>
       )}
+
+      <ReportIssueModal
+        isOpen={!!reportPreset}
+        onClose={() => setReportPreset(null)}
+        userRole={storedRole}
+        preset={reportPreset}
+      />
     </>,
     document.body
   );

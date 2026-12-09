@@ -30,6 +30,27 @@ import {
   RefetchProgressLine,
 } from "@/components/ui";
 
+const AI_REASONS: Record<string, string> = {
+  WRONG_FACT: "Wrong fact, mark, or number",
+  MISSING_CONTEXT: "Missed the paper / student / context",
+  WRONG_LANGUAGE: "Wrong language or script",
+  UNSAFE: "Unsafe or overpromised",
+  BROKEN_LINK_CARD: "Broken link or card",
+  OTHER: "Something else",
+};
+
+function roleLabel(role?: string) {
+  const map: Record<string, string> = {
+    STUDENT: "Student",
+    PARENT: "Parent",
+    BRANCH_MANAGER: "Branch Manager",
+    INSTITUTE_DIRECTOR: "Institute Director",
+    ROOT_ADMIN: "Root Admin",
+    TEACHER: "Teacher",
+  };
+  return map[role || ""] || role || "User";
+}
+
 export default function AdminReportsPage() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
@@ -40,6 +61,8 @@ export default function AdminReportsPage() {
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [roleFilter, setRoleFilter] = useState<string>("ALL");
   const [branchFilter, setBranchFilter] = useState<string>("ALL");
+  const [originFilter, setOriginFilter] = useState<string>("ALL");
+  const [categoryFilter, setCategoryFilter] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState<string>("");
 
   // TanStack Query: Technical reports & stats (Cached, keepPreviousData, instant back-nav, CLS = 0.00)
@@ -51,7 +74,9 @@ export default function AdminReportsPage() {
   } = useTechnicalReports(
     statusFilter !== "ALL" ? statusFilter : undefined,
     roleFilter !== "ALL" ? roleFilter : undefined,
-    branchFilter !== "ALL" ? branchFilter : undefined
+    branchFilter !== "ALL" ? branchFilter : undefined,
+    originFilter !== "ALL" ? originFilter : undefined,
+    categoryFilter !== "ALL" ? categoryFilter : undefined
   );
 
   const reports = useMemo(() => reportsData?.reports || [], [reportsData?.reports]);
@@ -335,7 +360,9 @@ export default function AdminReportsPage() {
                 options={[
                   { value: "ALL", label: "All Roles" },
                   { value: "STUDENT", label: "Students Only" },
+                  { value: "PARENT", label: "Parents" },
                   { value: "BRANCH_MANAGER", label: "Branch Managers" },
+                  { value: "INSTITUTE_DIRECTOR", label: "Institute Directors" },
                 ]}
               />
 
@@ -348,6 +375,34 @@ export default function AdminReportsPage() {
                   ...branches.map((b) => ({ value: b.id, label: b.name })),
                 ]}
                 className="sm:max-w-[180px]"
+              />
+
+              <AppleSelect
+                size="sm"
+                value={originFilter}
+                onChange={(val) => setOriginFilter(val)}
+                options={[
+                  { value: "ALL", label: "All Sources" },
+                  { value: "GENERAL", label: "General" },
+                  { value: "AI_ASSISTANT", label: "AI Assistant" },
+                ]}
+                className="sm:max-w-[150px]"
+              />
+
+              <AppleSelect
+                size="sm"
+                value={categoryFilter}
+                onChange={(val) => setCategoryFilter(val)}
+                options={[
+                  { value: "ALL", label: "All Categories" },
+                  { value: "AI_ASSISTANT_ANSWER", label: "AI Assistant Response" },
+                  { value: "PDF_UPLOAD", label: "PDF Upload" },
+                  { value: "MARKS_EVALUATION", label: "Marks & Evaluation" },
+                  { value: "AUTH_LOGIN", label: "Login & Auth" },
+                  { value: "UI_BUG", label: "UI Bug" },
+                  { value: "OTHER", label: "Other" },
+                ]}
+                className="sm:max-w-[170px]"
               />
             </div>
           </div>
@@ -394,7 +449,7 @@ export default function AdminReportsPage() {
                 const isResolved = report.status === "RESOLVED";
                 const isInProgress = report.status === "IN_PROGRESS";
                 const isOpen = report.status === "OPEN";
-                const isStudent = report.user_role === "STUDENT";
+                const isAiReport = report.origin === "AI_ASSISTANT" || report.category === "AI_ASSISTANT_ANSWER";
                 const isUpdating = updatingReportId === report.id;
                 const currentNotes = adminNotesMap[report.id] ?? (report.admin_notes || "");
 
@@ -432,9 +487,20 @@ export default function AdminReportsPage() {
                           <h3 className="notion-section-title text-sm sm:text-base text-ink break-words">
                             {report.subject}
                           </h3>
-                          {report.category && (
-                            <span className="text-[11px] font-medium px-2 py-0.5 rounded-xs bg-canvas-soft border border-hairline text-ink-secondary">
-                              {report.category.replace(/_/g, " ")}
+                          {isAiReport ? (
+                            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-xs bg-primary/10 border border-primary/20 text-primary">
+                              AI Assistant Response
+                            </span>
+                          ) : (
+                            report.category && (
+                              <span className="text-[11px] font-medium px-2 py-0.5 rounded-xs bg-canvas-soft border border-hairline text-ink-secondary">
+                                {report.category.replace(/_/g, " ")}
+                              </span>
+                            )
+                          )}
+                          {isAiReport && report.subcategory && (
+                            <span className="text-[11px] font-medium px-2 py-0.5 rounded-xs bg-amber-50 border border-amber-200 text-amber-700">
+                              {AI_REASONS[report.subcategory] || report.subcategory}
                             </span>
                           )}
                         </div>
@@ -447,7 +513,7 @@ export default function AdminReportsPage() {
                           </span>
 
                           <span className="px-1.5 py-0.5 rounded-xs bg-canvas-soft border border-hairline text-[11px] text-ink-secondary">
-                            {isStudent ? "Student" : "Branch Manager"}
+                            {roleLabel(report.user_role)}
                           </span>
 
                           {report.user_roll && (
@@ -476,9 +542,52 @@ export default function AdminReportsPage() {
                     </div>
 
                     {/* Full Description Box */}
-                    <div className="p-3 rounded-md bg-canvas-soft border border-hairline text-xs sm:text-[13px] text-ink leading-relaxed whitespace-pre-wrap break-words">
-                      {report.description}
-                    </div>
+                    {report.description ? (
+                      <div className="p-3 rounded-md bg-canvas-soft border border-hairline text-xs sm:text-[13px] text-ink leading-relaxed whitespace-pre-wrap break-words">
+                        {report.description}
+                      </div>
+                    ) : null}
+
+                    {/* AI Conversation Evidence (snapshot captured at report time) */}
+                    {isAiReport && report.evidence_transcript?.messages?.length > 0 && (
+                      <div className="rounded-md border border-hairline bg-surface overflow-hidden">
+                        <div className="px-3 py-2 bg-canvas-soft border-b border-hairline flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold text-ink">
+                            Conversation Evidence
+                          </span>
+                          <span className="text-[10px] text-ink-muted">
+                            Snapshot captured at report time
+                          </span>
+                        </div>
+                        <div className="p-3 space-y-2.5 max-h-80 overflow-y-auto">
+                          {report.evidence_transcript.messages.map((m: any, i: number) => (
+                            <div key={i} className="space-y-0.5">
+                              <span
+                                className={`text-[10px] font-semibold uppercase tracking-wide ${
+                                  m.sender === "USER" ? "text-ink-muted" : "text-primary"
+                                }`}
+                              >
+                                {m.sender === "USER" ? "User question" : "Assistant answer"}
+                              </span>
+                              <div
+                                className={`text-xs leading-relaxed whitespace-pre-wrap break-words rounded-md p-2 border ${
+                                  m.sender === "USER"
+                                    ? "bg-canvas-soft border-hairline text-ink"
+                                    : "bg-primary/5 border-primary/15 text-ink-secondary"
+                                }`}
+                              >
+                                {m.content}
+                              </div>
+                            </div>
+                          ))}
+                          {report.evidence_transcript.truncated && (
+                            <p className="text-[10px] text-amber-700">
+                              Evidence was truncated to the most recent turns and character limit.
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    )}
 
                     {/* Screenshots Gallery */}
                     {report.screenshots && report.screenshots.length > 0 && (

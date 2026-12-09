@@ -104,8 +104,8 @@ export const queryKeys = {
   // 11. Technical Issue Reports & Support
   reports: {
     all: () => ["reports"] as const,
-    technical: (statusFilter?: string, roleFilter?: string, branchId?: string) =>
-      ["reports", "technical", statusFilter || "ALL", roleFilter || "ALL", branchId || "all"] as const,
+    technical: (statusFilter?: string, roleFilter?: string, branchId?: string, originFilter?: string, categoryFilter?: string) =>
+      ["reports", "technical", statusFilter || "ALL", roleFilter || "ALL", branchId || "all", originFilter || "ALL", categoryFilter || "ALL"] as const,
   },
 
   // 12. Analytics (Student, Parent, Branch, Executive, Item Analysis, AI Briefings)

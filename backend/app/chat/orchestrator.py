@@ -1123,6 +1123,8 @@ class ChatOrchestrator:
         role = current_user.get("role") or "STUDENT"
         inst_id = current_user.get("institute_id")
         now = get_iso_now()
+        turn_user_message_id = f"chm_{uuid.uuid4().hex[:12]}"
+        turn_assistant_message_id = f"chm_{uuid.uuid4().hex[:12]}"
 
         # 0. Pre-LLM zero-cost refusal guardrails (R-01, R-03, R-07)
         pre_refusal = check_pre_llm_refusal(query, role)
@@ -1134,10 +1136,18 @@ class ChatOrchestrator:
                     session_id = f"chs_{uuid.uuid4().hex[:12]}"
                     db.add(ChatSession(id=session_id, user_id=uid, institute_id=inst_id, role=role, title=query.strip()[:60], created_at=now, updated_at=now))
                     db.flush()
-                db.add(ChatMessage(id=f"chm_{uuid.uuid4().hex[:12]}", session_id=session_id, user_id=uid, sender="USER", content=query.strip(), created_at=now))
-                db.add(ChatMessage(id=f"chm_{uuid.uuid4().hex[:12]}", session_id=session_id, user_id=uid, sender="ASSISTANT", content=ref_msg, created_at=get_iso_now()))
+                db.add(ChatMessage(id=turn_user_message_id, session_id=session_id, user_id=uid, sender="USER", content=query.strip(), created_at=now))
+                db.add(ChatMessage(id=turn_assistant_message_id, session_id=session_id, user_id=uid, sender="ASSISTANT", content=ref_msg, created_at=get_iso_now()))
                 db.commit()
-            return {"session_id": session_id, "role": role, "reply": ref_msg, "sources": [], "refusal_code": ref_code}
+            return {
+                "session_id": session_id,
+                "role": role,
+                "reply": ref_msg,
+                "sources": [],
+                "refusal_code": ref_code,
+                "user_message_id": turn_user_message_id,
+                "assistant_message_id": turn_assistant_message_id,
+            }
 
         # 0b. Start the KB embedding now; it overlaps with the context reads below.
         embed_future = _start_embed(query)
@@ -1173,7 +1183,7 @@ class ChatOrchestrator:
                 db.flush()
             db.add(
                 ChatMessage(
-                    id=f"chm_{uuid.uuid4().hex[:12]}",
+                    id=turn_user_message_id,
                     session_id=session_id,
                     user_id=uid,
                     sender="USER",
@@ -1358,7 +1368,7 @@ class ChatOrchestrator:
         with get_chat_session() as db:
             db.add(
                 ChatMessage(
-                    id=f"chm_{uuid.uuid4().hex[:12]}",
+                    id=turn_assistant_message_id,
                     session_id=session_id,
                     user_id=uid,
                     sender="ASSISTANT",
@@ -1396,6 +1406,8 @@ class ChatOrchestrator:
             "reply": reply_text,
             "artifacts": artifacts,
             "sources": [{"title": h["title"], "doc_type": h["doc_type"], "score": h["score"]} for h in kb_hits],
+            "user_message_id": turn_user_message_id,
+            "assistant_message_id": turn_assistant_message_id,
         }
 
     @staticmethod
@@ -1433,6 +1445,8 @@ class ChatOrchestrator:
         role = current_user.get("role") or "STUDENT"
         inst_id = current_user.get("institute_id")
         now = get_iso_now()
+        turn_user_message_id = f"chm_{uuid.uuid4().hex[:12]}"
+        turn_assistant_message_id = f"chm_{uuid.uuid4().hex[:12]}"
 
         # 0. Pre-LLM zero-cost refusal guardrails (R-01, R-03, R-07)
         pre_refusal = check_pre_llm_refusal(query, role)
@@ -1444,12 +1458,12 @@ class ChatOrchestrator:
                     session_id = f"chs_{uuid.uuid4().hex[:12]}"
                     db.add(ChatSession(id=session_id, user_id=uid, institute_id=inst_id, role=role, title=query.strip()[:60], created_at=now, updated_at=now))
                     db.flush()
-                db.add(ChatMessage(id=f"chm_{uuid.uuid4().hex[:12]}", session_id=session_id, user_id=uid, sender="USER", content=query.strip(), created_at=now))
-                db.add(ChatMessage(id=f"chm_{uuid.uuid4().hex[:12]}", session_id=session_id, user_id=uid, sender="ASSISTANT", content=ref_msg, created_at=get_iso_now()))
+                db.add(ChatMessage(id=turn_user_message_id, session_id=session_id, user_id=uid, sender="USER", content=query.strip(), created_at=now))
+                db.add(ChatMessage(id=turn_assistant_message_id, session_id=session_id, user_id=uid, sender="ASSISTANT", content=ref_msg, created_at=get_iso_now()))
                 db.commit()
-            yield f"data: {json.dumps({'type': 'meta', 'session_id': session_id, 'role': role})}\n\n"
+            yield f"data: {json.dumps({'type': 'meta', 'session_id': session_id, 'role': role, 'user_message_id': turn_user_message_id, 'assistant_message_id': turn_assistant_message_id})}\n\n"
             yield f"data: {json.dumps({'type': 'chunk', 'text': ref_msg})}\n\n"
-            yield f"data: {json.dumps({'type': 'done', 'session_id': session_id, 'sources': [], 'session_locked': False})}\n\n"
+            yield f"data: {json.dumps({'type': 'done', 'session_id': session_id, 'sources': [], 'session_locked': False, 'user_message_id': turn_user_message_id, 'assistant_message_id': turn_assistant_message_id})}\n\n"
             return
 
         # 0b. Overlap the KB embedding with the context reads below.
@@ -1479,7 +1493,7 @@ class ChatOrchestrator:
                 db.flush()
             db.add(
                 ChatMessage(
-                    id=f"chm_{uuid.uuid4().hex[:12]}",
+                    id=turn_user_message_id,
                     session_id=session_id,
                     user_id=uid,
                     sender="USER",
@@ -1489,7 +1503,7 @@ class ChatOrchestrator:
             )
             db.commit()
 
-        yield f"data: {json.dumps({'type': 'meta', 'session_id': session_id, 'role': role})}\n\n"
+        yield f"data: {json.dumps({'type': 'meta', 'session_id': session_id, 'role': role, 'user_message_id': turn_user_message_id, 'assistant_message_id': turn_assistant_message_id})}\n\n"
 
         # Artifacts are decided by Gemini tool call (or tight fallback if LLM fails)
         # and emitted AFTER streamed text so text appears first.
@@ -1736,7 +1750,7 @@ class ChatOrchestrator:
         with get_chat_session() as db:
             db.add(
                 ChatMessage(
-                    id=f"chm_{uuid.uuid4().hex[:12]}",
+                    id=turn_assistant_message_id,
                     session_id=session_id,
                     user_id=uid,
                     sender="ASSISTANT",
@@ -1777,4 +1791,4 @@ class ChatOrchestrator:
             session_locked = turns_now >= get_role_limits(role)["max_turns_per_session"]
 
         sources = [{"title": h["title"], "doc_type": h["doc_type"], "score": h["score"]} for h in kb_hits]
-        yield f"data: {json.dumps({'type': 'done', 'session_id': session_id, 'sources': sources, 'session_locked': session_locked})}\n\n"
+        yield f"data: {json.dumps({'type': 'done', 'session_id': session_id, 'sources': sources, 'session_locked': session_locked, 'user_message_id': turn_user_message_id, 'assistant_message_id': turn_assistant_message_id})}\n\n"

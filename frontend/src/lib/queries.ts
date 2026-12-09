@@ -246,10 +246,10 @@ export function useMyAppeals() {
 // 7. TECHNICAL REPORTS QUERY
 // ============================================================================
 
-export function useTechnicalReports(statusFilter?: string, roleFilter?: string, branchId?: string) {
+export function useTechnicalReports(statusFilter?: string, roleFilter?: string, branchId?: string, originFilter?: string, categoryFilter?: string) {
   return useQuery({
-    queryKey: queryKeys.reports.technical(statusFilter, roleFilter, branchId),
-    queryFn: () => api.listTechnicalReports(statusFilter, roleFilter, branchId),
+    queryKey: queryKeys.reports.technical(statusFilter, roleFilter, branchId, originFilter, categoryFilter),
+    queryFn: () => api.listTechnicalReports(statusFilter, roleFilter, branchId, originFilter, categoryFilter),
     placeholderData: keepPreviousData,
     staleTime: 30 * 1000,
   });
