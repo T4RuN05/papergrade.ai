@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { Users, RefreshCw, Trash2, Loader2 } from "lucide-react";
+import { Users, RefreshCw, Pencil, Loader2 } from "lucide-react";
 import { Skeleton } from "@/components/ui";
 
 interface BatchItem {
@@ -18,6 +18,7 @@ interface BatchSidebarListProps {
   refreshing?: boolean;
   deletingBatchId?: string | null;
   onSelectBatch: (batch: BatchItem) => void;
+  onEditBatch?: (batch: BatchItem) => void;
   onDeleteBatch: (batchId: string, batchName: string) => void;
   onRefresh: () => void;
 }
@@ -29,6 +30,7 @@ export function BatchSidebarList({
   refreshing = false,
   deletingBatchId = null,
   onSelectBatch,
+  onEditBatch,
   onDeleteBatch,
   onRefresh,
 }: BatchSidebarListProps) {
@@ -112,16 +114,20 @@ export function BatchSidebarList({
                     disabled={deletingBatchId === b.id}
                     onClick={(e) => {
                       e.stopPropagation();
-                      onDeleteBatch(b.id, b.name);
+                      if (onEditBatch) {
+                        onEditBatch(b);
+                      } else {
+                        onDeleteBatch(b.id, b.name);
+                      }
                     }}
-                    className="p-1.5 rounded-md text-ink-muted hover:text-red-600 dark:hover:text-[#f28b82] hover:bg-red-50/70 dark:hover:bg-[#2a1313] md:opacity-0 md:group-hover:opacity-100 transition-opacity cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:pointer-events-none"
-                    title={deletingBatchId === b.id ? "Deleting batch..." : "Delete Batch"}
+                    className="p-1.5 rounded-md text-ink-muted hover:text-ink hover:bg-canvas-soft transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:pointer-events-none"
+                    title="Edit Batch"
                     aria-busy={deletingBatchId === b.id}
                   >
                     {deletingBatchId === b.id ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0 text-red-500" />
+                      <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0 text-primary" />
                     ) : (
-                      <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                      <Pencil className="h-3.5 w-3.5 shrink-0" />
                     )}
                   </button>
                 </div>

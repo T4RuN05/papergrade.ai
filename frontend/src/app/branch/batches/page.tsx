@@ -22,6 +22,7 @@ import {
 import { BatchSidebarList } from "@/components/batches/BatchSidebarList";
 import { BatchRosterTable } from "@/components/batches/BatchRosterTable";
 import { BatchCreateModal } from "@/components/batches/modals/BatchCreateModal";
+import { BatchEditModal, type EditableBatch } from "@/components/batches/modals/BatchEditModal";
 import { StudentAddModal } from "@/components/batches/modals/StudentAddModal";
 import { RosterCsvImportModal } from "@/components/batches/modals/RosterCsvImportModal";
 import { ParentPhoneModal } from "@/components/batches/modals/ParentPhoneModal";
@@ -253,6 +254,20 @@ export default function BranchBatchesPage() {
       return res;
     } catch (err: any) {
       toast.error(err.message || "Excel import failed.", { title: "Import Failed" });
+      throw err;
+    }
+  };
+
+  const [editingBatch, setEditingBatch] = useState<EditableBatch | null>(null);
+
+  const handleUpdateBatch = async (batchId: string, data: { name: string; academic_year: string }) => {
+    try {
+      await api.updateBatch(batchId, data);
+      queryClient.invalidateQueries({ queryKey: queryKeys.batches.list(selectedBranch?.id || "") });
+      await refetchBatches();
+      toast.success("Batch updated successfully.", { title: "Batch Updated" });
+    } catch (err: any) {
+      toast.error(err.message || "Failed to update batch", { title: "Update Failed" });
       throw err;
     }
   };
@@ -504,6 +519,7 @@ export default function BranchBatchesPage() {
               refreshing={isFetchingBatches}
               deletingBatchId={deletingBatchId}
               onSelectBatch={(b) => setSelectedBatchId(b.id)}
+              onEditBatch={(b) => setEditingBatch(b)}
               onDeleteBatch={handleDeleteBatch}
               onRefresh={() => refetchBatches()}
             />
@@ -565,11 +581,20 @@ export default function BranchBatchesPage() {
         onSubmit={handleImportRoster}
       />
 
+      <BatchEditModal
+        isOpen={Boolean(editingBatch)}
+        batch={editingBatch}
+        onClose={() => setEditingBatch(null)}
+        onSave={handleUpdateBatch}
+        onDelete={handleDeleteBatch}
+      />
+
       <ParentPhoneModal
         isOpen={Boolean(parentPhoneStudent)}
         onClose={() => setParentPhoneStudent(null)}
         student={parentPhoneStudent}
         onSubmit={handleSaveParentPhone}
+        onDeleteStudent={handleDeleteStudent}
       />
 
       <ParentPhoneImportModal

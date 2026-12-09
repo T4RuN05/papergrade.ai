@@ -45,7 +45,10 @@ export function useGoogleDriveQuota(enabled = false) {
     queryFn: () => api.getGoogleDriveQuota(),
     enabled,
     placeholderData: keepPreviousData,
-    staleTime: 60 * 1000,
+    staleTime: 15 * 60 * 1000,
+    gcTime: 30 * 60 * 1000,
+    refetchOnWindowFocus: false,
+    refetchOnMount: false,
   });
 }
 

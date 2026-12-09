@@ -1,8 +1,8 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { AlertCircle, Loader2 } from "lucide-react";
-import { ModalCard, FormInput } from "@/components/ui";
+import { AlertCircle, Loader2, Trash2 } from "lucide-react";
+import { ModalCard, FormInput, AppleSelect } from "@/components/ui";
 
 export interface EditManagerModalProps {
   isOpen: boolean;
@@ -23,6 +23,7 @@ export interface EditManagerModalProps {
     branch_id: string;
     is_active: number;
   }) => Promise<void>;
+  onDelete?: (manager: any) => void;
   isSubmitting: boolean;
   error?: string | null;
 }
@@ -34,6 +35,7 @@ export const EditManagerModal: React.FC<EditManagerModalProps> = ({
   institutes,
   onClose,
   onSubmit,
+  onDelete,
   isSubmitting,
   error,
 }) => {
@@ -105,48 +107,65 @@ export const EditManagerModal: React.FC<EditManagerModalProps> = ({
 
         <div>
           <label className="block text-xs font-semibold text-ink-secondary mb-1.5">Assigned Branch</label>
-          <select
+          <AppleSelect
             value={branchId}
-            onChange={(e) => setBranchId(e.target.value)}
-            className="w-full text-xs bg-surface border border-[#dddddd] dark:border-[#333333] rounded-xs px-3 py-2 text-ink focus:outline-none focus:border-primary"
-          >
-            {branches.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name} ({b.code}) — {institutes.find((i) => i.id === b.institute_id)?.name || "Institute"}
-              </option>
-            ))}
-          </select>
+            onChange={(val) => setBranchId(val)}
+            options={branches.map((b) => ({
+              value: b.id,
+              label: `${b.name} (${b.code}) — ${institutes.find((i) => i.id === b.institute_id)?.name || "Institute"}`,
+            }))}
+            className="w-full"
+          />
         </div>
 
         <div>
           <label className="block text-xs font-semibold text-ink-secondary mb-1.5">Account Status</label>
-          <select
-            value={isActive}
-            onChange={(e) => setIsActive(Number(e.target.value))}
-            className="w-full text-xs bg-surface border border-[#dddddd] dark:border-[#333333] rounded-xs px-3 py-2 text-ink focus:outline-none focus:border-primary"
-          >
-            <option value={1}>Active (Login permitted)</option>
-            <option value={0}>Inactive (Access suspended)</option>
-          </select>
+          <AppleSelect
+            value={String(isActive)}
+            onChange={(val) => setIsActive(Number(val))}
+            options={[
+              { value: "1", label: "Active (Login permitted)" },
+              { value: "0", label: "Inactive (Access suspended)" },
+            ]}
+            className="w-full"
+          />
         </div>
 
-        <div className="pt-3 grid grid-cols-2 sm:flex sm:items-center sm:justify-end gap-2 border-t border-hairline">
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={isSubmitting}
-            className="notion-btn-utility justify-center disabled:opacity-50"
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={isSubmitting}
-            className="notion-btn-primary justify-center disabled:opacity-50"
-          >
-            {isSubmitting && <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />}
-            <span>Save Changes</span>
-          </button>
+        <div className="pt-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-t border-hairline">
+          {onDelete ? (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onDelete(manager);
+              }}
+              disabled={isSubmitting}
+              className="notion-btn-danger justify-center text-xs disabled:opacity-50"
+            >
+              <Trash2 className="h-3.5 w-3.5 shrink-0" />
+              <span>Delete Account</span>
+            </button>
+          ) : (
+            <div />
+          )}
+          <div className="grid grid-cols-2 sm:flex sm:items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={isSubmitting}
+              className="notion-btn-utility justify-center disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className="notion-btn-primary justify-center disabled:opacity-50"
+            >
+              {isSubmitting && <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />}
+              <span>Save Changes</span>
+            </button>
+          </div>
         </div>
       </form>
     </ModalCard>

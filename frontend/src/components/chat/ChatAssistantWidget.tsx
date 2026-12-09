@@ -181,7 +181,7 @@ const ChatMessageBubble = React.memo(function ChatMessageBubble({
             }`}
           >
             {msg.sender === "ASSISTANT" ? (
-              isStreaming ? (
+              isStreaming || msg.id === "welcome" ? (
                 <StreamingWords text={msg.text} />
               ) : (
                 <RichMarkdown text={msg.text} onNavigate={onNavigate} />
@@ -194,7 +194,7 @@ const ChatMessageBubble = React.memo(function ChatMessageBubble({
         {msg.sender === "ASSISTANT" && msg.artifacts && msg.artifacts.length > 0 ? (
           <ArtifactRenderer artifacts={msg.artifacts} onNavigate={onNavigate} />
         ) : null}
-        {msg.sender === "ASSISTANT" && msg.text && !isStreaming ? (
+        {msg.sender === "ASSISTANT" && msg.text && !isStreaming && msg.id !== "welcome" ? (
           <div className="flex items-center justify-start gap-1 px-0.5">
             <CopyResponseButton text={msg.text} />
             {onReport && msg.assistantMessageId ? (

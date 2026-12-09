@@ -13,6 +13,7 @@ import {
   FileDown,
   Copy,
   Upload,
+  ChevronRight,
 } from "lucide-react";
 import { Skeleton } from "@/components/ui";
 
@@ -253,7 +254,16 @@ export function BatchRosterTable({
               return (
                 <div
                   key={stu.id}
-                  className="p-3.5 hover:bg-canvas-soft/60 transition-colors flex items-center justify-between gap-3"
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => onEditParentPhone?.(stu)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      onEditParentPhone?.(stu);
+                    }
+                  }}
+                  className="p-3.5 hover:bg-canvas-soft/60 transition-colors flex items-center justify-between gap-3 cursor-pointer"
                 >
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex items-center gap-2 min-w-0">
@@ -269,34 +279,13 @@ export function BatchRosterTable({
                         <span className={`w-1.5 h-1.5 rounded-full ${isClaimed ? "bg-emerald-500" : "bg-ink-faint"}`} />
                         {isClaimed ? "Claimed" : "Unclaimed"}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => onEditParentPhone?.(stu)}
-                        disabled={!onEditParentPhone}
-                        title="Manage parent portal access"
-                        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-canvas-soft border border-hairline text-ink-secondary hover:border-primary hover:text-ink transition-colors cursor-pointer disabled:cursor-default"
-                      >
+                      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-canvas-soft border border-hairline text-ink-secondary">
                         <span className={`w-1.5 h-1.5 rounded-full ${stu.parent_registered ? "bg-emerald-500" : "bg-ink-faint"}`} />
                         {stu.parent_registered ? "Parent linked" : stu.parent_phone ? `Parent ${stu.parent_phone}` : "No parent phone"}
-                      </button>
+                      </span>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    disabled={deletingStudentId === stu.id}
-                    onClick={() =>
-                      onDeleteStudent(stu.id, stu.full_name || stu.student_name || "")
-                    }
-                    className="p-1.5 rounded-md text-ink-muted hover:text-red-600 dark:hover:text-[#f28b82] hover:bg-red-50/70 dark:hover:bg-[#2a1313] transition-colors shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:pointer-events-none"
-                    title="Remove student from batch"
-                    aria-busy={deletingStudentId === stu.id}
-                  >
-                    {deletingStudentId === stu.id ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0 text-red-500" />
-                    ) : (
-                      <Trash2 className="h-3.5 w-3.5 shrink-0" />
-                    )}
-                  </button>
+                  <ChevronRight className="h-4 w-4 text-ink-faint shrink-0" />
                 </div>
               );
             })

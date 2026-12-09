@@ -25,9 +25,14 @@ export function RouteGuard({ children }: RouteGuardProps) {
 
   useEffect(() => {
     setMounted(true);
-    // Rehydrate persisted collapse state after mount to avoid SSR mismatch
+    // Rehydrate persisted collapse state on desktop only; always reset on mobile
     try {
-      setSidebarCollapsed(localStorage.getItem("pg_sidebar_collapsed") === "1");
+      if (window.innerWidth < 1024) {
+        localStorage.removeItem("pg_sidebar_collapsed");
+        setSidebarCollapsed(false);
+      } else {
+        setSidebarCollapsed(localStorage.getItem("pg_sidebar_collapsed") === "1");
+      }
     } catch {}
   }, []);
 

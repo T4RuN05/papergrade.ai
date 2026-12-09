@@ -51,7 +51,8 @@ interface AdminSidebarProps {
   onToggleCollapse?: () => void;
 }
 
-export function AdminSidebar({ mobileOpen = false, onCloseMobile, collapsed = false, onToggleCollapse }: AdminSidebarProps) {
+export function AdminSidebar({ mobileOpen = false, onCloseMobile, collapsed: rawCollapsed = false, onToggleCollapse }: AdminSidebarProps) {
+  const collapsed = rawCollapsed && !mobileOpen;
   const pathname = usePathname();
   const { toast } = useToast();
   const { currentUser, isRootAdmin, isInstituteDirector, isBranchManager, selectedBranch, logout, refreshTenancy } = useTenant();
@@ -405,11 +406,11 @@ export function AdminSidebar({ mobileOpen = false, onCloseMobile, collapsed = fa
               </div>
             </Link>
 
-            {/* Right: collapse button — always visible when expanded */}
+            {/* Right: collapse button — desktop only */}
             <button
               type="button"
               onClick={onToggleCollapse}
-              className="ml-1 shrink-0 p-1.5 rounded-md text-ink-muted hover:text-ink hover:bg-canvas-soft transition-colors duration-150 cursor-pointer"
+              className="hidden lg:inline-flex ml-1 shrink-0 p-1.5 rounded-md text-ink-muted hover:text-ink hover:bg-canvas-soft transition-colors duration-150 cursor-pointer"
               aria-label="Collapse sidebar"
               title="Collapse sidebar"
             >

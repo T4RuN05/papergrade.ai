@@ -1125,6 +1125,38 @@ async def import_students_excel(
     }
 
 
+class BatchUpdateRequest(BaseModel):
+    name: Optional[str] = None
+    academic_year: Optional[str] = None
+
+
+@router.patch("/batches/{batch_id}")
+def update_batch(
+    batch_id: str,
+    req: BatchUpdateRequest,
+    current_user: Dict[str, Any] = Depends(require_branch_manager),
+    db: Session = Depends(get_db),
+):
+    batch = db.scalar(select(Batch).where(Batch.id == batch_id))
+    if not batch:
+        raise HTTPException(status_code=404, detail="Batch not found")
+    if not _verify_batch_access(db, current_user, batch):
+        raise HTTPException(status_code=403, detail="Forbidden: batch belongs to another branch/institute.")
+
+    if req.name is not None and req.name.strip():
+        batch.name = req.name.strip()
+    if req.academic_year is not None and req.academic_year.strip():
+        batch.academic_year = req.academic_year.strip()
+    db.commit()
+    db.refresh(batch)
+    return {
+        "status": "success",
+        "id": batch.id,
+        "name": batch.name,
+        "academic_year": batch.academic_year,
+    }
+
+
 @router.delete("/batches/{batch_id}")
 def delete_batch(
     batch_id: str,

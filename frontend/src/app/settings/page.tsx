@@ -191,7 +191,13 @@ function SettingsContent() {
     refetch: refetchQuota,
   } = useGoogleDriveQuota(queriesEnabled && isDriveConnected && isStudent);
 
-  // Sync TanStack Query /api/auth/me updates into TenantContext & localStorage
+  const [driveBarMounted, setDriveBarMounted] = useState(false);
+
+  useEffect(() => {
+    if (!quotaData?.is_connected) return;
+    const raf = requestAnimationFrame(() => setDriveBarMounted(true));
+    return () => cancelAnimationFrame(raf);
+  }, [quotaData?.is_connected]);
   useEffect(() => {
     if (meData) {
       setStoredUser(meData);
@@ -719,23 +725,26 @@ function SettingsContent() {
                 >
                   {otherBarPct > 0 && (
                     <div
-                      className={`h-full animate-quota-bar transition-[width] duration-500 ease-out ${
+                      className={`h-full transition-[width] duration-500 ease-out ${
                         quotaData.is_critical
                           ? "bg-red-500"
                           : quotaData.is_near_full
                           ? "bg-amber-500"
                           : "bg-ink-faint"
                       }`}
-                      style={{ width: `${otherBarPct}%` }}
+                      style={{ width: driveBarMounted ? `${otherBarPct}%` : "0%" }}
                       title={`Other Google Storage: ${quotaData.other_gb ?? quotaData.usage_gb} GB`}
                     />
                   )}
                   {pgBarPct > 0 && (
                     <div
-                      className={`h-full animate-quota-bar bg-primary transition-[width] duration-500 ease-out ${
+                      className={`h-full bg-primary transition-[width] duration-400 ease-out ${
                         otherBarPct > 0 ? "border-l border-surface" : ""
                       }`}
-                      style={{ width: `${pgBarPct}%` }}
+                      style={{
+                        width: driveBarMounted ? `${pgBarPct}%` : "0%",
+                        transitionDelay: otherBarPct > 0 ? "480ms" : "0ms",
+                      }}
                       title={`PaperGrade AI Backups: ${pgLabel} (${pgFiles} files)`}
                     />
                   )}

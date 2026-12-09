@@ -986,6 +986,17 @@ export const api = {
     return resData;
   },
 
+  async updateBatch(batchId: string, data: { name?: string; academic_year?: string }): Promise<any> {
+    const res = await fetch(`${API_BASE}/api/tenancy/batches/${batchId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...getAuthHeaders() },
+      body: JSON.stringify(data),
+    });
+    const out = await safeJson(res, "Failed to update batch");
+    clearApiCache("batches:");
+    return out;
+  },
+
   async deleteBatch(batchId: string): Promise<any> {
     const res = await fetch(`${API_BASE}/api/tenancy/batches/${batchId}`, {
       method: "DELETE",

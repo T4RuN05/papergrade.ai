@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { Pencil, Trash2 } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { StaffAvatar } from "./StaffAvatar";
 
 export interface BranchManagerRowProps {
@@ -18,11 +18,15 @@ export interface BranchManagerRowProps {
   onDelete: (manager: any) => void;
 }
 
-export const BranchManagerRow: React.FC<BranchManagerRowProps> = ({ manager, onEdit, onDelete }) => {
+export const BranchManagerRow: React.FC<BranchManagerRowProps> = ({ manager, onEdit }) => {
   const isActive = manager.is_active !== 0;
 
   return (
-    <div className="flex items-center justify-between gap-2 bg-surface p-2.5 rounded-md border border-hairline text-xs min-w-0">
+    <button
+      type="button"
+      onClick={() => onEdit(manager)}
+      className="w-full text-left flex items-center justify-between gap-2 bg-surface p-2.5 rounded-md border border-hairline hover:border-primary/40 hover:bg-canvas-soft/40 transition-colors text-xs min-w-0 cursor-pointer"
+    >
       <div className="flex items-center gap-2.5 min-w-0">
         <StaffAvatar
           name={manager.full_name}
@@ -36,8 +40,8 @@ export const BranchManagerRow: React.FC<BranchManagerRowProps> = ({ manager, onE
         </div>
       </div>
 
-      <div className="flex items-center gap-1 shrink-0">
-        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-xs bg-canvas-soft border border-hairline text-[11px] font-medium text-ink-secondary mr-0.5">
+      <div className="flex items-center gap-1.5 shrink-0">
+        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-xs bg-canvas-soft border border-hairline text-[11px] font-medium text-ink-secondary">
           <span
             className={`w-1.5 h-1.5 rounded-full shrink-0 ${
               isActive ? "bg-emerald-500" : "bg-amber-500"
@@ -45,23 +49,8 @@ export const BranchManagerRow: React.FC<BranchManagerRowProps> = ({ manager, onE
           />
           <span className="hidden sm:inline">{isActive ? "Active" : "Inactive"}</span>
         </span>
-        <button
-          type="button"
-          onClick={() => onEdit(manager)}
-          className="p-1.5 hover:bg-canvas-soft text-ink-muted hover:text-ink rounded-md transition-colors cursor-pointer"
-          title="Edit Manager"
-        >
-          <Pencil className="h-3.5 w-3.5" />
-        </button>
-        <button
-          type="button"
-          onClick={() => onDelete(manager)}
-          className="p-1.5 hover:bg-red-50 dark:hover:bg-red-950/30 text-ink-muted hover:text-red-600 rounded-md transition-colors cursor-pointer"
-          title="Delete Manager"
-        >
-          <Trash2 className="h-3.5 w-3.5" />
-        </button>
+        <ChevronRight className="h-3.5 w-3.5 text-ink-faint shrink-0" />
       </div>
-    </div>
+    </button>
   );
 };

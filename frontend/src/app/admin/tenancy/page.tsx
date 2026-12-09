@@ -621,6 +621,10 @@ export default function TenancyManagementPage() {
           setEditingMgr(null);
         }}
         onSubmit={handleUpdateManager}
+        onDelete={(m) => {
+          setMgrToDelete(m);
+          setIsDeleteMgrModalOpen(true);
+        }}
         isSubmitting={isSubmitting}
         error={actionError}
       />
