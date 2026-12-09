@@ -45,17 +45,18 @@ export function RouteGuard({ children }: RouteGuardProps) {
   };
 
   // User & token resolution gated on mounted so SSR and initial hydration match cleanly
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   const syncUser = useMemo(() => {
     if (!mounted) return null;
     return currentUser || getStoredUser() || getStoredUserPayload();
-  }, [mounted, currentUser]);
+  }, [mounted, currentUser, pathname]);
 
-  // Re-evaluates on mount, login/logout, or when currentUser sync changes
+  // Re-evaluates on mount, route change, or login/logout so post-login navigation never flashes
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const hasToken = useMemo(() => {
     if (!mounted) return false;
     return Boolean(getAuthToken());
-  }, [mounted, currentUser]);
+  }, [mounted, currentUser, pathname]);
 
   const role = syncUser?.role;
 

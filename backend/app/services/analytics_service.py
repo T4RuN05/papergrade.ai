@@ -1038,10 +1038,10 @@ def get_or_generate_ai_overview(
             lang, "English"
         )
         audience_rule = (
-            "Audience: The student themselves. Address the student directly as 'you' / 'your' (NEVER say 'your child', 'the student', or refer to them in the third person)."
+            "Audience: The student themselves. Speak like a friendly, encouraging study mentor—address the student directly as 'you' / 'your' (NEVER say 'your child' or 'the student') and use plain, everyday language instead of dry grading jargon."
             if scope_type == "STUDENT_EXAM"
             else (
-                "Audience: The student's parent/guardian. Refer to student_name or 'your child' naturally."
+                "Audience: The student's parent/guardian. Speak in warm, plain, supportive language without technical grading jargon, referring to student_name or 'your child' naturally."
                 if scope_type == "PARENT_EXAM"
                 else "Audience: Academic administrator/director. Refer to branch_name and exam titles concisely."
             )

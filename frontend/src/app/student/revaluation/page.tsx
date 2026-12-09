@@ -219,6 +219,7 @@ export default function StudentRevaluationPage() {
                 value={totalCount}
                 isLoading={isColdLoading}
                 width="w-4"
+                height="h-3.5"
                 className="text-xs font-medium"
               />
               <span>Total</span>
@@ -249,6 +250,7 @@ export default function StudentRevaluationPage() {
                   value={totalCount}
                   isLoading={isColdLoading}
                   width="w-3"
+                  height="h-3.5"
                   className="font-medium"
                 />
                 )
@@ -272,6 +274,7 @@ export default function StudentRevaluationPage() {
                   value={pendingCount}
                   isLoading={isColdLoading}
                   width="w-3"
+                  height="h-3.5"
                   className="font-medium"
                 />
                 )
@@ -295,6 +298,7 @@ export default function StudentRevaluationPage() {
                   value={revisedCount}
                   isLoading={isColdLoading}
                   width="w-3"
+                  height="h-3.5"
                   className="font-medium"
                 />
                 )
@@ -318,6 +322,7 @@ export default function StudentRevaluationPage() {
                   value={upheldCount}
                   isLoading={isColdLoading}
                   width="w-3"
+                  height="h-3.5"
                   className="font-medium"
                 />
                 )

@@ -21,7 +21,9 @@ import {
   RotateCcw,
   HelpCircle,
   Loader2,
+  LifeBuoy,
 } from "lucide-react";
+import { ReportIssueModal } from "@/components/ReportIssueModal";
 import { getAuthToken, setStoredUser } from "@/lib/api";
 import { ThemeToggle } from "@/lib/ThemeContext";
 import { useNotifications } from "@/lib/NotificationContext";
@@ -39,6 +41,7 @@ export function Navbar() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const { isRendered: menuRendered, isVisible: menuVisible } = useSlideDrawer(mobileMenuOpen, 360);
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
+  const [reportIssueOpen, setReportIssueOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [activeStudentTab, setActiveStudentTab] = useState<"dashboard" | "exams">("dashboard");
   const hasToken = isMounted && Boolean(currentUser || getAuthToken() || tenantLoading);
@@ -281,7 +284,7 @@ export function Navbar() {
 
               {/* User Avatar Placeholder (Navigates to Profile & Account Settings Page) */}
               <Link
-                href="/settings"
+                href={isParent ? "/parent/settings" : "/settings"}
                 className="relative inline-flex h-8 w-8 items-center justify-center rounded-full border border-hairline bg-canvas-soft hover:bg-surface text-ink hover:border-primary transition-colors shrink-0 cursor-pointer overflow-hidden"
                 title="Account & Settings"
                 aria-label="Open account settings"
@@ -593,6 +596,20 @@ export function Navbar() {
                     </button>
                   )}
 
+                  {(currentUser.role === "PARENT" || currentUser.role === "STUDENT") && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        setReportIssueOpen(true);
+                      }}
+                      className="w-full flex items-center gap-2.5 rounded-md px-3 py-2 text-xs font-medium text-ink-secondary hover:text-ink hover:bg-canvas-soft transition-colors cursor-pointer"
+                    >
+                      <LifeBuoy className="h-4 w-4 text-ink-muted" />
+                      <span>Report an Issue</span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={handleLogout}
@@ -668,6 +685,12 @@ export function Navbar() {
           </aside>
         </div>
       )}
+
+      {/* Report Issue Modal */}
+      <ReportIssueModal
+        isOpen={reportIssueOpen}
+        onClose={() => setReportIssueOpen(false)}
+      />
 
       {/* Change Password Modal */}
       <ChangePasswordModal

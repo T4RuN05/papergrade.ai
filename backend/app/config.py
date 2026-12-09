@@ -208,7 +208,7 @@ class Settings:
     MAX_UPLOAD_SIZE_MB: int = int(os.getenv("MAX_UPLOAD_SIZE_MB", "7"))
     MAX_PAGE_COUNT: int = int(os.getenv("MAX_PAGE_COUNT", "15"))
     REVALUATION_WINDOW_DAYS: int = int(os.getenv("REVALUATION_WINDOW_DAYS", "7"))
-    SUBMISSION_RETENTION_DAYS: int = int(os.getenv("SUBMISSION_RETENTION_DAYS", "15"))
+    SUBMISSION_RETENTION_DAYS: int = int(os.getenv("SUBMISSION_RETENTION_DAYS", "360"))
 
     # User configured AI Studio limits (defaults)
     DEFAULT_RPM_LIMIT: int = int(os.getenv("USER_RPM_LIMIT", "15"))

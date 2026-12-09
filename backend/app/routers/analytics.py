@@ -269,11 +269,12 @@ def get_parent_autopsy_endpoint(
         raise HTTPException(status_code=403, detail="Parent access required")
     uid = current_user.get("sub") or current_user.get("user_id") or current_user.get("id")
     with get_session() as db:
-        from backend.app.db.models import ParentStudentLink
+        from backend.app.db.models import ParentStudent
         link = db.scalar(
-            sa_select(ParentStudentLink)
-            .where(ParentStudentLink.parent_user_id == uid)
-            .where(ParentStudentLink.student_id == student_id)
+            sa_select(ParentStudent)
+            .where(ParentStudent.parent_user_id == uid)
+            .where(ParentStudent.student_id == student_id)
+            .where(ParentStudent.is_active == 1)
         )
         if not link:
             raise HTTPException(status_code=403, detail="Parent not linked to this student")

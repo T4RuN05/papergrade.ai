@@ -532,17 +532,6 @@ export default function ParentPortalPage() {
           </button>
         </div>
 
-        <div className="flex items-center justify-end -mt-2">
-          <button
-            type="button"
-            onClick={() => setReportModalOpen(true)}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-hairline bg-surface text-[11px] font-medium text-ink-secondary hover:text-ink hover:border-primary/50 transition-colors"
-          >
-            <LifeBuoy className="h-3.5 w-3.5 text-primary" />
-            <span>Report an issue</span>
-          </button>
-        </div>
-
         {/* 3. 2-Pane Connected Touch Track */}
         <div
           ref={tabContainerRef}

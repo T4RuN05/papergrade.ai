@@ -197,6 +197,7 @@ export default function ParentRevaluationPage() {
                 value={totalCount}
                 isLoading={isColdLoading}
                 width="w-4"
+                height="h-3.5"
                 className="text-xs font-medium"
               />
               <span>Total</span>
@@ -220,7 +221,7 @@ export default function ParentRevaluationPage() {
             >
               <span>All Appeals</span>
               <span className="opacity-80 font-mono tabular-nums">
-                (<MetricValue value={totalCount} isLoading={isColdLoading} width="w-3" className="font-medium" />)
+                (<MetricValue value={totalCount} isLoading={isColdLoading} width="w-3" height="h-3.5" className="font-medium" />)
               </span>
             </button>
 
@@ -236,7 +237,7 @@ export default function ParentRevaluationPage() {
               <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${activeFilter === "PENDING" ? "bg-white" : "bg-amber-500"}`} />
               <span>Under Review</span>
               <span className="opacity-80 font-mono tabular-nums">
-                (<MetricValue value={pendingCount} isLoading={isColdLoading} width="w-3" className="font-medium" />)
+                (<MetricValue value={pendingCount} isLoading={isColdLoading} width="w-3" height="h-3.5" className="font-medium" />)
               </span>
             </button>
 
@@ -252,7 +253,7 @@ export default function ParentRevaluationPage() {
               <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${activeFilter === "REVISED" ? "bg-white" : "bg-emerald-500"}`} />
               <span>Marks Revised</span>
               <span className="opacity-80 font-mono tabular-nums">
-                (<MetricValue value={revisedCount} isLoading={isColdLoading} width="w-3" className="font-medium" />)
+                (<MetricValue value={revisedCount} isLoading={isColdLoading} width="w-3" height="h-3.5" className="font-medium" />)
               </span>
             </button>
 
@@ -268,7 +269,7 @@ export default function ParentRevaluationPage() {
               <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${activeFilter === "UPHELD" ? "bg-white" : "bg-ink-faint"}`} />
               <span>Marks Upheld</span>
               <span className="opacity-80 font-mono tabular-nums">
-                (<MetricValue value={upheldCount} isLoading={isColdLoading} width="w-3" className="font-medium" />)
+                (<MetricValue value={upheldCount} isLoading={isColdLoading} width="w-3" height="h-3.5" className="font-medium" />)
               </span>
             </button>
           </div>

@@ -75,7 +75,7 @@ export default function ParentAnalyticsPage() {
           </div>
         ) : (
           <div className="cascade-group space-y-6">
-            <AiBriefingCard title="AI Action Plan" overview={overview} />
+            <AiBriefingCard title="AI Action Plan" overview={overview} loading={overviewQuery.isPending} />
 
             <NumberFlowGroup>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">

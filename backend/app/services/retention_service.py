@@ -29,7 +29,7 @@ class RetentionService:
     """
 
     @staticmethod
-    def calculate_retention_expiry(graded_at_iso: str, ttl_days: int = 15) -> str:
+    def calculate_retention_expiry(graded_at_iso: str, ttl_days: int = 360) -> str:
         try:
             graded_dt = datetime.fromisoformat(graded_at_iso.replace("Z", "+00:00"))
         except Exception:

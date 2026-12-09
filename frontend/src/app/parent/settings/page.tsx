@@ -186,12 +186,20 @@ export default function ParentSettingsPage() {
         )}
       </section>
 
-      <section className="notion-card rounded-lg p-4 space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <h2 className="text-xs font-semibold text-ink">Active Sessions</h2>
-            <p className="text-[11px] text-ink-muted mt-0.5">
-              {sessions.length} active {sessions.length === 1 ? "device" : "devices"} signed in to this parent account.
+      <section className="notion-card p-5 sm:p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-hairline">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="notion-section-title text-[15px] sm:text-base text-ink">
+                Active Sessions &amp; Devices
+              </h2>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-canvas-soft border border-hairline text-ink-secondary tabular-nums">
+                <span className="w-1.5 h-1.5 rounded-full bg-accent-green shrink-0" />
+                <span>{sessions.length || 1} Active</span>
+              </span>
+            </div>
+            <p className="text-xs text-ink-muted">
+              Browsers and installed PWAs currently signed in to this parent account (valid up to 90 days).
             </p>
           </div>
           {sessions.length > 1 && (
@@ -207,9 +215,9 @@ export default function ParentSettingsPage() {
                 }
               }}
               disabled={revokingId === "ALL"}
-              className="notion-btn-utility !min-h-7 h-7 px-2.5 text-[11px] shrink-0"
+              className="notion-btn-danger w-full sm:w-auto justify-center text-xs shrink-0 disabled:opacity-50"
             >
-              Sign out others
+              {revokingId === "ALL" ? "Signing Out..." : "Sign Out Other Devices"}
             </button>
           )}
         </div>

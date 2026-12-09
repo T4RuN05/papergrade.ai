@@ -2,7 +2,7 @@
 
 import React, { useMemo, useState } from "react";
 import { ChevronDown } from "lucide-react";
-import { FeatureCard } from "@/components/ui";
+import { FeatureCard, Skeleton } from "@/components/ui";
 
 interface AiBriefingCardProps {
   title: string;
@@ -10,6 +10,7 @@ interface AiBriefingCardProps {
     headline?: string;
     bullets?: string[];
   } | null;
+  loading?: boolean;
 }
 
 const StreamedWords = React.memo(function StreamedWords({
@@ -40,7 +41,7 @@ const StreamedWords = React.memo(function StreamedWords({
   );
 });
 
-export function AiBriefingCard({ title, overview }: AiBriefingCardProps) {
+export function AiBriefingCard({ title, overview, loading = false }: AiBriefingCardProps) {
   const [expanded, setExpanded] = useState(false);
 
   const bullets = useMemo(() => overview?.bullets || [], [overview?.bullets]);
@@ -53,12 +54,32 @@ export function AiBriefingCard({ title, overview }: AiBriefingCardProps) {
     });
   }, [bullets]);
 
-  if (!overview) return null;
+  if (!overview && !loading) return null;
+
+  if (!overview && loading) {
+    return (
+      <FeatureCard className="relative overflow-hidden p-4 space-y-2.5">
+        <div className="flex items-center gap-2 text-xs font-semibold text-primary">
+          <img
+            src="/mark-logo.png"
+            alt="Mark"
+            className="h-4 w-4 object-contain shrink-0 block -translate-y-[0.5px]"
+          />
+          <span>{title}</span>
+        </div>
+        <Skeleton className="h-4 w-4/5 rounded" />
+        <Skeleton className="h-3 w-full rounded" />
+        <Skeleton className="h-3 w-2/3 rounded" />
+      </FeatureCard>
+    );
+  }
 
   return (
     <FeatureCard
       onClick={() => bullets.length > 0 && setExpanded((prev) => !prev)}
-      className={`relative overflow-hidden p-4 transition-colors duration-200 ${
+      className={`relative overflow-hidden transition-colors duration-200 ${
+        !expanded && bullets.length > 0 ? "px-4 pt-4 pb-0" : "p-4"
+      } ${
         bullets.length > 0 ? "cursor-pointer select-none hover:border-primary/40" : ""
       } ${!expanded && bullets.length > 0 ? "shadow-[inset_0_-10px_16px_-14px_rgba(0,0,0,0.2)]" : ""}`}
     >
@@ -86,7 +107,7 @@ export function AiBriefingCard({ title, overview }: AiBriefingCardProps) {
             />
             <span>{title}</span>
           </div>
-          {overview.headline && (
+          {overview?.headline && (
             <p className="text-sm font-semibold text-ink leading-snug">
               <StreamedWords text={overview.headline} startWordIndex={0} stepSec={0.032} />
             </p>
@@ -113,7 +134,7 @@ export function AiBriefingCard({ title, overview }: AiBriefingCardProps) {
               <li key={i}>
                 <StreamedWords
                   text={b}
-                  startWordIndex={(overview.headline ? overview.headline.split(/\s+/).filter(Boolean).length : 0) + bulletOffsets[i]}
+                  startWordIndex={(overview?.headline ? overview.headline.split(/\s+/).filter(Boolean).length : 0) + bulletOffsets[i]}
                   stepSec={0.028}
                 />
               </li>
