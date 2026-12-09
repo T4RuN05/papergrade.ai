@@ -415,6 +415,7 @@ export default function ExamDetailPage() {
       toast.success("AI draft rubric generated for your review!", {
         title: "Rubric Ready",
       });
+      router.push(`/exams/${examId}/rubric`);
     } catch (err: any) {
       if (activeToastId) toast.dismiss(activeToastId);
       toast.error(err.message || "Failed to process answer key", {

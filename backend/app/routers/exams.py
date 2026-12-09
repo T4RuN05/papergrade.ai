@@ -848,7 +848,7 @@ def get_rubric_generation_status(
         job = _RUBRIC_GENERATION_JOBS.get(exam_id)
         if job:
             if job["status"] == "completed":
-                return {"status": "completed", **(job["result"] or {})}
+                return {**(job["result"] or {}), "status": "completed"}
             if job["status"] == "failed":
                 return {"status": "failed", "detail": job["error"] or "Rubric generation failed"}
             return {"status": "running", "exam_id": exam_id}

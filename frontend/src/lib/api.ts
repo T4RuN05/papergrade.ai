@@ -1405,7 +1405,7 @@ export const api = {
           const statusData = await safeJson(statusRes, "Failed to check rubric generation status");
           consecutiveTransientErrors = 0;
 
-          if (statusData?.status === "completed") {
+          if (statusData?.status === "completed" || statusData?.status === "draft_rubric_generated") {
             clearApiCache("exams:");
             return statusData;
           }
