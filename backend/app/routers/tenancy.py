@@ -71,6 +71,12 @@ class CreateBranchRequest(BaseModel):
     city: str
 
 
+class UpdateBranchRequest(BaseModel):
+    name: Optional[str] = None
+    code: Optional[str] = None
+    city: Optional[str] = None
+
+
 class CreateBatchRequest(BaseModel):
     branch_id: str
     name: str
@@ -522,6 +528,298 @@ def create_branch(
     return {"status": "success", "id": branch_id, "name": req.name, "code": clean_code}
 
 
+@router.patch("/branches/{branch_id}")
+def update_branch(
+    branch_id: str,
+    req: UpdateBranchRequest,
+    current_user: Dict[str, Any] = Depends(require_root_admin),
+    db: Session = Depends(get_db)
+):
+    """Update branch name, code, or city (Root Admin only)."""
+    branch = db.scalar(select(Branch).where(Branch.id == branch_id))
+    if not branch:
+        raise HTTPException(status_code=404, detail="Branch not found")
+
+    if req.name is not None:
+        clean_name = req.name.strip()
+        if not clean_name:
+            raise HTTPException(status_code=400, detail="Branch name cannot be empty.")
+        branch.name = clean_name
+
+    if req.city is not None:
+        clean_city = req.city.strip()
+        if not clean_city:
+            raise HTTPException(status_code=400, detail="Branch city cannot be empty.")
+        branch.city = clean_city
+
+    if req.code is not None:
+        clean_code = req.code.strip().upper()
+        if not clean_code:
+            raise HTTPException(status_code=400, detail="Branch code cannot be empty.")
+        if clean_code != (branch.code or "").strip().upper():
+            dup = db.scalar(
+                select(Branch.id).where(
+                    Branch.institute_id == branch.institute_id,
+                    func.upper(Branch.code) == clean_code,
+                    Branch.id != branch_id,
+                )
+            )
+            if dup:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Branch code '{clean_code}' already exists in this institute.",
+                )
+            branch.code = clean_code
+
+    db.commit()
+    db.refresh(branch)
+    return {"status": "success", "branch": _format_branch_dict(branch)}
+
+
+@router.delete("/branches/{branch_id}")
+def delete_branch(
+    branch_id: str,
+    current_user: Dict[str, Any] = Depends(require_root_admin),
+    db: Session = Depends(get_db)
+):
+    """
+    Permanently delete a branch and cascade delete all entities scoped to it:
+    - Batches, Students, and Branch-scoped Subjects
+    - Branch Manager and Student user accounts (strictly excludes ROOT_ADMIN & INSTITUTE_DIRECTOR)
+    - Exams, Exam Batches, Submission Windows, Rubrics, Submissions, Answers, Scores, Queue, Revaluations
+    - Cloud & local storage assets
+    """
+    branch = db.scalar(select(Branch).where(Branch.id == branch_id))
+    if not branch:
+        raise HTTPException(status_code=404, detail="Branch not found")
+
+    if branch.institute_id == PROD_INSTITUTE_ID:
+        raise HTTPException(
+            status_code=403,
+            detail="Forbidden: Production institute CATCH 25 branches are permanently protected.",
+        )
+
+    inst = db.scalar(select(Institute).where(Institute.id == branch.institute_id))
+    if inst and (inst.code or "").strip().upper() == "C25":
+        raise HTTPException(
+            status_code=403,
+            detail="Forbidden: Production institute CATCH 25 branches are permanently protected.",
+        )
+
+    branch_name = branch.name
+    branch_code = branch.code
+
+    # 1. Collect Batch IDs
+    batch_ids = db.scalars(select(Batch.id).where(Batch.branch_id == branch_id)).all()
+
+    # 2. Collect Exams
+    exam_ids_set = set()
+    exams_list: List[Dict[str, Any]] = []
+    for ex in db.scalars(select(Exam).where(Exam.branch_id == branch_id)).all():
+        exam_ids_set.add(ex.id)
+        exams_list.append({
+            "id": ex.id,
+            "title": ex.title,
+            "question_paper_path": ex.question_paper_path,
+            "answer_key_path": ex.answer_key_path,
+        })
+    if batch_ids:
+        linked_exam_ids = db.scalars(
+            select(ExamBatch.exam_id).where(ExamBatch.batch_id.in_(batch_ids)).distinct()
+        ).all()
+        new_linked = [eid for eid in linked_exam_ids if eid not in exam_ids_set]
+        if new_linked:
+            for ex in db.scalars(select(Exam).where(Exam.id.in_(new_linked))).all():
+                if ex.id not in exam_ids_set:
+                    exam_ids_set.add(ex.id)
+                    exams_list.append({
+                        "id": ex.id,
+                        "title": ex.title,
+                        "question_paper_path": ex.question_paper_path,
+                        "answer_key_path": ex.answer_key_path,
+                    })
+    exam_ids_list = list(exam_ids_set)
+
+    # 3. Collect Students & student user IDs
+    student_ids: List[str] = []
+    student_user_ids: List[str] = []
+    if batch_ids:
+        for s_id, u_id in db.execute(
+            select(Student.id, Student.user_id).where(Student.batch_id.in_(batch_ids))
+        ).all():
+            student_ids.append(s_id)
+            if u_id:
+                student_user_ids.append(u_id)
+
+    # 4. Collect Submissions
+    sub_ids_set = set()
+    subs_list: List[Dict[str, Any]] = []
+
+    def _add_subs(rows):
+        for sub in rows:
+            if sub.id not in sub_ids_set:
+                sub_ids_set.add(sub.id)
+                subs_list.append({
+                    "id": sub.id,
+                    "exam_id": sub.exam_id,
+                    "original_file_path": sub.original_file_path,
+                    "canonical_pdf_path": sub.canonical_pdf_path,
+                    "annotated_pdf_path": sub.annotated_pdf_path,
+                })
+
+    if exam_ids_list:
+        _add_subs(db.scalars(select(Submission).where(Submission.exam_id.in_(exam_ids_list))).all())
+    if batch_ids:
+        _add_subs(db.scalars(select(Submission).where(Submission.batch_id.in_(batch_ids))).all())
+    if student_ids:
+        _add_subs(db.scalars(select(Submission).where(Submission.student_id.in_(student_ids))).all())
+    sub_ids_list = list(sub_ids_set)
+
+    # 5. Collect User Accounts (strictly exclude ROOT_ADMIN and INSTITUTE_DIRECTOR)
+    protected_roles = {"ROOT_ADMIN", "INSTITUTE_DIRECTOR"}
+    user_ids_to_delete = set()
+    for u in db.scalars(select(User).where(User.branch_id == branch_id)).all():
+        if u.role not in protected_roles:
+            user_ids_to_delete.add(u.id)
+    if student_user_ids:
+        for u in db.scalars(select(User).where(User.id.in_(student_user_ids))).all():
+            if u.role not in protected_roles:
+                user_ids_to_delete.add(u.id)
+    user_ids_list = list(user_ids_to_delete)
+
+    # 6. Collect Technical Report screenshots
+    report_files_to_delete: List[tuple] = []
+    tr_conds = [TechnicalReport.branch_id == branch_id]
+    if user_ids_list:
+        tr_conds.append(TechnicalReport.user_id.in_(user_ids_list))
+    for tr in db.scalars(select(TechnicalReport).where(or_(*tr_conds))).all():
+        if tr.screenshots_json:
+            try:
+                for s_file in json.loads(tr.screenshots_json):
+                    report_files_to_delete.append((tr.id, s_file))
+            except Exception:
+                pass
+
+    # 7. Atomic bottom-up ORM deletion
+    if sub_ids_list:
+        ans_ids = db.scalars(select(Answer.id).where(Answer.submission_id.in_(sub_ids_list))).all()
+        if ans_ids:
+            _chunked_delete_orm(db, CriterionScore, CriterionScore.answer_id, ans_ids)
+            _chunked_delete_orm(db, AnswerRegion, AnswerRegion.answer_id, ans_ids)
+        _chunked_delete_orm(db, Answer, Answer.submission_id, sub_ids_list)
+        _chunked_delete_orm(db, EvaluationQueue, EvaluationQueue.submission_id, sub_ids_list)
+        _chunked_delete_orm(db, RevaluationRequest, RevaluationRequest.submission_id, sub_ids_list)
+        _chunked_delete_orm(db, ExperimentBenchmark, ExperimentBenchmark.submission_id, sub_ids_list)
+        _chunked_delete_orm(db, ApiUsageEvent, ApiUsageEvent.submission_id, sub_ids_list)
+        _chunked_delete_orm(db, Submission, Submission.id, sub_ids_list)
+
+    if exam_ids_list:
+        _chunked_delete_orm(db, EvaluationQueue, EvaluationQueue.exam_id, exam_ids_list)
+        _chunked_delete_orm(db, RevaluationRequest, RevaluationRequest.exam_id, exam_ids_list)
+        _chunked_delete_orm(db, ExperimentBenchmark, ExperimentBenchmark.exam_id, exam_ids_list)
+        _chunked_delete_orm(db, ApiUsageEvent, ApiUsageEvent.exam_id, exam_ids_list)
+        _chunked_delete_orm(db, Submission, Submission.exam_id, exam_ids_list)
+        _chunked_delete_orm(db, RubricVersion, RubricVersion.exam_id, exam_ids_list)
+        _chunked_delete_orm(db, SubmissionWindow, SubmissionWindow.exam_id, exam_ids_list)
+        _chunked_delete_orm(db, ExamBatch, ExamBatch.exam_id, exam_ids_list)
+        _chunked_delete_orm(db, Exam, Exam.id, exam_ids_list)
+
+    db.execute(delete(SubmissionWindow).where(SubmissionWindow.branch_id == branch_id))
+    db.execute(delete(Exam).where(Exam.branch_id == branch_id))
+
+    if student_ids:
+        from backend.app.db.models import ParentStudent
+        _chunked_delete_orm(db, ParentStudent, ParentStudent.student_id, student_ids)
+        _chunked_delete_orm(db, RevaluationRequest, RevaluationRequest.student_id, student_ids)
+
+    if batch_ids:
+        _chunked_delete_orm(db, ExamBatch, ExamBatch.batch_id, batch_ids)
+        _chunked_delete_orm(db, ApiUsageEvent, ApiUsageEvent.batch_id, batch_ids)
+        _chunked_delete_orm(db, Student, Student.batch_id, batch_ids)
+        _chunked_delete_orm(db, Batch, Batch.id, batch_ids)
+
+    if student_ids:
+        _chunked_delete_orm(db, Student, Student.id, student_ids)
+
+    if user_ids_list:
+        from backend.app.db.models.auth import PasswordResetRequest
+        from backend.app.db.models import UserSession
+        _chunked_delete_orm(db, PasswordResetRequest, PasswordResetRequest.user_id, user_ids_list)
+        _chunked_delete_orm(db, UserSession, UserSession.user_id, user_ids_list)
+        _chunked_delete_orm(db, PushSubscription, PushSubscription.user_id, user_ids_list)
+        _chunked_delete_orm(db, Notification, Notification.user_id, user_ids_list)
+        _chunked_delete_orm(db, TechnicalReport, TechnicalReport.user_id, user_ids_list)
+        _chunked_delete_orm(db, AuditLog, AuditLog.user_id, user_ids_list)
+
+    db.execute(delete(TechnicalReport).where(TechnicalReport.branch_id == branch_id))
+
+    # Detach protected roles if tied to this branch
+    db.execute(
+        update(User)
+        .where(User.branch_id == branch_id, User.role.in_(list(protected_roles)))
+        .values(branch_id=None)
+    )
+
+    if user_ids_list:
+        _chunked_delete_orm(db, User, User.id, user_ids_list)
+        for uid in user_ids_list:
+            invalidate_user_auth_cache(uid)
+
+    db.execute(delete(Subject).where(Subject.branch_id == branch_id))
+    db.delete(branch)
+    db.commit()
+
+    # 8. Post-commit storage cleanup
+    storage = get_storage_service()
+    deleted_files_count = 0
+    for sub in subs_list:
+        s_id = sub["id"]
+        for path_key in [
+            sub.get("original_file_path"),
+            sub.get("canonical_pdf_path"),
+            sub.get("annotated_pdf_path"),
+            f"exports/{s_id}_annotated.pdf",
+        ]:
+            if path_key:
+                try:
+                    storage.delete_file(path_key)
+                    deleted_files_count += 1
+                except Exception as e:
+                    logger.warning(f"Failed to delete submission cloud file {path_key}: {e}")
+
+    for ex in exams_list:
+        ex_id = ex["id"]
+        try:
+            deleted_files_count += storage.delete_prefix(f"submissions/{ex_id}/")
+            deleted_files_count += storage.delete_prefix(f"exams/{ex_id}/")
+            deleted_files_count += storage.delete_prefix(f"renders/exam_{ex_id}_")
+        except Exception as e:
+            logger.warning(f"Failed to delete exam cloud prefixes {ex_id}: {e}")
+
+    for rep_id, filename in report_files_to_delete:
+        try:
+            storage.delete_file(f"reports/{rep_id}/{filename}")
+            deleted_files_count += 1
+        except Exception:
+            pass
+
+    logger.info(
+        f"Branch '{branch_name}' ({branch_id}) and all cascaded entities permanently deleted by {current_user.get('email')}."
+    )
+
+    return {
+        "status": "success",
+        "message": f"Branch '{branch_name}' ({branch_code}) and all associated batches, exams, submissions, and accounts have been permanently deleted.",
+        "branch_id": branch_id,
+        "deleted_batches_count": len(batch_ids),
+        "deleted_exams_count": len(exam_ids_list),
+        "deleted_submissions_count": len(subs_list),
+        "deleted_students_count": len(student_ids),
+        "deleted_users_count": len(user_ids_list),
+        "deleted_files_count": deleted_files_count,
+    }
+
+
 @router.get("/batches")
 def list_batches(
     branch_id: Optional[str] = None,
@@ -951,6 +1249,8 @@ async def import_students_excel(
         provided_roll = None
         if roll_idx is not None and roll_idx < len(row) and row[roll_idx] is not None:
             cand_roll = str(row[roll_idx]).strip().upper()
+            if cand_roll.endswith(".0"):
+                cand_roll = cand_roll[:-2]
             if cand_roll and cand_roll.lower() != full_name.lower():
                 provided_roll = cand_roll
 
@@ -1025,16 +1325,24 @@ async def import_students_excel(
         valid_rows = []
         updated_parent_phones = 0
         seen_in_file: set[str] = set()
+        from backend.app.db.models import ParentStudent
         for r_num, row_data in resolved_rows:
             if r_num in existing_roll_map:
                 if row_data.get("parent_phone"):
                     existing_stu = db.scalar(
                         select(Student)
                         .where(Student.id == existing_roll_map[r_num])
-                        .where(Student.branch_id == batch.branch_id)
+                        .where(Student.batch_id == batch_id)
                     )
                     if existing_stu:
-                        existing_stu.parent_phone = row_data["parent_phone"]
+                        new_phone = row_data["parent_phone"]
+                        if existing_stu.parent_phone and existing_stu.parent_phone != new_phone:
+                            db.execute(
+                                update(ParentStudent)
+                                .where(ParentStudent.student_id == existing_stu.id)
+                                .values(is_active=0)
+                            )
+                        existing_stu.parent_phone = new_phone
                         updated_parent_phones += 1
                         continue
                 skipped_duplicates.append({
@@ -1119,6 +1427,7 @@ async def import_students_excel(
         "status": "success",
         "batch_id": batch_id,
         "imported_count": len(imported_students),
+        "updated_parent_phones_count": updated_parent_phones,
         "skipped_duplicates_count": len(skipped_duplicates),
         "skipped_duplicates": skipped_duplicates,
         "students": imported_students,

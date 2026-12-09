@@ -246,10 +246,16 @@ export default function BranchBatchesPage() {
     if (!selectedBatch) return null;
     try {
       const res = await api.importRoster(selectedBatch.id, file);
-      const count = res.imported_count || res.students_imported || "students";
+      const imported = res.imported_count || res.students_imported || 0;
+      const updatedParents = res.updated_parent_phones_count || 0;
+      const parts: string[] = [];
+      if (imported > 0) parts.push(`imported ${imported} student${imported === 1 ? "" : "s"}`);
+      if (updatedParents > 0) parts.push(`updated ${updatedParents} parent mobile${updatedParents === 1 ? "" : "s"}`);
       toast.success(
-        `Imported ${count} students into "${selectedBatch.name}" roster!`,
-        { title: "Roster Imported" }
+        parts.length > 0
+          ? `Successfully ${parts.join(" and ")} in "${selectedBatch.name}"!`
+          : `Processed Excel file for "${selectedBatch.name}".`,
+        { title: "Roster Updated" }
       );
       queryClient.invalidateQueries({ queryKey: queryKeys.batches.students(selectedBatch.id) });
       queryClient.invalidateQueries({ queryKey: queryKeys.tenancy.batches(effectiveBranchId) });

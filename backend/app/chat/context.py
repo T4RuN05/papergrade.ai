@@ -494,14 +494,40 @@ def _get_scoped_entity_lookup(
 
 
 def _get_root_admin_system_snapshot(db: Session, query: str = "") -> Dict[str, Any]:
-    """Compact system-wide snapshot + targeted entity lookup for ROOT_ADMIN."""
+    """Comprehensive system-wide control-plane snapshot + targeted entity lookup for ROOT_ADMIN."""
     from datetime import datetime, timedelta, timezone
     from sqlalchemy import func
+    from backend.app.db.models import TechnicalReport, RubricVersion
+    from backend.app.db.models.auth import PasswordResetRequest
+    from backend.app.db.models.grading import VertexBatchRun
 
-    institutes = db.scalars(select(Institute).limit(10)).all()
-    branches = db.scalars(select(Branch).limit(25)).all()
-    batches = db.scalars(select(Batch).order_by(desc(Batch.created_at)).limit(25)).all()
-    exams = db.scalars(select(Exam).order_by(desc(Exam.created_at)).limit(15)).all()
+    institutes = db.scalars(select(Institute).limit(20)).all()
+    branches = db.scalars(select(Branch).limit(50)).all()
+    batches = db.scalars(select(Batch).order_by(desc(Batch.created_at)).limit(40)).all()
+    exams = db.scalars(select(Exam).order_by(desc(Exam.created_at)).limit(20)).all()
+
+    exam_status_counts = {
+        str(st): int(cnt)
+        for st, cnt in db.execute(select(Exam.status, func.count(Exam.id)).group_by(Exam.status)).all()
+    }
+    user_role_counts = {
+        str(r): int(cnt)
+        for r, cnt in db.execute(select(User.role, func.count(User.id)).group_by(User.role)).all()
+    }
+    batch_student_counts = {
+        bid: int(cnt)
+        for bid, cnt in db.execute(select(Student.batch_id, func.count(Student.id)).group_by(Student.batch_id)).all()
+        if bid
+    }
+    exam_ids = [e.id for e in exams]
+    rubric_counts = {
+        eid: int(cnt)
+        for eid, cnt in db.execute(
+            select(RubricVersion.exam_id, func.count(RubricVersion.id))
+            .where(RubricVersion.exam_id.in_(exam_ids))
+            .group_by(RubricVersion.exam_id)
+        ).all()
+    } if exam_ids else {}
 
     cutoff_24h = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
     telemetry_rows = db.execute(
@@ -510,6 +536,7 @@ def _get_root_admin_system_snapshot(db: Session, query: str = "") -> Dict[str, A
             func.count(ApiUsageEvent.id),
             func.coalesce(func.sum(ApiUsageEvent.input_tokens), 0),
             func.coalesce(func.sum(ApiUsageEvent.output_tokens), 0),
+            func.coalesce(func.sum(ApiUsageEvent.estimated_cost_usd), 0.0),
         )
         .where(ApiUsageEvent.timestamp >= cutoff_24h)
         .group_by(ApiUsageEvent.request_purpose)
@@ -520,33 +547,70 @@ def _get_root_admin_system_snapshot(db: Session, query: str = "") -> Dict[str, A
         .group_by(EvaluationQueue.status)
     ).all()
 
+    recent_vertex_runs = db.scalars(
+        select(VertexBatchRun).order_by(desc(VertexBatchRun.created_at)).limit(8)
+    ).all()
+
+    report_counts = {
+        str(st): int(cnt)
+        for st, cnt in db.execute(
+            select(TechnicalReport.status, func.count(TechnicalReport.id)).group_by(TechnicalReport.status)
+        ).all()
+    }
+    pending_resets = int(
+        db.scalar(select(func.count(PasswordResetRequest.id)).where(PasswordResetRequest.status == "PENDING")) or 0
+    )
+
     staff_users = db.scalars(
-        select(User).where(User.role.in_(("ROOT_ADMIN", "INSTITUTE_DIRECTOR", "BRANCH_MANAGER"))).limit(25)
+        select(User).where(User.role.in_(("ROOT_ADMIN", "INSTITUTE_DIRECTOR", "BRANCH_MANAGER"))).limit(30)
     ).all()
 
     targeted = _get_scoped_entity_lookup(db, query=query)
 
     return {
         "system_snapshot": {
-            "institutes": [{"id": i.id, "name": i.name} for i in institutes],
-            "branches": [{"id": b.id, "name": b.name, "code": b.code, "city": b.city} for b in branches],
+            "institutes": [{"id": i.id, "name": i.name, "code": i.code} for i in institutes],
+            "branches": [{"id": b.id, "institute_id": b.institute_id, "name": b.name, "code": b.code, "city": b.city} for b in branches],
             "batches": [
                 {
                     "id": b.id,
                     "name": b.name,
                     "academic_year": b.academic_year,
                     "branch_id": b.branch_id,
+                    "students_count": batch_student_counts.get(b.id, 0),
                     "route": f"/batches/{b.id}",
                 }
                 for b in batches
             ],
-            "recent_exams": [{"id": e.id, "title": e.title, "subject": e.subject, "status": e.status, "route": f"/exams/{e.id}"} for e in exams],
-            "staff_directory": [{"id": u.id, "name": u.full_name, "role": u.role, "branch_id": u.branch_id} for u in staff_users],
+            "exam_counts_by_status": exam_status_counts,
+            "recent_exams": [
+                {
+                    "id": e.id,
+                    "title": e.title,
+                    "subject": e.subject,
+                    "status": e.status,
+                    "is_published": bool(e.is_published),
+                    "total_marks": e.total_marks,
+                    "evaluation_mode": e.evaluation_mode,
+                    "rubric_versions": rubric_counts.get(e.id, 0),
+                    "branch_id": e.branch_id,
+                    "route": f"/exams/{e.id}",
+                }
+                for e in exams
+            ],
+            "user_counts_by_role": user_role_counts,
+            "staff_directory": [{"id": u.id, "name": u.full_name, "email": u.email, "role": u.role, "branch_id": u.branch_id} for u in staff_users],
             "telemetry_24h": [
-                {"purpose": p, "calls": int(c), "input_tokens": int(it), "output_tokens": int(ot)}
-                for p, c, it, ot in telemetry_rows
+                {"purpose": p, "calls": int(c), "input_tokens": int(it), "output_tokens": int(ot), "cost_usd": round(float(usd or 0.0), 4)}
+                for p, c, it, ot, usd in telemetry_rows
             ],
             "evaluation_queue": {str(st): int(cnt) for st, cnt in queue_counts},
+            "recent_vertex_batch_runs": [
+                {"id": r.id, "exam_id": r.exam_id, "status": r.status, "model": r.model_name, "completed_at": r.completed_at}
+                for r in recent_vertex_runs
+            ],
+            "technical_reports_by_status": report_counts,
+            "pending_password_resets": pending_resets,
             "admin_routes": {
                 "overview": "/overview",
                 "batches_and_students": "/batches",

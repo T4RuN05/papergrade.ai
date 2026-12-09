@@ -55,16 +55,33 @@ export function RosterCsvImportModal({
           </div>
           <div className="space-y-1">
             <h4 className="text-sm font-semibold text-ink">Excel Roster Processed</h4>
-            <p className="text-xs text-ink-muted">
-              Successfully imported{" "}
-              <span className="font-semibold text-ink tabular-nums">
-                {importStats.imported_count || importStats.students_imported || 0}
-              </span>{" "}
-              students ready for account activation.
-            </p>
-            {importStats.duplicates_skipped > 0 && (
+            {(importStats.imported_count || importStats.students_imported || 0) > 0 && (
+              <p className="text-xs text-ink-muted">
+                Imported{" "}
+                <span className="font-semibold text-ink tabular-nums">
+                  {importStats.imported_count || importStats.students_imported || 0}
+                </span>{" "}
+                new student{(importStats.imported_count || importStats.students_imported || 0) === 1 ? "" : "s"} ready for account activation.
+              </p>
+            )}
+            {(importStats.updated_parent_phones_count || 0) > 0 && (
+              <p className="text-xs text-ink-muted">
+                Updated parent mobile numbers for{" "}
+                <span className="font-semibold text-ink tabular-nums">
+                  {importStats.updated_parent_phones_count}
+                </span>{" "}
+                existing student{importStats.updated_parent_phones_count === 1 ? "" : "s"}.
+              </p>
+            )}
+            {(importStats.imported_count || importStats.students_imported || 0) === 0 &&
+              (importStats.updated_parent_phones_count || 0) === 0 && (
+                <p className="text-xs text-ink-muted">
+                  No new students or parent numbers were updated.
+                </p>
+              )}
+            {(importStats.skipped_duplicates_count || importStats.duplicates_skipped || 0) > 0 && (
               <p className="text-xs text-amber-700 dark:text-amber-400">
-                Skipped {importStats.duplicates_skipped} duplicates already enrolled.
+                Skipped {importStats.skipped_duplicates_count || importStats.duplicates_skipped} row{(importStats.skipped_duplicates_count || importStats.duplicates_skipped) === 1 ? "" : "s"} (already enrolled or unmatched).
               </p>
             )}
           </div>
@@ -78,10 +95,23 @@ export function RosterCsvImportModal({
         </div>
       ) : (
         <form onSubmit={handleSubmit} className="space-y-4">
-          <p className="text-xs text-ink-muted leading-relaxed">
-            Upload an Excel spreadsheet (<code className="font-mono text-ink">.xlsx</code>). Required column:{" "}
-            <span className="font-semibold text-ink">Full Name</span>. Sequential roll numbers are auto-assigned by the system. Email and Phone are optional.
-          </p>
+          <div className="space-y-1.5 text-xs text-ink-muted leading-relaxed">
+            <p>
+              Upload an Excel spreadsheet (<code className="font-mono text-ink">.xlsx</code>):
+            </p>
+            <ul className="list-disc pl-4 space-y-1">
+              <li>
+                <span className="font-semibold text-ink">New students:</span>{" "}
+                <span className="font-medium text-ink">Full Name</span> (required) +{" "}
+                <span className="font-medium text-ink">Parent Phone</span> (optional). Roll numbers are auto-assigned; Email &amp; Student Phone are optional.
+              </li>
+              <li>
+                <span className="font-semibold text-ink">Bulk parent phones:</span>{" "}
+                <span className="font-medium text-ink">Roll Number</span> +{" "}
+                <span className="font-medium text-ink">Parent Phone</span> to attach or update guardian numbers for already-enrolled students.
+              </li>
+            </ul>
+          </div>
           <div className="border border-dashed border-hairline rounded-lg p-6 text-center hover:border-primary transition-colors cursor-pointer bg-canvas-soft">
             <input
               type="file"

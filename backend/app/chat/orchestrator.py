@@ -17,6 +17,11 @@ from google import genai
 from google.genai import types
 
 from backend.app.chat.artifacts import build_artifacts, narrative_hint
+from backend.app.chat.root_admin_tools import (
+    ROOT_ADMIN_FUNCTION_DECLARATIONS,
+    ROOT_ADMIN_TOOL_NAMES,
+    execute_root_admin_tool,
+)
 from backend.app.chat.context import _normalize_entity_text, build_role_context
 from backend.app.chat.key_pool import get_ordered_chat_keys, mark_key_unhealthy
 from backend.app.chat.guardrails import (
@@ -99,6 +104,13 @@ def _system_prompt(role: str) -> str:
             + " You are speaking with a parent about their own child. Share their child's profile, exam scores, batch_rank (within their batch when present), anonymized batch_average_pct (when present), live windows, deadlines, and question-level rubric rationales. "
             "Use plain, supportive language and avoid technical grading jargon. Never reveal peer names, toppers, other students' scores, or institute-wide rankings. "
             "Never print raw database IDs in visible text. Always format page or paper references as clickable markdown links using exact literal paths from portal_routes or submissions (e.g. [Past Exams](/parent/portal?tab=exams), [Analytics](/parent/analytics)), never {placeholders} or backtick paths."
+        )
+    if role == "ROOT_ADMIN":
+        return (
+            base
+            + " You are speaking with the platform ROOT_ADMIN, who has full system-wide authority across ALL institutes, branches, batches, users (students, parents, branch managers, institute directors, root admins), exams of every status (draft, uploaded, evaluating, evaluated, published), rubric versions, evaluation scripts, revaluation requests, technical reports, telemetry/token usage, and admin pages. "
+            "Use SYSTEM_SNAPSHOT.admin_routes for clickable admin navigation links (including [Issue Reports](/admin/reports), [Telemetry](/telemetry), [Tenancy](/admin/tenancy), [Academic Analytics](/academic-analytics), [Exams](/exams), [Revaluation](/revaluation), [Overview](/overview)). "
+            "Whenever the Root Admin asks for details not already in SYSTEM_SNAPSHOT — such as specific students, parent contacts/links, individual student analytics or evaluation scripts, specific exams or rubric versions, user lists across roles, revaluation details, technical reports, multi-day telemetry/cost breakdowns, or institute/branch analytics — call the appropriate root_* tool immediately before answering. Never say data is unavailable when a root_* tool can fetch it."
         )
     return base + " Never share an Answer Key for an unpublished or unattempted paper."
 
@@ -355,7 +367,7 @@ def _build_prompt_payload(
     extra_block = (
         f"PORTAL_ROUTES:\n{_json_budgeted(ctx.get('portal_routes', {}), 800, 'routes')}\n\n"
         f"ITEM_ANALYSIS:\n{_json_budgeted(ctx.get('item_analysis', {}), 3000, 'item analysis')}\n\n"
-        f"SYSTEM_SNAPSHOT:\n{_json_budgeted(ctx.get('system_snapshot', {}), 5000, 'snapshot')}\n\n"
+        f"SYSTEM_SNAPSHOT:\n{_json_budgeted(ctx.get('system_snapshot', {}), 9000 if role == 'ROOT_ADMIN' else 5000, 'snapshot')}\n\n"
         f"MATCHED_EXAM_RANKINGS:\n{_json_budgeted(ctx.get('matched_exam_rankings', []), 4000, 'exam rankings')}\n\n"
         f"MATCHED_STUDENTS:\n{_json_budgeted([{'student_profile': s.get('student_profile'), 'published_results_count': s.get('published_results_count'), 'pending_results_count': s.get('pending_results_count'), 'total_results_count': int(s.get('published_results_count') or 0) + int(s.get('pending_results_count') or 0), 'recent_published_submissions': [_compact_submission(sub, brief=True) for sub in (s.get('recent_published_submissions') or [])[:2]]} if isinstance(s, dict) else s for s in _prioritize_matched(query, ctx.get('matched_students') or [])[:2]], 12000, 'matched students')}\n\n"
         f"MATCHED_BATCH_ROSTERS:\n{_json_budgeted(ctx.get('matched_batch_rosters', []), 3000, 'rosters')}\n\n"
@@ -404,6 +416,34 @@ def _build_prompt_payload(
         + _intended_student_note(query, ctx)
         + missing_notes
     )
+
+
+def _append_root_tool_round(
+    contents: List[types.Content],
+    root_calls: List[tuple[str, Dict[str, Any]]],
+    raw_model_parts: Optional[List[Any]] = None,
+) -> List[types.Content]:
+    """Execute read-only ROOT_ADMIN tool calls and append model + function_response turns.
+
+    Preserves raw model parts (including Gemini 3 thought_signature) whenever available.
+    """
+    updated = list(contents)
+    if raw_model_parts:
+        model_parts = raw_model_parts
+    else:
+        model_parts = [
+            types.Part(function_call=types.FunctionCall(name=name, args=args))
+            for name, args in root_calls
+        ]
+    updated.append(types.Content(role="model", parts=model_parts))
+    response_parts = []
+    for name, args in root_calls:
+        result = execute_root_admin_tool(name, args)
+        response_parts.append(
+            types.Part.from_function_response(name=name, response={"result": result})
+        )
+    updated.append(types.Content(role="user", parts=response_parts))
+    return updated
 
 
 def _build_gemini_contents(prior_turns: List[Dict[str, str]], prompt: str) -> List[types.Content]:
@@ -496,7 +536,16 @@ def _generation_config(
         "system_instruction": _system_prompt(role),
         "temperature": 0.2,
     }
-    if role != "ROOT_ADMIN":
+    if role == "ROOT_ADMIN":
+        kwargs["tools"] = [
+            types.Tool(
+                function_declarations=[
+                    *(_ARTIFACT_TOOL.function_declarations or []),
+                    *ROOT_ADMIN_FUNCTION_DECLARATIONS,
+                ]
+            )
+        ]
+    else:
         kwargs["tools"] = [_ARTIFACT_TOOL]
     if max_output_tokens:
         kwargs["max_output_tokens"] = max_output_tokens
@@ -1245,26 +1294,40 @@ class ChatOrchestrator:
                 requested_calls = []  # never carry cards over from a failed key attempt
                 try:
                     client = _chat_client(api_key)
-                    resp = client.models.generate_content(
-                        model=model_name,
-                        contents=contents,
-                        config=config,
-                    )
-                    text = (resp.text or "").strip()
-                    has_text = bool(text)
-                    reply_text = text or reply_text
-                    candidates = getattr(resp, "candidates", None) or []
-                    if candidates:
-                        finish_reason = getattr(candidates[0], "finish_reason", None)
-                    for fc in getattr(resp, "function_calls", None) or []:
-                        if getattr(fc, "name", None) == "request_artifact":
-                            requested_calls.append(dict(getattr(fc, "args", None) or {}))
+                    turn_contents = list(contents)
+                    for _tool_round in range(4):
+                        resp = client.models.generate_content(
+                            model=model_name,
+                            contents=turn_contents,
+                            config=config,
+                        )
+                        text = (resp.text or "").strip()
+                        candidates = getattr(resp, "candidates", None) or []
+                        if candidates:
+                            finish_reason = getattr(candidates[0], "finish_reason", None)
+                        usage = getattr(resp, "usage_metadata", None)
+                        if usage is not None:
+                            in_tokens += int(getattr(usage, "prompt_token_count", 0) or 0)
+                            out_tokens += int(getattr(usage, "candidates_token_count", 0) or 0)
+                        root_calls: List[tuple[str, Dict[str, Any]]] = []
+                        for fc in getattr(resp, "function_calls", None) or []:
+                            fc_name = getattr(fc, "name", None)
+                            fc_args = dict(getattr(fc, "args", None) or {})
+                            if fc_name == "request_artifact":
+                                requested_calls.append(fc_args)
+                            elif role == "ROOT_ADMIN" and fc_name in ROOT_ADMIN_TOOL_NAMES:
+                                root_calls.append((fc_name, fc_args))
+                        if root_calls and _tool_round < 3:
+                            raw_parts = None
+                            if candidates and getattr(candidates[0], "content", None):
+                                raw_parts = list(getattr(candidates[0].content, "parts", None) or [])
+                            turn_contents = _append_root_tool_round(turn_contents, root_calls, raw_parts)
+                            continue
+                        has_text = bool(text)
+                        reply_text = text or reply_text
+                        break
                     llm_client = client
                     llm_status = "SUCCESS"
-                    usage = getattr(resp, "usage_metadata", None)
-                    if usage is not None:
-                        in_tokens = int(getattr(usage, "prompt_token_count", 0) or 0)
-                        out_tokens = int(getattr(usage, "candidates_token_count", 0) or 0)
                     break
                 except Exception as exc:
                     mark_key_unhealthy(api_key)
@@ -1583,30 +1646,52 @@ class ChatOrchestrator:
                 requested_calls = []  # never carry cards over from a failed key attempt
                 try:
                     client = _chat_client(api_key)
-                    for part in client.models.generate_content_stream(
-                        model=model_name,
-                        contents=contents,
-                        config=config,
-                    ):
-                        txt = getattr(part, "text", None) or ""
-                        if txt:
-                            stream_had_text = True
-                            safe_txt = link_guard.feed(txt)
-                            if safe_txt:
-                                chunks.append(safe_txt)
-                                segment = _reveal()
-                                if segment:
-                                    yield _chunk_event(segment)
-                        for fc in getattr(part, "function_calls", None) or []:
-                            if getattr(fc, "name", None) == "request_artifact":
-                                requested_calls.append(dict(getattr(fc, "args", None) or {}))
-                        part_candidates = getattr(part, "candidates", None) or []
-                        if part_candidates and getattr(part_candidates[0], "finish_reason", None):
-                            finish_reason = part_candidates[0].finish_reason
-                        usage = getattr(part, "usage_metadata", None)
-                        if usage is not None:
-                            in_tokens = int(getattr(usage, "prompt_token_count", 0) or in_tokens)
-                            out_tokens = int(getattr(usage, "candidates_token_count", 0) or out_tokens)
+                    turn_contents = list(contents)
+                    for _tool_round in range(4):
+                        root_calls_stream: List[tuple[str, Dict[str, Any]]] = []
+                        raw_stream_parts: List[Any] = []
+                        for part in client.models.generate_content_stream(
+                            model=model_name,
+                            contents=turn_contents,
+                            config=config,
+                        ):
+                            txt = getattr(part, "text", None) or ""
+                            if txt:
+                                stream_had_text = True
+                                safe_txt = link_guard.feed(txt)
+                                if safe_txt:
+                                    chunks.append(safe_txt)
+                                    segment = _reveal()
+                                    if segment:
+                                        yield _chunk_event(segment)
+                            for fc in getattr(part, "function_calls", None) or []:
+                                fc_name = getattr(fc, "name", None)
+                                fc_args = dict(getattr(fc, "args", None) or {})
+                                if fc_name == "request_artifact":
+                                    requested_calls.append(fc_args)
+                                elif role == "ROOT_ADMIN" and fc_name in ROOT_ADMIN_TOOL_NAMES:
+                                    root_calls_stream.append((fc_name, fc_args))
+                            part_candidates = getattr(part, "candidates", None) or []
+                            if part_candidates:
+                                if getattr(part_candidates[0], "finish_reason", None):
+                                    finish_reason = part_candidates[0].finish_reason
+                                cand_content = getattr(part_candidates[0], "content", None)
+                                if cand_content and getattr(cand_content, "parts", None):
+                                    for cp in cand_content.parts:
+                                        if getattr(cp, "function_call", None) is not None or getattr(cp, "thought", False):
+                                            raw_stream_parts.append(cp)
+                            usage = getattr(part, "usage_metadata", None)
+                            if usage is not None:
+                                in_tokens = int(getattr(usage, "prompt_token_count", 0) or in_tokens)
+                                out_tokens = int(getattr(usage, "candidates_token_count", 0) or out_tokens)
+                        if root_calls_stream and _tool_round < 3:
+                            turn_contents = _append_root_tool_round(
+                                turn_contents,
+                                root_calls_stream,
+                                raw_stream_parts or None,
+                            )
+                            continue
+                        break
                     llm_client = client
                     llm_status = "SUCCESS"
                     break

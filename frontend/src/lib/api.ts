@@ -871,6 +871,32 @@ export const api = {
     return resData;
   },
 
+  async updateBranch(branchId: string, data: { name?: string; code?: string; city?: string }): Promise<any> {
+    const res = await fetch(`${API_BASE}/api/tenancy/branches/${branchId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...getAuthHeaders() },
+      body: JSON.stringify(data),
+    });
+    const resData = await safeJson(res, "Failed to update branch");
+    clearApiCache("tenancy:branches");
+
+    return resData;
+  },
+
+  async deleteBranch(branchId: string): Promise<any> {
+    const res = await fetch(`${API_BASE}/api/tenancy/branches/${branchId}`, {
+      method: "DELETE",
+      headers: { ...getAuthHeaders() },
+    });
+    const resData = await safeJson(res, "Failed to delete branch");
+    clearApiCache("tenancy:branches");
+    clearApiCache("tenancy:batches");
+    clearApiCache("tenancy:subjects");
+    clearApiCache("exams:list");
+
+    return resData;
+  },
+
   async listUsers(role?: string, branchId?: string): Promise<any[]> {
     let url = `${API_BASE}/api/auth/users`;
     const params = new URLSearchParams();

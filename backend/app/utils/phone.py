@@ -13,7 +13,10 @@ def normalize_phone_number(raw: Optional[str]) -> Optional[str]:
     """
     if raw is None:
         return None
-    digits = re.sub(r"\D", "", str(raw))
+    text = str(raw).strip()
+    if text.endswith(".0"):
+        text = text[:-2]
+    digits = re.sub(r"\D", "", text)
     if len(digits) == 12 and digits.startswith("91"):
         digits = digits[2:]
     elif len(digits) == 11 and digits.startswith("0"):

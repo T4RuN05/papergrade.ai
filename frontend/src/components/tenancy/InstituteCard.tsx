@@ -17,6 +17,7 @@ export interface InstituteCardProps {
   directors: any[];
   managers: any[];
   onAddBranch: (instituteId: string) => void;
+  onEditBranch: (branch: any) => void;
   onAppointDirector: (instituteId: string) => void;
   onAddSubject: (instituteId: string) => void;
   onDeleteInstitute: (institute: any) => void;
@@ -32,6 +33,7 @@ export const InstituteCard: React.FC<InstituteCardProps> = ({
   directors,
   managers,
   onAddBranch,
+  onEditBranch,
   onAppointDirector,
   onAddSubject,
   onDeleteInstitute,
@@ -49,12 +51,18 @@ export const InstituteCard: React.FC<InstituteCardProps> = ({
       : ["Physics", "Chemistry", "Maths", "Biology"];
 
   return (
-    <div className="notion-card p-4 sm:p-6 space-y-4 sm:space-y-5">
+    <div
+      className={`notion-card p-4 sm:p-6 transition-colors duration-200 ${
+        mobileExpanded
+          ? "border-primary/40 ring-1 ring-primary/15 sm:border-hairline sm:ring-0"
+          : ""
+      }`}
+    >
       {/* Institute Header — collapsible on mobile */}
-      <div className={`flex flex-col sm:flex-row sm:items-start justify-between gap-3 sm:gap-4 ${mobileExpanded ? "pb-4 border-b border-hairline" : "sm:pb-4 sm:border-b sm:border-hairline"}`}>
+      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 sm:gap-4 sm:pb-4 sm:border-b sm:border-hairline">
         <div
           onClick={() => setMobileExpanded((prev) => !prev)}
-          className="flex items-start justify-between gap-2 min-w-0 cursor-pointer sm:cursor-default"
+          className="flex items-start justify-between gap-2 min-w-0 cursor-pointer sm:cursor-default select-none"
         >
           <div className="space-y-1 min-w-0">
             <div className="flex flex-wrap items-center gap-2">
@@ -86,16 +94,20 @@ export const InstituteCard: React.FC<InstituteCardProps> = ({
               e.stopPropagation();
               setMobileExpanded((prev) => !prev);
             }}
-            className="sm:hidden p-1.5 rounded-md text-ink-muted hover:text-ink hover:bg-canvas-soft transition-colors shrink-0"
+            className="sm:hidden p-1.5 rounded-md text-ink-muted hover:text-ink hover:bg-canvas-soft transition-colors shrink-0 cursor-pointer"
             aria-label={mobileExpanded ? "Collapse institute" : "Expand institute"}
+            aria-expanded={mobileExpanded}
           >
             <ChevronDown
-              className={`h-4 w-4 transition-transform duration-200 ${mobileExpanded ? "rotate-180" : ""}`}
+              className={`h-4 w-4 transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-transform ${
+                mobileExpanded ? "rotate-180 text-primary" : "rotate-0 text-ink-muted"
+              }`}
             />
           </button>
         </div>
 
-        <div className={`${mobileExpanded ? "grid" : "hidden sm:flex"} grid-cols-2 sm:items-center gap-2 shrink-0 w-full sm:w-auto`}>
+        {/* Desktop header actions */}
+        <div className="hidden sm:flex sm:items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={() => onAddBranch(institute.id)}
@@ -117,8 +129,41 @@ export const InstituteCard: React.FC<InstituteCardProps> = ({
         </div>
       </div>
 
-      {/* Collapsible body on mobile, always visible on sm+ */}
-      <div className={`${mobileExpanded ? "block" : "hidden sm:block"} space-y-5`}>
+      {/* Collapsible body on mobile (PastExamCard smooth CSS grid accordion), always visible on sm+ */}
+      <div
+        className={`grid sm:block transition-[grid-template-rows] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[grid-template-rows] ${
+          mobileExpanded ? "grid-rows-[1fr]" : "grid-rows-[0fr]"
+        }`}
+      >
+        <div className="overflow-hidden min-h-0 sm:overflow-visible">
+          <div
+            className={`pt-4 mt-3.5 border-t border-hairline sm:pt-5 sm:mt-0 sm:border-t-0 space-y-4 sm:space-y-5 transition-[opacity,transform] duration-250 ease-out will-change-[opacity,transform] sm:opacity-100 sm:translate-y-0 sm:pointer-events-auto ${
+              mobileExpanded
+                ? "opacity-100 translate-y-0"
+                : "opacity-0 -translate-y-1 pointer-events-none"
+            }`}
+          >
+            {/* Mobile action buttons */}
+            <div className="grid sm:hidden grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => onAddBranch(institute.id)}
+                className="notion-btn-utility justify-center"
+              >
+                <Plus className="h-3.5 w-3.5 text-primary shrink-0" />
+                <span className="truncate">Add Branch</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onDeleteInstitute(institute)}
+                title="Cascade delete institute, branches, batches, exams, scores, and cloud files"
+                className="notion-btn-danger justify-center"
+              >
+                <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">Delete</span>
+              </button>
+            </div>
 
       {/* Institute Curriculum & Subjects */}
       <div className="flex flex-wrap items-center gap-1.5 p-2.5 sm:p-3 rounded-md bg-canvas-soft border border-hairline">
@@ -234,6 +279,7 @@ export const InstituteCard: React.FC<InstituteCardProps> = ({
               key={br.id}
               branch={br}
               managers={managers}
+              onEditBranch={onEditBranch}
               onAssignManager={onAssignManager}
               onEditManager={onEditManager}
               onDeleteManager={onDeleteManager}
@@ -242,6 +288,8 @@ export const InstituteCard: React.FC<InstituteCardProps> = ({
           ))}
         </div>
       )}
+          </div>
+        </div>
       </div>
     </div>
   );

@@ -133,7 +133,22 @@ export default function ExamDetailPage() {
     isRootAdmin &&
       exam?.evaluation_mode === "VERTEX_BATCH" &&
       activeBatchStatus &&
-      !["JOB_STATE_CANCELLED", "JOB_STATE_FAILED", "JOB_STATE_SUCCEEDED", "JOB_STATE_PARTIALLY_SUCCEEDED", "JOB_STATE_EXPIRED", "RECONCILING", "CANCELLING", "JOB_STATE_CANCELLING"].includes(activeBatchStatus)
+      ![
+        "SUCCEEDED",
+        "PARTIAL",
+        "FAILED",
+        "CANCELLED",
+        "EXPIRED",
+        "SUBMISSION_UNKNOWN",
+        "JOB_STATE_CANCELLED",
+        "JOB_STATE_FAILED",
+        "JOB_STATE_SUCCEEDED",
+        "JOB_STATE_PARTIALLY_SUCCEEDED",
+        "JOB_STATE_EXPIRED",
+        "RECONCILING",
+        "CANCELLING",
+        "JOB_STATE_CANCELLING",
+      ].includes(activeBatchStatus)
   );
   const lastEvalFinishedRef = useRef<number | null>(null);
 

@@ -20,6 +20,8 @@ import { useToast } from "@/lib/ToastContext";
 import { InstituteCard } from "@/components/tenancy/InstituteCard";
 import { CreateInstituteModal } from "@/components/tenancy/modals/CreateInstituteModal";
 import { CreateBranchModal } from "@/components/tenancy/modals/CreateBranchModal";
+import { EditBranchModal } from "@/components/tenancy/modals/EditBranchModal";
+import { DeleteBranchModal } from "@/components/tenancy/modals/DeleteBranchModal";
 import { AppointDirectorModal } from "@/components/tenancy/modals/AppointDirectorModal";
 import { ProvisionManagerModal } from "@/components/tenancy/modals/ProvisionManagerModal";
 import { AddCurriculumSubjectModal } from "@/components/tenancy/modals/AddCurriculumSubjectModal";
@@ -47,6 +49,8 @@ export default function TenancyManagementPage() {
   // Modal Visibility States
   const [isInstModalOpen, setIsInstModalOpen] = useState(false);
   const [isBranchModalOpen, setIsBranchModalOpen] = useState(false);
+  const [isEditBranchModalOpen, setIsEditBranchModalOpen] = useState(false);
+  const [isDeleteBranchModalOpen, setIsDeleteBranchModalOpen] = useState(false);
   const [isDirectorModalOpen, setIsDirectorModalOpen] = useState(false);
   const [isManagerModalOpen, setIsManagerModalOpen] = useState(false);
   const [isSubjectModalOpen, setIsSubjectModalOpen] = useState(false);
@@ -58,6 +62,8 @@ export default function TenancyManagementPage() {
   // Modal Context / Target States
   const [targetInstId, setTargetInstId] = useState("");
   const [targetBranchId, setTargetBranchId] = useState("");
+  const [editingBranch, setEditingBranch] = useState<any | null>(null);
+  const [branchToDelete, setBranchToDelete] = useState<any | null>(null);
   const [editingMgr, setEditingMgr] = useState<any | null>(null);
   const [mgrToDelete, setMgrToDelete] = useState<any | null>(null);
   const [instToDelete, setInstToDelete] = useState<any | null>(null);
@@ -66,6 +72,7 @@ export default function TenancyManagementPage() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isDeletingInst, setIsDeletingInst] = useState(false);
+  const [isDeletingBranch, setIsDeletingBranch] = useState(false);
   const [isDeletingMgr, setIsDeletingMgr] = useState(false);
   const [actingResetId, setActingResetId] = useState<string | null>(null);
 
@@ -217,6 +224,54 @@ export default function TenancyManagementPage() {
       toast.error(msg, { title: "Creation Failed" });
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const handleUpdateBranch = async (
+    branchId: string,
+    data: { name: string; code: string; city: string }
+  ) => {
+    setActionError(null);
+    setIsSubmitting(true);
+    try {
+      await api.updateBranch(branchId, data);
+      setIsEditBranchModalOpen(false);
+      setEditingBranch(null);
+      toast.success(`Branch "${data.name}" (${data.city}) updated successfully!`, {
+        title: "Branch Updated",
+      });
+      queryClient.invalidateQueries({ queryKey: queryKeys.tenancy.branches() });
+      await refreshTenancy();
+    } catch (err: any) {
+      const msg = err.message || "Failed to update branch";
+      setActionError(msg);
+      toast.error(msg, { title: "Update Failed" });
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleDeleteBranch = async (branchId: string) => {
+    setIsDeletingBranch(true);
+    setActionError(null);
+    try {
+      const res = await api.deleteBranch(branchId);
+      setIsDeleteBranchModalOpen(false);
+      setBranchToDelete(null);
+      toast.success(
+        res.message || "Branch and all cascaded data were permanently deleted.",
+        { title: "Branch Deleted" }
+      );
+      queryClient.invalidateQueries({ queryKey: queryKeys.tenancy.all() });
+      queryClient.invalidateQueries({ queryKey: queryKeys.exams.all() });
+      await refreshTenancy();
+      await loadStaffUsers();
+    } catch (err: any) {
+      const msg = err.message || "Failed to delete branch";
+      setActionError(msg);
+      toast.error(msg, { title: "Deletion Failed" });
+    } finally {
+      setIsDeletingBranch(false);
     }
   };
 
@@ -531,6 +586,11 @@ export default function TenancyManagementPage() {
                   setTargetInstId(instId);
                   setIsBranchModalOpen(true);
                 }}
+                onEditBranch={(branch) => {
+                  setActionError(null);
+                  setEditingBranch(branch);
+                  setIsEditBranchModalOpen(true);
+                }}
                 onAppointDirector={(instId) => {
                   setActionError(null);
                   setTargetInstId(instId);
@@ -584,6 +644,35 @@ export default function TenancyManagementPage() {
         onClose={() => setIsBranchModalOpen(false)}
         onSubmit={handleCreateBranch}
         isSubmitting={isSubmitting}
+        error={actionError}
+      />
+
+      <EditBranchModal
+        isOpen={isEditBranchModalOpen}
+        branch={editingBranch}
+        onClose={() => {
+          setIsEditBranchModalOpen(false);
+          setEditingBranch(null);
+        }}
+        onSubmit={handleUpdateBranch}
+        onDelete={(br) => {
+          setActionError(null);
+          setBranchToDelete(br);
+          setIsDeleteBranchModalOpen(true);
+        }}
+        isSubmitting={isSubmitting}
+        error={actionError}
+      />
+
+      <DeleteBranchModal
+        isOpen={isDeleteBranchModalOpen}
+        branch={branchToDelete}
+        onClose={() => {
+          setIsDeleteBranchModalOpen(false);
+          setBranchToDelete(null);
+        }}
+        onConfirmDelete={handleDeleteBranch}
+        isDeleting={isDeletingBranch}
         error={actionError}
       />
 

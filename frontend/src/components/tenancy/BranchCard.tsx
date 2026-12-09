@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { MapPin, Plus, ArrowRight } from "lucide-react";
+import { MapPin, Plus, ArrowRight, Pencil } from "lucide-react";
 import { BranchManagerRow } from "./BranchManagerRow";
 
 export interface BranchCardProps {
@@ -13,6 +13,7 @@ export interface BranchCardProps {
     city: string;
   };
   managers: any[];
+  onEditBranch: (branch: any) => void;
   onAssignManager: (branchId: string) => void;
   onEditManager: (manager: any) => void;
   onDeleteManager: (manager: any) => void;
@@ -22,6 +23,7 @@ export interface BranchCardProps {
 export const BranchCard: React.FC<BranchCardProps> = ({
   branch,
   managers,
+  onEditBranch,
   onAssignManager,
   onEditManager,
   onDeleteManager,
@@ -42,9 +44,20 @@ export const BranchCard: React.FC<BranchCardProps> = ({
               City: <span className="font-medium text-ink-secondary">{branch.city}</span>
             </div>
           </div>
-          <span className="inline-flex items-center px-2 py-0.5 rounded-xs bg-surface border border-hairline font-mono text-[11px] font-medium text-ink-secondary shrink-0">
-            {branch.code}
-          </span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <span className="inline-flex items-center px-2 py-0.5 rounded-xs bg-surface border border-hairline font-mono text-[11px] font-medium text-ink-secondary">
+              {branch.code}
+            </span>
+            <button
+              type="button"
+              onClick={() => onEditBranch(branch)}
+              title="Edit or delete branch"
+              aria-label={`Edit ${branch.name}`}
+              className="p-1 rounded-md text-ink-muted hover:text-ink hover:bg-surface border border-transparent hover:border-hairline transition-colors cursor-pointer"
+            >
+              <Pencil className="h-3.5 w-3.5" />
+            </button>
+          </div>
         </div>
 
         {/* Assigned Branch Managers */}

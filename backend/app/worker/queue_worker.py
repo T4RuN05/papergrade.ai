@@ -585,35 +585,42 @@ class PersistentQueueWorker:
                     exam_failed = counts.get("FAILED", 0)
                     ex_title = ex.title or "Exam"
                     ex_branch = ex.branch_id
+                    ex_institute = ex.institute_id
 
-                    # Notify Branch Managers of this exam's branch
-                    notify_branch_managers(
-                        cursor=session,
-                        branch_id=ex_branch,
-                        notif_type="GRADING_COMPLETED",
-                        title="AI Grading Completed",
-                        message=f"Evaluation complete for '{ex_title}' ({exam_completed} graded, {exam_failed} failed). Papers are ready for faculty verification.",
-                        link_url=f"/exams/{exam_id}"
-                    )
-                    # Notify Institute Directors (single exam-level notification)
-                    notify_institute_directors(
-                        cursor=session,
-                        institute_id=ex.institute_id,
-                        notif_type="GRADING_COMPLETED",
-                        title="AI Grading Completed",
-                        message=f"Evaluation complete for '{ex_title}' ({exam_completed} graded, {exam_failed} failed).",
-                        link_url=f"/exams/{exam_id}",
-                    )
-                    # Notify Root Admins
-                    notify_root_admins(
-                        cursor=session,
-                        notif_type="GRADING_COMPLETED",
-                        title="AI Grading Completed",
-                        message=f"Evaluation complete for '{ex_title}' ({exam_completed} graded, {exam_failed} failed).",
-                        link_url=f"/exams/{exam_id}"
-                    )
-
+                    # Commit exam completion status FIRST so notification errors can never leave the exam stuck in EVALUATING.
                     session.commit()
+
+                    try:
+                        # Notify Branch Managers of this exam's branch
+                        notify_branch_managers(
+                            cursor=session,
+                            branch_id=ex_branch,
+                            notif_type="GRADING_COMPLETED",
+                            title="AI Grading Completed",
+                            message=f"Evaluation complete for '{ex_title}' ({exam_completed} graded, {exam_failed} failed). Papers are ready for faculty verification.",
+                            link_url=f"/exams/{exam_id}"
+                        )
+                        # Notify Institute Directors (single exam-level notification)
+                        notify_institute_directors(
+                            cursor=session,
+                            institute_id=ex_institute,
+                            notif_type="GRADING_COMPLETED",
+                            title="AI Grading Completed",
+                            message=f"Evaluation complete for '{ex_title}' ({exam_completed} graded, {exam_failed} failed).",
+                            link_url=f"/exams/{exam_id}",
+                        )
+                        # Notify Root Admins
+                        notify_root_admins(
+                            cursor=session,
+                            notif_type="GRADING_COMPLETED",
+                            title="AI Grading Completed",
+                            message=f"Evaluation complete for '{ex_title}' ({exam_completed} graded, {exam_failed} failed).",
+                            link_url=f"/exams/{exam_id}"
+                        )
+                        session.commit()
+                    except Exception as notif_err:
+                        print(f"[QueueWorker] Warning: Failed to dispatch GRADING_COMPLETED notifications for {exam_id}: {notif_err}")
+                        session.rollback()
 
     def _update_batch_progress(self, batch_id: str):
         now = get_iso_now()

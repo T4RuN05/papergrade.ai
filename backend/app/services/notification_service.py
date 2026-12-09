@@ -43,11 +43,16 @@ def _is_test_runtime() -> bool:
     return bool(os.environ.get("PYTEST_CURRENT_TEST")) or getattr(settings, "ENVIRONMENT", "").lower() == "test"
 
 
-def _is_prod_c25_scope_in_test(cursor, branch_id: Optional[str] = None, exam_id: Optional[str] = None) -> bool:
-    """Return True if running in test mode and the target branch/exam belongs to production CATCH 25."""
+def _is_prod_c25_scope_in_test(
+    cursor,
+    branch_id: Optional[str] = None,
+    exam_id: Optional[str] = None,
+    institute_id: Optional[str] = None,
+) -> bool:
+    """Return True if running in test mode and the target branch/exam/institute belongs to production CATCH 25."""
     if not _is_test_runtime():
         return False
-    if branch_id == PROD_BRANCH_ID:
+    if institute_id == PROD_INSTITUTE_ID or branch_id == PROD_BRANCH_ID:
         return True
     if exam_id and cursor is not None:
         try:
@@ -114,11 +119,18 @@ def _filter_non_c25_users_in_test(cursor, user_ids: List[str]) -> List[str]:
     return clean_uids
 
 
-def _is_test_institute_scope(cursor, branch_id: Optional[str] = None, exam_id: Optional[str] = None) -> bool:
+def _is_test_institute_scope(
+    cursor,
+    branch_id: Optional[str] = None,
+    exam_id: Optional[str] = None,
+    institute_id: Optional[str] = None,
+) -> bool:
     """Return True when a notification target belongs to the TEST INSTITUTE pilot."""
     if not getattr(settings, "SUPPRESS_TEST_INSTITUTE_NOTIFICATIONS", False):
         return False
     test_institute_id = "inst_test_institute"
+    if institute_id == test_institute_id:
+        return True
     try:
         if exam_id and cursor is not None:
             if isinstance(cursor, Session):

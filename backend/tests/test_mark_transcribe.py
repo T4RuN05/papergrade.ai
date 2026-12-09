@@ -105,12 +105,12 @@ def test_allowed_roles_receive_transcript(monkeypatch, sqlite_factory, role):
     assert len(captured) == 1
 
 
-def test_root_admin_and_anonymous_are_rejected(monkeypatch, sqlite_factory):
+def test_unknown_role_and_anonymous_are_rejected_and_root_admin_allowed(monkeypatch, sqlite_factory):
     captured: list = []
     _install_mocks(monkeypatch, sqlite_factory, captured)
     client = TestClient(app)
 
-    res = _post(client, _headers("usr_voice_root", "ROOT_ADMIN"))
+    res = _post(client, _headers("usr_voice_unknown", "GUEST"))
     assert res.status_code == 403
 
     res = client.post(
@@ -120,6 +120,10 @@ def test_root_admin_and_anonymous_are_rejected(monkeypatch, sqlite_factory):
     )
     assert res.status_code == 401
     assert captured == []
+
+    res = _post(client, _headers("usr_voice_root", "ROOT_ADMIN"))
+    assert res.status_code == 200
+    assert len(captured) == 1
 
 
 def test_oversized_audio_is_rejected_before_gemini(monkeypatch, sqlite_factory):
