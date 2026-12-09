@@ -115,11 +115,14 @@ export default function BranchBatchesPage() {
   }, [students]);
 
   // Handlers
-  const handleSaveParentPhone = async (studentId: string, parentPhone: string): Promise<boolean> => {
+  const handleSaveParentPhone = async (
+    studentId: string,
+    data: { full_name?: string; email?: string; phone?: string; parent_phone?: string }
+  ): Promise<boolean> => {
     try {
-      await api.updateStudent(studentId, { parent_phone: parentPhone });
-      toast.success(parentPhone ? "Parent mobile number saved." : "Parent mobile number cleared.", {
-        title: "Parent Portal",
+      await api.updateStudent(studentId, data);
+      toast.success("Student details updated.", {
+        title: "Student Updated",
       });
       if (selectedBatch?.id) {
         queryClient.invalidateQueries({ queryKey: queryKeys.batches.students(selectedBatch.id) });
@@ -127,7 +130,7 @@ export default function BranchBatchesPage() {
       setParentPhoneStudent(null);
       return true;
     } catch (err: any) {
-      toast.error(err?.message || "Could not save parent mobile number.", { title: "Update Failed" });
+      toast.error(err?.message || "Could not update student details.", { title: "Update Failed" });
       return false;
     }
   };
