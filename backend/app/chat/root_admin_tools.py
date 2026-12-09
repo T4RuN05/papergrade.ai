@@ -95,26 +95,43 @@ ROOT_ADMIN_FUNCTION_DECLARATIONS: List[types.FunctionDeclaration] = [
     types.FunctionDeclaration(
         name="root_inspect_exam",
         description=(
-            "Deep-inspect any exam across ALL institutes, branches, and batches (any status: "
-            "PUBLISHED, EVALUATED, EVALUATING, UPLOADED, CREATED, RUBRIC_APPROVED, draft). "
-            "Returns exam metadata, scoped batches, submission status counts, class average/top/bottom, "
-            "active/past submission windows, Vertex Batch runs, ALL rubric versions, and optionally "
-            "the full student marks list or detailed rubric criteria."
+            "Search, list, or deep-inspect exams across ALL institutes, branches, and batches "
+            "(any status: PUBLISHED, EVALUATED, EVALUATING, UPLOADED, CREATED, RUBRIC_APPROVED, draft). "
+            "Supports filtering by institute (ID, code, or name like 'CATCH 25'), branch (ID, code, or name like 'Borivali'), "
+            "status, is_published (true/false), and sort_order ('newest' or 'oldest' for first/earliest exam). "
+            "For a single matched exam, returns full metadata, scoped batches, submission status counts, "
+            "class stats, submission windows, Vertex Batch runs, ALL rubric versions, and student marks."
         ),
         parameters=types.Schema(
             type=types.Type.OBJECT,
             properties={
                 "query": types.Schema(
                     type=types.Type.STRING,
-                    description="Exam title, subject, or exam_id (e.g. '11th Physics Sound' or 'exam_...'). Leave empty with status filter to list matching exams.",
+                    description="Optional exam title, subject, or exam_id (e.g. '11th Physics Sound'). Leave empty when filtering by institute/branch/status/is_published.",
+                ),
+                "institute": types.Schema(
+                    type=types.Type.STRING,
+                    description="Optional institute ID, code, or name (e.g. 'CATCH 25', 'C25', 'inst_e1eeda3473c3').",
+                ),
+                "branch": types.Schema(
+                    type=types.Type.STRING,
+                    description="Optional branch ID, code, or name (e.g. 'Borivali', 'BVI', 'Kandivali', 'br_c25_acbdd4d8').",
                 ),
                 "status": types.Schema(
                     type=types.Type.STRING,
                     description="Optional exam status filter: PUBLISHED, EVALUATED, EVALUATING, CREATED, RUBRIC_APPROVED, UPLOADED.",
                 ),
+                "is_published": types.Schema(
+                    type=types.Type.BOOLEAN,
+                    description="Optional publication filter: false for all unpublished exams, true for published only.",
+                ),
+                "sort_order": types.Schema(
+                    type=types.Type.STRING,
+                    description="Sort by created_at: 'newest' (default) or 'oldest' (use 'oldest' to find the first/earliest exam).",
+                ),
                 "include_submissions": types.Schema(
                     type=types.Type.BOOLEAN,
-                    description="Include student-by-student marks & statuses for the matched exam (default true when a single exam matches).",
+                    description="Include student-by-student marks & statuses for a single matched exam (default true).",
                 ),
                 "include_rubric_criteria": types.Schema(
                     type=types.Type.BOOLEAN,
@@ -488,26 +505,76 @@ def _tool_inspect_student(args: Dict[str, Any]) -> Dict[str, Any]:
 
 def _tool_inspect_exam(args: Dict[str, Any]) -> Dict[str, Any]:
     q = (args.get("query") or "").strip()
+    inst_filter = (args.get("institute") or args.get("institute_id") or "").strip()
+    branch_filter = (args.get("branch") or args.get("branch_id") or "").strip()
     status_filter = (args.get("status") or "").strip().upper() or None
+    is_published_filter = args.get("is_published")
+    sort_order = (args.get("sort_order") or "newest").strip().lower()
     include_subs = args.get("include_submissions")
     include_rubric_criteria = bool(args.get("include_rubric_criteria", False))
 
     with get_chat_session() as db:
-        inst_map = {i.id: i.name for i in db.scalars(select(Institute)).all()}
-        br_map = {b.id: b.name for b in db.scalars(select(Branch)).all()}
+        all_insts = db.scalars(select(Institute)).all()
+        all_branches = db.scalars(select(Branch)).all()
+        inst_map = {i.id: i.name for i in all_insts}
+        br_map = {b.id: b.name for b in all_branches}
         batch_map = {b.id: b.name for b in db.scalars(select(Batch)).all()}
 
+        matched_inst_ids: Optional[List[str]] = None
+        if inst_filter:
+            il = inst_filter.lower()
+            matched_inst_ids = [
+                i.id for i in all_insts
+                if i.id == inst_filter or (i.code or "").lower() == il or il in (i.name or "").lower()
+            ]
+        matched_branch_ids: Optional[List[str]] = None
+        if branch_filter:
+            bl = branch_filter.lower()
+            matched_branch_ids = [
+                b.id for b in all_branches
+                if b.id == branch_filter or (b.code or "").lower() == bl or bl in (b.name or "").lower()
+            ]
+
+        # Gracefully detect institute or branch names passed in `query` instead of `institute`/`branch`
+        if q and not inst_filter and not branch_filter:
+            ql = q.lower()
+            inst_hits = [i.id for i in all_insts if (i.code or "").lower() == ql or ql in (i.name or "").lower()]
+            br_hits = [b.id for b in all_branches if (b.code or "").lower() == ql or ql in (b.name or "").lower()]
+            if inst_hits and not db.scalar(select(Exam.id).where(or_(Exam.title.ilike(f"%{q}%"), Exam.subject.ilike(f"%{q}%"))).limit(1)):
+                matched_inst_ids = inst_hits
+                q = ""
+            elif br_hits and not db.scalar(select(Exam.id).where(or_(Exam.title.ilike(f"%{q}%"), Exam.subject.ilike(f"%{q}%"))).limit(1)):
+                matched_branch_ids = br_hits
+                q = ""
+
         stmt = select(Exam)
+        if matched_inst_ids is not None:
+            if not matched_inst_ids:
+                return {"found": False, "count": 0, "exams": [], "message": f"No institute matched '{inst_filter}'."}
+            stmt = stmt.where(Exam.institute_id.in_(matched_inst_ids))
+        if matched_branch_ids is not None:
+            if not matched_branch_ids:
+                return {"found": False, "count": 0, "exams": [], "message": f"No branch matched '{branch_filter}'."}
+            stmt = stmt.where(Exam.branch_id.in_(matched_branch_ids))
         if status_filter:
             stmt = stmt.where(or_(Exam.status == status_filter, Exam.lifecycle_status == status_filter))
+        if is_published_filter is not None:
+            stmt = stmt.where(Exam.is_published == (1 if bool(is_published_filter) else 0))
         if q:
             like = f"%{q}%"
             stmt = stmt.where(
                 or_(Exam.id == q, Exam.title.ilike(like), Exam.subject.ilike(like))
             )
-        exams = db.scalars(stmt.order_by(desc(Exam.created_at)).limit(25)).all()
+
+        order_clause = Exam.created_at.asc() if sort_order in ("oldest", "asc") else desc(Exam.created_at)
+        exams = db.scalars(stmt.order_by(order_clause).limit(60)).all()
         if not exams:
-            return {"found": False, "message": f"No exams matched query='{q}' status='{status_filter}'."}
+            return {
+                "found": False,
+                "count": 0,
+                "exams": [],
+                "message": f"No exams matched filters (query='{q}', institute='{inst_filter}', branch='{branch_filter}', status='{status_filter}', is_published={is_published_filter}).",
+            }
 
         # If multiple exams matched and no specific single-exam query, return list with status & counts
         if len(exams) > 1 and not q:
@@ -530,6 +597,7 @@ def _tool_inspect_exam(args: Dict[str, Any]) -> Dict[str, Any]:
             return {
                 "found": True,
                 "count": len(exams),
+                "sort_order": "oldest" if sort_order in ("oldest", "asc") else "newest",
                 "exams": [
                     {
                         "id": e.id,

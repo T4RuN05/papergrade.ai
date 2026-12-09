@@ -1296,10 +1296,19 @@ class ChatOrchestrator:
                     client = _chat_client(api_key)
                     turn_contents = list(contents)
                     for _tool_round in range(4):
+                        round_config = config
+                        if role == "ROOT_ADMIN" and _tool_round == 3:
+                            disabled_tc = types.ToolConfig(
+                                function_calling_config=types.FunctionCallingConfig(mode="NONE")
+                            )
+                            try:
+                                round_config = config.model_copy(update={"tool_config": disabled_tc})
+                            except Exception:
+                                pass
                         resp = client.models.generate_content(
                             model=model_name,
                             contents=turn_contents,
-                            config=config,
+                            config=round_config,
                         )
                         text = (resp.text or "").strip()
                         candidates = getattr(resp, "candidates", None) or []
@@ -1650,10 +1659,19 @@ class ChatOrchestrator:
                     for _tool_round in range(4):
                         root_calls_stream: List[tuple[str, Dict[str, Any]]] = []
                         raw_stream_parts: List[Any] = []
+                        round_config = config
+                        if role == "ROOT_ADMIN" and _tool_round == 3:
+                            disabled_tc = types.ToolConfig(
+                                function_calling_config=types.FunctionCallingConfig(mode="NONE")
+                            )
+                            try:
+                                round_config = config.model_copy(update={"tool_config": disabled_tc})
+                            except Exception:
+                                pass
                         for part in client.models.generate_content_stream(
                             model=model_name,
                             contents=turn_contents,
-                            config=config,
+                            config=round_config,
                         ):
                             txt = getattr(part, "text", None) or ""
                             if txt:
