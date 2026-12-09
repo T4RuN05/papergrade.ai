@@ -151,9 +151,11 @@ export default function GradingPage() {
             const regions = ans.regions || [];
             const owns = regions.some((r) => r.id === regionId) || ans.id === result?.answer_id;
             if (!owns) return ans;
-            const patchedRegions = regions.length
-              ? regions.map((r) => (r.id === regionId ? { ...r, ...coords } : r))
-              : [{ id: regionId, ...coords } as any];
+            const newId = result?.id || regionId;
+            const hasRegion = regions.some((r) => r.id === regionId || r.id === newId);
+            const patchedRegions = hasRegion
+              ? regions.map((r) => (r.id === regionId || r.id === newId ? { ...r, ...coords, id: newId } : r))
+              : [...regions, { id: newId, ...coords } as any];
             return { ...ans, regions: patchedRegions, page_number: coords.page_number };
           })
         );
