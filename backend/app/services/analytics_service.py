@@ -422,7 +422,7 @@ def get_student_analytics(db: Session, student_id: str) -> Dict[str, Any]:
                 "submission_id": a.submission_id,
                 "exam_title": ex_obj.title if ex_obj else "Exam",
                 "subject": ex_obj.subject if ex_obj else "",
-                "question_number": a.question_number,
+                "question_number": str(getattr(a, "question_id", None) or getattr(a, "question_number", "") or ""),
                 "awarded_marks": round(float(a.awarded_marks or 0.0), 1),
                 "max_marks": round(float(a.max_marks or 0.0), 1),
                 "lost_marks": round(lost, 1),
@@ -450,7 +450,7 @@ def get_student_analytics(db: Session, student_id: str) -> Dict[str, Any]:
             "submission_id": ans_obj.submission_id if ans_obj else None,
             "exam_title": ex_obj.title if ex_obj else "Exam",
             "subject": ex_obj.subject if ex_obj else "",
-            "question_number": ans_obj.question_number if ans_obj else "",
+            "question_number": str(getattr(ans_obj, "question_id", None) or getattr(ans_obj, "question_number", "") or "") if ans_obj else "",
             "awarded_marks": round(float(c.awarded_marks or 0.0), 1),
             "max_marks": round(float(c.max_marks or 0.0), 1),
             "lost_marks": round(lost, 1),
@@ -460,6 +460,9 @@ def get_student_analytics(db: Session, student_id: str) -> Dict[str, Any]:
             "criterion": c.description or c.criterion_id,
             "lost_marks": round(lost, 1),
             "skill_tag": skill,
+            "exam_title": ex_obj.title if ex_obj else "",
+            "subject": ex_obj.subject if ex_obj else "",
+            "question_number": str(getattr(ans_obj, "question_id", None) or getattr(ans_obj, "question_number", "") or "") if ans_obj else "",
         })
 
     for k in buckets:

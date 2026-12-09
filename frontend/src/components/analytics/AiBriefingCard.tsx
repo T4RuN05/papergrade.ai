@@ -12,7 +12,7 @@ interface AiBriefingCardProps {
   } | null;
 }
 
-function StreamedWords({
+const StreamedWords = React.memo(function StreamedWords({
   text,
   startWordIndex = 0,
   stepSec = 0.032,
@@ -21,7 +21,7 @@ function StreamedWords({
   startWordIndex?: number;
   stepSec?: number;
 }) {
-  const words = (text || "").split(/\s+/).filter(Boolean);
+  const words = useMemo(() => (text || "").split(/\s+/).filter(Boolean), [text]);
   return (
     <span>
       {words.map((w, i) => (
@@ -29,8 +29,8 @@ function StreamedWords({
           key={i}
           className="inline-block mr-1 opacity-0"
           style={{
-            animation: "markBriefingWordIn 0.34s cubic-bezier(0.16, 1, 0.3, 1) forwards",
-            animationDelay: `${Math.min((startWordIndex + i) * stepSec, 2.2)}s`,
+            animation: "markBriefingWordIn 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards",
+            animationDelay: `${Math.min((startWordIndex + i) * stepSec, 1.4)}s`,
           }}
         >
           {w}
@@ -38,12 +38,12 @@ function StreamedWords({
       ))}
     </span>
   );
-}
+});
 
 export function AiBriefingCard({ title, overview }: AiBriefingCardProps) {
   const [expanded, setExpanded] = useState(false);
 
-  const bullets = overview?.bullets || [];
+  const bullets = useMemo(() => overview?.bullets || [], [overview?.bullets]);
   const bulletOffsets = useMemo(() => {
     let acc = 0;
     return bullets.map((b) => {
@@ -58,7 +58,7 @@ export function AiBriefingCard({ title, overview }: AiBriefingCardProps) {
   return (
     <FeatureCard
       onClick={() => bullets.length > 0 && setExpanded((prev) => !prev)}
-      className={`relative overflow-hidden p-4 transition-all duration-300 ${
+      className={`relative overflow-hidden p-4 transition-colors duration-200 ${
         bullets.length > 0 ? "cursor-pointer select-none hover:border-primary/40" : ""
       } ${!expanded && bullets.length > 0 ? "shadow-[inset_0_-10px_16px_-14px_rgba(0,0,0,0.2)]" : ""}`}
     >
@@ -66,12 +66,10 @@ export function AiBriefingCard({ title, overview }: AiBriefingCardProps) {
         @keyframes markBriefingWordIn {
           from {
             opacity: 0;
-            filter: blur(3px);
             transform: translateY(4px);
           }
           to {
             opacity: 1;
-            filter: blur(0);
             transform: translateY(0);
           }
         }

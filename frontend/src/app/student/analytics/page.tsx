@@ -239,7 +239,20 @@ export default function StudentAnalyticsPage() {
                       key={idx}
                       className="flex items-start justify-between gap-3 text-xs border-t border-hairline pt-2.5"
                     >
-                      <div className="text-ink-secondary min-w-0 flex-1 break-words leading-relaxed">
+                      <div className="text-ink-secondary min-w-0 flex-1 break-words leading-relaxed space-y-1">
+                        {(item.subject || item.exam_title || item.question_number) && (
+                          <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-ink-muted">
+                            {item.subject && (
+                              <span className="px-1.5 py-0.5 rounded bg-canvas-soft border border-hairline font-medium text-ink">
+                                {item.subject}
+                              </span>
+                            )}
+                            {item.exam_title && <span className="truncate">{item.exam_title}</span>}
+                            {item.question_number && (
+                              <span className="font-mono text-ink-faint">• {item.question_number}</span>
+                            )}
+                          </div>
+                        )}
                         <MathText text={String(item.criterion || "")} />
                       </div>
                       <span className="font-mono tabular-nums font-semibold text-amber-600 shrink-0 whitespace-nowrap pt-0.5">
