@@ -56,3 +56,27 @@ class AnalyticsAiSummary(Base):
     summary_json: Mapped[str] = mapped_column(Text, nullable=False)
     model_name: Mapped[str] = mapped_column(Text, nullable=False)
     generated_at: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class ExamQuestionTopic(Base):
+    """Canonical curriculum chapter & subtopic mapping per exam question."""
+
+    __tablename__ = "exam_question_topics"
+    __table_args__ = (
+        UniqueConstraint("exam_id", "question_id", name="uq_exam_question_topic"),
+        Index("idx_eqt_exam_chapter", "exam_id", "chapter_name"),
+        Index("idx_eqt_subject_chapter", "subject", "chapter_name"),
+    )
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    exam_id: Mapped[str] = mapped_column(ForeignKey("exams.id", ondelete="CASCADE"), nullable=False)
+    question_id: Mapped[str] = mapped_column(Text, nullable=False)
+    subject: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    book_title: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    chapter_name: Mapped[str] = mapped_column(Text, nullable=False)
+    subtopic: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    textbook_pages: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    confidence: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    source: Mapped[str] = mapped_column(Text, nullable=False, default="AI_VECTOR")
+    updated_at: Mapped[str] = mapped_column(Text, nullable=False)
+

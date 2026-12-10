@@ -680,10 +680,37 @@ def update_user(
                 raise HTTPException(status_code=400, detail="Another user with this email already exists.")
             user.email = clean_email
 
+    old_full_name = user.full_name
     if req.full_name is not None:
         clean_name = req.full_name.strip()
         if clean_name:
             user.full_name = clean_name
+
+    if user.full_name != old_full_name:
+        from backend.app.db.models import Submission, TechnicalReport
+        stu = db.scalar(select(Student).where(Student.user_id == user.id))
+        if stu:
+            stu.full_name = user.full_name
+            db.execute(
+                update(Submission)
+                .where(Submission.student_id == stu.id)
+                .values(student_name=user.full_name)
+            )
+            db.execute(
+                update(PasswordResetRequest)
+                .where(
+                    or_(
+                        PasswordResetRequest.user_id == user.id,
+                        PasswordResetRequest.roll_number == stu.roll_number,
+                    )
+                )
+                .values(student_name=user.full_name)
+            )
+        db.execute(
+            update(TechnicalReport)
+            .where(TechnicalReport.user_id == user.id)
+            .values(user_name=user.full_name)
+        )
 
     security_updated = False
     if req.password is not None and req.password.strip():

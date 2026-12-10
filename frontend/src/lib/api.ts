@@ -2168,6 +2168,75 @@ export const api = {
     return safeJson(res, "Failed to load AI overview");
   },
 
+  async getStudentTopics(params?: { exam_id?: string; subject?: string }): Promise<any> {
+    const qs = new URLSearchParams();
+    if (params?.exam_id) qs.set("exam_id", params.exam_id);
+    if (params?.subject) qs.set("subject", params.subject);
+    const res = await fetch(`${API_BASE}/api/analytics/student/topics${qs.toString() ? `?${qs}` : ""}`, {
+      headers: getAuthHeaders(),
+    });
+    return safeJson(res, "Failed to load topics to revise");
+  },
+
+  async getParentTopics(params: { student_id: string; exam_id?: string; subject?: string }): Promise<any> {
+    const qs = new URLSearchParams({ student_id: params.student_id });
+    if (params.exam_id) qs.set("exam_id", params.exam_id);
+    if (params.subject) qs.set("subject", params.subject);
+    const res = await fetch(`${API_BASE}/api/analytics/parent/topics?${qs}`, {
+      headers: getAuthHeaders(),
+    });
+    return safeJson(res, "Failed to load topics needing attention");
+  },
+
+  async getBranchTopics(params?: {
+    branch_id?: string;
+    batch_id?: string;
+    subject?: string;
+    exam_id?: string;
+    mistake_type?: string;
+  }): Promise<any> {
+    const qs = new URLSearchParams();
+    if (params?.branch_id) qs.set("branch_id", params.branch_id);
+    if (params?.batch_id) qs.set("batch_id", params.batch_id);
+    if (params?.subject) qs.set("subject", params.subject);
+    if (params?.exam_id) qs.set("exam_id", params.exam_id);
+    if (params?.mistake_type && params.mistake_type !== "all") qs.set("mistake_type", params.mistake_type);
+    const res = await fetch(`${API_BASE}/api/analytics/branch/topics${qs.toString() ? `?${qs}` : ""}`, {
+      headers: getAuthHeaders(),
+    });
+    return safeJson(res, "Failed to load cohort topic radar");
+  },
+
+  async getBranchTopicStudents(params: {
+    chapter_name: string;
+    subtopic?: string;
+    subject?: string;
+    branch_id?: string;
+    batch_id?: string;
+    exam_id?: string;
+  }): Promise<any> {
+    const qs = new URLSearchParams({ chapter_name: params.chapter_name });
+    if (params.subtopic) qs.set("subtopic", params.subtopic);
+    if (params.subject) qs.set("subject", params.subject);
+    if (params.branch_id) qs.set("branch_id", params.branch_id);
+    if (params.batch_id) qs.set("batch_id", params.batch_id);
+    if (params.exam_id) qs.set("exam_id", params.exam_id);
+    const res = await fetch(`${API_BASE}/api/analytics/branch/topics/students?${qs}`, {
+      headers: getAuthHeaders(),
+    });
+    return safeJson(res, "Failed to load affected students");
+  },
+
+  async getExecutiveTopics(params?: { institute_id?: string; subject?: string }): Promise<any> {
+    const qs = new URLSearchParams();
+    if (params?.institute_id) qs.set("institute_id", params.institute_id);
+    if (params?.subject) qs.set("subject", params.subject);
+    const res = await fetch(`${API_BASE}/api/analytics/executive/topics${qs.toString() ? `?${qs}` : ""}`, {
+      headers: getAuthHeaders(),
+    });
+    return safeJson(res, "Failed to load executive topic matrix");
+  },
+
   async getChatStatus(): Promise<{ chat_enabled: boolean; role?: string }> {
     const res = await fetch(`${API_BASE}/api/chat/status`, { headers: getAuthHeaders() });
     return safeJson(res, "Failed to check chat status");

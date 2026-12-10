@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import dynamic from "next/dynamic";
 import { useAiOverview, useStudentAnalytics, useStudentPortalState } from "@/lib/queries";
 import {
   AnimatedNumber,
@@ -15,6 +16,11 @@ import {
   LostMarksAutopsyCard,
   TopRecoveryOpportunitiesCard,
 } from "@/components/analytics/LostMarksAutopsyCard";
+
+const TopicRevisionCard = dynamic(
+  () => import("@/components/analytics/TopicRevisionCard").then((m) => m.TopicRevisionCard),
+  { ssr: false, loading: () => <Skeleton className="h-44 w-full rounded-lg" /> }
+);
 
 export default function StudentAnalyticsPage() {
   const analyticsQuery = useStudentAnalytics();
@@ -116,6 +122,8 @@ export default function StudentAnalyticsPage() {
                 items={data?.top_recovery_opportunities || []}
               />
             </div>
+
+            <TopicRevisionCard mode="student" />
           </div>
         )}
       </div>

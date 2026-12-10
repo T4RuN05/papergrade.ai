@@ -987,7 +987,8 @@ def update_student(
     db: Session = Depends(get_db)
 ):
     """Update roster identity fields, including the guardian mobile used by the parent portal."""
-    from backend.app.db.models import ParentStudent
+    from backend.app.db.models import ParentStudent, PasswordResetRequest
+    from backend.app.services.portal_cache import PortalStateEpochManager
 
     student = db.scalar(select(Student).where(Student.id == student_id))
     if not student:
@@ -995,6 +996,9 @@ def update_student(
     batch = db.scalar(select(Batch).where(Batch.id == student.batch_id)) if student.batch_id else None
     if not batch or not _verify_batch_access(db, current_user, batch):
         raise HTTPException(status_code=403, detail="Forbidden: student belongs to another branch/institute.")
+
+    old_name = student.full_name
+    old_roll = student.roll_number
 
     if req.full_name is not None and req.full_name.strip():
         student.full_name = req.full_name.strip()
@@ -1017,7 +1021,42 @@ def update_student(
             )
         student.parent_phone = clean_phone
 
+    # Application-level cascade (mirrors PG trigger for SQLite/ORM consistency)
+    if student.full_name != old_name or student.roll_number != old_roll:
+        db.execute(
+            update(Submission)
+            .where(Submission.student_id == student.id)
+            .values(student_name=student.full_name, roll_number=student.roll_number)
+        )
+        if student.user_id:
+            db.execute(
+                update(User)
+                .where(User.id == student.user_id)
+                .values(full_name=student.full_name)
+            )
+            db.execute(
+                update(TechnicalReport)
+                .where(TechnicalReport.user_id == student.user_id)
+                .values(user_name=student.full_name, user_roll=student.roll_number)
+            )
+        db.execute(
+            update(PasswordResetRequest)
+            .where(
+                or_(
+                    PasswordResetRequest.roll_number == old_roll,
+                    *(
+                        [PasswordResetRequest.user_id == student.user_id]
+                        if student.user_id
+                        else []
+                    ),
+                )
+            )
+            .values(student_name=student.full_name, roll_number=student.roll_number)
+        )
+
     db.commit()
+    if batch.branch_id:
+        PortalStateEpochManager.bump_branch(batch.branch_id)
     return {"status": "success", **_format_student_dict(student)}
 
 

@@ -421,3 +421,187 @@ def get_ai_overview_endpoint(
         lang=lang,
         payload=payload,
     )
+
+
+# ---------------------------------------------------------------------------
+# Topics to Revise & Cohort Topic-Attention Endpoints (Stage 2)
+# ---------------------------------------------------------------------------
+from pydantic import BaseModel
+
+
+class ExamTopicOverrideRequest(BaseModel):
+    chapter_name: str
+    subtopic: str = ""
+    book_title: Optional[str] = None
+    textbook_pages: Optional[str] = None
+
+
+@router.get("/student/topics")
+def get_student_topics_endpoint(
+    exam_id: Optional[str] = Query(None),
+    subject: Optional[str] = Query(None),
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    if current_user.get("role") != "STUDENT":
+        raise HTTPException(status_code=403, detail="Student access required")
+    uid = current_user.get("sub") or current_user.get("user_id") or current_user.get("id")
+    with get_session() as db:
+        stu = db.scalar(sa_select(StudentModel).where(StudentModel.user_id == uid))
+        if not stu:
+            raise HTTPException(status_code=404, detail="Student profile not found")
+        return analytics_service.get_student_topic_revision(db, stu.id, exam_id=exam_id, subject=subject)
+
+
+@router.get("/parent/topics")
+def get_parent_topics_endpoint(
+    student_id: str = Query(...),
+    exam_id: Optional[str] = Query(None),
+    subject: Optional[str] = Query(None),
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    if current_user.get("role") != "PARENT":
+        raise HTTPException(status_code=403, detail="Parent access required")
+    uid = current_user.get("sub") or current_user.get("user_id") or current_user.get("id")
+    with get_session() as db:
+        from backend.app.db.models import ParentStudent
+        link = db.scalar(
+            sa_select(ParentStudent)
+            .where(ParentStudent.parent_user_id == uid)
+            .where(ParentStudent.student_id == student_id)
+            .where(ParentStudent.is_active == 1)
+        )
+        if not link:
+            raise HTTPException(status_code=403, detail="Parent not linked to this student")
+        return analytics_service.get_student_topic_revision(db, student_id, exam_id=exam_id, subject=subject)
+
+
+def _resolve_staff_branch_and_inst(db, current_user: Dict[str, Any], branch_id: Optional[str]) -> tuple[str, str]:
+    from backend.app.db.models import Branch as BranchModel
+    role = current_user.get("role")
+    target_branch = branch_id or current_user.get("branch_id")
+    if role == "BRANCH_MANAGER" and branch_id and branch_id != current_user.get("branch_id"):
+        raise HTTPException(status_code=403, detail="Cannot access another branch")
+    institute_id = current_user.get("institute_id")
+    if not target_branch:
+        q = sa_select(BranchModel)
+        if institute_id:
+            q = q.where(BranchModel.institute_id == institute_id)
+        first_br = db.scalar(q.limit(1))
+        target_branch = first_br.id if first_br else ""
+    if not target_branch:
+        raise HTTPException(status_code=400, detail="branch_id is required")
+    if not institute_id:
+        br = db.scalar(sa_select(BranchModel).where(BranchModel.id == target_branch))
+        institute_id = br.institute_id if br else ""
+    return institute_id or "", target_branch
+
+
+@router.get("/branch/topics")
+def get_branch_topics_endpoint(
+    branch_id: Optional[str] = Query(None),
+    batch_id: Optional[str] = Query(None),
+    subject: Optional[str] = Query(None),
+    exam_id: Optional[str] = Query(None),
+    mistake_type: Optional[str] = Query(None),
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    if current_user.get("role") not in ("BRANCH_MANAGER", "INSTITUTE_DIRECTOR", "ROOT_ADMIN"):
+        raise HTTPException(status_code=403, detail="Staff access required")
+    with get_session() as db:
+        inst_id, target_br = _resolve_staff_branch_and_inst(db, current_user, branch_id)
+        return analytics_service.get_cohort_topic_attention(
+            db,
+            institute_id=inst_id,
+            branch_id=target_br,
+            batch_id=batch_id,
+            subject=subject,
+            exam_id=exam_id,
+            mistake_type=mistake_type,
+        )
+
+
+@router.get("/branch/topics/students")
+def get_branch_topic_students_endpoint(
+    chapter_name: str = Query(...),
+    subtopic: Optional[str] = Query(None),
+    subject: Optional[str] = Query(None),
+    branch_id: Optional[str] = Query(None),
+    batch_id: Optional[str] = Query(None),
+    exam_id: Optional[str] = Query(None),
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    if current_user.get("role") not in ("BRANCH_MANAGER", "INSTITUTE_DIRECTOR", "ROOT_ADMIN"):
+        raise HTTPException(status_code=403, detail="Staff access required")
+    with get_session() as db:
+        if branch_id or current_user.get("role") == "BRANCH_MANAGER":
+            inst_id, target_br = _resolve_staff_branch_and_inst(db, current_user, branch_id)
+        else:
+            inst_id = current_user.get("institute_id") or None
+            target_br = None
+        return analytics_service.get_cohort_topic_students(
+            db,
+            institute_id=inst_id,
+            chapter_name=chapter_name,
+            subtopic=subtopic,
+            subject=subject,
+            branch_id=target_br,
+            batch_id=batch_id,
+            exam_id=exam_id,
+        )
+
+
+@router.get("/executive/topics")
+def get_executive_topics_endpoint(
+    institute_id: Optional[str] = Query(None),
+    subject: Optional[str] = Query(None),
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    role = current_user.get("role")
+    if role not in ("INSTITUTE_DIRECTOR", "ROOT_ADMIN"):
+        raise HTTPException(status_code=403, detail="Director or Root Admin access required")
+    inst_id = institute_id if role == "ROOT_ADMIN" else current_user.get("institute_id")
+    if role == "INSTITUTE_DIRECTOR" and not inst_id:
+        raise HTTPException(status_code=400, detail="institute_id is required")
+    with get_session() as db:
+        return analytics_service.get_executive_topic_matrix(db, institute_id=inst_id, subject=subject)
+
+
+@router.patch("/exam/{exam_id}/topics/{question_id:path}")
+def override_exam_topic_endpoint(
+    exam_id: str,
+    question_id: str,
+    req: ExamTopicOverrideRequest,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    role = current_user.get("role")
+    if role not in ("BRANCH_MANAGER", "INSTITUTE_DIRECTOR", "ROOT_ADMIN"):
+        raise HTTPException(status_code=403, detail="Staff access required")
+    with get_session() as db:
+        ex = db.scalar(sa_select(ExamModel).where(ExamModel.id == exam_id))
+        if not ex:
+            raise HTTPException(status_code=404, detail="Exam not found")
+        if role == "BRANCH_MANAGER" and ex.branch_id != current_user.get("branch_id"):
+            raise HTTPException(status_code=403, detail="Cannot edit another branch's exam")
+        if role == "INSTITUTE_DIRECTOR" and ex.institute_id != current_user.get("institute_id"):
+            raise HTTPException(status_code=403, detail="Cannot edit another institute's exam")
+        from backend.app.services.topic_tagging_service import update_exam_question_topic
+        row = update_exam_question_topic(
+            db,
+            exam_id=exam_id,
+            question_id=question_id,
+            chapter_name=req.chapter_name,
+            subtopic=req.subtopic,
+            book_title=req.book_title,
+            textbook_pages=req.textbook_pages,
+        )
+        db.commit()
+        return {
+            "exam_id": exam_id,
+            "question_id": row.question_id,
+            "chapter_name": row.chapter_name,
+            "subtopic": row.subtopic,
+            "book_title": row.book_title,
+            "textbook_pages": row.textbook_pages,
+            "source": row.source,
+        }
+

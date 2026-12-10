@@ -66,6 +66,7 @@ from backend.app.db.models.byos import (
 from backend.app.db.models.analytics import (
     ExamAnalyticsSnapshot,
     AnalyticsAiSummary,
+    ExamQuestionTopic,
 )
 from backend.app.db.models.chat import (
     KbDocument,
@@ -123,6 +124,7 @@ __all__ = [
     # Analytics
     "ExamAnalyticsSnapshot",
     "AnalyticsAiSummary",
+    "ExamQuestionTopic",
     # Chat / RAG
     "KbDocument",
     "KbChunk",

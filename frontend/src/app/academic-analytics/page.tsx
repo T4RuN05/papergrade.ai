@@ -17,6 +17,14 @@ const ScoreBandsBarChart = dynamic(
   () => import("@/components/analytics/RechartsAnalytics").then((m) => m.ScoreBandsBarChart),
   { ssr: false, loading: () => <Skeleton className="h-[220px] w-full rounded-md" /> }
 );
+const CohortTopicRadarCard = dynamic(
+  () => import("@/components/analytics/CohortTopicRadarCard").then((m) => m.CohortTopicRadarCard),
+  { ssr: false, loading: () => <Skeleton className="h-48 w-full rounded-lg" /> }
+);
+const ExecutiveTopicMatrixCard = dynamic(
+  () => import("@/components/analytics/ExecutiveTopicMatrixCard").then((m) => m.ExecutiveTopicMatrixCard),
+  { ssr: false, loading: () => <Skeleton className="h-48 w-full rounded-lg" /> }
+);
 
 export default function StaffAnalyticsPage() {
   const { selectedBranch, isInstituteDirector, isRootAdmin } = useTenant();
@@ -224,6 +232,8 @@ export default function StaffAnalyticsPage() {
               </div>
             </FeatureCard>
           )}
+
+          <CohortTopicRadarCard branchId={branchScopeId} />
         </div>
       ) : (
         <div className="cascade-group space-y-4">
@@ -260,6 +270,8 @@ export default function StaffAnalyticsPage() {
             </table>
           </div>
           </FeatureCard>
+
+          <ExecutiveTopicMatrixCard instituteId={execData?.institute_id || undefined} />
         </div>
       )}
     </div>

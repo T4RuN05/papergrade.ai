@@ -990,6 +990,25 @@ def approve_rubric(
         db.commit()
 
     PortalStateEpochManager.bump_branch(exam_branch)
+    # Stage 1 question-to-topic grounding: 1 batch embed + 1 micro-LLM call per exam (non-blocking)
+    try:
+        def _bg_tag_topics(target_exam_id: str) -> None:
+            try:
+                from backend.app.services.topic_tagging_service import tag_exam_questions
+                with get_session() as bg_db:
+                    tag_exam_questions(bg_db, target_exam_id)
+                    bg_db.commit()
+            except Exception as exc:
+                logger.warning("Background topic tagging failed for %s: %s", target_exam_id, exc)
+
+        threading.Thread(
+            target=_bg_tag_topics,
+            args=(exam_id,),
+            daemon=True,
+            name=f"topic-tag-{exam_id[:8]}",
+        ).start()
+    except Exception as exc:
+        logger.warning("Failed to spawn topic tagging thread for %s: %s", exam_id, exc)
     return exam_service.get_exam(exam_id)
 
 

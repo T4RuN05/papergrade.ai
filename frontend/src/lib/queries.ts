@@ -423,3 +423,95 @@ export function useAiOverview(params: {
     refetchOnWindowFocus: false,
   });
 }
+
+export function useStudentTopics(examId?: string, subject?: string, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.analytics.studentTopics(examId, subject),
+    queryFn: () => api.getStudentTopics({ exam_id: examId, subject }),
+    enabled,
+    placeholderData: keepPreviousData,
+    staleTime: 60 * 1000,
+  });
+}
+
+export function useParentTopics(studentId?: string, examId?: string, subject?: string, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.analytics.parentTopics(studentId, examId, subject),
+    queryFn: () => api.getParentTopics({ student_id: studentId as string, exam_id: examId, subject }),
+    enabled: enabled && Boolean(studentId),
+    placeholderData: keepPreviousData,
+    staleTime: 60 * 1000,
+  });
+}
+
+export function useCohortTopics(params: {
+  branchId?: string;
+  batchId?: string;
+  subject?: string;
+  examId?: string;
+  mistakeType?: string;
+  enabled?: boolean;
+}) {
+  return useQuery({
+    queryKey: queryKeys.analytics.cohortTopics(
+      params.branchId,
+      params.batchId,
+      params.subject,
+      params.examId,
+      params.mistakeType
+    ),
+    queryFn: () =>
+      api.getBranchTopics({
+        branch_id: params.branchId,
+        batch_id: params.batchId,
+        subject: params.subject,
+        exam_id: params.examId,
+        mistake_type: params.mistakeType,
+      }),
+    enabled: params.enabled !== false,
+    placeholderData: keepPreviousData,
+    staleTime: 60 * 1000,
+  });
+}
+
+export function useCohortTopicStudents(params: {
+  chapterName?: string;
+  subtopic?: string;
+  subject?: string;
+  branchId?: string;
+  batchId?: string;
+  examId?: string;
+  enabled?: boolean;
+}) {
+  return useQuery({
+    queryKey: queryKeys.analytics.cohortTopicStudents(
+      params.chapterName || "",
+      params.subtopic,
+      params.subject,
+      params.branchId,
+      params.batchId,
+      params.examId
+    ),
+    queryFn: () =>
+      api.getBranchTopicStudents({
+        chapter_name: params.chapterName as string,
+        subtopic: params.subtopic,
+        subject: params.subject,
+        branch_id: params.branchId,
+        batch_id: params.batchId,
+        exam_id: params.examId,
+      }),
+    enabled: Boolean(params.chapterName) && params.enabled !== false,
+    staleTime: 60 * 1000,
+  });
+}
+
+export function useExecutiveTopics(instituteId?: string, subject?: string, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.analytics.executiveTopics(instituteId, subject),
+    queryFn: () => api.getExecutiveTopics({ institute_id: instituteId, subject }),
+    enabled,
+    placeholderData: keepPreviousData,
+    staleTime: 60 * 1000,
+  });
+}

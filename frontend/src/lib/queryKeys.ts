@@ -123,6 +123,46 @@ export const queryKeys = {
     executive: () => ["analytics", "executive"] as const,
     aiOverview: (scopeType: string, scopeId: string, examId?: string, lang?: string) =>
       ["analytics", "ai-overview", scopeType, scopeId, examId || "all", lang || "en"] as const,
+    studentTopics: (examId?: string, subject?: string) =>
+      ["analytics", "student-topics", examId || "all", subject || "all"] as const,
+    parentTopics: (studentId?: string, examId?: string, subject?: string) =>
+      ["analytics", "parent-topics", studentId || "active", examId || "all", subject || "all"] as const,
+    cohortTopics: (
+      branchId?: string,
+      batchId?: string,
+      subject?: string,
+      examId?: string,
+      mistakeType?: string
+    ) =>
+      [
+        "analytics",
+        "cohort-topics",
+        branchId || "all",
+        batchId || "all",
+        subject || "all",
+        examId || "all",
+        mistakeType || "all",
+      ] as const,
+    cohortTopicStudents: (
+      chapterName: string,
+      subtopic?: string,
+      subject?: string,
+      branchId?: string,
+      batchId?: string,
+      examId?: string
+    ) =>
+      [
+        "analytics",
+        "cohort-topic-students",
+        chapterName,
+        subtopic || "",
+        subject || "",
+        branchId || "all",
+        batchId || "all",
+        examId || "all",
+      ] as const,
+    executiveTopics: (instituteId?: string, subject?: string) =>
+      ["analytics", "executive-topics", instituteId || "all", subject || "all"] as const,
   },
 
   // 13. Email Audit Log

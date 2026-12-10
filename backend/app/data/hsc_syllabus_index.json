@@ -1,0 +1,202 @@
+{
+  "books": [
+    {
+      "book_title": "Physics XI",
+      "subject": "Physics",
+      "page_offset": 10,
+      "chapters": [
+        {"chapter_num": 1, "chapter_title": "Units and Measurements", "page_start": 1, "page_end": 15},
+        {"chapter_num": 2, "chapter_title": "Mathematical Methods", "page_start": 16, "page_end": 29},
+        {"chapter_num": 3, "chapter_title": "Motion in a Plane", "page_start": 30, "page_end": 46},
+        {"chapter_num": 4, "chapter_title": "Laws of Motion", "page_start": 47, "page_end": 77},
+        {"chapter_num": 5, "chapter_title": "Gravitation", "page_start": 78, "page_end": 99},
+        {"chapter_num": 6, "chapter_title": "Mechanical Properties of Solids", "page_start": 100, "page_end": 113},
+        {"chapter_num": 7, "chapter_title": "Thermal Properties of Matter", "page_start": 114, "page_end": 141},
+        {"chapter_num": 8, "chapter_title": "Sound", "page_start": 142, "page_end": 158},
+        {"chapter_num": 9, "chapter_title": "Optics", "page_start": 159, "page_end": 187},
+        {"chapter_num": 10, "chapter_title": "Electrostatics", "page_start": 188, "page_end": 206},
+        {"chapter_num": 11, "chapter_title": "Electric Current Through Conductors", "page_start": 207, "page_end": 220},
+        {"chapter_num": 12, "chapter_title": "Magnetism", "page_start": 221, "page_end": 228},
+        {"chapter_num": 13, "chapter_title": "Electromagnetic Waves and Communication System", "page_start": 229, "page_end": 241},
+        {"chapter_num": 14, "chapter_title": "Semiconductors", "page_start": 242, "page_end": 256}
+      ]
+    },
+    {
+      "book_title": "Physics XII",
+      "subject": "Physics",
+      "page_offset": 10,
+      "chapters": [
+        {"chapter_num": 1, "chapter_title": "Rotational Dynamics", "page_start": 1, "page_end": 25},
+        {"chapter_num": 2, "chapter_title": "Mechanical Properties of Fluids", "page_start": 26, "page_end": 55},
+        {"chapter_num": 3, "chapter_title": "Kinetic Theory of Gases and Radiation", "page_start": 56, "page_end": 74},
+        {"chapter_num": 4, "chapter_title": "Thermodynamics", "page_start": 75, "page_end": 108},
+        {"chapter_num": 5, "chapter_title": "Oscillations", "page_start": 109, "page_end": 130},
+        {"chapter_num": 6, "chapter_title": "Superposition of Waves", "page_start": 131, "page_end": 157},
+        {"chapter_num": 7, "chapter_title": "Wave Optics", "page_start": 158, "page_end": 185},
+        {"chapter_num": 8, "chapter_title": "Electrostatics", "page_start": 186, "page_end": 213},
+        {"chapter_num": 9, "chapter_title": "Current Electricity", "page_start": 214, "page_end": 229},
+        {"chapter_num": 10, "chapter_title": "Magnetic Fields due to Electric Current", "page_start": 230, "page_end": 250},
+        {"chapter_num": 11, "chapter_title": "Magnetic Materials", "page_start": 251, "page_end": 264},
+        {"chapter_num": 12, "chapter_title": "Electromagnetic Induction", "page_start": 265, "page_end": 287},
+        {"chapter_num": 13, "chapter_title": "AC Circuits", "page_start": 288, "page_end": 305},
+        {"chapter_num": 14, "chapter_title": "Dual Nature of Radiation and Matter", "page_start": 306, "page_end": 323},
+        {"chapter_num": 15, "chapter_title": "Structure of Atoms and Nuclei", "page_start": 324, "page_end": 343},
+        {"chapter_num": 16, "chapter_title": "Semiconductor Devices", "page_start": 344, "page_end": 364}
+      ]
+    },
+    {
+      "book_title": "Chemistry XI",
+      "subject": "Chemistry",
+      "page_offset": 10,
+      "chapters": [
+        {"chapter_num": 1, "chapter_title": "Some Basic Concepts of Chemistry", "page_start": 1, "page_end": 12},
+        {"chapter_num": 2, "chapter_title": "Introduction to Analytical Chemistry", "page_start": 13, "page_end": 26},
+        {"chapter_num": 3, "chapter_title": "Some Analytical Techniques", "page_start": 27, "page_end": 34},
+        {"chapter_num": 4, "chapter_title": "Structure of Atom", "page_start": 35, "page_end": 54},
+        {"chapter_num": 5, "chapter_title": "Chemical Bonding", "page_start": 55, "page_end": 80},
+        {"chapter_num": 6, "chapter_title": "Redox Reactions", "page_start": 81, "page_end": 92},
+        {"chapter_num": 7, "chapter_title": "Modern Periodic Table", "page_start": 93, "page_end": 109},
+        {"chapter_num": 8, "chapter_title": "Elements of Group 1 and 2", "page_start": 110, "page_end": 122},
+        {"chapter_num": 9, "chapter_title": "Elements of Group 13, 14 and 15", "page_start": 123, "page_end": 134},
+        {"chapter_num": 10, "chapter_title": "States of Matter", "page_start": 135, "page_end": 159},
+        {"chapter_num": 11, "chapter_title": "Adsorption and Colloids", "page_start": 160, "page_end": 173},
+        {"chapter_num": 12, "chapter_title": "Chemical Equilibrium", "page_start": 174, "page_end": 189},
+        {"chapter_num": 13, "chapter_title": "Nuclear Chemistry and Radioactivity", "page_start": 190, "page_end": 203},
+        {"chapter_num": 14, "chapter_title": "Basic Principles of Organic Chemistry", "page_start": 204, "page_end": 232},
+        {"chapter_num": 15, "chapter_title": "Hydrocarbons", "page_start": 233, "page_end": 260},
+        {"chapter_num": 16, "chapter_title": "Chemistry in Everyday Life", "page_start": 261, "page_end": 270}
+      ]
+    },
+    {
+      "book_title": "Chemistry XII",
+      "subject": "Chemistry",
+      "page_offset": 10,
+      "chapters": [
+        {"chapter_num": 1, "chapter_title": "Solid State", "page_start": 1, "page_end": 27},
+        {"chapter_num": 2, "chapter_title": "Solutions", "page_start": 28, "page_end": 46},
+        {"chapter_num": 3, "chapter_title": "Ionic Equilibria", "page_start": 47, "page_end": 62},
+        {"chapter_num": 4, "chapter_title": "Chemical Thermodynamics", "page_start": 63, "page_end": 89},
+        {"chapter_num": 5, "chapter_title": "Electrochemistry", "page_start": 90, "page_end": 119},
+        {"chapter_num": 6, "chapter_title": "Chemical Kinetics", "page_start": 120, "page_end": 137},
+        {"chapter_num": 7, "chapter_title": "Elements of Groups 16, 17 and 18", "page_start": 138, "page_end": 164},
+        {"chapter_num": 8, "chapter_title": "Transition and Inner Transition Elements", "page_start": 165, "page_end": 191},
+        {"chapter_num": 9, "chapter_title": "Coordination Compounds", "page_start": 192, "page_end": 209},
+        {"chapter_num": 10, "chapter_title": "Halogen Derivatives", "page_start": 210, "page_end": 233},
+        {"chapter_num": 11, "chapter_title": "Alcohols, Phenols and Ethers", "page_start": 234, "page_end": 253},
+        {"chapter_num": 12, "chapter_title": "Aldehydes, Ketones and Carboxylic Acids", "page_start": 254, "page_end": 281},
+        {"chapter_num": 13, "chapter_title": "Amines", "page_start": 282, "page_end": 297},
+        {"chapter_num": 14, "chapter_title": "Biomolecules", "page_start": 298, "page_end": 321},
+        {"chapter_num": 15, "chapter_title": "Introduction to Polymer Chemistry", "page_start": 322, "page_end": 339},
+        {"chapter_num": 16, "chapter_title": "Green Chemistry and Nanochemistry", "page_start": 340, "page_end": 352}
+      ]
+    },
+    {
+      "book_title": "Biology XI",
+      "subject": "Biology",
+      "page_offset": 10,
+      "chapters": [
+        {"chapter_num": 1, "chapter_title": "Living World", "page_start": 1, "page_end": 5},
+        {"chapter_num": 2, "chapter_title": "Systematics of Living Organisms", "page_start": 6, "page_end": 18},
+        {"chapter_num": 3, "chapter_title": "Kingdom Plantae", "page_start": 19, "page_end": 28},
+        {"chapter_num": 4, "chapter_title": "Kingdom Animalia", "page_start": 29, "page_end": 43},
+        {"chapter_num": 5, "chapter_title": "Cell Structure and Organization", "page_start": 44, "page_end": 58},
+        {"chapter_num": 6, "chapter_title": "Biomolecules", "page_start": 59, "page_end": 75},
+        {"chapter_num": 7, "chapter_title": "Cell Division", "page_start": 76, "page_end": 84},
+        {"chapter_num": 8, "chapter_title": "Plant Tissues and Anatomy", "page_start": 85, "page_end": 96},
+        {"chapter_num": 9, "chapter_title": "Morphology of Flowering Plants", "page_start": 97, "page_end": 115},
+        {"chapter_num": 10, "chapter_title": "Animal Tissue", "page_start": 116, "page_end": 126},
+        {"chapter_num": 11, "chapter_title": "Study of Animal Type : Cockroach", "page_start": 127, "page_end": 137},
+        {"chapter_num": 12, "chapter_title": "Photosynthesis", "page_start": 138, "page_end": 150},
+        {"chapter_num": 13, "chapter_title": "Respiration and Energy Transfer", "page_start": 151, "page_end": 160},
+        {"chapter_num": 14, "chapter_title": "Human Nutrition", "page_start": 161, "page_end": 173},
+        {"chapter_num": 15, "chapter_title": "Excretion and Osmoregulation", "page_start": 174, "page_end": 192},
+        {"chapter_num": 16, "chapter_title": "Skeleton and Movement", "page_start": 193, "page_end": 214}
+      ]
+    },
+    {
+      "book_title": "Biology XII",
+      "subject": "Biology",
+      "page_offset": 10,
+      "chapters": [
+        {"chapter_num": 1, "chapter_title": "Reproduction in Lower and Higher Plants", "page_start": 1, "page_end": 17},
+        {"chapter_num": 2, "chapter_title": "Reproduction in Lower and Higher Animals", "page_start": 18, "page_end": 48},
+        {"chapter_num": 3, "chapter_title": "Inheritance and Variation", "page_start": 49, "page_end": 69},
+        {"chapter_num": 4, "chapter_title": "Molecular Basis of Inheritance", "page_start": 70, "page_end": 93},
+        {"chapter_num": 5, "chapter_title": "Origin and Evolution of Life", "page_start": 94, "page_end": 118},
+        {"chapter_num": 6, "chapter_title": "Plant Water Relation", "page_start": 119, "page_end": 133},
+        {"chapter_num": 7, "chapter_title": "Plant Growth and Mineral Nutrition", "page_start": 134, "page_end": 152},
+        {"chapter_num": 8, "chapter_title": "Respiration and Circulation", "page_start": 153, "page_end": 181},
+        {"chapter_num": 9, "chapter_title": "Control and Co-ordination", "page_start": 182, "page_end": 220},
+        {"chapter_num": 10, "chapter_title": "Human Health and Diseases", "page_start": 221, "page_end": 245},
+        {"chapter_num": 11, "chapter_title": "Enhancement of Food Production", "page_start": 246, "page_end": 271},
+        {"chapter_num": 12, "chapter_title": "Biotechnology", "page_start": 272, "page_end": 292},
+        {"chapter_num": 13, "chapter_title": "Organisms and Populations", "page_start": 293, "page_end": 307},
+        {"chapter_num": 14, "chapter_title": "Ecosystems and Energy Flow", "page_start": 308, "page_end": 320},
+        {"chapter_num": 15, "chapter_title": "Biodiversity, Conservation and Environmental Issues", "page_start": 321, "page_end": 342}
+      ]
+    },
+    {
+      "book_title": "Maths & Statistics XI (Part 1)",
+      "subject": "Maths",
+      "page_offset": 10,
+      "chapters": [
+        {"chapter_num": 1, "chapter_title": "Angle and its Measurement", "page_start": 1, "page_end": 13},
+        {"chapter_num": 2, "chapter_title": "Trigonometry - I", "page_start": 14, "page_end": 34},
+        {"chapter_num": 3, "chapter_title": "Trigonometry - II", "page_start": 35, "page_end": 58},
+        {"chapter_num": 4, "chapter_title": "Determinants and Matrices", "page_start": 59, "page_end": 102},
+        {"chapter_num": 5, "chapter_title": "Straight Line", "page_start": 103, "page_end": 126},
+        {"chapter_num": 6, "chapter_title": "Circle", "page_start": 127, "page_end": 139},
+        {"chapter_num": 7, "chapter_title": "Conic Sections", "page_start": 140, "page_end": 178},
+        {"chapter_num": 8, "chapter_title": "Measures of Dispersion", "page_start": 179, "page_end": 192},
+        {"chapter_num": 9, "chapter_title": "Probability", "page_start": 193, "page_end": 215}
+      ]
+    },
+    {
+      "book_title": "Maths & Statistics XI (Part 2)",
+      "subject": "Maths",
+      "page_offset": 10,
+      "chapters": [
+        {"chapter_num": 1, "chapter_title": "Complex Numbers", "page_start": 1, "page_end": 22},
+        {"chapter_num": 2, "chapter_title": "Sequences and Series", "page_start": 23, "page_end": 42},
+        {"chapter_num": 3, "chapter_title": "Permutations and Combination", "page_start": 43, "page_end": 68},
+        {"chapter_num": 4, "chapter_title": "Methods of Induction and Binomial Theorem", "page_start": 69, "page_end": 86},
+        {"chapter_num": 5, "chapter_title": "Sets and Relations", "page_start": 87, "page_end": 105},
+        {"chapter_num": 6, "chapter_title": "Functions", "page_start": 106, "page_end": 132},
+        {"chapter_num": 7, "chapter_title": "Limits", "page_start": 133, "page_end": 159},
+        {"chapter_num": 8, "chapter_title": "Continuity", "page_start": 160, "page_end": 178},
+        {"chapter_num": 9, "chapter_title": "Differentiation", "page_start": 179, "page_end": 195}
+      ]
+    },
+    {
+      "book_title": "Maths & Statistics XII (Part 1)",
+      "subject": "Maths",
+      "page_offset": 10,
+      "chapters": [
+        {"chapter_num": 1, "chapter_title": "Angle and its Measurement", "page_start": 1, "page_end": 13},
+        {"chapter_num": 2, "chapter_title": "Trigonometry - I", "page_start": 14, "page_end": 34},
+        {"chapter_num": 3, "chapter_title": "Trigonometry - II", "page_start": 35, "page_end": 58},
+        {"chapter_num": 4, "chapter_title": "Determinants and Matrices", "page_start": 59, "page_end": 102},
+        {"chapter_num": 5, "chapter_title": "Straight Line", "page_start": 103, "page_end": 126},
+        {"chapter_num": 6, "chapter_title": "Circle", "page_start": 127, "page_end": 139},
+        {"chapter_num": 7, "chapter_title": "Conic Sections", "page_start": 140, "page_end": 178},
+        {"chapter_num": 8, "chapter_title": "Measures of Dispersion", "page_start": 179, "page_end": 192},
+        {"chapter_num": 9, "chapter_title": "Probability", "page_start": 193, "page_end": 215}
+      ]
+    },
+    {
+      "book_title": "Maths & Statistics XII (Part 2)",
+      "subject": "Maths",
+      "page_offset": 10,
+      "chapters": [
+        {"chapter_num": 1, "chapter_title": "Differentiation", "page_start": 1, "page_end": 64},
+        {"chapter_num": 2, "chapter_title": "Applications of Derivatives", "page_start": 65, "page_end": 94},
+        {"chapter_num": 3, "chapter_title": "Indefinite Integration", "page_start": 95, "page_end": 150},
+        {"chapter_num": 4, "chapter_title": "Definite Integration", "page_start": 151, "page_end": 177},
+        {"chapter_num": 5, "chapter_title": "Application of Definite Integration", "page_start": 178, "page_end": 190},
+        {"chapter_num": 6, "chapter_title": "Differential Equations", "page_start": 191, "page_end": 218},
+        {"chapter_num": 7, "chapter_title": "Probability Distributions", "page_start": 219, "page_end": 244},
+        {"chapter_num": 8, "chapter_title": "Binomial Distribution", "page_start": 245, "page_end": 255}
+      ]
+    }
+  ]
+}

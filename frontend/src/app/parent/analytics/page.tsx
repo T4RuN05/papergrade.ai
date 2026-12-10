@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useMemo } from "react";
+import dynamic from "next/dynamic";
 import {
   useAiOverview,
   useParentAnalytics,
@@ -20,6 +21,11 @@ import {
   LostMarksAutopsyCard,
   TopRecoveryOpportunitiesCard,
 } from "@/components/analytics/LostMarksAutopsyCard";
+
+const TopicRevisionCard = dynamic(
+  () => import("@/components/analytics/TopicRevisionCard").then((m) => m.TopicRevisionCard),
+  { ssr: false, loading: () => <Skeleton className="h-44 w-full rounded-lg" /> }
+);
 
 export default function ParentAnalyticsPage() {
   const requestedSid = useMemo(() => {
@@ -134,6 +140,8 @@ export default function ParentAnalyticsPage() {
                 items={data?.top_recovery_opportunities || []}
               />
             </div>
+
+            <TopicRevisionCard mode="parent" studentId={activeId} />
           </div>
         )}
       </div>
