@@ -237,14 +237,23 @@ ROOT_ADMIN_FUNCTION_DECLARATIONS: List[types.FunctionDeclaration] = [
     types.FunctionDeclaration(
         name="root_query_analytics",
         description=(
-            "Run live academic analytics for any institute or branch (KPIs, subject breakdown, "
-            "batch comparison, at-risk students, weak concepts, and root-cause mark loss)."
+            "Run live academic analytics for any institute or branch (batch comparisons, "
+            "score bands, top performers, at-risk students, latest exam stats, and parent adoption)."
         ),
         parameters=types.Schema(
             type=types.Type.OBJECT,
             properties={
+                "institute": types.Schema(
+                    type=types.Type.STRING,
+                    description="Optional institute ID, code, or name (e.g. 'CATCH 25', 'TEST INSTITUTE').",
+                ),
                 "institute_id": types.Schema(type=types.Type.STRING),
+                "branch": types.Schema(
+                    type=types.Type.STRING,
+                    description="Optional branch ID, code, or name (e.g. 'Borivali', 'Test Branch - Borivali').",
+                ),
                 "branch_id": types.Schema(type=types.Type.STRING),
+                "batch_id": types.Schema(type=types.Type.STRING),
             },
         ),
     ),
@@ -279,6 +288,28 @@ def _branch_matches(br: Branch, filter_str: str) -> bool:
     nb = _norm_loc_name(br.name)
     nc = _norm_loc_name(br.city)
     return bool(nf and (nf in nb or nb in nf or nf == nc))
+
+
+def _resolve_branches(branches: List[Branch], filter_str: str) -> List[Branch]:
+    """Resolve branches by exact ID/code/name first, then specific substring, then city."""
+    raw = filter_str.strip()
+    fl = raw.lower()
+    nf = _norm_loc_name(raw)
+    if not nf and not fl:
+        return list(branches)
+    exact = [
+        b for b in branches
+        if b.id == raw or (b.code or "").lower() == fl or (nf and _norm_loc_name(b.name) == nf)
+    ]
+    if exact:
+        return exact
+    containing = [b for b in branches if nf and nf in _norm_loc_name(b.name)]
+    if containing:
+        return containing
+    return [
+        b for b in branches
+        if nf and (_norm_loc_name(b.name) in nf or _norm_loc_name(b.city) == nf)
+    ]
 
 
 def _clamp_limit(val: Any, default: int = 25, maximum: int = 60) -> int:
@@ -456,13 +487,12 @@ def _tool_inspect_student(args: Dict[str, Any]) -> Dict[str, Any]:
         try:
             raw_a = get_student_analytics(db, target.id)
             analytics_summary = {
-                "overall_avg_pct": raw_a.get("overall_avg_pct") or raw_a.get("average_pct"),
+                "average_pct": raw_a.get("average_pct"),
                 "accuracy_pct": raw_a.get("accuracy_pct"),
                 "attempt_rate_pct": raw_a.get("attempt_rate_pct"),
                 "consistency_score": raw_a.get("consistency_score"),
-                "exams_evaluated": raw_a.get("exams_evaluated") or raw_a.get("total_exams"),
-                "root_cause_bars": raw_a.get("root_cause_bars"),
-                "subject_averages": raw_a.get("subject_averages"),
+                "exams_count": raw_a.get("exams_count"),
+                "lost_marks_autopsy": raw_a.get("lost_marks_autopsy"),
                 "top_recovery_opportunities": (raw_a.get("top_recovery_opportunities") or [])[:5],
             }
         except Exception as exc:
@@ -645,7 +675,7 @@ def _tool_query_roster(args: Dict[str, Any]) -> Dict[str, Any]:
             return {"found": False, "total_students": 0, "message": f"No institute matched '{inst_filter}'."}
 
         matched_branch_ids = (
-            {b.id for b in all_branches if _branch_matches(b, branch_filter)}
+            {b.id for b in _resolve_branches(all_branches, branch_filter)}
             if branch_filter
             else None
         )
@@ -783,12 +813,12 @@ def _tool_inspect_exam(args: Dict[str, Any]) -> Dict[str, Any]:
             matched_inst_ids = [i.id for i in all_insts if _institute_matches(i, inst_filter)]
         matched_branch_ids: Optional[List[str]] = None
         if branch_filter:
-            matched_branch_ids = [b.id for b in all_branches if _branch_matches(b, branch_filter)]
+            matched_branch_ids = [b.id for b in _resolve_branches(all_branches, branch_filter)]
 
         # Gracefully detect institute or branch names passed in `query` instead of `institute`/`branch`
         if q and not inst_filter and not branch_filter:
             inst_hits = [i.id for i in all_insts if _institute_matches(i, q)]
-            br_hits = [b.id for b in all_branches if _branch_matches(b, q)]
+            br_hits = [b.id for b in _resolve_branches(all_branches, q)]
             if inst_hits and not db.scalar(select(Exam.id).where(or_(Exam.title.ilike(f"%{q}%"), Exam.subject.ilike(f"%{q}%"))).limit(1)):
                 matched_inst_ids = inst_hits
                 q = ""
@@ -1221,28 +1251,53 @@ def _tool_query_telemetry(args: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _tool_query_analytics(args: Dict[str, Any]) -> Dict[str, Any]:
-    institute_id = (args.get("institute_id") or "").strip() or None
-    branch_id = (args.get("branch_id") or "").strip() or None
+    inst_filter = (args.get("institute") or args.get("institute_id") or "").strip()
+    br_filter = (args.get("branch") or args.get("branch_id") or "").strip()
+    batch_id = (args.get("batch_id") or "").strip() or None
 
     from backend.app.services.analytics_service import get_branch_analytics, get_executive_analytics
 
     with get_chat_session() as db:
-        if branch_id:
-            data = get_branch_analytics(db, branch_id=branch_id)
-            scope = f"branch:{branch_id}"
-        else:
-            data = get_executive_analytics(db, institute_id=institute_id)
-            scope = f"institute:{institute_id or 'all'}"
+        all_insts = db.scalars(select(Institute)).all()
+        matched_inst_id: Optional[str] = None
+        if inst_filter:
+            inst_match = next((i for i in all_insts if _institute_matches(i, inst_filter)), None)
+            if not inst_match:
+                return {"error": f"No institute matched '{inst_filter}'."}
+            matched_inst_id = inst_match.id
 
+        if br_filter:
+            all_branches = db.scalars(select(Branch)).all()
+            br_candidates = _resolve_branches(all_branches, br_filter)
+            if matched_inst_id:
+                br_candidates = [b for b in br_candidates if b.institute_id == matched_inst_id] or br_candidates
+            if not br_candidates:
+                return {"error": f"No branch matched '{br_filter}'."}
+            br = br_candidates[0]
+            data = get_branch_analytics(db, br.institute_id or "", br.id, batch_id=batch_id)
+            return {
+                "scope": f"branch:{br.id} ({br.name})",
+                "institute_id": br.institute_id,
+                "branch_id": br.id,
+                "total_students": data.get("total_students"),
+                "published_exams_count": data.get("published_exams_count"),
+                "latest_exam": data.get("latest_exam"),
+                "batches": data.get("batches"),
+                "score_bands": data.get("score_bands"),
+                "top_performers": (data.get("top_performers") or [])[:10],
+                "at_risk_students": (data.get("at_risk_students") or [])[:15],
+                "parent_adoption_pct": data.get("parent_adoption_pct"),
+                "parent_linked_students": data.get("parent_linked_students"),
+                "drive_connected_students": data.get("drive_connected_students"),
+                "window_basis": data.get("window_basis"),
+                "route": "/academic-analytics",
+            }
+
+        data = get_executive_analytics(db, institute_id=matched_inst_id)
         return {
-            "scope": scope,
-            "kpis": data.get("kpis"),
+            "scope": f"institute:{matched_inst_id or 'all'}",
+            "institute_id": data.get("institute_id"),
             "branches": data.get("branches"),
-            "subject_breakdown": data.get("subject_breakdown") or data.get("subjects"),
-            "batch_comparison": data.get("batch_comparison") or data.get("batches"),
-            "at_risk_students": (data.get("at_risk_students") or [])[:15],
-            "weak_concepts": (data.get("weak_concepts") or [])[:10],
-            "root_cause_bars": data.get("root_cause_bars"),
             "route": "/academic-analytics",
         }
 

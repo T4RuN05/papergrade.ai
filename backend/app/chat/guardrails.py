@@ -38,14 +38,11 @@ class ModeController:
     @staticmethod
     def is_grading_active() -> bool:
         try:
-            from backend.app.services.queue_worker import PersistentQueueWorker
+            from backend.app.worker.queue_worker import queue_worker
 
-            worker = getattr(PersistentQueueWorker, "_instance", None)
-            if worker is not None:
-                return bool(getattr(worker, "_running", False) and not getattr(worker, "_dormant", True))
+            return bool(queue_worker.running)
         except Exception:
-            pass
-        return False
+            return False
 
     @classmethod
     def get_mode(cls) -> Tuple[ChatMode, float, bool]:
