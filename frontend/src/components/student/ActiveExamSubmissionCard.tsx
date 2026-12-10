@@ -5,11 +5,9 @@ import Link from "next/link";
 import {
   Clock,
   Camera,
-  Upload,
   CheckCircle2,
   FileCheck2,
   Trash2,
-  FileText,
   ImageIcon,
   ArrowUp,
   ArrowDown,
@@ -27,7 +25,41 @@ import { api } from "@/lib/api";
 import { formatExamDate, resolveExamDate } from "@/lib/dateFormat";
 import { useToast } from "@/lib/ToastContext";
 import { useWindowCountdown } from "@/hooks/useWindowCountdown";
-import type { AssemblyProgress } from "@/lib/pdfAssembler";
+import { downscaleImageFile, type AssemblyProgress } from "@/lib/pdfAssembler";
+import {
+  makeDraftKey,
+  saveDraftPages,
+  loadDraftPages,
+  clearDraftPages,
+} from "@/lib/scanDraftStore";
+
+async function retryWithBackoff<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
+  let lastError: unknown;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      return await fn();
+    } catch (err: any) {
+      lastError = err;
+      if (err?.nonRetryable || i === attempts - 1) throw err;
+      const delay = 400 * Math.pow(2, i) + Math.floor(Math.random() * 1200);
+      await new Promise((r) => setTimeout(r, delay));
+    }
+  }
+  throw lastError;
+}
+
+async function computeSha256Hex(file: File): Promise<string | undefined> {
+  if (typeof crypto === "undefined" || !crypto.subtle) return undefined;
+  try {
+    const buf = await file.arrayBuffer();
+    const digest = await crypto.subtle.digest("SHA-256", buf);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+  } catch {
+    return undefined;
+  }
+}
 
 export interface ActiveExamSubmissionCardProps {
   activeExam: {
@@ -70,16 +102,21 @@ export function ActiveExamSubmissionCard({
       name: string;
       size: number;
       previewUrl?: string;
-      isPdf: boolean;
+      dhash: string;
     }>
   >([]);
+  const [processingCamera, setProcessingCamera] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [assemblyProgress, setAssemblyProgress] = useState<AssemblyProgress | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploadSuccess, setUploadSuccess] = useState<string | null>(null);
 
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
-  const filePickerRef = useRef<HTMLInputElement | null>(null);
+  const draftHydratedKeyRef = useRef<string | null>(null);
+  const draftKey = makeDraftKey(
+    user?.student_id || user?.student?.student_id || user?.id,
+    activeExam?.id || ""
+  );
   const sortableContainerRef = useRef<HTMLDivElement | null>(null);
   const sortableInstanceRef = useRef<any>(null);
   const isSubmittingRef = useRef<boolean>(false);
@@ -93,12 +130,77 @@ export function ActiveExamSubmissionCard({
   useEffect(() => {
     return () => {
       scannedPagesRef.current.forEach((item) => {
-        if (item.previewUrl && !item.isPdf) {
+        if (item.previewUrl) {
           URL.revokeObjectURL(item.previewUrl);
         }
       });
     };
   }, []);
+
+  // Restore persisted IndexedDB camera scan draft if the OS evicted the tab between snaps
+  useEffect(() => {
+    if (!activeExam?.id || !windowStatus?.is_active) return;
+    if (activeExamSubmission && !isReplacingUpload) return;
+    if (draftHydratedKeyRef.current === draftKey) return;
+
+    let cancelled = false;
+    loadDraftPages(draftKey)
+      .then((saved) => {
+        if (cancelled) return;
+        draftHydratedKeyRef.current = draftKey;
+        if (!saved || saved.length === 0) return;
+
+        const restored = saved.slice(0, 15).map((item) => {
+          const file = new File([item.blob], item.name || "scan.jpg", {
+            type: item.blob.type || "image/jpeg",
+          });
+          return {
+            id: item.id,
+            file,
+            name: file.name,
+            size: file.size,
+            previewUrl: URL.createObjectURL(file),
+            dhash: item.dhash || "",
+          };
+        });
+        setScannedPages((prev) => {
+          if (prev.length > 0) {
+            restored.forEach((r) => {
+              if (r.previewUrl) URL.revokeObjectURL(r.previewUrl);
+            });
+            return prev;
+          }
+          toast.info(`Restored ${restored.length} captured page(s) from draft.`);
+          return restored;
+        });
+      })
+      .catch(() => {
+        draftHydratedKeyRef.current = draftKey;
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeExam?.id, windowStatus?.is_active, activeExamSubmission, isReplacingUpload, draftKey, toast]);
+
+  // Keep IndexedDB draft in sync after hydration so adds, reorders, deletes, and resets survive tab reloads
+  useEffect(() => {
+    if (draftHydratedKeyRef.current !== draftKey) return;
+    if (scannedPages.length === 0) {
+      clearDraftPages(draftKey).catch(() => {});
+      return;
+    }
+    saveDraftPages(
+      draftKey,
+      scannedPages.map((p) => ({
+        id: p.id,
+        name: p.name,
+        size: p.size,
+        blob: p.file,
+        dhash: p.dhash,
+      }))
+    ).catch(() => {});
+  }, [scannedPages, draftKey]);
 
   // Localized post-close notice countdown ticker (only ticks when window is closed)
   useEffect(() => {
@@ -187,14 +289,14 @@ export function ActiveExamSubmissionCard({
 
   const cleanupPreviews = (items: typeof scannedPages) => {
     items.forEach((item) => {
-      if (item.previewUrl && !item.isPdf) {
+      if (item.previewUrl) {
         URL.revokeObjectURL(item.previewUrl);
       }
     });
   };
 
-  const handleAddFiles = (newFiles: FileList | File[]) => {
-    if (uploading) return;
+  const handleAddFiles = async (newFiles: FileList | File[]) => {
+    if (uploading || processingCamera) return;
     setUploadError(null);
     setUploadSuccess(null);
 
@@ -206,56 +308,74 @@ export function ActiveExamSubmissionCard({
     );
 
     if (hasPdf) {
-      const pdfFile = addedList.find(
-        (f) => f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf")
-      )!;
-      if (pdfFile.size > 7 * 1024 * 1024) {
-        setUploadError("PDF file exceeds 7 MB limit.");
-        toast.error("PDF exceeds 7 MB limit.");
-        return;
-      }
-      cleanupPreviews(scannedPages);
-      setScannedPages([
-        {
-          id: `pdf_${Date.now()}`,
-          file: pdfFile,
-          name: pdfFile.name,
-          size: pdfFile.size,
-          isPdf: true,
-        },
-      ]);
+      const msg = "Direct PDF or gallery uploads are disabled. Please scan pages using your phone camera.";
+      setUploadError(msg);
+      toast.error(msg);
       return;
     }
 
-    const currentIsPdf = scannedPages.length === 1 && scannedPages[0].isPdf;
-    const baseItems = currentIsPdf ? [] : [...scannedPages];
-    if (currentIsPdf) cleanupPreviews(scannedPages);
+    const imageFiles = addedList.filter(
+      (f) =>
+        f.type.startsWith("image/") ||
+        /\.(jpe?g|png|webp|heic|heif)$/i.test(f.name)
+    );
+    if (imageFiles.length === 0) return;
 
-    const newItems: typeof scannedPages = [];
-    for (const f of addedList) {
-      if (baseItems.length + newItems.length >= 15) {
-        toast.warning("Maximum 15 pages allowed per answer sheet.");
-        break;
-      }
-      const previewUrl = URL.createObjectURL(f);
-      newItems.push({
-        id: `page_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-        file: f,
-        name: f.name,
-        size: f.size,
-        previewUrl,
-        isPdf: false,
-      });
+    const remainingSlots = Math.max(0, 15 - scannedPagesRef.current.length);
+    if (remainingSlots === 0) {
+      toast.warning("Maximum 15 pages allowed per answer sheet.");
+      return;
     }
 
-    setScannedPages([...baseItems, ...newItems]);
+    const filesToProcess = imageFiles.slice(0, remainingSlots);
+    if (imageFiles.length > remainingSlots) {
+      toast.warning("Maximum 15 pages allowed per answer sheet.");
+    }
+
+    setProcessingCamera(true);
+    try {
+      const processed: typeof scannedPages = [];
+      for (const rawFile of filesToProcess) {
+        try {
+          const downscaled = await downscaleImageFile(rawFile, {
+            maxDimension: 1920,
+            quality: 0.8,
+          });
+          const previewUrl = URL.createObjectURL(downscaled.file);
+          processed.push({
+            id: `page_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+            file: downscaled.file,
+            name: downscaled.file.name,
+            size: downscaled.file.size,
+            previewUrl,
+            dhash: downscaled.dhash,
+          });
+        } catch (err: any) {
+          toast.error(err?.message || `Failed to process captured page ${rawFile.name}.`);
+        }
+      }
+
+      if (processed.length > 0) {
+        draftHydratedKeyRef.current = draftKey;
+        setScannedPages((prev) => {
+          const available = Math.max(0, 15 - prev.length);
+          const accepted = processed.slice(0, available);
+          processed.slice(available).forEach((unused) => {
+            if (unused.previewUrl) URL.revokeObjectURL(unused.previewUrl);
+          });
+          return [...prev, ...accepted];
+        });
+      }
+    } finally {
+      setProcessingCamera(false);
+    }
   };
 
   const handleRemovePage = (index: number) => {
-    if (uploading) return;
+    if (uploading || processingCamera) return;
     setScannedPages((prev) => {
       const target = prev[index];
-      if (target?.previewUrl && !target.isPdf) {
+      if (target?.previewUrl) {
         URL.revokeObjectURL(target.previewUrl);
       }
       return prev.filter((_, i) => i !== index);
@@ -276,10 +396,11 @@ export function ActiveExamSubmissionCard({
   };
 
   const handleClearAllPages = () => {
-    if (uploading) return;
+    if (uploading || processingCamera) return;
     cleanupPreviews(scannedPages);
     setScannedPages([]);
     setUploadError(null);
+    clearDraftPages(draftKey).catch(() => {});
   };
 
   const formatCountdown = (totalSec: number) => {
@@ -311,7 +432,7 @@ export function ActiveExamSubmissionCard({
 
   const handleUploadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isSubmittingRef.current || uploading || scannedPages.length === 0 || !activeExam) return;
+    if (isSubmittingRef.current || uploading || processingCamera || scannedPages.length === 0 || !activeExam) return;
 
     isSubmittingRef.current = true;
     setUploading(true);
@@ -323,30 +444,27 @@ export function ActiveExamSubmissionCard({
       const roll = user?.roll_number || user?.student?.roll_number || "ROLL-101";
       const studentName = user?.full_name || "Enrolled Student";
 
-      let finalPdfFile: File;
+      setAssemblyProgress({
+        currentPage: 1,
+        totalPages: scannedPages.length,
+        percent: 5,
+        stage: "optimizing",
+        statusMessage: "Preparing pages for upload...",
+      });
 
-      if (scannedPages.length === 1 && scannedPages[0].isPdf) {
-        finalPdfFile = scannedPages[0].file;
-      } else {
-        setAssemblyProgress({
-          currentPage: 1,
-          totalPages: scannedPages.length,
-          percent: 5,
-          stage: "optimizing",
-          statusMessage: "Preparing pages for upload...",
-        });
+      const { assembleFilesToCanonicalPdf } = await import("@/lib/pdfAssembler");
+      const finalPdfFile = await assembleFilesToCanonicalPdf(
+        scannedPages.map((p) => p.file),
+        {
+          outputFilename: `answersheet_${roll.replace(/[^a-zA-Z0-9]/g, "_")}.pdf`,
+          maxPageDimension: 1920,
+          jpegQuality: 0.8,
+          onProgress: (p) => setAssemblyProgress(p),
+        }
+      );
 
-        const { assembleFilesToCanonicalPdf } = await import("@/lib/pdfAssembler");
-        finalPdfFile = await assembleFilesToCanonicalPdf(
-          scannedPages.map((p) => p.file),
-          {
-            outputFilename: `answersheet_${roll.replace(/[^a-zA-Z0-9]/g, "_")}.pdf`,
-            maxPageDimension: 1920,
-            jpegQuality: 0.8,
-            onProgress: (p) => setAssemblyProgress(p),
-          }
-        );
-      }
+      const pageHashes = scannedPages.map((p) => p.dhash).filter(Boolean);
+      const sha256Hex = await computeSha256Hex(finalPdfFile);
 
       setAssemblyProgress({
         currentPage: scannedPages.length,
@@ -358,12 +476,16 @@ export function ActiveExamSubmissionCard({
 
       let result: any = null;
       try {
-        const ticket = await api.requestPresignedUpload(activeExam.id, {
-          roll_number: roll,
-          student_name: studentName,
-          student_id: user?.student_id || user?.student?.student_id || user?.id,
-          batch_id: user?.batch_id || user?.student?.batch_id,
-        });
+        const ticket = await retryWithBackoff(
+          () =>
+            api.requestPresignedUpload(activeExam.id, {
+              roll_number: roll,
+              student_name: studentName,
+              student_id: user?.student_id || user?.student?.student_id || user?.id,
+              batch_id: user?.batch_id || user?.student?.batch_id,
+            }),
+          3
+        );
 
         setAssemblyProgress({
           currentPage: scannedPages.length,
@@ -373,32 +495,42 @@ export function ActiveExamSubmissionCard({
           statusMessage: "Uploading answer sheet directly to storage...",
         });
 
-        if (ticket.is_direct_cloud && ticket.fields) {
-          const cloudFormData = new FormData();
-          Object.entries(ticket.fields).forEach(([k, v]) => {
-            cloudFormData.append(k, String(v));
-          });
-          cloudFormData.append("file", finalPdfFile);
+        await retryWithBackoff(async () => {
+          if (ticket.is_direct_cloud && ticket.fields) {
+            const cloudFormData = new FormData();
+            Object.entries(ticket.fields).forEach(([k, v]) => {
+              cloudFormData.append(k, String(v));
+            });
+            cloudFormData.append("file", finalPdfFile);
 
-          const cloudRes = await fetch(ticket.upload_url, {
-            method: "POST",
-            body: cloudFormData,
-          });
+            const cloudRes = await fetch(ticket.upload_url, {
+              method: "POST",
+              body: cloudFormData,
+            });
 
-          if (!cloudRes.ok) {
-            const cloudErr = await cloudRes.text().catch(() => "Cloud storage rejected upload");
-            throw new Error(`Direct cloud upload failed: ${cloudErr}`);
+            if (!cloudRes.ok) {
+              const cloudErr = await cloudRes.text().catch(() => "Cloud storage rejected upload");
+              const err: any = new Error(`Direct cloud upload failed: ${cloudErr}`);
+              if (cloudRes.status >= 400 && cloudRes.status < 500 && cloudRes.status !== 429 && cloudRes.status !== 408) {
+                err.nonRetryable = true;
+              }
+              throw err;
+            }
+          } else {
+            const putRes = await fetch(ticket.upload_url, {
+              method: ticket.method || "PUT",
+              headers: ticket.headers || { "Content-Type": "application/pdf" },
+              body: finalPdfFile,
+            });
+            if (!putRes.ok) {
+              const err: any = new Error(`Direct storage PUT upload failed (${putRes.status}).`);
+              if (putRes.status >= 400 && putRes.status < 500 && putRes.status !== 429 && putRes.status !== 408) {
+                err.nonRetryable = true;
+              }
+              throw err;
+            }
           }
-        } else {
-          const putRes = await fetch(ticket.upload_url, {
-            method: ticket.method || "PUT",
-            headers: ticket.headers || { "Content-Type": "application/pdf" },
-            body: finalPdfFile,
-          });
-          if (!putRes.ok) {
-            throw new Error("Direct storage PUT upload failed.");
-          }
-        }
+        }, 3);
 
         setAssemblyProgress({
           currentPage: scannedPages.length,
@@ -408,37 +540,35 @@ export function ActiveExamSubmissionCard({
           statusMessage: "Registering submission...",
         });
 
-        let verifiedPageCount = scannedPages.length || 1;
-        if (scannedPages.length === 1 && scannedPages[0].isPdf) {
-          try {
-            const { PDFDocument } = await import("pdf-lib");
-            const pdfBytes = await scannedPages[0].file.arrayBuffer();
-            const loadedDoc = await PDFDocument.load(pdfBytes, { ignoreEncryption: true });
-            verifiedPageCount = loadedDoc.getPageCount();
-          } catch {
-            verifiedPageCount = 1;
-          }
-        }
-        if (verifiedPageCount > 15) {
-          throw new Error(`PDF exceeds maximum allowed page count of 15 pages (detected ${verifiedPageCount} pages).`);
-        }
+        const verifiedPageCount = scannedPages.length || 1;
 
-        result = await api.confirmPresignedUpload(activeExam.id, {
-          roll_number: roll,
-          student_name: studentName,
-          student_id: user?.student_id || user?.student?.student_id || user?.id,
-          batch_id: user?.batch_id || user?.student?.batch_id,
-          storage_key: ticket.destination_key,
-          upload_session_id: ticket.upload_session_id,
-          page_count: verifiedPageCount,
-          file_size_bytes: finalPdfFile.size,
-        });
+        result = await retryWithBackoff(
+          () =>
+            api.confirmPresignedUpload(activeExam.id, {
+              roll_number: roll,
+              student_name: studentName,
+              student_id: user?.student_id || user?.student?.student_id || user?.id,
+              batch_id: user?.batch_id || user?.student?.batch_id,
+              storage_key: ticket.destination_key,
+              upload_session_id: ticket.upload_session_id,
+              page_count: verifiedPageCount,
+              file_size_bytes: finalPdfFile.size,
+              sha256_hash: sha256Hex,
+              capture_source: "NATIVE_CAMERA",
+              page_hashes: pageHashes,
+            }),
+          3
+        );
       } catch (directErr: any) {
         console.warn("Direct cloud upload failed or unsupported, falling back to server multipart:", directErr);
         const formData = new FormData();
         formData.append("file", finalPdfFile);
         formData.append("roll_number", roll);
         formData.append("student_name", studentName);
+        formData.append("capture_source", "NATIVE_CAMERA");
+        if (pageHashes.length > 0) {
+          formData.append("page_hashes", JSON.stringify(pageHashes));
+        }
         if (user?.batch_id || user?.student?.batch_id) {
           formData.append("batch_id", user?.batch_id || user?.student?.batch_id || "");
         }
@@ -652,45 +782,28 @@ export function ActiveExamSubmissionCard({
                 e.target.value = "";
               }}
             />
-            <input
-              ref={filePickerRef}
-              type="file"
-              accept=".pdf,image/*"
-              multiple
-              className="hidden"
-              onChange={(e) => {
-                if (e.target.files) handleAddFiles(e.target.files);
-                e.target.value = "";
-              }}
-            />
 
             {scannedPages.length === 0 ? (
               <div className="rounded-xl border-2 border-dashed border-hairline hover:border-primary/50 bg-canvas-soft/40 p-6 sm:p-8 text-center transition-all">
                 <div className="mx-auto h-12 w-12 rounded-full bg-primary/10 flex items-center justify-center text-primary mb-3">
                   <Camera className="h-6 w-6" />
                 </div>
-                <h3 className="text-sm font-bold text-ink">Capture or Upload Answer Sheet</h3>
+                <h3 className="text-sm font-bold text-ink">Capture Answer Sheet</h3>
                 <p className="text-xs text-ink-muted max-w-sm mx-auto mt-1 mb-5">
-                  Snap pages sequentially with your phone camera, or upload a single combined PDF (Max 15 pages, 7 MB).
+                  Snap pages sequentially with your phone camera (Max 15 pages, 7 MB). Direct file or gallery uploads are disabled.
                 </p>
 
                 <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
                   <button
                     type="button"
+                    disabled={processingCamera || uploading}
                     onClick={() => cameraInputRef.current?.click()}
-                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-primary text-white text-xs font-semibold hover:bg-primary-hover shadow-xs active:scale-[0.98] transition-all cursor-pointer"
+                    className={`w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-primary text-white text-xs font-semibold hover:bg-primary-hover shadow-xs active:scale-[0.98] transition-all cursor-pointer ${
+                      processingCamera || uploading ? "opacity-60 pointer-events-none" : ""
+                    }`}
                   >
                     <Camera className="h-4 w-4" />
-                    <span>Scan Page (Camera)</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => filePickerRef.current?.click()}
-                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-surface border border-hairline text-ink hover:bg-canvas-soft text-xs font-semibold shadow-xs active:scale-[0.98] transition-all cursor-pointer"
-                  >
-                    <Upload className="h-4 w-4 text-ink-muted" />
-                    <span>Choose Photos / PDF</span>
+                    <span>{processingCamera ? "Processing Photo..." : "Scan Page (Camera)"}</span>
                   </button>
                 </div>
               </div>
@@ -700,17 +813,15 @@ export function ActiveExamSubmissionCard({
                   <div className="flex items-center gap-2">
                     <FileCheck2 className="h-4 w-4 text-emerald-600" />
                     <span className="text-xs font-bold text-ink">
-                      {scannedPages.length === 1 && scannedPages[0].isPdf
-                        ? "Document Ready"
-                        : `Scanned Pages (${scannedPages.length} of 15)`}
+                      {`Scanned Pages (${scannedPages.length} of 15)`}
                     </span>
                   </div>
                   <button
                     type="button"
-                    disabled={uploading}
+                    disabled={uploading || processingCamera}
                     onClick={handleClearAllPages}
                     className={`text-[11px] font-medium flex items-center gap-1 transition-colors ${
-                      uploading
+                      uploading || processingCamera
                         ? "text-red-400/40 opacity-40 cursor-not-allowed pointer-events-none"
                         : "text-red-600 hover:text-red-700 hover:underline cursor-pointer"
                     }`}
@@ -720,42 +831,7 @@ export function ActiveExamSubmissionCard({
                   </button>
                 </div>
 
-                {scannedPages.length === 1 && scannedPages[0].isPdf ? (
-                  <div
-                    className={`flex items-center justify-between p-3 rounded-lg border border-hairline transition-all ${
-                      uploading
-                        ? "bg-canvas-soft/30 opacity-60 pointer-events-none select-none"
-                        : "bg-canvas-soft/60"
-                    }`}
-                  >
-                    <div className="flex items-center gap-3 min-w-0 pr-2">
-                      <div className="h-10 w-10 rounded-md bg-red-100 dark:bg-red-950/40 text-red-600 flex items-center justify-center shrink-0">
-                        <FileText className="h-5 w-5" />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold text-ink truncate break-all max-w-[200px] sm:max-w-md">
-                          {scannedPages[0].name}
-                        </p>
-                        <p className="text-[11px] text-ink-muted font-mono">
-                          {(scannedPages[0].size / (1024 * 1024)).toFixed(2)} MB • Combined PDF
-                        </p>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={uploading}
-                      onClick={() => filePickerRef.current?.click()}
-                      className={`text-xs font-medium shrink-0 transition-colors ${
-                        uploading
-                          ? "text-primary/40 opacity-40 cursor-not-allowed pointer-events-none"
-                          : "text-primary hover:underline cursor-pointer"
-                      }`}
-                    >
-                      Change
-                    </button>
-                  </div>
-                ) : (
-                  <div className="space-y-2.5">
+                <div className="space-y-2.5">
                     {/* Mobile Touch & Hold Hint */}
                     {scannedPages.length > 1 && (
                       <div className="flex sm:hidden items-center justify-between text-[11px] text-ink-muted bg-canvas-soft/70 px-2.5 py-1.5 rounded-md border border-hairline select-none">
@@ -854,30 +930,18 @@ export function ActiveExamSubmissionCard({
                       <div className="flex flex-wrap items-center gap-2 pt-1">
                         <button
                           type="button"
-                          disabled={uploading}
+                          disabled={uploading || processingCamera}
                           onClick={() => cameraInputRef.current?.click()}
                           className={`notion-btn-utility px-3 py-1.5 text-xs ${
-                            uploading ? "opacity-40 cursor-not-allowed pointer-events-none" : ""
+                            uploading || processingCamera ? "opacity-40 cursor-not-allowed pointer-events-none" : ""
                           }`}
                         >
                           <Camera className="h-3.5 w-3.5 text-ink-secondary" />
-                          <span>Scan Next Page</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={uploading}
-                          onClick={() => filePickerRef.current?.click()}
-                          className={`notion-btn-utility px-3 py-1.5 text-xs ${
-                            uploading ? "opacity-40 cursor-not-allowed pointer-events-none" : ""
-                          }`}
-                        >
-                          <Plus className="h-3.5 w-3.5 text-ink-secondary" />
-                          <span>Add Photos</span>
+                          <span>{processingCamera ? "Processing Photo..." : "Scan Next Page"}</span>
                         </button>
                       </div>
                     )}
                   </div>
-                )}
               </div>
             )}
 
@@ -921,7 +985,7 @@ export function ActiveExamSubmissionCard({
                   </span>{" "}
                   across {scannedPages.length} {scannedPages.length === 1 ? "page" : "pages"}
                 </div>
-                <ButtonPrimary type="submit" isLoading={uploading} className="w-full sm:w-auto">
+                <ButtonPrimary type="submit" isLoading={uploading} disabled={processingCamera} className="w-full sm:w-auto">
                   {uploading
                     ? assemblyProgress && assemblyProgress.stage !== "ready"
                       ? "Preparing Document..."

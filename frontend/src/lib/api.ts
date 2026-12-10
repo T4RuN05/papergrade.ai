@@ -1229,6 +1229,8 @@ export const api = {
       page_count?: number;
       file_size_bytes?: number;
       sha256_hash?: string;
+      capture_source?: string;
+      page_hashes?: string[];
     }
   ): Promise<{
     status: string;
@@ -2237,7 +2239,17 @@ export const api = {
     return safeJson(res, "Failed to load executive topic matrix");
   },
 
-  async getChatStatus(): Promise<{ chat_enabled: boolean; role?: string }> {
+  async getChatStatus(): Promise<{
+    chat_enabled: boolean;
+    role?: string;
+    mode?: string;
+    rss_mb?: number;
+    grading_active?: boolean;
+    locked_reason?: string;
+    locked_exam_title?: string;
+    unlocks_at?: string;
+    lock_message?: string;
+  }> {
     const res = await fetch(`${API_BASE}/api/chat/status`, { headers: getAuthHeaders() });
     return safeJson(res, "Failed to check chat status");
   },

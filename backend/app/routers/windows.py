@@ -25,6 +25,7 @@ from backend.app.services.notification_service import (
     background_dispatch_window_event,
 )
 from backend.app.services.portal_cache import PortalStateEpochManager
+from backend.app.services.exam_lock_service import invalidate_branch_lock_cache
 
 router = APIRouter(prefix="/api/windows", tags=["Submission Windows & Lifecycles"])
 _window_status_cache = BoundedTTLCache(maxsize=256, ttl=2.0)
@@ -264,6 +265,7 @@ def open_submission_window(
     db.commit()
     _window_status_cache.invalidate(exam_id)
     PortalStateEpochManager.bump_branch(exam.branch_id)
+    invalidate_branch_lock_cache(exam.branch_id)
 
     # Dispatch student & manager notifications asynchronously
     background_tasks.add_task(
@@ -375,6 +377,7 @@ def reopen_submission_window(
     db.commit()
     _window_status_cache.invalidate(exam_id)
     PortalStateEpochManager.bump_branch(exam.branch_id)
+    invalidate_branch_lock_cache(exam.branch_id)
 
     # Dispatch reopen notifications asynchronously
     background_tasks.add_task(
@@ -470,6 +473,7 @@ def extend_submission_window(
     db.commit()
     _window_status_cache.invalidate(exam_id)
     PortalStateEpochManager.bump_branch(exam.branch_id)
+    invalidate_branch_lock_cache(exam.branch_id)
 
     return {
         "status": "success",
@@ -556,6 +560,7 @@ def close_submission_window(
     db.commit()
     _window_status_cache.invalidate(exam_id)
     PortalStateEpochManager.bump_branch(exam.branch_id)
+    invalidate_branch_lock_cache(exam.branch_id)
 
     # Dispatch close notifications asynchronously
     background_tasks.add_task(

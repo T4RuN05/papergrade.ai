@@ -172,6 +172,12 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
     setMounted(true);
   }, []);
   const [sessionLocked, setSessionLocked] = useState(false);
+  const [examLock, setExamLock] = useState<{
+    title?: string;
+    message?: string;
+    unlocksAt?: string;
+  } | null>(null);
+  const isExamLocked = examLock !== null;
   const [open, setOpen] = useState(false);
   const [peekCollapsed, setPeekCollapsed] = useState(false);
   const [showScrollDown, setShowScrollDown] = useState(false);
@@ -293,6 +299,7 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
       pathname === "/faq";
     if (isPublicRoute || !getAuthToken()) {
       setEnabled(false);
+      setExamLock(null);
       setOpen(false);
       if (!getAuthToken()) {
         setSessionId(undefined);
@@ -309,12 +316,54 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
       }
       return;
     }
-    if (enabled) return;
-    api
-      .getChatStatus()
-      .then((res) => setEnabled(Boolean(res?.chat_enabled)))
-      .catch(() => setEnabled(false));
-  }, [pathname, enabled]);
+
+    let cancelled = false;
+    const syncChatStatus = () => {
+      api
+        .getChatStatus()
+        .then((res) => {
+          if (cancelled) return;
+          if (res?.locked_reason === "EXAM_WINDOW_LOCKED") {
+            setExamLock({
+              title: res.locked_exam_title,
+              message: res.lock_message,
+              unlocksAt: res.unlocks_at,
+            });
+            setEnabled(false);
+            micRef.current?.stop();
+          } else {
+            setExamLock(null);
+            setEnabled(Boolean(res?.chat_enabled));
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setEnabled(false);
+        });
+    };
+
+    syncChatStatus();
+
+    const shouldPollExamLock = pathname.startsWith("/student") || isExamLocked;
+    if (!shouldPollExamLock) {
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") syncChatStatus();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === "visible") syncChatStatus();
+    }, 45000);
+
+    return () => {
+      cancelled = true;
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.clearInterval(interval);
+    };
+  }, [pathname, open, queryClient, isExamLocked]);
 
   useEffect(() => {
     if (open) resetStyles();
@@ -423,7 +472,7 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
     [messages, sessionId]
   );
 
-  if (!enabled || !mounted) return null;
+  if ((!enabled && !(open && examLock)) || !mounted) return null;
 
   const isWaitingForFirstToken =
     sending && Boolean(streamingMsgId) && messages.some((m) => m.id === streamingMsgId && m.text === "");
@@ -505,7 +554,28 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
 
       if (!resp.ok || !resp.body) {
         const errData = await resp.json().catch(() => ({}));
-        throw new Error(errData?.detail || `Request failed (${resp.status})`);
+        const detail = errData?.detail;
+        if (
+          resp.status === 403 &&
+          detail &&
+          typeof detail === "object" &&
+          detail.code === "EXAM_WINDOW_LOCKED"
+        ) {
+          setExamLock({
+            title: detail.exam_title,
+            message: detail.message,
+            unlocksAt: detail.unlocks_at,
+          });
+          setEnabled(false);
+          micRef.current?.stop();
+          setMessages((prev) => prev.filter((m) => m.id !== assistantId && m.id !== userId));
+          return;
+        }
+        const errMsg =
+          typeof detail === "string"
+            ? detail
+            : detail?.message || `Request failed (${resp.status})`;
+        throw new Error(errMsg);
       }
 
       const reader = resp.body.getReader();
@@ -830,7 +900,22 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
                       paddingBottom: "env(safe-area-inset-bottom, 0px)",
                     }}
                   >
-                  {sessionLocked ? (
+                  {examLock ? (
+                    <div className="pointer-events-auto p-3 bg-gradient-to-t from-surface via-surface/95 to-transparent">
+                      <div className="flex items-start gap-2.5 rounded-2xl bg-amber-50/90 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-200">
+                        <Lock className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="font-semibold">
+                            Mark is paused{examLock.title ? ` (${examLock.title})` : ""}
+                          </div>
+                          <p className="text-[11px] leading-relaxed text-amber-700/90 dark:text-amber-300/90">
+                            {examLock.message ||
+                              "Mark is temporarily paused during an active exam submission window and will unlock automatically once the window and grace period close."}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  ) : sessionLocked ? (
                     <div className="pointer-events-auto p-3 bg-gradient-to-t from-surface via-surface/95 to-transparent">
                       <div className="flex items-center justify-between gap-2 rounded-2xl bg-canvas-soft border border-hairline px-3.5 py-2.5 text-xs">
                         <div className="flex items-center gap-2 text-ink-muted">

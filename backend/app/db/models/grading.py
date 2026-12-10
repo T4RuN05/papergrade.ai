@@ -54,6 +54,9 @@ class Submission(Base, UpdatedTimestampMixin):
     retention_expires_at: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     is_document_purged: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     purged_at: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    capture_source: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    page_hashes_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    integrity_flags_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     # Relationships
     exam: Mapped["Exam"] = relationship("Exam", back_populates="submissions")

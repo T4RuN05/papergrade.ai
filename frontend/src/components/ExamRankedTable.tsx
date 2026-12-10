@@ -295,6 +295,7 @@ interface ExamRankedTableProps {
   currentStudentId?: string;
   currentUserGooglePicture?: string | null;
   onInspectSubmission?: (submissionId: string) => void;
+  onInspectSheet?: () => void;
   hideSummaryCards?: boolean;
   hideToolbar?: boolean;
   searchTerm?: string;
@@ -311,6 +312,7 @@ export function ExamRankedTable({
   currentStudentRoll = "",
   currentStudentId = "",
   currentUserGooglePicture = null,
+  onInspectSheet,
   hideSummaryCards = false,
   hideToolbar = false,
   searchTerm: propSearchTerm,
@@ -1084,6 +1086,7 @@ export function ExamRankedTable({
                     ) : (
                       <Link
                         href={`/grading/${item.id}`}
+                        onClick={onInspectSheet}
                         className="notion-btn-utility min-h-0 h-7 px-2.5 text-primary"
                       >
                         <span>Inspect Sheet</span>
@@ -1229,6 +1232,7 @@ export function ExamRankedTable({
                       ) : (
                         <Link
                           href={`/grading/${item.id}`}
+                          onClick={onInspectSheet}
                           className="notion-btn-utility min-h-0 h-7 px-2.5 text-primary"
                         >
                           <span>Inspect Sheet</span>

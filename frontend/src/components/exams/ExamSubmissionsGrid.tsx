@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo, useEffect, useRef } from "react";
+import React, { useState, useMemo, useEffect, useRef, useCallback } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import {
@@ -13,6 +13,7 @@ import {
   RefreshCw,
   CheckCircle2,
   ArrowRight,
+  AlertTriangle,
 } from "lucide-react";
 import { AppleSelect, TableSkeletonRows, RefetchProgressLine, Skeleton } from "@/components/ui";
 
@@ -26,9 +27,38 @@ type SubmissionViewMode = "roster" | "ranked";
 // The exam page unmounts when a candidate sheet is inspected, so the selected
 // ledger tab lives in sessionStorage (per exam, per tab) and is restored on return.
 const VIEW_MODE_STORAGE_KEY = "papergrade:exam-submissions-view";
+const SCROLL_POS_STORAGE_KEY = "papergrade:exam-submissions-scroll";
+
+function formatIntegrityFlag(f: IntegrityFlag): string {
+  const kind = f.code || f.type;
+  const who =
+    f.matched_student_name && f.matched_roll
+      ? `${f.matched_student_name} (${f.matched_roll})`
+      : f.matched_student_name || f.matched_roll || "another student";
+  if (kind === "DUPLICATE_PDF_MATCH") {
+    return `Same answer sheet as ${who}`;
+  }
+  if (kind === "SHARED_PAGE_MATCH") {
+    const pgCount = Array.isArray(f.matched_pages) ? f.matched_pages.length : 0;
+    if (pgCount > 0) {
+      return `${pgCount} ${pgCount === 1 ? "page matches" : "pages match"} ${who}`;
+    }
+    return `Matches a page from ${who}`;
+  }
+  return `Matches submission from ${who}`;
+}
 
 function isSubmissionViewMode(value: string | null): value is SubmissionViewMode {
   return value === "roster" || value === "ranked";
+}
+
+interface IntegrityFlag {
+  code?: string;
+  type?: string;
+  detail?: string;
+  matched_roll?: string;
+  matched_student_name?: string;
+  matched_pages?: number[][];
 }
 
 interface SubmissionRow {
@@ -45,6 +75,8 @@ interface SubmissionRow {
   page_count: number;
   submitted_at?: string;
   error_details?: string;
+  capture_source?: string;
+  integrity_flags?: IntegrityFlag[];
 }
 
 interface ExamSubmissionsGridProps {
@@ -80,27 +112,76 @@ export function ExamSubmissionsGrid({
 }: ExamSubmissionsGridProps) {
   const [submissionViewMode, setSubmissionViewMode] = useState<SubmissionViewMode>("roster");
   const viewModeStorageKey = `${VIEW_MODE_STORAGE_KEY}:${examId}`;
-  const viewModeHydrated = useRef(false);
+  const scrollPosStorageKey = `${SCROLL_POS_STORAGE_KEY}:${examId}`;
+  const restoredScrollRef = useRef(false);
 
+  // Hydrate persisted tab mode strictly on read (never write inside mount effect under StrictMode)
   useEffect(() => {
-    if (!viewModeHydrated.current) {
-      viewModeHydrated.current = true;
-      try {
-        const stored = window.sessionStorage.getItem(viewModeStorageKey);
-        if (isSubmissionViewMode(stored) && stored !== submissionViewMode) {
-          setSubmissionViewMode(stored);
-          return;
-        }
-      } catch {
-        /* storage unavailable: keep the in-memory tab */
-      }
-    }
+    restoredScrollRef.current = false;
     try {
-      window.sessionStorage.setItem(viewModeStorageKey, submissionViewMode);
+      const stored = window.sessionStorage.getItem(viewModeStorageKey);
+      if (isSubmissionViewMode(stored)) {
+        setSubmissionViewMode(stored);
+      }
     } catch {
-      /* private mode / quota: tab still works for this mount */
+      /* storage unavailable: keep default tab */
     }
-  }, [viewModeStorageKey, submissionViewMode]);
+  }, [viewModeStorageKey]);
+
+  const handleViewModeChange = useCallback(
+    (mode: SubmissionViewMode) => {
+      setSubmissionViewMode(mode);
+      try {
+        window.sessionStorage.setItem(viewModeStorageKey, mode);
+      } catch {
+        /* private mode / quota: tab still works in-memory */
+      }
+    },
+    [viewModeStorageKey]
+  );
+
+  const saveScrollPosition = useCallback(() => {
+    try {
+      window.sessionStorage.setItem(scrollPosStorageKey, String(Math.round(window.scrollY)));
+    } catch {
+      /* ignore storage failure */
+    }
+  }, [scrollPosStorageKey]);
+
+  // Restore scroll position when returning from Inspect Sheet (/grading/[id])
+  useEffect(() => {
+    if (restoredScrollRef.current || isLoading || submissions.length === 0) return;
+    let savedTop: number | null = null;
+    try {
+      const raw = window.sessionStorage.getItem(scrollPosStorageKey);
+      if (raw !== null) {
+        const parsed = Number(raw);
+        if (Number.isFinite(parsed) && parsed > 0) {
+          savedTop = parsed;
+        }
+        window.sessionStorage.removeItem(scrollPosStorageKey);
+      }
+    } catch {
+      /* ignore */
+    }
+    restoredScrollRef.current = true;
+    if (savedTop === null) return;
+
+    const targetTop = savedTop;
+    const raf = window.requestAnimationFrame(() => {
+      window.scrollTo({ top: targetTop, behavior: "auto" });
+    });
+    // Fallback after dynamic ExamRankedTable chunk settles if in ranked tab
+    const timer = window.setTimeout(() => {
+      if (Math.abs(window.scrollY - targetTop) > 40) {
+        window.scrollTo({ top: targetTop, behavior: "auto" });
+      }
+    }, 180);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(timer);
+    };
+  }, [scrollPosStorageKey, isLoading, submissions.length]);
   const [searchTerm, setSearchTerm] = useState("");
   const [scoreFilter, setScoreFilter] = useState<"ALL" | "TOP" | "MID" | "LOW">("ALL");
   const [rankedBracket, setRankedBracket] = useState<"ALL" | "TOP10" | "DISTINCTION" | "PASS">("ALL");
@@ -183,19 +264,53 @@ export function ExamSubmissionsGrid({
     );
   };
 
+  const renderIntegrityBadge = (flags?: IntegrityFlag[]) => {
+    if (!flags || flags.length === 0) return null;
+    const hasDuplicate = flags.some((f) => (f.code || f.type) === "DUPLICATE_PDF_MATCH");
+    const descriptions = flags.map(formatIntegrityFlag);
+    const tooltip = descriptions.join(" | ");
+    const primaryDetail = descriptions[0] || "";
+    return (
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span
+          title={tooltip}
+          className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full border whitespace-nowrap ${
+            hasDuplicate
+              ? "bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800/60"
+              : "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/60"
+          }`}
+        >
+          <AlertTriangle className="h-3 w-3 shrink-0" />
+          {hasDuplicate ? "Duplicate Paper" : "Shared Page"}
+        </span>
+        {primaryDetail && (
+          <span
+            className={`text-[10px] leading-snug ${
+              hasDuplicate
+                ? "text-rose-600/90 dark:text-rose-300/80"
+                : "text-amber-700/90 dark:text-amber-300/80"
+            }`}
+          >
+            {primaryDetail}
+          </span>
+        )}
+      </div>
+    );
+  };
+
   return (
-    <div className="notion-card relative rounded-lg overflow-hidden">
+    <div className="notion-card relative rounded-lg overflow-x-clip">
       {/* Background Refetch Progress Line */}
       <RefetchProgressLine isFetching={isRefreshing} />
 
-      {/* Top Header Toolbar */}
-      <div className="p-3.5 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-hairline bg-surface">
+      {/* Top Header Toolbar (sticky below AdminHeader h-14 on mobile & desktop) */}
+      <div className="sticky top-14 z-20 p-3 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-2 sm:gap-3 border-b border-hairline bg-surface/95 backdrop-blur-md rounded-t-lg shadow-2xs">
         {/* Left: View Switcher */}
         <div className="flex items-center w-full lg:w-auto">
           <div className="grid grid-cols-2 sm:inline-flex items-center p-0.5 rounded-md bg-canvas-soft border border-hairline w-full sm:w-auto">
             <button
               type="button"
-              onClick={() => setSubmissionViewMode("roster")}
+              onClick={() => handleViewModeChange("roster")}
               className={`inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-sm text-xs font-medium transition-colors cursor-pointer ${
                 submissionViewMode === "roster"
                   ? "bg-surface text-ink border border-hairline shadow-2xs"
@@ -207,7 +322,7 @@ export function ExamSubmissionsGrid({
             </button>
             <button
               type="button"
-              onClick={() => setSubmissionViewMode("ranked")}
+              onClick={() => handleViewModeChange("ranked")}
               className={`inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-sm text-xs font-medium transition-colors cursor-pointer ${
                 submissionViewMode === "ranked"
                   ? "bg-surface text-ink border border-hairline shadow-2xs"
@@ -344,6 +459,7 @@ export function ExamSubmissionsGrid({
           examTitle={examTitle}
           maxMarks={maxMarks || 25}
           submissions={submissions}
+          onInspectSheet={saveScrollPosition}
           hideSummaryCards={true}
           hideToolbar={true}
           searchTerm={searchTerm}
@@ -397,6 +513,9 @@ export function ExamSubmissionsGrid({
                         <div className="text-[11px] font-mono text-ink-muted mt-0.5">
                           {sub.roll_number} • {sub.page_count || 1} {sub.page_count === 1 ? "pg" : "pgs"}
                         </div>
+                        {sub.integrity_flags && sub.integrity_flags.length > 0 && (
+                          <div className="mt-1">{renderIntegrityBadge(sub.integrity_flags)}</div>
+                        )}
                       </div>
                       {renderStatusBadge(sub.status, sub.error_details)}
                     </div>
@@ -415,6 +534,7 @@ export function ExamSubmissionsGrid({
 
                       <Link
                         href={`/grading/${sub.id}`}
+                        onClick={saveScrollPosition}
                         className="notion-btn-utility min-h-0 h-7 px-2.5 text-primary"
                       >
                         <span>Inspect Sheet</span>
@@ -491,7 +611,10 @@ export function ExamSubmissionsGrid({
                         </td>
                         <td className="py-3 px-4">
                           <span className="font-medium text-ink block">{sub.student_name}</span>
-                          <span className="text-[10px] text-ink-faint font-mono">{sub.id.slice(0, 8)}...</span>
+                          <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
+                            <span className="text-[10px] text-ink-faint font-mono">{sub.id.slice(0, 8)}...</span>
+                            {renderIntegrityBadge(sub.integrity_flags)}
+                          </div>
                         </td>
                         <td className="py-3 px-4 text-center font-mono tabular-nums text-ink-secondary">
                           {sub.page_count || 1}
@@ -514,6 +637,7 @@ export function ExamSubmissionsGrid({
                         <td className="py-3 px-4 text-right">
                           <Link
                             href={`/grading/${sub.id}`}
+                            onClick={saveScrollPosition}
                             className="notion-btn-utility min-h-0 h-7 px-2.5 text-primary"
                           >
                             <span>Inspect Sheet</span>

@@ -398,6 +398,7 @@ def list_submissions(
 
     submissions = []
     sub_ids = []
+    is_staff_user = bool(current_user and current_user.get("role") not in ("STUDENT", "PARENT"))
     for s_sub, s_exam in results:
         s_dict = {
             "id": s_sub.id,
@@ -431,6 +432,8 @@ def list_submissions(
             "exam_total_marks": s_exam.total_marks if s_exam else None,
             "exam_is_published": s_exam.is_published if s_exam else 0,
             "exam_published_at": s_exam.published_at if s_exam else None,
+            "capture_source": getattr(s_sub, "capture_source", None) if is_staff_user else None,
+            "integrity_flags": _parse_json_list(getattr(s_sub, "integrity_flags_json", None)) if is_staff_user else [],
         }
         submissions.append(s_dict)
         sub_ids.append(s_sub.id)
@@ -603,6 +606,98 @@ def get_submission_pdf_stream(
     )
 
 
+def _parse_json_list(raw: Optional[str]) -> List[Any]:
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, list) else []
+    except Exception:
+        return []
+
+
+def _bit_count64(val: int) -> int:
+    return val.bit_count() if hasattr(int, "bit_count") else bin(val).count("1")
+
+
+def _hamming_hex64(h1: str, h2: str) -> Optional[int]:
+    try:
+        v1 = int(h1, 16)
+        v2 = int(h2, 16)
+        # Skip low-entropy / near-blank white pages (too few 0->1 or 1->0 edges)
+        if not (10 <= _bit_count64(v1) <= 54 and 10 <= _bit_count64(v2) <= 54):
+            return None
+        return _bit_count64(v1 ^ v2)
+    except Exception:
+        return None
+
+
+def _detect_submission_integrity_flags(
+    db: Session,
+    *,
+    exam_id: str,
+    current_roll: str,
+    sha256_hash: Optional[str],
+    page_hashes: List[str],
+) -> List[Dict[str, Any]]:
+    """Pure-Python <5ms same-exam cross-check for full-PDF duplicates or shared pages."""
+    if not sha256_hash and not page_hashes:
+        return []
+
+    others = db.execute(
+        select(
+            Submission.id,
+            Submission.roll_number,
+            Submission.student_name,
+            Submission.sha256_hash,
+            Submission.page_hashes_json,
+        )
+        .where(Submission.exam_id == exam_id)
+        .where(Submission.submission_status == "SUBMITTED")
+        .where(func.upper(Submission.roll_number) != current_roll)
+    ).all()
+
+    flags: List[Dict[str, Any]] = []
+    for o_id, o_roll, o_name, o_sha, o_pages_raw in others:
+        if sha256_hash and o_sha and sha256_hash == o_sha:
+            flags.append({
+                "code": "DUPLICATE_PDF_MATCH",
+                "matched_submission_id": o_id,
+                "matched_roll": o_roll,
+                "matched_student_name": o_name,
+                "detail": f"Same answer sheet as {o_name} ({o_roll})",
+            })
+            continue
+
+        other_hashes = _parse_json_list(o_pages_raw)
+        if not page_hashes or not other_hashes:
+            continue
+
+        matched_pairs: List[List[int]] = []
+        for idx_a, h_a in enumerate(page_hashes):
+            if not isinstance(h_a, str) or len(h_a) < 8:
+                continue
+            for idx_b, h_b in enumerate(other_hashes):
+                if not isinstance(h_b, str) or len(h_b) < 8:
+                    continue
+                dist = _hamming_hex64(h_a, h_b)
+                if dist is not None and dist <= 3:
+                    matched_pairs.append([idx_a + 1, idx_b + 1])
+                    break
+        if matched_pairs:
+            page_word = "page matches" if len(matched_pairs) == 1 else "pages match"
+            flags.append({
+                "code": "SHARED_PAGE_MATCH",
+                "matched_submission_id": o_id,
+                "matched_roll": o_roll,
+                "matched_student_name": o_name,
+                "matched_pages": matched_pairs[:10],
+                "detail": f"{len(matched_pairs)} {page_word} {o_name} ({o_roll})",
+            })
+
+    return flags
+
+
 @router.get("/exam/{exam_id}")
 def get_submissions_for_exam(
     exam_id: str,
@@ -658,6 +753,8 @@ def get_submissions_for_exam(
             "created_at": s.created_at,
             "updated_at": s.updated_at,
             "submitted_at": s.submitted_at,
+            "capture_source": getattr(s, "capture_source", None),
+            "integrity_flags": _parse_json_list(getattr(s, "integrity_flags_json", None)),
             "answers": answers_by_sub.get(s.id, []),
             "is_absent": False,
         }
@@ -737,6 +834,8 @@ class ConfirmUploadBody(BaseModel):
     page_count: Optional[int] = None
     file_size_bytes: Optional[int] = None
     sha256_hash: Optional[str] = None
+    capture_source: Optional[str] = None
+    page_hashes: Optional[List[str]] = None
 
 
 @router.post("/{exam_id}/request-upload")
@@ -844,6 +943,19 @@ def confirm_presigned_upload(
             _submission_in_flight.discard(in_flight_key)
 
 
+def _resolve_capture_source(role: Optional[str], capture_source: Optional[str]) -> str:
+    """Enforce camera-only capture provenance for students while tagging staff uploads."""
+    norm_source = (capture_source or "").strip().upper()
+    if role == "STUDENT":
+        if norm_source not in ("NATIVE_CAMERA", "IN_APP_CAMERA"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Direct file or gallery PDF uploads are disabled. Please scan pages using your phone camera.",
+            )
+        return norm_source
+    return norm_source or "STAFF_UPLOAD"
+
+
 def _do_confirm_presigned_upload(
     exam_id: str,
     req: ConfirmUploadBody,
@@ -862,6 +974,7 @@ def _do_confirm_presigned_upload(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"Forbidden: You are logged in as {user_roll}. You cannot confirm uploads for {clean_roll}."
             )
+    norm_source = _resolve_capture_source(current_user.get("role"), req.capture_source)
 
     if not req.storage_key.startswith(f"submissions/{exam_id}/"):
         raise HTTPException(
@@ -980,6 +1093,19 @@ def _do_confirm_presigned_upload(
             deferred_delete_keys=deferred_delete_keys,
         )
 
+        clean_page_hashes = [
+            str(h).strip().lower()
+            for h in (req.page_hashes or [])[: settings.MAX_PAGE_COUNT]
+            if str(h).strip()
+        ]
+        integrity_flags = _detect_submission_integrity_flags(
+            db,
+            exam_id=exam_id,
+            current_roll=clean_roll,
+            sha256_hash=req.sha256_hash,
+            page_hashes=clean_page_hashes,
+        )
+
         new_sub = Submission(
             id=sub_id,
             batch_id=req.batch_id,
@@ -993,6 +1119,9 @@ def _do_confirm_presigned_upload(
             file_size_bytes=file_size,
             sha256_hash=req.sha256_hash,
             upload_session_id=req.upload_session_id,
+            capture_source=norm_source,
+            page_hashes_json=json.dumps(clean_page_hashes) if clean_page_hashes else None,
+            integrity_flags_json=json.dumps(integrity_flags) if integrity_flags else None,
             submission_status='SUBMITTED',
             status='UPLOADED',
             publication_status='UNPUBLISHED',
@@ -1065,7 +1194,9 @@ def _process_submission_sync(
     batch_id: Optional[str],
     content: bytes,
     current_sub: Optional[str],
-    current_role: Optional[str]
+    current_role: Optional[str],
+    capture_source: Optional[str] = None,
+    page_hashes: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     # Validate PDF structure and page count strictly in-memory BEFORE storage or DB writes
     try:
@@ -1134,6 +1265,19 @@ def _process_submission_sync(
             deferred_delete_keys=deferred_delete_keys,
         )
 
+        clean_page_hashes = [
+            str(h).strip().lower()
+            for h in (page_hashes or [])[: settings.MAX_PAGE_COUNT]
+            if str(h).strip()
+        ]
+        integrity_flags = _detect_submission_integrity_flags(
+            session,
+            exam_id=exam_id,
+            current_roll=clean_roll,
+            sha256_hash=sha256,
+            page_hashes=clean_page_hashes,
+        )
+
         new_sub = Submission(
             id=sub_id,
             batch_id=batch_id,
@@ -1146,6 +1290,9 @@ def _process_submission_sync(
             page_count=page_count,
             file_size_bytes=file_size,
             sha256_hash=sha256,
+            capture_source=capture_source or "STAFF_UPLOAD",
+            page_hashes_json=json.dumps(clean_page_hashes) if clean_page_hashes else None,
+            integrity_flags_json=json.dumps(integrity_flags) if integrity_flags else None,
             submission_status='SUBMITTED',
             status='UPLOADED',
             publication_status='UNPUBLISHED',
@@ -1207,21 +1354,26 @@ async def upload_single_multipart(
     roll_number: str = Form(...),
     student_name: Optional[str] = Form(""),
     batch_id: Optional[str] = Form(None),
+    capture_source: Optional[str] = Form(None),
+    page_hashes: Optional[str] = Form(None),
     file: Optional[UploadFile] = File(None),
     files: Optional[List[UploadFile]] = File(None),
     current_user: Dict[str, Any] = Depends(get_current_user)
 ):
     forbid_parent_mutation(current_user)
     clean_roll = roll_number.strip().upper()
+    current_role = current_user.get("role") if current_user else None
 
-    # BOLA / Student ownership enforcement
-    if current_user.get("role") == "STUDENT":
+    # BOLA / Student ownership & capture provenance enforcement
+    if current_role == "STUDENT":
         user_roll = (current_user.get("roll_number") or "").strip().upper()
         if user_roll and clean_roll != user_roll:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"Forbidden: You are logged in as {user_roll}. You cannot upload for {clean_roll}."
             )
+    norm_source = _resolve_capture_source(current_role, capture_source)
+    parsed_page_hashes = _parse_json_list(page_hashes)
 
     all_files: List[UploadFile] = []
     seen_filenames = set()
@@ -1290,7 +1442,9 @@ async def upload_single_multipart(
             batch_id,
             content,
             current_sub,
-            current_role
+            current_role,
+            norm_source,
+            parsed_page_hashes,
         )
 
         if current_sub:

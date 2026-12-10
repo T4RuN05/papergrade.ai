@@ -51,16 +51,45 @@ class ChatAskRequest(BaseModel):
     branch_id: Optional[str] = None
 
 
+def _get_exam_lock(current_user: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    if not current_user or current_user.get("role") != "STUDENT":
+        return None
+    from backend.app.services.exam_lock_service import get_student_active_exam_lock
+
+    with get_chat_session() as db:
+        return get_student_active_exam_lock(db, current_user)
+
+
+def _assert_not_exam_locked(current_user: Dict[str, Any]) -> None:
+    lock_info = _get_exam_lock(current_user)
+    if lock_info:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "EXAM_WINDOW_LOCKED",
+                "message": lock_info["message"],
+                "exam_id": lock_info.get("exam_id"),
+                "exam_title": lock_info.get("exam_title"),
+                "unlocks_at": lock_info.get("unlocks_at"),
+            },
+        )
+
+
 @router.get("/status")
 def get_chat_status(current_user: Dict[str, Any] = Depends(get_current_user)):
     enabled = os.getenv("CHAT_ENABLED", "1") == "1"
     mode, rss_mb, grading_active = ModeController.get_mode()
+    lock_info = _get_exam_lock(current_user) if enabled else None
     return {
-        "chat_enabled": enabled,
+        "chat_enabled": enabled and not bool(lock_info),
         "role": current_user.get("role"),
         "mode": mode,
         "rss_mb": rss_mb,
         "grading_active": grading_active,
+        "locked_reason": lock_info.get("reason") if lock_info else None,
+        "locked_exam_title": lock_info.get("exam_title") if lock_info else None,
+        "unlocks_at": lock_info.get("unlocks_at") if lock_info else None,
+        "lock_message": lock_info.get("message") if lock_info else None,
     }
 
 
@@ -180,6 +209,8 @@ def stream_assistant(
             detail="Multi-Role RAG Assistant is staged behind CHAT_ENABLED=0.",
         )
 
+    _assert_not_exam_locked(current_user)
+
     mode, _rss_mb, grading_active = ModeController.get_mode()
     if mode == "DEGRADED":
         reason = "batch grading is active" if grading_active else "server memory is high"
@@ -230,6 +261,8 @@ def ask_assistant(
             detail="Multi-Role RAG Assistant is staged behind CHAT_ENABLED=0.",
         )
 
+    _assert_not_exam_locked(current_user)
+
     mode, _rss_mb, grading_active = ModeController.get_mode()
     if mode == "DEGRADED":
         reason = "batch grading is active" if grading_active else "server memory is high"
@@ -270,6 +303,8 @@ async def transcribe_voice(
             status_code=503,
             detail="Multi-Role RAG Assistant is staged behind CHAT_ENABLED=0.",
         )
+
+    _assert_not_exam_locked(current_user)
 
     if current_user.get("role") not in VOICE_ROLES:
         raise HTTPException(
