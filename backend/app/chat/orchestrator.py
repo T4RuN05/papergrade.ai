@@ -110,7 +110,7 @@ def _system_prompt(role: str) -> str:
             base
             + " You are speaking with the platform ROOT_ADMIN, who has full system-wide authority across ALL institutes, branches, batches, users (students, parents, branch managers, institute directors, root admins), exams of every status (draft, uploaded, evaluating, evaluated, published), rubric versions, evaluation scripts, revaluation requests, technical reports, telemetry/token usage, and admin pages. "
             "Use SYSTEM_SNAPSHOT.admin_routes for clickable admin navigation links (including [Issue Reports](/admin/reports), [Telemetry](/telemetry), [Tenancy](/admin/tenancy), [Academic Analytics](/academic-analytics), [Exams](/exams), [Revaluation](/revaluation), [Overview](/overview)). "
-            "Whenever the Root Admin asks for details not already in SYSTEM_SNAPSHOT — such as specific students, parent contacts/links, individual student analytics or evaluation scripts, specific exams or rubric versions, user lists across roles, revaluation details, technical reports, multi-day telemetry/cost breakdowns, or institute/branch analytics — call the appropriate root_* tool immediately before answering. Never say data is unavailable when a root_* tool can fetch it."
+            "Whenever the Root Admin asks for details not already in SYSTEM_SNAPSHOT — such as specific students, parent contacts/links, individual student analytics or evaluation scripts, specific exams or rubric versions, user lists across roles, revaluation details, technical reports, multi-day telemetry/cost breakdowns, or institute/branch analytics — call the appropriate root_* tool immediately before answering. For any student's marks, exam history, or first/latest/best exam, ALWAYS call root_inspect_student (never rely on the truncated 2-exam preview in MATCHED_STUDENTS), and ALWAYS use root_query_roster for student counts, batch rosters, or portal claim counts (never root_query_users, which omits unclaimed students). Never say data is unavailable when a root_* tool can fetch it."
         )
     return base + " Never share an Answer Key for an unpublished or unattempted paper."
 
@@ -443,6 +443,20 @@ def _append_root_tool_round(
             types.Part.from_function_response(name=name, response={"result": result})
         )
     updated.append(types.Content(role="user", parts=response_parts))
+    return updated
+
+
+def _with_final_round_instruction(turn_contents: List[types.Content]) -> List[types.Content]:
+    """Tell Gemini no more tools may be called on the final round while keeping turn alternation valid."""
+    note = types.Part.from_text(
+        text="Tool call limit reached. Answer the user's question directly in clear prose using the data gathered above without calling any more tools."
+    )
+    updated = list(turn_contents)
+    if updated and updated[-1].role == "user":
+        last = updated[-1]
+        updated[-1] = types.Content(role="user", parts=[*(last.parts or []), note])
+    else:
+        updated.append(types.Content(role="user", parts=[note]))
     return updated
 
 
@@ -1297,6 +1311,7 @@ class ChatOrchestrator:
                     turn_contents = list(contents)
                     for _tool_round in range(4):
                         round_config = config
+                        round_contents = turn_contents
                         if role == "ROOT_ADMIN" and _tool_round == 3:
                             disabled_tc = types.ToolConfig(
                                 function_calling_config=types.FunctionCallingConfig(mode="NONE")
@@ -1305,9 +1320,10 @@ class ChatOrchestrator:
                                 round_config = config.model_copy(update={"tool_config": disabled_tc})
                             except Exception:
                                 pass
+                            round_contents = _with_final_round_instruction(turn_contents)
                         resp = client.models.generate_content(
                             model=model_name,
-                            contents=turn_contents,
+                            contents=round_contents,
                             config=round_config,
                         )
                         text = (resp.text or "").strip()
@@ -1660,6 +1676,7 @@ class ChatOrchestrator:
                         root_calls_stream: List[tuple[str, Dict[str, Any]]] = []
                         raw_stream_parts: List[Any] = []
                         round_config = config
+                        round_contents = turn_contents
                         if role == "ROOT_ADMIN" and _tool_round == 3:
                             disabled_tc = types.ToolConfig(
                                 function_calling_config=types.FunctionCallingConfig(mode="NONE")
@@ -1668,9 +1685,10 @@ class ChatOrchestrator:
                                 round_config = config.model_copy(update={"tool_config": disabled_tc})
                             except Exception:
                                 pass
+                            round_contents = _with_final_round_instruction(turn_contents)
                         for part in client.models.generate_content_stream(
                             model=model_name,
-                            contents=turn_contents,
+                            contents=round_contents,
                             config=round_config,
                         ):
                             txt = getattr(part, "text", None) or ""
@@ -1833,7 +1851,10 @@ class ChatOrchestrator:
                     _sanitize_submission_links(reply_text, ctx, role)
                 )
             )
-        reply_text = reply_text or _OUTAGE_REPLY
+        if not reply_text:
+            reply_text = _OUTAGE_REPLY
+            if sent_chars == 0:
+                yield _chunk_event(_OUTAGE_REPLY)
 
         if artifacts:
             yield (

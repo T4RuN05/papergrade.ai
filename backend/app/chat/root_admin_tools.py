@@ -86,10 +86,51 @@ ROOT_ADMIN_FUNCTION_DECLARATIONS: List[types.FunctionDeclaration] = [
                 ),
                 "include_question_details": types.Schema(
                     type=types.Type.BOOLEAN,
-                    description="Include per-question marks and criterion verdicts for recent exams (default true).",
+                    description="Include per-question marks and criterion verdicts for recent exams (default false; set true only when asked about question-level details).",
                 ),
             },
             required=["query"],
+        ),
+    ),
+    types.FunctionDeclaration(
+        name="root_query_roster",
+        description=(
+            "Query student roster counts, portal account claim status (claimed vs unclaimed), "
+            "parent phone coverage, and student lists across ALL institutes, branches, and batches "
+            "(reads from the Student roster table, including unclaimed students who do not yet have User accounts)."
+        ),
+        parameters=types.Schema(
+            type=types.Type.OBJECT,
+            properties={
+                "institute": types.Schema(
+                    type=types.Type.STRING,
+                    description="Optional institute ID, code, or name (e.g. 'CATCH 25', 'C25', 'inst_e1eeda3473c3').",
+                ),
+                "branch": types.Schema(
+                    type=types.Type.STRING,
+                    description="Optional branch ID, code, or name (e.g. 'Kandivali (E)', 'Kandivali East', 'KVIE', 'Borivali').",
+                ),
+                "batch": types.Schema(
+                    type=types.Type.STRING,
+                    description="Optional batch ID or name substring (e.g. '11th CET', '12th CET-1').",
+                ),
+                "claimed": types.Schema(
+                    type=types.Type.BOOLEAN,
+                    description="Optional filter: true for portal-claimed students only, false for unclaimed only.",
+                ),
+                "has_parent_phone": types.Schema(
+                    type=types.Type.BOOLEAN,
+                    description="Optional filter: true if parent phone is set, false if missing.",
+                ),
+                "query": types.Schema(
+                    type=types.Type.STRING,
+                    description="Optional student name or roll number substring.",
+                ),
+                "include_students": types.Schema(
+                    type=types.Type.BOOLEAN,
+                    description="Include individual student rows (default false for counts; automatically included if <=25 students match or set true).",
+                ),
+            },
         ),
     ),
     types.FunctionDeclaration(
@@ -212,6 +253,34 @@ ROOT_ADMIN_FUNCTION_DECLARATIONS: List[types.FunctionDeclaration] = [
 ROOT_ADMIN_TOOL_NAMES = {d.name for d in ROOT_ADMIN_FUNCTION_DECLARATIONS}
 
 
+def _norm_loc_name(val: Optional[str]) -> str:
+    """Normalize branch/location text so 'kandivali east' matches 'Kandivali (E)'."""
+    s = (val or "").lower().strip()
+    s = s.replace("(e)", " east ").replace("(w)", " west ").replace("(n)", " north ").replace("(s)", " south ")
+    return " ".join("".join(ch if ch.isalnum() or ch.isspace() else " " for ch in s).split())
+
+
+def _institute_matches(inst: Institute, filter_str: str) -> bool:
+    fl = filter_str.strip().lower()
+    if not fl:
+        return True
+    if inst.id == filter_str.strip() or (inst.code or "").lower() == fl:
+        return True
+    return _norm_loc_name(fl) in _norm_loc_name(inst.name)
+
+
+def _branch_matches(br: Branch, filter_str: str) -> bool:
+    fl = filter_str.strip().lower()
+    if not fl:
+        return True
+    if br.id == filter_str.strip() or (br.code or "").lower() == fl:
+        return True
+    nf = _norm_loc_name(fl)
+    nb = _norm_loc_name(br.name)
+    nc = _norm_loc_name(br.city)
+    return bool(nf and (nf in nb or nb in nf or nf == nc))
+
+
 def _clamp_limit(val: Any, default: int = 25, maximum: int = 60) -> int:
     try:
         n = int(val)
@@ -245,7 +314,7 @@ def _tool_query_users(args: Dict[str, Any]) -> Dict[str, Any]:
                 or_(
                     User.full_name.ilike(like),
                     User.email.ilike(like),
-                    User.phone.ilike(like),
+                    User.phone_number.ilike(like),
                     User.id == q,
                 )
             )
@@ -284,7 +353,7 @@ def _tool_query_users(args: Dict[str, Any]) -> Dict[str, Any]:
                 "id": u.id,
                 "full_name": u.full_name,
                 "email": u.email,
-                "phone": getattr(u, "phone", None),
+                "phone": getattr(u, "phone_number", None),
                 "role": u.role,
                 "is_active": bool(getattr(u, "is_active", 1)),
                 "institute": inst_map.get(u.institute_id) if u.institute_id else None,
@@ -307,7 +376,7 @@ def _tool_inspect_student(args: Dict[str, Any]) -> Dict[str, Any]:
     q = (args.get("query") or "").strip()
     if not q:
         return {"error": "Provide a student name, roll number, or student_id."}
-    include_q = bool(args.get("include_question_details", True))
+    include_q = bool(args.get("include_question_details", False))
 
     from backend.app.chat.context import _student_match_score, format_criterion_verdict
     from backend.app.services.analytics_service import get_student_analytics
@@ -377,7 +446,7 @@ def _tool_inspect_student(args: Dict[str, Any]) -> Dict[str, Any]:
                 "parent_user_id": pu.id,
                 "full_name": pu.full_name,
                 "email": pu.email,
-                "phone": getattr(pu, "phone", None),
+                "phone": getattr(pu, "phone_number", None),
                 "link_active": bool(ps.is_active),
                 "last_active_at": p_last,
             })
@@ -399,12 +468,12 @@ def _tool_inspect_student(args: Dict[str, Any]) -> Dict[str, Any]:
         except Exception as exc:
             logger.debug("root_inspect_student analytics fallback: %s", exc)
 
-        # All submissions across EVERY status
+        # All submissions across EVERY status (up to 100 so earliest exams are never dropped)
         subs = db.scalars(
             select(Submission)
             .where(Submission.student_id == target.id)
             .order_by(desc(Submission.submitted_at), desc(Submission.created_at))
-            .limit(20)
+            .limit(100)
         ).all()
         exam_ids = list({s.exam_id for s in subs if s.exam_id})
         exams_by_id = {
@@ -414,19 +483,29 @@ def _tool_inspect_student(args: Dict[str, Any]) -> Dict[str, Any]:
         sub_items = []
         for idx, sub in enumerate(subs):
             ex = exams_by_id.get(sub.exam_id)
+            max_m = sub.max_marks or (ex.total_marks if ex else None)
+            pct = sub.percentage
+            score_display = (
+                f"{sub.total_awarded_marks} / {max_m} ({pct}%)"
+                if sub.total_awarded_marks is not None and max_m
+                else (str(sub.total_awarded_marks) if sub.total_awarded_marks is not None else None)
+            )
             entry: Dict[str, Any] = {
                 "submission_id": sub.id,
                 "exam_id": sub.exam_id,
                 "exam_title": ex.title if ex else None,
                 "subject": ex.subject if ex else None,
                 "exam_status": ex.status if ex else None,
+                "exam_created_at": ex.created_at if ex else None,
                 "status": sub.status,
                 "publication_status": sub.publication_status,
                 "awarded_marks": sub.total_awarded_marks,
-                "max_marks": sub.max_marks or (ex.total_marks if ex else None),
-                "percentage": sub.percentage,
+                "max_marks": max_m,
+                "percentage": pct,
+                "score_display": score_display,
                 "page_count": sub.page_count,
                 "submitted_at": sub.submitted_at,
+                "created_at": sub.created_at,
                 "graded_at": sub.graded_at,
                 "error_message": sub.error_message,
                 "route": f"/grading/{sub.id}",
@@ -459,6 +538,39 @@ def _tool_inspect_student(args: Dict[str, Any]) -> Dict[str, Any]:
                 ]
             sub_items.append(entry)
 
+        def _chron_key(item: Dict[str, Any]) -> str:
+            return str(item.get("submitted_at") or item.get("exam_created_at") or item.get("created_at") or "")
+
+        def _brief_sub(item: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+            if not item:
+                return None
+            return {
+                "submission_id": item["submission_id"],
+                "exam_id": item["exam_id"],
+                "exam_title": item["exam_title"],
+                "subject": item["subject"],
+                "submitted_at": item["submitted_at"],
+                "exam_created_at": item["exam_created_at"],
+                "awarded_marks": item["awarded_marks"],
+                "max_marks": item["max_marks"],
+                "percentage": item["percentage"],
+                "score_display": item["score_display"],
+                "status": item["status"],
+                "publication_status": item["publication_status"],
+                "route": item["route"],
+            }
+
+        chron_sorted = sorted(sub_items, key=_chron_key)
+        first_ever_sub = _brief_sub(chron_sorted[0]) if chron_sorted else None
+        latest_sub = _brief_sub(chron_sorted[-1]) if chron_sorted else None
+        graded_items = [
+            it for it in sub_items
+            if it.get("status") in ("COMPLETED", "GRADED", "REVIEWED", "NEEDS_REVIEW")
+            and it.get("percentage") is not None
+        ]
+        highest_graded = _brief_sub(max(graded_items, key=lambda x: float(x["percentage"]))) if graded_items else None
+        lowest_graded = _brief_sub(min(graded_items, key=lambda x: float(x["percentage"]))) if graded_items else None
+
         # Revaluation history
         revals = db.scalars(
             select(RevaluationRequest)
@@ -484,6 +596,10 @@ def _tool_inspect_student(args: Dict[str, Any]) -> Dict[str, Any]:
             },
             "linked_parents": parents,
             "analytics": analytics_summary,
+            "first_ever_submission": first_ever_sub,
+            "latest_submission": latest_sub,
+            "highest_graded_submission": highest_graded,
+            "lowest_graded_submission": lowest_graded,
             "submissions_count": len(sub_items),
             "submissions": sub_items,
             "revaluations": [
@@ -500,6 +616,148 @@ def _tool_inspect_student(args: Dict[str, Any]) -> Dict[str, Any]:
                 for r in revals
             ],
             "other_matching_students": others,
+        }
+
+
+def _tool_query_roster(args: Dict[str, Any]) -> Dict[str, Any]:
+    inst_filter = (args.get("institute") or args.get("institute_id") or "").strip()
+    branch_filter = (args.get("branch") or args.get("branch_id") or "").strip()
+    batch_filter = (args.get("batch") or args.get("batch_id") or "").strip()
+    claimed_filter = args.get("claimed")
+    has_parent_phone_filter = args.get("has_parent_phone")
+    q = (args.get("query") or "").strip()
+    include_students_arg = args.get("include_students")
+
+    with get_chat_session() as db:
+        all_insts = db.scalars(select(Institute)).all()
+        all_branches = db.scalars(select(Branch)).all()
+        all_batches = db.scalars(select(Batch)).all()
+
+        inst_map = {i.id: i for i in all_insts}
+        br_map = {b.id: b for b in all_branches}
+
+        matched_inst_ids = (
+            {i.id for i in all_insts if _institute_matches(i, inst_filter)}
+            if inst_filter
+            else None
+        )
+        if matched_inst_ids is not None and not matched_inst_ids:
+            return {"found": False, "total_students": 0, "message": f"No institute matched '{inst_filter}'."}
+
+        matched_branch_ids = (
+            {b.id for b in all_branches if _branch_matches(b, branch_filter)}
+            if branch_filter
+            else None
+        )
+        if matched_branch_ids is not None and not matched_branch_ids:
+            return {"found": False, "total_students": 0, "message": f"No branch matched '{branch_filter}'."}
+
+        bl = batch_filter.lower()
+        target_batches = []
+        for bt in all_batches:
+            br = br_map.get(bt.branch_id)
+            if matched_inst_ids is not None and (not br or br.institute_id not in matched_inst_ids):
+                continue
+            if matched_branch_ids is not None and bt.branch_id not in matched_branch_ids:
+                continue
+            if batch_filter and bt.id != batch_filter and bl not in (bt.name or "").lower():
+                continue
+            target_batches.append(bt)
+
+        if not target_batches:
+            return {
+                "found": False,
+                "total_students": 0,
+                "message": f"No batches matched filters (institute='{inst_filter}', branch='{branch_filter}', batch='{batch_filter}').",
+            }
+
+        target_batch_ids = [bt.id for bt in target_batches]
+        bt_map = {bt.id: bt for bt in target_batches}
+
+        stmt = select(Student).where(Student.batch_id.in_(target_batch_ids))
+        if claimed_filter is not None:
+            stmt = stmt.where(Student.account_claimed == (1 if bool(claimed_filter) else 0))
+        if has_parent_phone_filter is not None:
+            if bool(has_parent_phone_filter):
+                stmt = stmt.where(Student.parent_phone.isnot(None), Student.parent_phone != "")
+            else:
+                stmt = stmt.where(or_(Student.parent_phone.is_(None), Student.parent_phone == ""))
+        if q:
+            like = f"%{q}%"
+            stmt = stmt.where(or_(Student.full_name.ilike(like), Student.roll_number.ilike(like)))
+
+        students = db.scalars(stmt.order_by(Student.roll_number.asc())).all()
+        stu_ids = [s.id for s in students]
+        linked_stu_ids = set(
+            db.scalars(
+                select(ParentStudent.student_id).where(
+                    ParentStudent.student_id.in_(stu_ids),
+                    ParentStudent.is_active == 1,
+                )
+            ).all()
+        ) if stu_ids else set()
+
+        total = len(students)
+        claimed_cnt = sum(1 for s in students if s.account_claimed)
+        unclaimed_cnt = total - claimed_cnt
+        parent_phone_cnt = sum(1 for s in students if (s.parent_phone or "").strip())
+        parent_reg_cnt = len(linked_stu_ids)
+
+        by_batch_acc: Dict[str, Dict[str, Any]] = {}
+        for bt in target_batches:
+            br = br_map.get(bt.branch_id)
+            inst = inst_map.get(br.institute_id) if br else None
+            by_batch_acc[bt.id] = {
+                "batch_id": bt.id,
+                "batch_name": bt.name,
+                "branch_name": br.name if br else None,
+                "institute_name": inst.name if inst else None,
+                "academic_year": bt.academic_year,
+                "total_students": 0,
+                "claimed_count": 0,
+                "unclaimed_count": 0,
+                "parent_phone_set_count": 0,
+                "route": f"/batches/{bt.id}",
+            }
+
+        for s in students:
+            acc = by_batch_acc.get(s.batch_id)
+            if not acc:
+                continue
+            acc["total_students"] += 1
+            if s.account_claimed:
+                acc["claimed_count"] += 1
+            else:
+                acc["unclaimed_count"] += 1
+            if (s.parent_phone or "").strip():
+                acc["parent_phone_set_count"] += 1
+
+        show_students = bool(include_students_arg) if include_students_arg is not None else (total <= 25)
+        student_rows = []
+        if show_students:
+            for s in students[:60]:
+                bt = bt_map.get(s.batch_id)
+                br = br_map.get(bt.branch_id) if bt else None
+                student_rows.append({
+                    "id": s.id,
+                    "full_name": s.full_name,
+                    "roll_number": s.roll_number,
+                    "batch": bt.name if bt else None,
+                    "branch": br.name if br else None,
+                    "account_claimed": bool(s.account_claimed),
+                    "parent_phone": s.parent_phone,
+                    "parent_registered": s.id in linked_stu_ids,
+                })
+
+        return {
+            "found": True,
+            "total_students": total,
+            "claimed_count": claimed_cnt,
+            "unclaimed_count": unclaimed_cnt,
+            "parent_phone_set_count": parent_phone_cnt,
+            "parent_registered_count": parent_reg_cnt,
+            "by_batch": list(by_batch_acc.values()),
+            "students": student_rows,
         }
 
 
@@ -522,24 +780,15 @@ def _tool_inspect_exam(args: Dict[str, Any]) -> Dict[str, Any]:
 
         matched_inst_ids: Optional[List[str]] = None
         if inst_filter:
-            il = inst_filter.lower()
-            matched_inst_ids = [
-                i.id for i in all_insts
-                if i.id == inst_filter or (i.code or "").lower() == il or il in (i.name or "").lower()
-            ]
+            matched_inst_ids = [i.id for i in all_insts if _institute_matches(i, inst_filter)]
         matched_branch_ids: Optional[List[str]] = None
         if branch_filter:
-            bl = branch_filter.lower()
-            matched_branch_ids = [
-                b.id for b in all_branches
-                if b.id == branch_filter or (b.code or "").lower() == bl or bl in (b.name or "").lower()
-            ]
+            matched_branch_ids = [b.id for b in all_branches if _branch_matches(b, branch_filter)]
 
         # Gracefully detect institute or branch names passed in `query` instead of `institute`/`branch`
         if q and not inst_filter and not branch_filter:
-            ql = q.lower()
-            inst_hits = [i.id for i in all_insts if (i.code or "").lower() == ql or ql in (i.name or "").lower()]
-            br_hits = [b.id for b in all_branches if (b.code or "").lower() == ql or ql in (b.name or "").lower()]
+            inst_hits = [i.id for i in all_insts if _institute_matches(i, q)]
+            br_hits = [b.id for b in all_branches if _branch_matches(b, q)]
             if inst_hits and not db.scalar(select(Exam.id).where(or_(Exam.title.ilike(f"%{q}%"), Exam.subject.ilike(f"%{q}%"))).limit(1)):
                 matched_inst_ids = inst_hits
                 q = ""
@@ -1001,6 +1250,7 @@ def _tool_query_analytics(args: Dict[str, Any]) -> Dict[str, Any]:
 _DISPATCH = {
     "root_query_users": _tool_query_users,
     "root_inspect_student": _tool_inspect_student,
+    "root_query_roster": _tool_query_roster,
     "root_inspect_exam": _tool_inspect_exam,
     "root_query_revaluations": _tool_query_revaluations,
     "root_query_technical_reports": _tool_query_technical_reports,

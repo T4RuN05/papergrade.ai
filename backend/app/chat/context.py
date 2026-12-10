@@ -514,11 +514,27 @@ def _get_root_admin_system_snapshot(db: Session, query: str = "") -> Dict[str, A
         str(r): int(cnt)
         for r, cnt in db.execute(select(User.role, func.count(User.id)).group_by(User.role)).all()
     }
-    batch_student_counts = {
-        bid: int(cnt)
-        for bid, cnt in db.execute(select(Student.batch_id, func.count(Student.id)).group_by(Student.batch_id)).all()
-        if bid
-    }
+    batch_student_counts: Dict[str, int] = {}
+    batch_claimed_counts: Dict[str, int] = {}
+    for bid, claimed_val, cnt in db.execute(
+        select(Student.batch_id, Student.account_claimed, func.count(Student.id))
+        .group_by(Student.batch_id, Student.account_claimed)
+    ).all():
+        if not bid:
+            continue
+        c_int = int(cnt or 0)
+        batch_student_counts[bid] = batch_student_counts.get(bid, 0) + c_int
+        if claimed_val:
+            batch_claimed_counts[bid] = batch_claimed_counts.get(bid, 0) + c_int
+
+    branch_student_counts: Dict[str, int] = {}
+    branch_claimed_counts: Dict[str, int] = {}
+    for b in batches:
+        total_b = batch_student_counts.get(b.id, 0)
+        claimed_b = batch_claimed_counts.get(b.id, 0)
+        if b.branch_id:
+            branch_student_counts[b.branch_id] = branch_student_counts.get(b.branch_id, 0) + total_b
+            branch_claimed_counts[b.branch_id] = branch_claimed_counts.get(b.branch_id, 0) + claimed_b
     exam_ids = [e.id for e in exams]
     rubric_counts = {
         eid: int(cnt)
@@ -570,7 +586,19 @@ def _get_root_admin_system_snapshot(db: Session, query: str = "") -> Dict[str, A
     return {
         "system_snapshot": {
             "institutes": [{"id": i.id, "name": i.name, "code": i.code} for i in institutes],
-            "branches": [{"id": b.id, "institute_id": b.institute_id, "name": b.name, "code": b.code, "city": b.city} for b in branches],
+            "branches": [
+                {
+                    "id": b.id,
+                    "institute_id": b.institute_id,
+                    "name": b.name,
+                    "code": b.code,
+                    "city": b.city,
+                    "students_count": branch_student_counts.get(b.id, 0),
+                    "claimed_count": branch_claimed_counts.get(b.id, 0),
+                    "unclaimed_count": branch_student_counts.get(b.id, 0) - branch_claimed_counts.get(b.id, 0),
+                }
+                for b in branches
+            ],
             "batches": [
                 {
                     "id": b.id,
@@ -578,6 +606,8 @@ def _get_root_admin_system_snapshot(db: Session, query: str = "") -> Dict[str, A
                     "academic_year": b.academic_year,
                     "branch_id": b.branch_id,
                     "students_count": batch_student_counts.get(b.id, 0),
+                    "claimed_count": batch_claimed_counts.get(b.id, 0),
+                    "unclaimed_count": batch_student_counts.get(b.id, 0) - batch_claimed_counts.get(b.id, 0),
                     "route": f"/batches/{b.id}",
                 }
                 for b in batches
