@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import { useParams } from "next/navigation";
+import React, { useEffect, useState, useRef } from "react";
+import { useParams, useSearchParams } from "next/navigation";
 import {
   ArrowLeft,
   Download,
@@ -43,8 +43,13 @@ const DocumentViewer = dynamic(
 
 export default function ParentSubmissionViewerPage() {
   const params = useParams();
+  const searchParams = useSearchParams();
   const { toast } = useToast();
   const submissionId = params.id as string;
+  const targetAnswerId = searchParams.get("answer");
+  const targetQuestion = searchParams.get("q");
+  const targetPageParam = searchParams.get("page");
+  const deepLinkAppliedRef = useRef<string | null>(null);
 
   useEffect(() => {
     const token = getAuthToken();
@@ -72,10 +77,35 @@ export default function ParentSubmissionViewerPage() {
   }, [submissionId]);
 
   useEffect(() => {
-    if (submission?.answers && submission.answers.length > 0 && !selectedAnswer) {
-      setSelectedAnswer(submission.answers[0]);
+    const answers = submission?.answers;
+    if (!answers || answers.length === 0) return;
+
+    const deepKey = `${submissionId}:${targetAnswerId || ""}:${targetQuestion || ""}:${targetPageParam || ""}`;
+    if ((targetAnswerId || targetQuestion) && deepLinkAppliedRef.current !== deepKey) {
+      const qNorm = (targetQuestion || "").trim().toLowerCase();
+      const matched =
+        (targetAnswerId ? answers.find((a: any) => a.id === targetAnswerId) : null) ||
+        (qNorm
+          ? answers.find(
+              (a: any) =>
+                String(a.question_id || "").trim().toLowerCase() === qNorm ||
+                String(a.question_number || "").trim().toLowerCase() === qNorm
+            )
+          : null);
+      if (matched) {
+        deepLinkAppliedRef.current = deepKey;
+        setSelectedAnswer(matched);
+        const pg = matched.page_number || matched.regions?.[0]?.page_number || Number(targetPageParam) || 1;
+        if (pg >= 1) setCurrentPage(pg);
+        setIsModalOpen(true);
+        return;
+      }
     }
-  }, [submission?.id, submission?.answers, selectedAnswer]);
+
+    if (!selectedAnswer) {
+      setSelectedAnswer(answers[0]);
+    }
+  }, [submission?.id, submission?.answers, selectedAnswer, submissionId, targetAnswerId, targetQuestion, targetPageParam]);
 
   const handleSelectAnswer = (ans: GradedAnswer, openModal: boolean = true) => {
     setSelectedAnswer(ans);

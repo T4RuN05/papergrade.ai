@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { FeatureCard, Skeleton } from "@/components/ui";
 
@@ -13,45 +13,31 @@ interface AiBriefingCardProps {
   loading?: boolean;
 }
 
-const StreamedWords = React.memo(function StreamedWords({
-  text,
-  startWordIndex = 0,
-  stepSec = 0.032,
-}: {
-  text: string;
-  startWordIndex?: number;
-  stepSec?: number;
-}) {
-  const words = useMemo(() => (text || "").split(/\s+/).filter(Boolean), [text]);
-  return (
-    <span>
-      {words.map((w, i) => (
-        <span
-          key={i}
-          className="inline-block mr-1 opacity-0"
-          style={{
-            animation: "markBriefingWordIn 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards",
-            animationDelay: `${Math.min((startWordIndex + i) * stepSec, 1.4)}s`,
-          }}
-        >
-          {w}
-        </span>
-      ))}
-    </span>
-  );
-});
+const COLLAPSED_HEIGHT_PX = 44;
 
-export function AiBriefingCard({ title, overview, loading = false }: AiBriefingCardProps) {
+export const AiBriefingCard = React.memo(function AiBriefingCard({
+  title,
+  overview,
+  loading = false,
+}: AiBriefingCardProps) {
   const [expanded, setExpanded] = useState(false);
+  const innerRef = useRef<HTMLUListElement | null>(null);
+  const [contentHeight, setContentHeight] = useState<number>(COLLAPSED_HEIGHT_PX);
 
   const bullets = useMemo(() => overview?.bullets || [], [overview?.bullets]);
-  const bulletOffsets = useMemo(() => {
-    let acc = 0;
-    return bullets.map((b) => {
-      const current = acc;
-      acc += (b || "").split(/\s+/).filter(Boolean).length;
-      return current;
-    });
+
+  useLayoutEffect(() => {
+    const node = innerRef.current;
+    if (!node) return;
+    const measure = () => {
+      const h = node.scrollHeight;
+      if (h > 0) setContentHeight(h);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(node);
+    return () => ro.disconnect();
   }, [bullets]);
 
   if (!overview && !loading) return null;
@@ -77,14 +63,14 @@ export function AiBriefingCard({ title, overview, loading = false }: AiBriefingC
   return (
     <FeatureCard
       onClick={() => bullets.length > 0 && setExpanded((prev) => !prev)}
-      className={`relative overflow-hidden transition-colors duration-200 ${
-        !expanded && bullets.length > 0 ? "px-4 pt-4 pb-0" : "p-4"
-      } ${
+      className={`relative overflow-hidden px-4 pt-4 ${
+        bullets.length === 0 ? "pb-4" : "pb-0"
+      } transition-colors duration-200 [contain:layout_style_paint] ${
         bullets.length > 0 ? "cursor-pointer select-none hover:border-primary/40" : ""
-      } ${!expanded && bullets.length > 0 ? "shadow-[inset_0_-10px_16px_-14px_rgba(0,0,0,0.2)]" : ""}`}
+      }`}
     >
       <style jsx>{`
-        @keyframes markBriefingWordIn {
+        @keyframes markBriefingFadeIn {
           from {
             opacity: 0;
             transform: translateY(4px);
@@ -108,50 +94,59 @@ export function AiBriefingCard({ title, overview, loading = false }: AiBriefingC
             <span>{title}</span>
           </div>
           {overview?.headline && (
-            <p className="text-sm font-semibold text-ink leading-snug">
-              <StreamedWords text={overview.headline} startWordIndex={0} stepSec={0.032} />
+            <p
+              className="text-sm font-semibold text-ink leading-snug"
+              style={{
+                animation: "markBriefingFadeIn 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards",
+              }}
+            >
+              {overview.headline}
             </p>
           )}
         </div>
         {bullets.length > 0 && (
           <ChevronDown
-            className={`h-4 w-4 text-ink-muted shrink-0 mt-0.5 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            className={`h-4 w-4 text-ink-muted shrink-0 mt-0.5 transition-transform duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-transform ${
               expanded ? "rotate-180" : "rotate-0"
             }`}
           />
         )}
       </div>
 
-      {/* Bullets always stream immediately inside card; collapsed shows a subtle peek */}
+      {/* Height-animated bullet drawer: smooth 60fps with fixed outer padding (no layout thrash) */}
       {bullets.length > 0 && (
         <div
-          className={`overflow-hidden transition-[max-height] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-            expanded ? "max-h-[420px]" : "max-h-[42px]"
-          }`}
+          className="overflow-hidden transition-[height] duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[height]"
+          style={{ height: expanded ? `${contentHeight}px` : `${COLLAPSED_HEIGHT_PX}px` }}
         >
-          <ul className="text-xs text-ink-secondary space-y-1.5 list-disc pl-4 border-t border-hairline mt-2.5 pt-2.5">
+          <ul
+            ref={innerRef}
+            className="text-xs text-ink-secondary space-y-1.5 list-disc pl-4 border-t border-hairline mt-2.5 pt-2.5 pb-4"
+          >
             {bullets.map((b, i) => (
-              <li key={i}>
-                <StreamedWords
-                  text={b}
-                  startWordIndex={(overview?.headline ? overview.headline.split(/\s+/).filter(Boolean).length : 0) + bulletOffsets[i]}
-                  stepSec={0.028}
-                />
+              <li
+                key={i}
+                style={{
+                  animation: "markBriefingFadeIn 0.28s cubic-bezier(0.16, 1, 0.3, 1) both",
+                  animationDelay: `${Math.min(i * 0.05, 0.2)}s`,
+                }}
+              >
+                {b}
               </li>
             ))}
           </ul>
         </div>
       )}
 
-      {/* Subtle, low-opacity bottom fade when collapsed */}
+      {/* Subtle bottom fade when collapsed */}
       {bullets.length > 0 && (
         <div
           aria-hidden="true"
-          className={`pointer-events-none absolute inset-x-0 bottom-0 h-6 bg-gradient-to-t from-black/10 dark:from-black/20 to-transparent transition-opacity duration-300 ${
+          className={`pointer-events-none absolute inset-x-0 bottom-0 h-7 bg-gradient-to-t from-surface/95 via-surface/50 to-transparent transition-opacity duration-200 ${
             expanded ? "opacity-0" : "opacity-100"
           }`}
         />
       )}
     </FeatureCard>
   );
-}
+});

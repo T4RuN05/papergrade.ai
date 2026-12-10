@@ -14,62 +14,9 @@ import { LiquidGlass } from "@/components/ui/liquid-glass";
 import { Skeleton } from "@/components/ui";
 import ArtifactRenderer from "@/components/chat/artifacts/ArtifactRenderer";
 import VoiceMicButton, { type VoiceMicHandle } from "@/components/chat/VoiceMicButton";
+import { RichMarkdown } from "@/components/chat/ChatMarkdown";
 import { isArtifact, type Artifact } from "@/components/chat/artifacts/types";
 import type { MarkReportPreset } from "@/components/ReportIssueModal";
-import "katex/dist/katex.min.css";
-
-const RichMarkdown = dynamic(
-  async () => {
-    const [{ default: ReactMarkdown }, { default: remarkGfm }, { default: remarkMath }, { default: rehypeKatex }] =
-      await Promise.all([
-        import("react-markdown"),
-        import("remark-gfm"),
-        import("remark-math"),
-        import("rehype-katex"),
-      ]);
-    return function MarkdownRenderer({
-      text,
-      onNavigate,
-    }: {
-      text: string;
-      onNavigate?: (href: string) => void;
-    }) {
-      return (
-        <div className="max-w-none text-ink-secondary [&_p]:my-1 [&_ul]:my-1 [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:my-1 [&_ol]:list-decimal [&_ol]:pl-4 [&_li]:my-0.5 [&_li]:pl-0.5 [&_li]:marker:text-ink-faint [&_code]:text-[11px]">
-          <ReactMarkdown
-            remarkPlugins={[remarkGfm, remarkMath]}
-            rehypePlugins={[rehypeKatex]}
-            components={{
-              a: ({ href, children }) => {
-                const isInternal = Boolean(href && href.startsWith("/"));
-                if (isInternal && href && onNavigate) {
-                  return (
-                    <button
-                      type="button"
-                      onClick={() => onNavigate(href)}
-                      className="inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 rounded-md bg-primary/10 text-primary hover:bg-primary/20 font-medium text-[11px] transition-colors"
-                    >
-                      {children}
-                    </button>
-                  );
-                }
-                return (
-                  <a href={href} target="_blank" rel="noreferrer" className="text-primary underline">
-                    {children}
-                  </a>
-                );
-              },
-            }}
-          >
-            {text}
-          </ReactMarkdown>
-        </div>
-      );
-    };
-  },
-  { ssr: false }
-);
-
 interface ChatMsg {
   id: string;
   sender: "USER" | "ASSISTANT";
@@ -410,9 +357,8 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
     const el = listRef.current;
     if (!el) return;
 
-    // After the user sends, lift their turn toward the top of the viewport so
-    // the answer is not squeezed into the last sliver of space. The scroll
-    // clamps at the end, so short chats stay put.
+    // After the user sends, lift their turn smoothly to the top of the viewport so
+    // the full-screen reserved whitespace below it holds the incoming response.
     if (pendingRevealRef.current) {
       pendingRevealRef.current = false;
       const reveal = () => {
@@ -421,37 +367,28 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
         const turns = node.querySelectorAll<HTMLElement>("[data-user-turn='true']");
         const last = turns[turns.length - 1];
         if (!last) return;
-        const max = node.scrollHeight - node.clientHeight;
+        const max = Math.max(0, node.scrollHeight - node.clientHeight);
         const offset = last.getBoundingClientRect().top - node.getBoundingClientRect().top;
-        const target = Math.min(node.scrollTop + offset - 10, max);
-        // The reveal scrolls away from the bottom on purpose; keep the scroll
-        // handler from treating it as the user opting out of stream-following.
+        const target = Math.min(Math.max(0, node.scrollTop + offset - 12), max);
         programmaticScrollUntilRef.current = Date.now() + 900;
-        node.scrollTo({ top: Math.max(0, target), behavior: "smooth" });
+        node.scrollTo({ top: target, behavior: "smooth" });
       };
       const raf = requestAnimationFrame(reveal);
-      const t = setTimeout(reveal, 120);
+      const t = setTimeout(reveal, 90);
       return () => {
         cancelAnimationFrame(raf);
         clearTimeout(t);
       };
     }
 
-    const isNearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
-    const shouldFollow = sending ? followStreamRef.current : isNearBottom;
-    if (!shouldFollow) return;
+    if (!sending || !followStreamRef.current) return;
     const scrollToBottom = () => {
       if (listRef.current) {
         listRef.current.scrollTop = listRef.current.scrollHeight;
       }
     };
-    scrollToBottom();
     const raf = requestAnimationFrame(scrollToBottom);
-    const t = setTimeout(scrollToBottom, 120);
-    return () => {
-      cancelAnimationFrame(raf);
-      clearTimeout(t);
-    };
+    return () => cancelAnimationFrame(raf);
   }, [messages, sending, open, showHistory, vvRect]);
 
   const handleNavigate = useCallback(
@@ -545,7 +482,7 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
     micRef.current?.stop();
     setInput("");
     pendingRevealRef.current = true;
-    followStreamRef.current = true;
+    followStreamRef.current = false;
     const assistantId = `a_${Date.now()}`;
     const userId = `u_${Date.now()}`;
     setMessages((prev) => [
@@ -830,9 +767,20 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
                       WebkitMaskImage:
                         "linear-gradient(to bottom, transparent 0px, #000 12px, #000 calc(100% - 108px), transparent 100%)",
                     }}>
-                    {messages
-                      .filter((m) => m.text !== "" || m.sender === "USER" || (m.artifacts?.length ?? 0) > 0)
-                      .map((m) => (
+                    {(() => {
+                      const visibleMsgs = messages.filter(
+                        (m) => m.text !== "" || m.sender === "USER" || (m.artifacts?.length ?? 0) > 0
+                      );
+                      let lastUserIdx = -1;
+                      for (let i = visibleMsgs.length - 1; i >= 0; i--) {
+                        if (visibleMsgs[i].sender === "USER") {
+                          lastUserIdx = i;
+                          break;
+                        }
+                      }
+                      const earlier = lastUserIdx > 0 ? visibleMsgs.slice(0, lastUserIdx) : [];
+                      const activeTurn = lastUserIdx >= 0 ? visibleMsgs.slice(lastUserIdx) : visibleMsgs;
+                      const renderBubble = (m: ChatMsg) => (
                         <ChatMessageBubble
                           key={m.id}
                           msg={m}
@@ -840,23 +788,39 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
                           onNavigate={handleNavigate}
                           onReport={canReportAnswer ? handleReportMessage : undefined}
                         />
-                      ))}
-                    {isWaitingForFirstToken && (
-                      <div className="flex items-center gap-2 text-xs px-1">
-                        <span className="h-2 w-2 rounded-full bg-primary animate-pulse shrink-0" />
-                        <span
-                          className="font-medium bg-clip-text text-transparent"
-                          style={{
-                            backgroundImage:
-                              "linear-gradient(90deg, rgba(140,140,150,0.65) 0%, rgba(140,140,150,0.65) 35%, #2383E2 50%, rgba(140,140,150,0.65) 65%, rgba(140,140,150,0.65) 100%)",
-                            backgroundSize: "200% 100%",
-                            animation: "markThinkingShimmer 2.4s linear infinite",
-                          }}
-                        >
-                          Thinking…
-                        </span>
-                      </div>
-                    )}
+                      );
+                      return (
+                        <>
+                          {earlier.map(renderBubble)}
+                          <div
+                            className="space-y-3"
+                            style={
+                              lastUserIdx >= 0
+                                ? { minHeight: "calc(100% - 28px)" }
+                                : undefined
+                            }
+                          >
+                            {activeTurn.map(renderBubble)}
+                            {isWaitingForFirstToken && (
+                              <div className="flex items-center gap-2 text-xs px-1">
+                                <span className="h-2 w-2 rounded-full bg-primary animate-pulse shrink-0" />
+                                <span
+                                  className="font-medium bg-clip-text text-transparent"
+                                  style={{
+                                    backgroundImage:
+                                      "linear-gradient(90deg, rgba(140,140,150,0.65) 0%, rgba(140,140,150,0.65) 35%, #2383E2 50%, rgba(140,140,150,0.65) 65%, rgba(140,140,150,0.65) 100%)",
+                                    backgroundSize: "200% 100%",
+                                    animation: "markThinkingShimmer 2.4s linear infinite",
+                                  }}
+                                >
+                                  Thinking…
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        </>
+                      );
+                    })()}
                   </div>
 
                   {/* Gemini-style composer floats over the message list */}

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState, useMemo } from "react";
+import dynamic from "next/dynamic";
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus, KeyRound, Layers, Users, CheckCircle2 } from "lucide-react";
 import { api, getAuthToken } from "@/lib/api";
@@ -21,13 +22,15 @@ import {
 // Extracted Microcomponents
 import { BatchSidebarList } from "@/components/batches/BatchSidebarList";
 import { BatchRosterTable } from "@/components/batches/BatchRosterTable";
-import { BatchCreateModal } from "@/components/batches/modals/BatchCreateModal";
-import { BatchEditModal, type EditableBatch } from "@/components/batches/modals/BatchEditModal";
-import { StudentAddModal } from "@/components/batches/modals/StudentAddModal";
-import { RosterCsvImportModal } from "@/components/batches/modals/RosterCsvImportModal";
-import { ParentPhoneModal } from "@/components/batches/modals/ParentPhoneModal";
-import { ParentPhoneImportModal } from "@/components/batches/modals/ParentPhoneImportModal";
-import { PasswordResetRequestsModal } from "@/components/batches/modals/PasswordResetRequestsModal";
+import type { EditableBatch } from "@/components/batches/modals/BatchEditModal";
+
+const BatchCreateModal = dynamic(() => import("@/components/batches/modals/BatchCreateModal").then((m) => m.BatchCreateModal), { ssr: false });
+const BatchEditModal = dynamic(() => import("@/components/batches/modals/BatchEditModal").then((m) => m.BatchEditModal), { ssr: false });
+const StudentAddModal = dynamic(() => import("@/components/batches/modals/StudentAddModal").then((m) => m.StudentAddModal), { ssr: false });
+const RosterCsvImportModal = dynamic(() => import("@/components/batches/modals/RosterCsvImportModal").then((m) => m.RosterCsvImportModal), { ssr: false });
+const ParentPhoneModal = dynamic(() => import("@/components/batches/modals/ParentPhoneModal").then((m) => m.ParentPhoneModal), { ssr: false });
+const ParentPhoneImportModal = dynamic(() => import("@/components/batches/modals/ParentPhoneImportModal").then((m) => m.ParentPhoneImportModal), { ssr: false });
+const PasswordResetRequestsModal = dynamic(() => import("@/components/batches/modals/PasswordResetRequestsModal").then((m) => m.PasswordResetRequestsModal), { ssr: false });
 
 export default function BranchBatchesPage() {
   const queryClient = useQueryClient();
@@ -566,62 +569,76 @@ export default function BranchBatchesPage() {
         </div>
       </section>
 
-      {/* Extracted Modular Modals */}
-      <BatchCreateModal
-        isOpen={createBatchOpen}
-        onClose={() => setCreateBatchOpen(false)}
-        onSubmit={handleCreateBatch}
-        isSubmitting={isSubmittingBatch}
-      />
+      {/* Extracted Modular Modals (lazy-loaded on demand) */}
+      {createBatchOpen && (
+        <BatchCreateModal
+          isOpen={createBatchOpen}
+          onClose={() => setCreateBatchOpen(false)}
+          onSubmit={handleCreateBatch}
+          isSubmitting={isSubmittingBatch}
+        />
+      )}
 
-      <StudentAddModal
-        isOpen={addStudentOpen}
-        onClose={() => setAddStudentOpen(false)}
-        batchName={selectedBatch?.name}
-        branchCode={selectedBranch?.code}
-        onSubmit={handleAddStudent}
-        isSubmitting={isSubmittingStudent}
-      />
+      {addStudentOpen && (
+        <StudentAddModal
+          isOpen={addStudentOpen}
+          onClose={() => setAddStudentOpen(false)}
+          batchName={selectedBatch?.name}
+          branchCode={selectedBranch?.code}
+          onSubmit={handleAddStudent}
+          isSubmitting={isSubmittingStudent}
+        />
+      )}
 
-      <RosterCsvImportModal
-        isOpen={importRosterOpen}
-        onClose={() => setImportRosterOpen(false)}
-        batchName={selectedBatch?.name}
-        onSubmit={handleImportRoster}
-      />
+      {importRosterOpen && (
+        <RosterCsvImportModal
+          isOpen={importRosterOpen}
+          onClose={() => setImportRosterOpen(false)}
+          batchName={selectedBatch?.name}
+          onSubmit={handleImportRoster}
+        />
+      )}
 
-      <BatchEditModal
-        isOpen={Boolean(editingBatch)}
-        batch={editingBatch}
-        onClose={() => setEditingBatch(null)}
-        onSave={handleUpdateBatch}
-        onDelete={handleDeleteBatch}
-      />
+      {Boolean(editingBatch) && (
+        <BatchEditModal
+          isOpen={Boolean(editingBatch)}
+          batch={editingBatch}
+          onClose={() => setEditingBatch(null)}
+          onSave={handleUpdateBatch}
+          onDelete={handleDeleteBatch}
+        />
+      )}
 
-      <ParentPhoneModal
-        isOpen={Boolean(parentPhoneStudent)}
-        onClose={() => setParentPhoneStudent(null)}
-        student={parentPhoneStudent}
-        onSubmit={handleSaveParentPhone}
-        onDeleteStudent={handleDeleteStudent}
-      />
+      {Boolean(parentPhoneStudent) && (
+        <ParentPhoneModal
+          isOpen={Boolean(parentPhoneStudent)}
+          onClose={() => setParentPhoneStudent(null)}
+          student={parentPhoneStudent}
+          onSubmit={handleSaveParentPhone}
+          onDeleteStudent={handleDeleteStudent}
+        />
+      )}
 
-      <ParentPhoneImportModal
-        isOpen={parentPhonesOpen}
-        onClose={() => setParentPhonesOpen(false)}
-        batchName={selectedBatch?.name}
-        onSubmit={handleImportParentPhones}
-      />
+      {parentPhonesOpen && (
+        <ParentPhoneImportModal
+          isOpen={parentPhonesOpen}
+          onClose={() => setParentPhonesOpen(false)}
+          batchName={selectedBatch?.name}
+          onSubmit={handleImportParentPhones}
+        />
+      )}
 
-      <PasswordResetRequestsModal
-        isOpen={resetModalOpen}
-        onClose={() => setResetModalOpen(false)}
-        branchName={selectedBranch?.name}
-        resets={passwordResets}
-        actionLoadingId={actionLoadingId}
-        onApprove={handleApproveReset}
-        onReject={handleRejectReset}
-      />
+      {resetModalOpen && (
+        <PasswordResetRequestsModal
+          isOpen={resetModalOpen}
+          onClose={() => setResetModalOpen(false)}
+          branchName={selectedBranch?.name}
+          resets={passwordResets}
+          actionLoadingId={actionLoadingId}
+          onApprove={handleApproveReset}
+          onReject={handleRejectReset}
+        />
+      )}
     </div>
   );
 }

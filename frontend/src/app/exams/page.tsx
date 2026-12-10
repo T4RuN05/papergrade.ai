@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState, useCallback, useMemo } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Plus,
@@ -36,7 +37,10 @@ import {
   RefetchProgressLine,
   Skeleton,
 } from "@/components/ui";
-import { ExamSubmissionWindowModal } from "@/components/exams/modals/ExamSubmissionWindowModal";
+const ExamSubmissionWindowModal = dynamic(
+  () => import("@/components/exams/modals/ExamSubmissionWindowModal").then((m) => m.ExamSubmissionWindowModal),
+  { ssr: false }
+);
 
 function ExamWindowCountdownLabel({
   win,
@@ -876,19 +880,21 @@ export default function ExamsPage() {
       )}
 
       {/* CANONICAL UNIFIED MODAL: Open / Reopen Submission Window */}
-      <ExamSubmissionWindowModal
-        isOpen={reopenModalOpen && Boolean(targetExamForReopen)}
-        onClose={() => {
-          if (!isSubmittingWindow) {
-            setReopenModalOpen(false);
-            setTargetExamForReopen(null);
-          }
-        }}
-        examTitle={targetExamForReopen?.title}
-        hasPriorWindow={Boolean(targetExamForReopen && windowsMap[targetExamForReopen.id]?.has_window)}
-        onSubmit={handleOpenWindowSubmit}
-        isStarting={isSubmittingWindow}
-      />
+      {reopenModalOpen && Boolean(targetExamForReopen) && (
+        <ExamSubmissionWindowModal
+          isOpen={reopenModalOpen && Boolean(targetExamForReopen)}
+          onClose={() => {
+            if (!isSubmittingWindow) {
+              setReopenModalOpen(false);
+              setTargetExamForReopen(null);
+            }
+          }}
+          examTitle={targetExamForReopen?.title}
+          hasPriorWindow={Boolean(targetExamForReopen && windowsMap[targetExamForReopen.id]?.has_window)}
+          onSubmit={handleOpenWindowSubmit}
+          isStarting={isSubmittingWindow}
+        />
+      )}
 
       {/* MODAL: Delete Exam Permanently */}
       <ModalCard

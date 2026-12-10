@@ -23,6 +23,7 @@ import { useBreadcrumbs } from "@/lib/BreadcrumbContext";
 import { useToast } from "@/lib/ToastContext";
 import { useTechnicalReports } from "@/lib/queries";
 import { queryKeys } from "@/lib/queryKeys";
+import { RichMarkdown } from "@/components/chat/ChatMarkdown";
 import {
   Skeleton,
   AppleSelect,
@@ -570,13 +571,17 @@ export default function AdminReportsPage() {
                                 {m.sender === "USER" ? "User question" : "Assistant answer"}
                               </span>
                               <div
-                                className={`text-xs leading-relaxed whitespace-pre-wrap break-words rounded-md p-2 border ${
+                                className={`text-xs leading-relaxed break-words rounded-md p-2 border ${
                                   m.sender === "USER"
-                                    ? "bg-canvas-soft border-hairline text-ink"
+                                    ? "whitespace-pre-wrap bg-canvas-soft border-hairline text-ink"
                                     : "bg-primary/5 border-primary/15 text-ink-secondary"
                                 }`}
                               >
-                                {m.content}
+                                {m.sender === "ASSISTANT" ? (
+                                  <RichMarkdown text={String(m.content || "")} />
+                                ) : (
+                                  m.content
+                                )}
                               </div>
                             </div>
                           ))}

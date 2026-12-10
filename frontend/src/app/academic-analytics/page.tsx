@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import dynamic from "next/dynamic";
 import { AlertTriangle, Building2, Users } from "lucide-react";
 import { useTenant } from "@/lib/TenantContext";
 import {
@@ -10,8 +11,12 @@ import {
   useExecutiveAnalytics,
 } from "@/lib/queries";
 import { AnimatedNumber, FeatureCard, NumberFlowGroup, Skeleton } from "@/components/ui";
-import { ScoreBandsBarChart } from "@/components/analytics/RechartsAnalytics";
 import { AiBriefingCard } from "@/components/analytics/AiBriefingCard";
+
+const ScoreBandsBarChart = dynamic(
+  () => import("@/components/analytics/RechartsAnalytics").then((m) => m.ScoreBandsBarChart),
+  { ssr: false, loading: () => <Skeleton className="h-[220px] w-full rounded-md" /> }
+);
 
 export default function StaffAnalyticsPage() {
   const { selectedBranch, isInstituteDirector, isRootAdmin } = useTenant();

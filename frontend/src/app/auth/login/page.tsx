@@ -24,6 +24,7 @@ import { api, getAuthToken, getStoredUser, setAuthToken, setStoredUser } from "@
 import { FormInput, Skeleton } from "@/components/ui";
 import { useToast, queueToast } from "@/lib/ToastContext";
 import { useTenant } from "@/lib/TenantContext";
+import { getRoleHomePath } from "@/lib/roleHome";
 import { startNavigationProgress } from "@/components/NavigationProgressBar";
 
 type AuthViewMode = "LOGIN" | "FORGOT_REQUEST" | "VERIFY_OTP" | "AWAITING_APPROVAL" | "RESET_PASSWORD";
@@ -37,8 +38,9 @@ function resolvePostLoginDest(
   redirectParam: string | null,
   fallback = "/overview"
 ): string {
+  const roleDefault = role ? getRoleHomePath(role) : fallback;
   const valid = Boolean(redirectParam && !redirectParam.startsWith("/auth"));
-  if (!valid || !redirectParam) return fallback;
+  if (!valid || !redirectParam) return roleDefault;
 
   if (role === "STUDENT") {
     return redirectParam.startsWith("/student") ||
@@ -65,7 +67,7 @@ function resolvePostLoginDest(
       ? redirectParam
       : "/branch/batches";
   }
-  return !redirectParam.startsWith("/student") ? redirectParam : fallback;
+  return !redirectParam.startsWith("/student") ? redirectParam : roleDefault;
 }
 
 function LoginForm() {

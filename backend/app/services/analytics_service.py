@@ -559,6 +559,8 @@ def get_student_autopsy_items(
             ex_obj = exams.get(sub_obj.exam_id) if sub_obj else None
             items.append({
                 "submission_id": a.submission_id,
+                "answer_id": a.id,
+                "page_number": a.page_number,
                 "exam_title": ex_obj.title if ex_obj else "Exam",
                 "subject": ex_obj.subject if ex_obj else "",
                 "question_number": str(getattr(a, "question_id", None) or getattr(a, "question_number", "") or ""),
@@ -588,6 +590,8 @@ def get_student_autopsy_items(
                 ex_obj = exams.get(sub_obj.exam_id) if sub_obj else None
                 items.append({
                     "submission_id": ans_obj.submission_id if ans_obj else None,
+                    "answer_id": ans_obj.id if ans_obj else None,
+                    "page_number": ans_obj.page_number if ans_obj else None,
                     "exam_title": ex_obj.title if ex_obj else "Exam",
                     "subject": ex_obj.subject if ex_obj else "",
                     "question_number": str(getattr(ans_obj, "question_id", None) or getattr(ans_obj, "question_number", "") or "") if ans_obj else "",

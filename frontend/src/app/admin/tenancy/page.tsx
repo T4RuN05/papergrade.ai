@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState, useMemo } from "react";
+import dynamic from "next/dynamic";
 import { Plus, Building2, KeyRound, AlertTriangle, MapPin, ShieldCheck, Users } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
@@ -18,17 +19,18 @@ import {
 import { useTenant } from "@/lib/TenantContext";
 import { useToast } from "@/lib/ToastContext";
 import { InstituteCard } from "@/components/tenancy/InstituteCard";
-import { CreateInstituteModal } from "@/components/tenancy/modals/CreateInstituteModal";
-import { CreateBranchModal } from "@/components/tenancy/modals/CreateBranchModal";
-import { EditBranchModal } from "@/components/tenancy/modals/EditBranchModal";
-import { DeleteBranchModal } from "@/components/tenancy/modals/DeleteBranchModal";
-import { AppointDirectorModal } from "@/components/tenancy/modals/AppointDirectorModal";
-import { ProvisionManagerModal } from "@/components/tenancy/modals/ProvisionManagerModal";
-import { AddCurriculumSubjectModal } from "@/components/tenancy/modals/AddCurriculumSubjectModal";
-import { EditManagerModal } from "@/components/tenancy/modals/EditManagerModal";
-import { DeleteManagerModal } from "@/components/tenancy/modals/DeleteManagerModal";
-import { CascadeDeleteInstituteModal } from "@/components/tenancy/modals/CascadeDeleteInstituteModal";
-import { StaffPasswordResetsModal } from "@/components/tenancy/modals/StaffPasswordResetsModal";
+
+const CreateInstituteModal = dynamic(() => import("@/components/tenancy/modals/CreateInstituteModal").then((m) => m.CreateInstituteModal), { ssr: false });
+const CreateBranchModal = dynamic(() => import("@/components/tenancy/modals/CreateBranchModal").then((m) => m.CreateBranchModal), { ssr: false });
+const EditBranchModal = dynamic(() => import("@/components/tenancy/modals/EditBranchModal").then((m) => m.EditBranchModal), { ssr: false });
+const DeleteBranchModal = dynamic(() => import("@/components/tenancy/modals/DeleteBranchModal").then((m) => m.DeleteBranchModal), { ssr: false });
+const AppointDirectorModal = dynamic(() => import("@/components/tenancy/modals/AppointDirectorModal").then((m) => m.AppointDirectorModal), { ssr: false });
+const ProvisionManagerModal = dynamic(() => import("@/components/tenancy/modals/ProvisionManagerModal").then((m) => m.ProvisionManagerModal), { ssr: false });
+const AddCurriculumSubjectModal = dynamic(() => import("@/components/tenancy/modals/AddCurriculumSubjectModal").then((m) => m.AddCurriculumSubjectModal), { ssr: false });
+const EditManagerModal = dynamic(() => import("@/components/tenancy/modals/EditManagerModal").then((m) => m.EditManagerModal), { ssr: false });
+const DeleteManagerModal = dynamic(() => import("@/components/tenancy/modals/DeleteManagerModal").then((m) => m.DeleteManagerModal), { ssr: false });
+const CascadeDeleteInstituteModal = dynamic(() => import("@/components/tenancy/modals/CascadeDeleteInstituteModal").then((m) => m.CascadeDeleteInstituteModal), { ssr: false });
+const StaffPasswordResetsModal = dynamic(() => import("@/components/tenancy/modals/StaffPasswordResetsModal").then((m) => m.StaffPasswordResetsModal), { ssr: false });
 
 export default function TenancyManagementPage() {
   const router = useRouter();
@@ -630,125 +632,147 @@ export default function TenancyManagementPage() {
         )}
       </section>
 
-      {/* Extracted Modular Modals */}
-      <CreateInstituteModal
-        isOpen={isInstModalOpen}
-        onClose={() => setIsInstModalOpen(false)}
-        onSubmit={handleCreateInstitute}
-        isSubmitting={isSubmitting}
-        error={actionError}
-      />
+      {/* Extracted Modular Modals (lazy-loaded on demand) */}
+      {isInstModalOpen && (
+        <CreateInstituteModal
+          isOpen={isInstModalOpen}
+          onClose={() => setIsInstModalOpen(false)}
+          onSubmit={handleCreateInstitute}
+          isSubmitting={isSubmitting}
+          error={actionError}
+        />
+      )}
 
-      <CreateBranchModal
-        isOpen={isBranchModalOpen}
-        onClose={() => setIsBranchModalOpen(false)}
-        onSubmit={handleCreateBranch}
-        isSubmitting={isSubmitting}
-        error={actionError}
-      />
+      {isBranchModalOpen && (
+        <CreateBranchModal
+          isOpen={isBranchModalOpen}
+          onClose={() => setIsBranchModalOpen(false)}
+          onSubmit={handleCreateBranch}
+          isSubmitting={isSubmitting}
+          error={actionError}
+        />
+      )}
 
-      <EditBranchModal
-        isOpen={isEditBranchModalOpen}
-        branch={editingBranch}
-        onClose={() => {
-          setIsEditBranchModalOpen(false);
-          setEditingBranch(null);
-        }}
-        onSubmit={handleUpdateBranch}
-        onDelete={(br) => {
-          setActionError(null);
-          setBranchToDelete(br);
-          setIsDeleteBranchModalOpen(true);
-        }}
-        isSubmitting={isSubmitting}
-        error={actionError}
-      />
+      {isEditBranchModalOpen && (
+        <EditBranchModal
+          isOpen={isEditBranchModalOpen}
+          branch={editingBranch}
+          onClose={() => {
+            setIsEditBranchModalOpen(false);
+            setEditingBranch(null);
+          }}
+          onSubmit={handleUpdateBranch}
+          onDelete={(br) => {
+            setActionError(null);
+            setBranchToDelete(br);
+            setIsDeleteBranchModalOpen(true);
+          }}
+          isSubmitting={isSubmitting}
+          error={actionError}
+        />
+      )}
 
-      <DeleteBranchModal
-        isOpen={isDeleteBranchModalOpen}
-        branch={branchToDelete}
-        onClose={() => {
-          setIsDeleteBranchModalOpen(false);
-          setBranchToDelete(null);
-        }}
-        onConfirmDelete={handleDeleteBranch}
-        isDeleting={isDeletingBranch}
-        error={actionError}
-      />
+      {isDeleteBranchModalOpen && (
+        <DeleteBranchModal
+          isOpen={isDeleteBranchModalOpen}
+          branch={branchToDelete}
+          onClose={() => {
+            setIsDeleteBranchModalOpen(false);
+            setBranchToDelete(null);
+          }}
+          onConfirmDelete={handleDeleteBranch}
+          isDeleting={isDeletingBranch}
+          error={actionError}
+        />
+      )}
 
-      <AppointDirectorModal
-        isOpen={isDirectorModalOpen}
-        onClose={() => setIsDirectorModalOpen(false)}
-        onSubmit={handleAppointDirector}
-        isSubmitting={isSubmitting}
-        error={actionError}
-      />
+      {isDirectorModalOpen && (
+        <AppointDirectorModal
+          isOpen={isDirectorModalOpen}
+          onClose={() => setIsDirectorModalOpen(false)}
+          onSubmit={handleAppointDirector}
+          isSubmitting={isSubmitting}
+          error={actionError}
+        />
+      )}
 
-      <ProvisionManagerModal
-        isOpen={isManagerModalOpen}
-        onClose={() => setIsManagerModalOpen(false)}
-        onSubmit={handleAssignManager}
-        isSubmitting={isSubmitting}
-        error={actionError}
-      />
+      {isManagerModalOpen && (
+        <ProvisionManagerModal
+          isOpen={isManagerModalOpen}
+          onClose={() => setIsManagerModalOpen(false)}
+          onSubmit={handleAssignManager}
+          isSubmitting={isSubmitting}
+          error={actionError}
+        />
+      )}
 
-      <AddCurriculumSubjectModal
-        isOpen={isSubjectModalOpen}
-        onClose={() => setIsSubjectModalOpen(false)}
-        onSubmit={handleAddSubject}
-        isSubmitting={isSubmitting}
-        error={actionError}
-      />
+      {isSubjectModalOpen && (
+        <AddCurriculumSubjectModal
+          isOpen={isSubjectModalOpen}
+          onClose={() => setIsSubjectModalOpen(false)}
+          onSubmit={handleAddSubject}
+          isSubmitting={isSubmitting}
+          error={actionError}
+        />
+      )}
 
-      <EditManagerModal
-        isOpen={isEditMgrModalOpen}
-        manager={editingMgr}
-        branches={branches}
-        institutes={institutes}
-        onClose={() => {
-          setIsEditMgrModalOpen(false);
-          setEditingMgr(null);
-        }}
-        onSubmit={handleUpdateManager}
-        onDelete={(m) => {
-          setMgrToDelete(m);
-          setIsDeleteMgrModalOpen(true);
-        }}
-        isSubmitting={isSubmitting}
-        error={actionError}
-      />
+      {isEditMgrModalOpen && (
+        <EditManagerModal
+          isOpen={isEditMgrModalOpen}
+          manager={editingMgr}
+          branches={branches}
+          institutes={institutes}
+          onClose={() => {
+            setIsEditMgrModalOpen(false);
+            setEditingMgr(null);
+          }}
+          onSubmit={handleUpdateManager}
+          onDelete={(m) => {
+            setMgrToDelete(m);
+            setIsDeleteMgrModalOpen(true);
+          }}
+          isSubmitting={isSubmitting}
+          error={actionError}
+        />
+      )}
 
-      <DeleteManagerModal
-        isOpen={isDeleteMgrModalOpen}
-        manager={mgrToDelete}
-        onClose={() => {
-          setIsDeleteMgrModalOpen(false);
-          setMgrToDelete(null);
-        }}
-        onConfirmDelete={handleDeleteManager}
-        isDeleting={isDeletingMgr}
-      />
+      {isDeleteMgrModalOpen && (
+        <DeleteManagerModal
+          isOpen={isDeleteMgrModalOpen}
+          manager={mgrToDelete}
+          onClose={() => {
+            setIsDeleteMgrModalOpen(false);
+            setMgrToDelete(null);
+          }}
+          onConfirmDelete={handleDeleteManager}
+          isDeleting={isDeletingMgr}
+        />
+      )}
 
-      <CascadeDeleteInstituteModal
-        isOpen={isDeleteInstModalOpen}
-        institute={instToDelete}
-        onClose={() => {
-          setIsDeleteInstModalOpen(false);
-          setInstToDelete(null);
-        }}
-        onConfirmDelete={handleDeleteInstitute}
-        isDeleting={isDeletingInst}
-        error={actionError}
-      />
+      {isDeleteInstModalOpen && (
+        <CascadeDeleteInstituteModal
+          isOpen={isDeleteInstModalOpen}
+          institute={instToDelete}
+          onClose={() => {
+            setIsDeleteInstModalOpen(false);
+            setInstToDelete(null);
+          }}
+          onConfirmDelete={handleDeleteInstitute}
+          isDeleting={isDeletingInst}
+          error={actionError}
+        />
+      )}
 
-      <StaffPasswordResetsModal
-        isOpen={isStaffResetsModalOpen}
-        onClose={() => setIsStaffResetsModalOpen(false)}
-        resets={staffResets}
-        actingResetId={actingResetId}
-        onApprove={handleApproveStaffReset}
-        onReject={handleRejectStaffReset}
-      />
+      {isStaffResetsModalOpen && (
+        <StaffPasswordResetsModal
+          isOpen={isStaffResetsModalOpen}
+          onClose={() => setIsStaffResetsModalOpen(false)}
+          resets={staffResets}
+          actingResetId={actingResetId}
+          onApprove={handleApproveStaffReset}
+          onReject={handleRejectStaffReset}
+        />
+      )}
     </div>
   );
 }

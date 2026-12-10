@@ -19,6 +19,8 @@ export interface AutopsyBucketRow {
 
 interface AutopsyDetailItem {
   submission_id?: string | null;
+  answer_id?: string | null;
+  page_number?: number | null;
   exam_title: string;
   subject?: string;
   question_number?: string;
@@ -237,18 +239,25 @@ export const LostMarksAutopsyCard = React.memo(function LostMarksAutopsyCard({
                       <div className="text-[11px] text-ink-secondary leading-relaxed break-words">
                         <MathText text={String(item.reason || "")} />
                       </div>
-                      {item.submission_id && (
-                        <div className="pt-0.5 flex justify-end">
-                          <Link
-                            href={`${submissionPrefix}/${item.submission_id}`}
-                            onClick={() => setActiveBucket(null)}
-                            className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
-                          >
-                            <span>View Paper</span>
-                            <ArrowUpRight className="h-3 w-3" />
-                          </Link>
-                        </div>
-                      )}
+                      {item.submission_id && (() => {
+                        const qp = new URLSearchParams();
+                        if (item.answer_id) qp.set("answer", item.answer_id);
+                        if (item.question_number) qp.set("q", item.question_number);
+                        if (item.page_number && item.page_number >= 1) qp.set("page", String(item.page_number));
+                        const qs = qp.toString();
+                        return (
+                          <div className="pt-0.5 flex justify-end">
+                            <Link
+                              href={`${submissionPrefix}/${item.submission_id}${qs ? `?${qs}` : ""}`}
+                              onClick={() => setActiveBucket(null)}
+                              className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
+                            >
+                              <span>View Paper</span>
+                              <ArrowUpRight className="h-3 w-3" />
+                            </Link>
+                          </div>
+                        );
+                      })()}
                     </div>
                   ))
                 )}
