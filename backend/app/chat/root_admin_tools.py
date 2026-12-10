@@ -494,6 +494,7 @@ def _tool_inspect_student(args: Dict[str, Any]) -> Dict[str, Any]:
                 "exams_count": raw_a.get("exams_count"),
                 "lost_marks_autopsy": raw_a.get("lost_marks_autopsy"),
                 "top_recovery_opportunities": (raw_a.get("top_recovery_opportunities") or [])[:5],
+                "top_weak_topics": (raw_a.get("top_weak_topics") or [])[:5],
             }
         except Exception as exc:
             logger.debug("root_inspect_student analytics fallback: %s", exc)
@@ -509,6 +510,13 @@ def _tool_inspect_student(args: Dict[str, Any]) -> Dict[str, Any]:
         exams_by_id = {
             e.id: e for e in db.scalars(select(Exam).where(Exam.id.in_(exam_ids))).all()
         } if exam_ids else {}
+        topic_maps_by_exam: Dict[str, Dict[str, Any]] = {}
+        if exam_ids and include_q:
+            from backend.app.db.models import ExamQuestionTopic
+            for qt in db.scalars(
+                select(ExamQuestionTopic).where(ExamQuestionTopic.exam_id.in_(exam_ids))
+            ).all():
+                topic_maps_by_exam.setdefault(qt.exam_id, {})[qt.question_id] = qt
 
         sub_items = []
         for idx, sub in enumerate(subs):
@@ -553,8 +561,11 @@ def _tool_inspect_student(args: Dict[str, Any]) -> Dict[str, Any]:
                         select(CriterionScore).where(CriterionScore.answer_id.in_(ans_ids))
                     ).all():
                         crits_by_ans.setdefault(cs.answer_id, []).append(cs)
-                entry["questions"] = [
-                    {
+                from backend.app.services.topic_tagging_service import lookup_topic_for_answer
+                ex_tmap = topic_maps_by_exam.get(sub.exam_id, {})
+                q_entries = []
+                for a in answers:
+                    q_row: Dict[str, Any] = {
                         "q": a.question_id,
                         "awarded": a.awarded_marks,
                         "max": a.max_marks,
@@ -564,8 +575,16 @@ def _tool_inspect_student(args: Dict[str, Any]) -> Dict[str, Any]:
                             for c in crits_by_ans.get(a.id, [])
                         ],
                     }
-                    for a in answers
-                ]
+                    t_row = lookup_topic_for_answer(ex_tmap, a.question_id, a.subquestion_id)
+                    if t_row:
+                        tb = " · ".join(p for p in (t_row.book_title, t_row.textbook_pages) if p) or None
+                        q_row["topic"] = {
+                            "chapter": t_row.chapter_name,
+                            "subtopic": t_row.subtopic or None,
+                            "textbook": tb,
+                        }
+                    q_entries.append(q_row)
+                entry["questions"] = q_entries
             sub_items.append(entry)
 
         def _chron_key(item: Dict[str, Any]) -> str:

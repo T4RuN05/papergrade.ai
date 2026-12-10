@@ -767,12 +767,14 @@ def _question_payload(
     rubric_questions: Dict[Any, Dict[str, Any]],
     detail_level: str,
     criteria: List[CriterionScore],
+    topic_map: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """One graded question with the wording and the student's transcribed answer.
 
     Marks alone cannot answer "which question was that" or "what did he write".
     """
     from backend.app.services.grading_service import _rubric_question_key
+    from backend.app.services.topic_tagging_service import lookup_topic_for_answer
 
     info = rubric_questions.get(
         _rubric_question_key(answer.question_id, answer.subquestion_id), {}
@@ -800,6 +802,15 @@ def _question_payload(
             if (cs.awarded_marks or 0) < (cs.max_marks or 0)
         ] if detail_level in ("CRITERIA", "FULL") else [],
     }
+    if topic_map:
+        t_row = lookup_topic_for_answer(topic_map, answer.question_id, answer.subquestion_id)
+        if t_row:
+            tb = " · ".join(p for p in (t_row.book_title, t_row.textbook_pages) if p) or None
+            payload["topic"] = {
+                "chapter": t_row.chapter_name,
+                "subtopic": t_row.subtopic or None,
+                "textbook": tb,
+            }
     question_text = str(info.get("question_text") or info.get("title") or "").strip()
     if question_text:
         payload["question_text"] = question_text[:240]
@@ -972,12 +983,15 @@ def _get_student_full_profile(
     # Question wording lives in the approved rubric, not on the answer row: without it
     # "what was Q2.1" was answered from the model's own memory of the syllabus.
     rubric_maps: Dict[str, Dict[Any, Dict[str, Any]]] = {}
+    topic_maps: Dict[str, Dict[str, Any]] = {}
     if sub_ids:
         from backend.app.services.grading_service import _build_rubric_question_map
+        from backend.app.db.models import ExamQuestionTopic
 
+        selected_exam_ids = list({r[0].exam_id for r in selected_subs if r[0].exam_id})
         rubric_rows = db.scalars(
             select(RubricVersion)
-            .where(RubricVersion.exam_id.in_([r[0].exam_id for r in selected_subs]))
+            .where(RubricVersion.exam_id.in_(selected_exam_ids))
             .where(RubricVersion.is_approved == 1)
             .order_by(RubricVersion.exam_id, desc(RubricVersion.version_num))
         ).all()
@@ -991,6 +1005,11 @@ def _get_student_full_profile(
             rubric_maps[rubric.exam_id] = _build_rubric_question_map(
                 data.get("questions") or []
             )
+        if selected_exam_ids:
+            for qt in db.scalars(
+                select(ExamQuestionTopic).where(ExamQuestionTopic.exam_id.in_(selected_exam_ids))
+            ).all():
+                topic_maps.setdefault(qt.exam_id, {})[qt.question_id] = qt
 
     sub_prefix = "/parent/submissions" if role == "PARENT" else "/student/submissions"
     wants_rank = any(w in q_lower for w in ("rank", "standing", "position", "percentile"))
@@ -1011,8 +1030,9 @@ def _get_student_full_profile(
         )
         detail_level = normalize_detail_level(ex_detail_level)
         q_map = rubric_maps.get(sub.exam_id, {})
+        t_map = topic_maps.get(sub.exam_id)
         questions = [
-            _question_payload(a, q_map, detail_level, crit_by_ans.get(a.id, []))
+            _question_payload(a, q_map, detail_level, crit_by_ans.get(a.id, []), topic_map=t_map)
             for a in ans_by_sub.get(sub.id, [])
         ]
         entry: Dict[str, Any] = {

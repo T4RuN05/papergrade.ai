@@ -1596,7 +1596,7 @@ def _collect_cohort_topic_student_rows(
     exam_id: Optional[str] = None,
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, str]], List[str], List[Dict[str, str]]]:
     """Shared deterministic Stage 2 builder yielding per-(topic, student) rows + filter options."""
-    from backend.app.services.topic_tagging_service import lookup_topic_for_answer
+    from backend.app.services.topic_tagging_service import format_question_label, lookup_topic_for_answer
 
     ex_q = select(Exam).where(Exam.is_published == 1)
     if institute_id:
@@ -1709,6 +1709,7 @@ def _collect_cohort_topic_student_rows(
                 "marks_lost": 0.0,
                 "losses": {"concept_gaps": 0.0, "execution_slips": 0.0, "unattempted": 0.0, "presentation": 0.0},
                 "exam_titles": set(),
+                "attempts": [],
             }
             per_stu_topic[key] = rec
 
@@ -1723,6 +1724,35 @@ def _collect_cohort_topic_student_rows(
             aloss = _answer_mistake_losses(a, crit_by_ans)
             for k, v in aloss.items():
                 rec["losses"][k] += v
+            is_miss = int(a.is_missing or 0) == 1
+            dom_attempt = _dominant_bucket(aloss)
+            failed_criteria = [
+                {
+                    "description": (c.description or "").strip()[:140],
+                    "evidence": (getattr(c, "evidence", None) or "").strip()[:160],
+                }
+                for c in (crit_by_ans.get(a.id) or [])
+                if float(c.awarded_marks or 0.0) < float(c.max_marks or 0.0)
+            ][:3]
+            rec["attempts"].append({
+                "submission_id": a.submission_id,
+                "answer_id": a.id,
+                "exam_title": ex_obj.title,
+                "question_id": a.question_id,
+                "question_label": format_question_label(t_row.question_id),
+                "page_number": a.page_number,
+                "awarded_marks": round(awd_m, 1),
+                "max_marks": round(max_m, 1),
+                "lost_marks": round(lost, 1),
+                "is_missing": is_miss,
+                "mistake_type": _MISTAKE_DISPLAY[dom_attempt],
+                "grading_rationale": (
+                    (a.grading_rationale or "").strip()
+                    or ("Unattempted question" if is_miss else "")
+                )[:320],
+                "extracted_text": "" if is_miss else (a.extracted_text or "").strip()[:220],
+                "failed_criteria": failed_criteria,
+            })
 
     return list(per_stu_topic.values()), available_batches, available_subjects, available_exams
 
@@ -1869,6 +1899,7 @@ def get_cohort_topic_students(
             topic_losses[k] += v
         mastery = round((r["awarded_marks"] / r["max_marks"]) * 100.0, 1)
         dom = _dominant_bucket(r["losses"])
+        attempts = sorted(r.get("attempts") or [], key=lambda x: x["lost_marks"], reverse=True)
         matched.append({
             "student_id": r["student_id"],
             "full_name": r["full_name"],
@@ -1881,6 +1912,7 @@ def get_cohort_topic_students(
             "struggling": mastery < 50.0,
             "dominant_mistake": _MISTAKE_DISPLAY[dom],
             "exams": sorted(r["exam_titles"]),
+            "attempts": attempts,
         })
 
     matched.sort(key=lambda x: (x["mastery_pct"], -x["marks_lost"]))

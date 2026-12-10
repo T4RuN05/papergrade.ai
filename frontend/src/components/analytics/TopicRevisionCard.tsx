@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { ArrowUpRight, BookOpen, ChevronRight, Sparkles, X } from "lucide-react";
@@ -79,6 +79,7 @@ export const TopicRevisionCard = React.memo(function TopicRevisionCard({
   const [selectedExamId, setSelectedExamId] = useState<string>("");
   const [selectedSubject, setSelectedSubject] = useState<string>("");
   const [showAll, setShowAll] = useState(false);
+  const [barReady, setBarReady] = useState(false);
   const [activeTopic, setActiveTopic] = useState<StudentTopicRow | null>(null);
 
   const studentQuery = useStudentTopics(
@@ -105,29 +106,46 @@ export const TopicRevisionCard = React.memo(function TopicRevisionCard({
     ? data.available_subjects
     : [];
 
+  useEffect(() => {
+    setBarReady(false);
+    if (query.isPending || topics.length === 0) return;
+    let raf2: number | null = null;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => setBarReady(true));
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      if (raf2 !== null) cancelAnimationFrame(raf2);
+    };
+  }, [query.isPending, topics.length, selectedExamId, selectedSubject, showAll]);
+
   const { isRendered, isVisible } = useSlideDrawer(Boolean(activeTopic), 280);
-  const { sheetRef, backdropRef, handleProps } = useDrawerDrag({
+  const { sheetRef, backdropRef, handleProps, resetStyles } = useDrawerDrag({
     onClose: () => setActiveTopic(null),
   });
+
+  useEffect(() => {
+    if (!isRendered) resetStyles();
+  }, [isRendered, resetStyles]);
 
   const submissionPrefix = mode === "parent" ? "/parent/submissions" : "/student/submissions";
   const title = mode === "parent" ? "Topics Needing Attention" : "Topics to Revise";
 
   return (
     <>
-      <FeatureCard className="p-4 space-y-3.5 overflow-hidden">
+      <FeatureCard className="p-3.5 sm:p-4 space-y-3.5 overflow-hidden">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-          <div className="space-y-0.5">
+          <div className="space-y-0.5 min-w-0">
             <div className="flex items-center gap-2 text-xs font-semibold text-ink">
               <BookOpen className="h-4 w-4 text-primary shrink-0" />
               <span>{title}</span>
               {topics.length > 0 && (
-                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-canvas-soft border border-hairline text-ink-muted">
+                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-canvas-soft border border-hairline text-ink-muted shrink-0">
                   {topics.length}
                 </span>
               )}
             </div>
-            <p className="text-[11px] text-ink-muted">
+            <p className="text-[11px] text-ink-muted leading-relaxed">
               HSC textbook chapters & subtopics where marks were lost — tap any row to inspect & jump to paper.
             </p>
           </div>
@@ -137,7 +155,7 @@ export const TopicRevisionCard = React.memo(function TopicRevisionCard({
               value={selectedExamId}
               onChange={(e) => setSelectedExamId(e.target.value)}
               aria-label="Filter topics by exam"
-              className="h-8 rounded-md border border-hairline bg-canvas-soft px-2.5 text-[11px] text-ink focus:outline-none focus:ring-1 focus:ring-primary max-w-full sm:max-w-[220px] truncate"
+              className="h-8 w-full sm:w-auto rounded-md border border-hairline bg-canvas-soft px-2.5 text-[11px] text-ink focus:outline-none focus:ring-1 focus:ring-primary sm:max-w-[220px] truncate"
             >
               <option value="">All Published Exams</option>
               {availableExams.map((ex) => (
@@ -154,7 +172,7 @@ export const TopicRevisionCard = React.memo(function TopicRevisionCard({
             <button
               type="button"
               onClick={() => setSelectedSubject("")}
-              className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors ${
+              className={`px-2.5 py-1 rounded-full text-[11px] font-medium border whitespace-nowrap transition-colors cursor-pointer ${
                 !selectedSubject
                   ? "bg-ink text-surface border-ink"
                   : "bg-canvas-soft text-ink-muted border-hairline hover:text-ink"
@@ -167,7 +185,7 @@ export const TopicRevisionCard = React.memo(function TopicRevisionCard({
                 key={subj}
                 type="button"
                 onClick={() => setSelectedSubject(subj)}
-                className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors ${
+                className={`px-2.5 py-1 rounded-full text-[11px] font-medium border whitespace-nowrap transition-colors cursor-pointer ${
                   selectedSubject === subj
                     ? "bg-ink text-surface border-ink"
                     : "bg-canvas-soft text-ink-muted border-hairline hover:text-ink"
@@ -182,7 +200,7 @@ export const TopicRevisionCard = React.memo(function TopicRevisionCard({
         {query.isPending ? (
           <div className="space-y-2.5">
             {[1, 2, 3].map((i) => (
-              <Skeleton key={i} className="h-16 w-full rounded-lg" />
+              <Skeleton key={i} className="h-20 w-full rounded-lg" />
             ))}
           </div>
         ) : topics.length === 0 ? (
@@ -193,7 +211,7 @@ export const TopicRevisionCard = React.memo(function TopicRevisionCard({
             </p>
           </div>
         ) : (
-          <div className="space-y-2">
+          <div className="space-y-2.5">
             {(showAll ? topics : topics.slice(0, 8)).map((t, idx) => {
               const badge = priorityBadge(t.priority_tag, t.dominant_mistake, mode);
               const barColor =
@@ -202,55 +220,64 @@ export const TopicRevisionCard = React.memo(function TopicRevisionCard({
                   : t.mastery_pct < 75
                   ? "bg-amber-500"
                   : "bg-emerald-500";
+              const textbookRef = [t.book_title, t.textbook_pages].filter(Boolean).join(" · ");
+              const targetWidth = Math.max(4, Math.min(100, t.mastery_pct));
+
               return (
                 <button
                   key={`${t.subject}-${t.chapter_name}-${t.subtopic}-${idx}`}
                   type="button"
                   onClick={() => setActiveTopic(t)}
-                  className="w-full text-left rounded-lg border border-hairline bg-canvas-soft/50 hover:bg-canvas-soft p-3 transition-colors space-y-2 cursor-pointer"
+                  className="w-full text-left rounded-lg border border-hairline bg-canvas-soft/50 hover:bg-canvas-soft p-3 sm:p-3.5 transition-colors space-y-2 cursor-pointer"
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-surface border border-hairline text-ink">
-                          {t.subject}
-                        </span>
-                        <span className="text-xs font-semibold text-ink truncate">
-                          {t.chapter_name}
-                        </span>
-                        <span className={`text-[10px] font-medium px-1.5 py-0.5 rounded-full border ${badge.cls}`}>
-                          {badge.text}
-                        </span>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-ink-secondary">
-                        {t.subtopic && t.subtopic !== t.chapter_name && (
-                          <span className="truncate">{t.subtopic}</span>
-                        )}
-                        {(t.book_title || t.textbook_pages) && (
-                          <span className="text-[10px] font-mono text-ink-muted">
-                            {[t.book_title, t.textbook_pages].filter(Boolean).join(" · ")}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <div className="text-right">
-                        <div className="text-xs font-mono tabular-nums font-semibold text-amber-600">
-                          −{t.marks_lost}m
-                        </div>
-                        <div className="text-[10px] font-mono tabular-nums text-ink-muted">
-                          {t.mastery_pct}% mastery
-                        </div>
-                      </div>
-                      <ChevronRight className="h-3.5 w-3.5 text-ink-muted" />
-                    </div>
+                  {/* Row 1: Subject pill + non-wrapping priority pill */}
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="inline-flex items-center text-[10px] font-semibold px-2 py-0.5 rounded bg-surface border border-hairline text-ink whitespace-nowrap">
+                      {t.subject}
+                    </span>
+                    <span
+                      className={`inline-flex items-center text-[10px] font-medium px-2 py-0.5 rounded-full border whitespace-nowrap ${badge.cls}`}
+                    >
+                      {badge.text}
+                    </span>
                   </div>
 
+                  {/* Row 2: Full-width readable Chapter, Subtopic & Textbook Ref */}
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="text-[13px] sm:text-sm font-semibold text-ink leading-snug line-clamp-2">
+                      {t.chapter_name}
+                    </div>
+                    {t.subtopic && t.subtopic !== t.chapter_name && (
+                      <div className="text-xs text-ink-secondary leading-snug line-clamp-2">
+                        {t.subtopic}
+                      </div>
+                    )}
+                    {textbookRef && (
+                      <div className="text-[11px] font-mono text-ink-muted truncate">
+                        {textbookRef}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Row 3: Mastery & Marks Lost */}
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="font-mono tabular-nums text-ink-muted whitespace-nowrap">
+                      {t.mastery_pct}% mastery · {t.missed_questions_count} missed
+                    </span>
+                    <span className="inline-flex items-center gap-1 font-mono tabular-nums font-semibold text-amber-600 whitespace-nowrap shrink-0">
+                      <span>−{t.marks_lost}m</span>
+                      <ChevronRight className="h-3.5 w-3.5 text-ink-muted" />
+                    </span>
+                  </div>
+
+                  {/* Row 4: Animated mastery bar */}
                   <div className="h-1.5 w-full rounded-full bg-surface overflow-hidden">
                     <div
-                      className={`h-full rounded-full transition-[width] duration-500 ease-out ${barColor}`}
-                      style={{ width: `${Math.max(4, Math.min(100, t.mastery_pct))}%` }}
+                      className={`h-full rounded-full transition-[width] duration-700 ease-out ${barColor}`}
+                      style={{
+                        width: barReady ? `${targetWidth}%` : "0%",
+                        transitionDelay: `${Math.min(idx, 7) * 55}ms`,
+                      }}
                     />
                   </div>
                 </button>
@@ -282,26 +309,27 @@ export const TopicRevisionCard = React.memo(function TopicRevisionCard({
             />
             <div
               ref={sheetRef}
-              className={`relative z-10 w-full sm:max-w-lg max-h-[82dvh] flex flex-col rounded-t-2xl sm:rounded-xl bg-surface border border-hairline shadow-2xl overflow-hidden will-change-transform [contain:layout_style_paint] transition-[transform,opacity] duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              className={`relative z-10 w-full sm:max-w-lg max-h-[86dvh] flex flex-col rounded-t-2xl sm:rounded-xl bg-surface border border-hairline shadow-2xl overflow-hidden will-change-transform [contain:layout_style_paint] transition-[transform,opacity] duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
                 isVisible ? "translate-y-0 opacity-100" : "translate-y-full sm:translate-y-6 opacity-0"
               }`}
             >
               <div
                 {...handleProps}
-                className="flex items-center justify-center pt-2.5 pb-1 sm:hidden touch-none cursor-grab"
+                data-drawer-handle="true"
+                className="flex items-center justify-center pt-2.5 pb-1.5 sm:hidden touch-none cursor-grab shrink-0"
               >
                 <div className="h-1 w-10 rounded-full bg-hairline" />
               </div>
 
-              <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-hairline">
-                <div className="min-w-0">
+              <div className="flex items-start justify-between gap-3 px-4 py-3 border-b border-hairline shrink-0">
+                <div className="min-w-0 space-y-0.5">
                   <div className="flex items-center gap-2">
                     <BookOpen className="h-4 w-4 text-primary shrink-0" />
-                    <h3 className="text-sm font-semibold text-ink truncate">
+                    <h3 className="text-sm font-semibold text-ink leading-snug line-clamp-2">
                       {activeTopic?.chapter_name}
                     </h3>
                   </div>
-                  <p className="text-[11px] text-ink-muted mt-0.5 truncate">
+                  <p className="text-[11px] text-ink-muted leading-snug">
                     {[
                       activeTopic?.subtopic,
                       activeTopic?.book_title,
@@ -315,14 +343,14 @@ export const TopicRevisionCard = React.memo(function TopicRevisionCard({
                 <button
                   type="button"
                   onClick={() => setActiveTopic(null)}
-                  className="h-8 w-8 rounded-md flex items-center justify-center text-ink-muted hover:text-ink hover:bg-canvas-soft transition-colors"
+                  className="h-8 w-8 rounded-md flex items-center justify-center text-ink-muted hover:text-ink hover:bg-canvas-soft transition-colors shrink-0"
                   aria-label="Close topic details"
                 >
                   <X className="h-4 w-4" />
                 </button>
               </div>
 
-              <div className="flex-1 overflow-y-auto overscroll-contain p-4 space-y-2.5">
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain touch-pan-y p-4 space-y-2.5">
                 {(activeTopic?.items || []).map((item, idx) => {
                   const qp = new URLSearchParams();
                   if (item.answer_id) qp.set("answer", item.answer_id);
@@ -332,19 +360,19 @@ export const TopicRevisionCard = React.memo(function TopicRevisionCard({
                   return (
                     <div
                       key={`${item.submission_id || "sub"}-${item.question_id}-${idx}`}
-                      className="rounded-lg border border-hairline bg-canvas-soft/60 p-3 space-y-1.5 text-xs"
+                      className="rounded-lg border border-hairline bg-canvas-soft/60 p-3 space-y-2 text-xs"
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0 flex-1">
+                        <div className="min-w-0 flex-1 space-y-1">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded bg-surface border border-hairline text-ink">
+                            <span className="font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded bg-surface border border-hairline text-ink whitespace-nowrap">
                               {item.question_label}
                             </span>
-                            <span className="font-medium text-ink truncate">{item.exam_title}</span>
-                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-surface border border-hairline text-ink-muted">
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-surface border border-hairline text-ink-muted whitespace-nowrap">
                               {MISTAKE_LABEL[item.mistake_type] || item.mistake_type}
                             </span>
                           </div>
+                          <div className="font-medium text-ink leading-snug">{item.exam_title}</div>
                         </div>
                         <span className="font-mono tabular-nums text-[11px] font-semibold text-amber-600 shrink-0 whitespace-nowrap">
                           {item.awarded_marks}/{item.max_marks}m
@@ -360,7 +388,7 @@ export const TopicRevisionCard = React.memo(function TopicRevisionCard({
                           <Link
                             href={`${submissionPrefix}/${item.submission_id}${qs ? `?${qs}` : ""}`}
                             onClick={() => setActiveTopic(null)}
-                            className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
+                            className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline whitespace-nowrap"
                           >
                             <span>View Paper</span>
                             <ArrowUpRight className="h-3 w-3" />
