@@ -399,7 +399,7 @@ def get_ai_overview_endpoint(
                 if role not in ("INSTITUTE_DIRECTOR", "ROOT_ADMIN"):
                     raise HTTPException(status_code=403, detail="Director access required")
                 exec_inst = current_user.get("institute_id") if role != "ROOT_ADMIN" else None
-                payload = analytics_service.get_executive_analytics(db, exec_inst)
+                payload = analytics_service.get_executive_analytics(db, exec_inst, include_weak_topics=True)
                 inst_id = exec_inst or inst_id or "all"
             else:
                 target_branch = scope_id or current_user.get("branch_id") or ""
@@ -408,7 +408,7 @@ def get_ai_overview_endpoint(
                     br_obj = db.scalar(sa_select(BranchModel).where(BranchModel.id == target_branch))
                     if br_obj and br_obj.institute_id:
                         inst_id = br_obj.institute_id
-                payload = analytics_service.get_branch_analytics(db, inst_id, target_branch)
+                payload = analytics_service.get_branch_analytics(db, inst_id, target_branch, include_weak_topics=True)
         else:
             raise HTTPException(status_code=403, detail="Unauthorized role")
 

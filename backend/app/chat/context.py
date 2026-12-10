@@ -1163,7 +1163,7 @@ def build_role_context(
         if not target_br and uid:
             target_br = db.scalar(select(User.branch_id).where(User.id == uid)) or ""
         extra = _get_scoped_entity_lookup(db, query=query, institute_id=inst_id, branch_id=target_br)
-        analytics = analytics_service.get_branch_analytics(db, inst_id or "", target_br)
+        analytics = analytics_service.get_branch_analytics(db, inst_id or "", target_br, include_weak_topics=True)
         matched_exams = extra.get("matched_exam_rankings") or []
         # Item analysis must be answerable for "which question was most wrong":
         # attach the matched exam, or the latest published exam when none matched.
@@ -1191,7 +1191,7 @@ def build_role_context(
             if item:
                 extra["item_analysis"] = item
         if branch_id:
-            analytics = analytics_service.get_branch_analytics(db, inst_id or "", branch_id)
+            analytics = analytics_service.get_branch_analytics(db, inst_id or "", branch_id, include_weak_topics=True)
             item_exam = matched_exams[0] if matched_exams else (analytics.get("latest_exam") or {})
             item = _get_item_analysis_summary(
                 db, item_exam.get("exam_id"), item_exam.get("title")
@@ -1210,7 +1210,7 @@ def build_role_context(
         return {
             "role": role,
             "portal_routes": _staff_portal_routes(role),
-            "analytics": analytics_service.get_executive_analytics(db, inst_id),
+            "analytics": analytics_service.get_executive_analytics(db, inst_id, include_weak_topics=True),
             "revaluation_summary": _get_staff_revaluation_summary(db, inst_id),
             **extra,
         }

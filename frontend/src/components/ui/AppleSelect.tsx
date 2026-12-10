@@ -277,7 +277,7 @@ export function AppleSelect({
             >
               <div
                 style={{ maxHeight: `${Math.max(80, menuCoords.maxHeight - 8)}px` }}
-                className="overflow-y-auto space-y-0.5"
+                className="overflow-y-auto overscroll-contain touch-pan-y space-y-0.5"
               >
               {options.map((opt) => {
                 const isSelected = opt.value === value;

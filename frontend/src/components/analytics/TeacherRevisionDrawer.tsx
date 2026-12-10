@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { ArrowUpRight, Check, ChevronDown, Copy, Download, Users, X } from "lucide-react";
@@ -82,11 +82,13 @@ function csvEscape(val: unknown): string {
 
 const StudentRevisionRow = React.memo(function StudentRevisionRow({
   student,
+  idx,
   isExpanded,
   onToggle,
   onNavigate,
 }: {
   student: CohortTopicStudentRow;
+  idx: number;
   isExpanded: boolean;
   onToggle: (id: string) => void;
   onNavigate: () => void;
@@ -97,11 +99,43 @@ const StudentRevisionRow = React.memo(function StudentRevisionRow({
     if (isExpanded && !hasOpened) setHasOpened(true);
   }, [isExpanded, hasOpened]);
 
+  // Suppress accidental tap expansion when a finger started on a card to scroll
+  const touchOriginRef = useRef<{ x: number; y: number; moved: boolean } | null>(null);
+
+  const handleTouchStart = useCallback((e: React.TouchEvent) => {
+    if (e.touches.length !== 1) return;
+    const t = e.touches[0];
+    touchOriginRef.current = { x: t.clientX, y: t.clientY, moved: false };
+  }, []);
+
+  const handleTouchMove = useCallback((e: React.TouchEvent) => {
+    const orig = touchOriginRef.current;
+    if (!orig || orig.moved || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    if (Math.abs(t.clientX - orig.x) > 8 || Math.abs(t.clientY - orig.y) > 8) {
+      orig.moved = true;
+    }
+  }, []);
+
+  const handleTouchCancel = useCallback(() => {
+    touchOriginRef.current = null;
+  }, []);
+
+  const handleClick = useCallback(() => {
+    if (touchOriginRef.current?.moved) {
+      touchOriginRef.current = null;
+      return;
+    }
+    touchOriginRef.current = null;
+    onToggle(student.student_id);
+  }, [onToggle, student.student_id]);
+
   const attempts = Array.isArray(student.attempts) ? student.attempts : [];
 
   return (
     <div
-      className={`rounded-lg border transition-colors duration-200 ${
+      style={{ animationDelay: `${Math.min(idx, 8) * 35}ms` }}
+      className={`animate-cascade rounded-lg border transition-colors duration-200 overflow-hidden ${
         isExpanded
           ? "border-primary/40 ring-1 ring-primary/15 bg-surface"
           : "border-hairline bg-canvas-soft/50 hover:bg-canvas-soft/80"
@@ -109,9 +143,12 @@ const StudentRevisionRow = React.memo(function StudentRevisionRow({
     >
       <button
         type="button"
-        onClick={() => onToggle(student.student_id)}
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchCancel={handleTouchCancel}
+        onClick={handleClick}
         aria-expanded={isExpanded}
-        className="w-full text-left px-3 py-2.5 flex items-start justify-between gap-2.5 cursor-pointer"
+        className="w-full text-left px-3.5 py-3 flex items-start justify-between gap-2.5 cursor-pointer"
       >
         <div className="min-w-0 flex-1 space-y-1">
           <div className="text-[13px] font-semibold text-ink leading-snug truncate">
@@ -474,10 +511,11 @@ export const TeacherRevisionDrawer = React.memo(function TeacherRevisionDrawer({
               No affected students found for this topic filter.
             </p>
           ) : (
-            students.map((s) => (
+            students.map((s, idx) => (
               <StudentRevisionRow
                 key={s.student_id}
                 student={s}
+                idx={idx}
                 isExpanded={expandedId === s.student_id}
                 onToggle={handleToggleRow}
                 onNavigate={onClose}

@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { ArrowUpRight, BookOpen, ChevronRight, Sparkles, X } from "lucide-react";
-import { FeatureCard, MathText, Skeleton } from "@/components/ui";
+import { AppleSelect, FeatureCard, MathText, Skeleton } from "@/components/ui";
 import { useParentTopics, useStudentTopics } from "@/lib/queries";
 import { useSlideDrawer } from "@/hooks/useSlideDrawer";
 import { useDrawerDrag } from "@/hooks/useDrawerDrag";
@@ -106,6 +106,18 @@ export const TopicRevisionCard = React.memo(function TopicRevisionCard({
     ? data.available_subjects
     : [];
 
+  const examOptions = useMemo(
+    () => [
+      { value: "", label: "All Published Exams" },
+      ...availableExams.map((ex) => ({
+        value: ex.exam_id,
+        label: ex.title,
+        sublabel: ex.subject || undefined,
+      })),
+    ],
+    [availableExams]
+  );
+
   useEffect(() => {
     setBarReady(false);
     if (query.isPending || topics.length === 0) return;
@@ -151,19 +163,14 @@ export const TopicRevisionCard = React.memo(function TopicRevisionCard({
           </div>
 
           {availableExams.length > 0 && (
-            <select
+            <AppleSelect
+              size="sm"
               value={selectedExamId}
-              onChange={(e) => setSelectedExamId(e.target.value)}
+              onChange={setSelectedExamId}
+              options={examOptions}
               aria-label="Filter topics by exam"
-              className="h-8 w-full sm:w-auto rounded-md border border-hairline bg-canvas-soft px-2.5 text-[11px] text-ink focus:outline-none focus:ring-1 focus:ring-primary sm:max-w-[220px] truncate"
-            >
-              <option value="">All Published Exams</option>
-              {availableExams.map((ex) => (
-                <option key={ex.exam_id} value={ex.exam_id}>
-                  {ex.title}
-                </option>
-              ))}
-            </select>
+              className="w-full sm:w-auto sm:min-w-[190px] sm:max-w-[240px]"
+            />
           )}
         </div>
 
@@ -228,7 +235,7 @@ export const TopicRevisionCard = React.memo(function TopicRevisionCard({
                   key={`${t.subject}-${t.chapter_name}-${t.subtopic}-${idx}`}
                   type="button"
                   onClick={() => setActiveTopic(t)}
-                  className="w-full text-left rounded-lg border border-hairline bg-canvas-soft/50 hover:bg-canvas-soft p-3 sm:p-3.5 transition-colors space-y-2 cursor-pointer"
+                  className="w-full text-left rounded-lg border border-hairline bg-canvas-soft/50 hover:bg-canvas-soft p-4 transition-colors space-y-2.5 overflow-hidden cursor-pointer"
                 >
                   {/* Row 1: Subject pill + non-wrapping priority pill */}
                   <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -360,7 +367,8 @@ export const TopicRevisionCard = React.memo(function TopicRevisionCard({
                   return (
                     <div
                       key={`${item.submission_id || "sub"}-${item.question_id}-${idx}`}
-                      className="rounded-lg border border-hairline bg-canvas-soft/60 p-3 space-y-2 text-xs"
+                      style={{ animationDelay: `${Math.min(idx, 8) * 35}ms` }}
+                      className="animate-cascade rounded-lg border border-hairline bg-canvas-soft/60 p-3.5 space-y-2 text-xs"
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0 flex-1 space-y-1">

@@ -152,7 +152,7 @@ export default function StaffAnalyticsPage() {
           </NumberFlowGroup>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <FeatureCard className="p-4 space-y-3">
+            <FeatureCard className="order-1 p-4 space-y-3">
               <div className="flex items-center gap-2 text-xs font-semibold text-ink">
                 <Users className="h-4 w-4 text-primary" />
                 <span>Score-Band Distribution</span>
@@ -160,7 +160,11 @@ export default function StaffAnalyticsPage() {
               <ScoreBandsBarChart data={branchData?.score_bands || []} />
             </FeatureCard>
 
-            <FeatureCard className="p-4 space-y-3">
+            <div className="order-2 lg:order-3 lg:col-span-2 min-w-0">
+              <CohortTopicRadarCard branchId={branchScopeId} />
+            </div>
+
+            <FeatureCard className="order-3 lg:order-2 p-4 space-y-3">
               <div className="flex items-center gap-2 text-xs font-semibold text-ink">
                 <AlertTriangle className="h-4 w-4 text-amber-600" />
                 <span>At-Risk Student Radar</span>
@@ -232,8 +236,6 @@ export default function StaffAnalyticsPage() {
               </div>
             </FeatureCard>
           )}
-
-          <CohortTopicRadarCard branchId={branchScopeId} />
         </div>
       ) : (
         <div className="cascade-group space-y-4">

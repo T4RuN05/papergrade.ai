@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { BookOpen, ChevronRight, Users } from "lucide-react";
-import { FeatureCard, Skeleton } from "@/components/ui";
+import { AppleSelect, FeatureCard, Skeleton } from "@/components/ui";
 import { useCohortTopics } from "@/lib/queries";
 import { TeacherRevisionDrawer, type TeacherDrawerTarget } from "./TeacherRevisionDrawer";
 
@@ -53,9 +53,29 @@ export const CohortTopicRadarCard = React.memo(function CohortTopicRadarCard({
     ? data.available_batches
     : [];
   const subjects: string[] = Array.isArray(data?.available_subjects) ? data.available_subjects : [];
-  const exams: Array<{ exam_id: string; title: string }> = Array.isArray(data?.available_exams)
+  const exams: Array<{ exam_id: string; title: string; subject?: string }> = Array.isArray(data?.available_exams)
     ? data.available_exams
     : [];
+
+  const batchOptions = useMemo(
+    () => [
+      { value: "", label: "All Batches" },
+      ...batches.map((b) => ({ value: b.batch_id, label: b.name })),
+    ],
+    [batches]
+  );
+
+  const examOptions = useMemo(
+    () => [
+      { value: "", label: "All Published Exams" },
+      ...exams.map((ex) => ({
+        value: ex.exam_id,
+        label: ex.title,
+        sublabel: ex.subject || undefined,
+      })),
+    ],
+    [exams]
+  );
 
   useEffect(() => {
     setBarReady(false);
@@ -91,34 +111,24 @@ export const CohortTopicRadarCard = React.memo(function CohortTopicRadarCard({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap items-center gap-2">
             {batches.length > 0 && (
-              <select
+              <AppleSelect
+                size="sm"
                 value={batchId}
-                onChange={(e) => setBatchId(e.target.value)}
+                onChange={setBatchId}
+                options={batchOptions}
                 aria-label="Filter by batch"
-                className="h-8 w-full lg:w-auto rounded-md border border-hairline bg-canvas-soft px-2.5 text-[11px] text-ink focus:outline-none focus:ring-1 focus:ring-primary"
-              >
-                <option value="">All Batches</option>
-                {batches.map((b) => (
-                  <option key={b.batch_id} value={b.batch_id}>
-                    {b.name}
-                  </option>
-                ))}
-              </select>
+                className="w-full lg:w-auto lg:min-w-[140px]"
+              />
             )}
             {exams.length > 0 && (
-              <select
+              <AppleSelect
+                size="sm"
                 value={examId}
-                onChange={(e) => setExamId(e.target.value)}
+                onChange={setExamId}
+                options={examOptions}
                 aria-label="Filter by exam"
-                className="h-8 w-full lg:w-auto rounded-md border border-hairline bg-canvas-soft px-2.5 text-[11px] text-ink focus:outline-none focus:ring-1 focus:ring-primary lg:max-w-[220px] truncate"
-              >
-                <option value="">All Published Exams</option>
-                {exams.map((ex) => (
-                  <option key={ex.exam_id} value={ex.exam_id}>
-                    {ex.title}
-                  </option>
-                ))}
-              </select>
+                className="w-full lg:w-auto lg:min-w-[190px] lg:max-w-[240px]"
+              />
             )}
           </div>
         </div>
@@ -207,7 +217,7 @@ export const CohortTopicRadarCard = React.memo(function CohortTopicRadarCard({
                       examId: examId || undefined,
                     })
                   }
-                  className="w-full text-left rounded-lg border border-hairline bg-canvas-soft/50 hover:bg-canvas-soft p-3 sm:p-3.5 transition-colors space-y-2 cursor-pointer"
+                  className="w-full text-left rounded-lg border border-hairline bg-canvas-soft/50 hover:bg-canvas-soft p-4 transition-colors space-y-2.5 overflow-hidden cursor-pointer"
                 >
                   {/* Row 1: Subject badge + non-wrapping Recommended Action pill */}
                   <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -224,7 +234,7 @@ export const CohortTopicRadarCard = React.memo(function CohortTopicRadarCard({
                   </div>
 
                   {/* Row 2: Full-width readable Chapter & Subtopic */}
-                  <div className="space-y-0.5 min-w-0">
+                  <div className="space-y-1 min-w-0">
                     <div className="text-[13px] sm:text-sm font-semibold text-ink leading-snug line-clamp-2">
                       {t.chapter_name}
                     </div>
@@ -240,20 +250,22 @@ export const CohortTopicRadarCard = React.memo(function CohortTopicRadarCard({
                     )}
                   </div>
 
-                  {/* Row 3: Struggling stats + avg mastery cleanly laid out */}
-                  <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px]">
-                    <span className="inline-flex items-center gap-1 font-mono tabular-nums font-semibold text-ink whitespace-nowrap">
-                      <Users className="h-3.5 w-3.5 text-amber-600 shrink-0" />
-                      <span>
-                        {t.students_struggling}/{t.students_tested} struggled ({t.struggling_pct}%)
+                  {/* Row 3: Two-tier responsive stats strip (never leaks right on narrow screens) */}
+                  <div className="space-y-1 pt-0.5">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="inline-flex items-center gap-1.5 font-mono tabular-nums font-semibold text-ink">
+                        <Users className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+                        <span>
+                          {t.students_struggling}/{t.students_tested} struggled ({t.struggling_pct}%)
+                        </span>
                       </span>
-                    </span>
-                    <span className="inline-flex items-center gap-1 font-mono tabular-nums text-ink-muted whitespace-nowrap shrink-0">
-                      <span>
-                        {t.avg_mastery_pct}% avg · −{t.total_marks_lost}m
-                      </span>
-                      <ChevronRight className="h-3.5 w-3.5 text-ink-muted" />
-                    </span>
+                      <ChevronRight className="h-4 w-4 text-ink-muted shrink-0" />
+                    </div>
+                    <div className="flex items-center flex-wrap gap-x-2.5 gap-y-0.5 text-[11px] font-mono tabular-nums text-ink-muted">
+                      <span>{t.avg_mastery_pct}% avg mastery</span>
+                      <span>·</span>
+                      <span>−{t.total_marks_lost}m lost</span>
+                    </div>
                   </div>
 
                   {/* Row 4: Animated 4-segment stacked mistake-mode bar */}

@@ -1293,7 +1293,7 @@ def _tool_query_analytics(args: Dict[str, Any]) -> Dict[str, Any]:
             if not br_candidates:
                 return {"error": f"No branch matched '{br_filter}'."}
             br = br_candidates[0]
-            data = get_branch_analytics(db, br.institute_id or "", br.id, batch_id=batch_id)
+            data = get_branch_analytics(db, br.institute_id or "", br.id, batch_id=batch_id, include_weak_topics=True)
             return {
                 "scope": f"branch:{br.id} ({br.name})",
                 "institute_id": br.institute_id,
@@ -1308,15 +1308,17 @@ def _tool_query_analytics(args: Dict[str, Any]) -> Dict[str, Any]:
                 "parent_adoption_pct": data.get("parent_adoption_pct"),
                 "parent_linked_students": data.get("parent_linked_students"),
                 "drive_connected_students": data.get("drive_connected_students"),
+                "top_weak_topics": data.get("top_weak_topics", []),
                 "window_basis": data.get("window_basis"),
                 "route": "/academic-analytics",
             }
 
-        data = get_executive_analytics(db, institute_id=matched_inst_id)
+        data = get_executive_analytics(db, institute_id=matched_inst_id, include_weak_topics=True)
         return {
             "scope": f"institute:{matched_inst_id or 'all'}",
             "institute_id": data.get("institute_id"),
             "branches": data.get("branches"),
+            "top_weak_topics": data.get("top_weak_topics", []),
             "route": "/academic-analytics",
         }
 

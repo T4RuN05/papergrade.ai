@@ -12,10 +12,7 @@ import {
 } from "@/components/ui";
 import { StudentMarksTrajectory } from "@/components/student/StudentMarksTrajectory";
 import { AiBriefingCard } from "@/components/analytics/AiBriefingCard";
-import {
-  LostMarksAutopsyCard,
-  TopRecoveryOpportunitiesCard,
-} from "@/components/analytics/LostMarksAutopsyCard";
+import { LostMarksAutopsyCard } from "@/components/analytics/LostMarksAutopsyCard";
 
 const TopicRevisionCard = dynamic(
   () => import("@/components/analytics/TopicRevisionCard").then((m) => m.TopicRevisionCard),
@@ -113,15 +110,10 @@ export default function StudentAnalyticsPage() {
 
             <StudentMarksTrajectory submissions={submissions} />
 
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <LostMarksAutopsyCard
-                rows={data?.lost_marks_autopsy || []}
-                mode="student"
-              />
-              <TopRecoveryOpportunitiesCard
-                items={data?.top_recovery_opportunities || []}
-              />
-            </div>
+            <LostMarksAutopsyCard
+              rows={data?.lost_marks_autopsy || []}
+              mode="student"
+            />
 
             <TopicRevisionCard mode="student" />
           </div>

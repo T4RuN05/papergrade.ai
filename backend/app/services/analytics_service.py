@@ -19,7 +19,7 @@ from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import desc, func, select
+from sqlalchemy import desc, func, or_, select
 from sqlalchemy.orm import Session
 
 from backend.app.db.base import get_iso_now
@@ -734,6 +734,7 @@ def get_branch_analytics(
     institute_id: str,
     branch_id: str,
     batch_id: Optional[str] = None,
+    include_weak_topics: bool = False,
 ) -> Dict[str, Any]:
     """Layer 1 branch manager analytics: score bands, at-risk radar, integrity KPIs."""
     # The display list stays capped, but the count must be the true number of
@@ -784,8 +785,14 @@ def get_branch_analytics(
     stu_ids = [s.id for s in students]
 
     subs = (
-        db.scalars(
-            select(Submission)
+        db.execute(
+            select(
+                Submission.student_id,
+                Submission.exam_id,
+                Submission.percentage,
+                Submission.total_awarded_marks,
+                Submission.max_marks,
+            )
             .where(Submission.student_id.in_(stu_ids))
             .where(Submission.exam_id.in_(exam_ids))
             .where(Submission.status.in_(["COMPLETED", "GRADED_OK"]))
@@ -913,26 +920,27 @@ def get_branch_analytics(
     batch_stats.sort(key=lambda row: str(row["batch_name"] or ""))
 
     top_weak_topics: List[Dict[str, Any]] = []
-    try:
-        ct = get_cohort_topic_attention(
-            db, institute_id=institute_id, branch_id=branch_id, batch_id=batch_id
-        )
-        top_weak_topics = [
-            {
-                "subject": t["subject"],
-                "chapter_name": t["chapter_name"],
-                "subtopic": t["subtopic"],
-                "textbook_pages": t["textbook_pages"],
-                "struggling_pct": t["struggling_pct"],
-                "students_struggling": t["students_struggling"],
-                "students_tested": t["students_tested"],
-                "dominant_mistake": t["dominant_mistake"],
-                "recommended_action": t["recommended_action"],
-            }
-            for t in (ct.get("topics") or [])[:4]
-        ]
-    except Exception:
-        top_weak_topics = []
+    if include_weak_topics:
+        try:
+            ct = get_cohort_topic_attention(
+                db, institute_id=institute_id, branch_id=branch_id, batch_id=batch_id
+            )
+            top_weak_topics = [
+                {
+                    "subject": t["subject"],
+                    "chapter_name": t["chapter_name"],
+                    "subtopic": t["subtopic"],
+                    "textbook_pages": t["textbook_pages"],
+                    "struggling_pct": t["struggling_pct"],
+                    "students_struggling": t["students_struggling"],
+                    "students_tested": t["students_tested"],
+                    "dominant_mistake": t["dominant_mistake"],
+                    "recommended_action": t["recommended_action"],
+                }
+                for t in (ct.get("topics") or [])[:4]
+            ]
+        except Exception:
+            top_weak_topics = []
 
     payload = {
         "branch_id": branch_id,
@@ -989,7 +997,11 @@ def get_exam_item_analysis(db: Session, exam_id: str) -> Optional[Dict[str, Any]
     }
 
 
-def get_executive_analytics(db: Session, institute_id: Optional[str] = None) -> Dict[str, Any]:
+def get_executive_analytics(
+    db: Session,
+    institute_id: Optional[str] = None,
+    include_weak_topics: bool = False,
+) -> Dict[str, Any]:
     """Layer 1 Director-only cross-branch executive rollup."""
     br_query = select(Branch)
     if institute_id:
@@ -1032,22 +1044,23 @@ def get_executive_analytics(db: Session, institute_id: Optional[str] = None) -> 
             "value_add_pct": value_add,
         })
     top_weak_topics: List[Dict[str, Any]] = []
-    try:
-        em = get_executive_topic_matrix(db, institute_id=institute_id)
-        top_weak_topics = [
-            {
-                "subject": t["subject"],
-                "chapter_name": t["chapter_name"],
-                "textbook_pages": t["textbook_pages"],
-                "overall_struggling_pct": t["overall_struggling_pct"],
-                "overall_mastery_pct": t["overall_mastery_pct"],
-                "dominant_mistake": t["dominant_mistake"],
-                "scope_signal": t["scope_signal"],
-            }
-            for t in (em.get("topics") or [])[:4]
-        ]
-    except Exception:
-        top_weak_topics = []
+    if include_weak_topics:
+        try:
+            em = get_executive_topic_matrix(db, institute_id=institute_id)
+            top_weak_topics = [
+                {
+                    "subject": t["subject"],
+                    "chapter_name": t["chapter_name"],
+                    "textbook_pages": t["textbook_pages"],
+                    "overall_struggling_pct": t["overall_struggling_pct"],
+                    "overall_mastery_pct": t["overall_mastery_pct"],
+                    "dominant_mistake": t["dominant_mistake"],
+                    "scope_signal": t["scope_signal"],
+                }
+                for t in (em.get("topics") or [])[:4]
+            ]
+        except Exception:
+            top_weak_topics = []
 
     payload = {"institute_id": institute_id, "branches": matrix, "top_weak_topics": top_weak_topics}
     payload["data_hash"] = _sha256_json(payload)
@@ -1374,24 +1387,40 @@ def _recommended_teacher_action(losses: Dict[str, float], total_lost: float) -> 
 
 
 def _load_topic_maps_for_exams(
-    db: Session, exam_ids: List[str]
+    db: Session, exam_ids: List[str], chapter_filter: Optional[str] = None
 ) -> Dict[str, Dict[str, ExamQuestionTopic]]:
     if not exam_ids:
         return {}
-    rows = db.scalars(
-        select(ExamQuestionTopic).where(ExamQuestionTopic.exam_id.in_(exam_ids))
-    ).all()
+    q = select(ExamQuestionTopic).where(ExamQuestionTopic.exam_id.in_(exam_ids))
+    if chapter_filter:
+        q = q.where(func.lower(ExamQuestionTopic.chapter_name) == chapter_filter.strip().lower())
+    rows = db.scalars(q).all()
     by_exam: Dict[str, Dict[str, ExamQuestionTopic]] = defaultdict(dict)
     for r in rows:
         by_exam[r.exam_id][r.question_id] = r
     return by_exam
 
 
-def _load_criteria_by_answer(db: Session, ans_ids: List[str]) -> Dict[str, List[CriterionScore]]:
+def _load_criteria_by_answer(
+    db: Session, ans_ids: List[str], include_evidence: bool = True
+) -> Dict[str, List[Any]]:
     if not ans_ids:
         return {}
-    crit_map: Dict[str, List[CriterionScore]] = defaultdict(list)
-    for c in db.scalars(select(CriterionScore).where(CriterionScore.answer_id.in_(ans_ids))).all():
+    crit_map: Dict[str, List[Any]] = defaultdict(list)
+    cols = [
+        CriterionScore.answer_id,
+        CriterionScore.description,
+        CriterionScore.max_marks,
+        CriterionScore.awarded_marks,
+    ]
+    if include_evidence:
+        cols.append(CriterionScore.evidence)
+    q = (
+        select(*cols)
+        .where(CriterionScore.answer_id.in_(ans_ids))
+        .where(CriterionScore.awarded_marks < CriterionScore.max_marks)
+    )
+    for c in db.execute(q).all():
         crit_map[c.answer_id].append(c)
     return crit_map
 
@@ -1594,16 +1623,18 @@ def _collect_cohort_topic_student_rows(
     batch_id: Optional[str] = None,
     subject: Optional[str] = None,
     exam_id: Optional[str] = None,
+    include_attempts: bool = False,
+    chapter_filter: Optional[str] = None,
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, str]], List[str], List[Dict[str, str]]]:
     """Shared deterministic Stage 2 builder yielding per-(topic, student) rows + filter options."""
     from backend.app.services.topic_tagging_service import format_question_label, lookup_topic_for_answer
 
-    ex_q = select(Exam).where(Exam.is_published == 1)
+    ex_q = select(Exam.id, Exam.title, Exam.subject, Exam.branch_id, Exam.created_at).where(Exam.is_published == 1)
     if institute_id:
         ex_q = ex_q.where(Exam.institute_id == institute_id)
     if branch_id:
         ex_q = ex_q.where(Exam.branch_id == branch_id)
-    all_pub_exams = db.scalars(ex_q.order_by(desc(Exam.created_at))).all()
+    all_pub_exams = db.execute(ex_q.order_by(desc(Exam.created_at))).all()
 
     available_subjects = sorted({(e.subject or "").strip() for e in all_pub_exams if (e.subject or "").strip()})
     available_exams = [
@@ -1611,17 +1642,19 @@ def _collect_cohort_topic_student_rows(
         for e in all_pub_exams
     ]
 
-    br_q = select(Batch)
+    br_q = select(Batch.id, Batch.name, Batch.branch_id)
     if branch_id:
         br_q = br_q.where(Batch.branch_id == branch_id)
-    batches = db.scalars(br_q.order_by(Batch.name)).all()
+    batches = db.execute(br_q.order_by(Batch.name)).all()
     batch_map = {b.id: b for b in batches}
     available_batches = [{"batch_id": b.id, "name": b.name, "branch_id": b.branch_id} for b in batches]
 
     br_names = {
         br.id: br.name
-        for br in db.scalars(
-            select(Branch).where(Branch.institute_id == institute_id) if institute_id else select(Branch)
+        for br in db.execute(
+            select(Branch.id, Branch.name).where(Branch.institute_id == institute_id)
+            if institute_id
+            else select(Branch.id, Branch.name)
         ).all()
     }
 
@@ -1635,25 +1668,25 @@ def _collect_cohort_topic_student_rows(
 
     target_exam_ids = [e.id for e in target_exams]
     exam_map = {e.id: e for e in target_exams}
-    topic_maps = _load_topic_maps_for_exams(db, target_exam_ids)
+    topic_maps = _load_topic_maps_for_exams(db, target_exam_ids, chapter_filter=chapter_filter)
     # Keep only exams that have Stage 1 question topics
     tagged_exam_ids = [eid for eid, tmap in topic_maps.items() if tmap]
     if not tagged_exam_ids:
         return [], available_batches, available_subjects, available_exams
 
-    stu_q = select(Student)
+    stu_q = select(Student.id, Student.full_name, Student.roll_number, Student.batch_id)
     if batch_id:
         stu_q = stu_q.where(Student.batch_id == batch_id)
     elif branch_id:
         stu_q = stu_q.join(Batch, Student.batch_id == Batch.id).where(Batch.branch_id == branch_id)
     elif institute_id:
         stu_q = stu_q.join(Batch, Student.batch_id == Batch.id).join(Branch, Batch.branch_id == Branch.id).where(Branch.institute_id == institute_id)
-    students = {s.id: s for s in db.scalars(stu_q).all()}
+    students = {s.id: s for s in db.execute(stu_q).all()}
     if not students:
         return [], available_batches, available_subjects, available_exams
 
-    subs = db.scalars(
-        select(Submission)
+    subs = db.execute(
+        select(Submission.id, Submission.exam_id, Submission.student_id)
         .where(Submission.exam_id.in_(tagged_exam_ids))
         .where(Submission.student_id.in_(list(students.keys())))
         .where(Submission.status.in_(["COMPLETED", "GRADED_OK"]))
@@ -1662,11 +1695,28 @@ def _collect_cohort_topic_student_rows(
         return [], available_batches, available_subjects, available_exams
 
     sub_by_id = {s.id: s for s in subs}
-    answers = [
-        a for a in db.scalars(select(Answer).where(Answer.submission_id.in_(list(sub_by_id.keys())))).all()
-        if int(getattr(a, "is_extra_attempt", 0) or 0) == 0
+    ans_cols = [
+        Answer.id,
+        Answer.submission_id,
+        Answer.question_id,
+        Answer.subquestion_id,
+        Answer.max_marks,
+        Answer.awarded_marks,
+        Answer.is_missing,
     ]
-    crit_by_ans = _load_criteria_by_answer(db, [a.id for a in answers])
+    if include_attempts:
+        ans_cols.extend([Answer.page_number, Answer.grading_rationale, Answer.extracted_text])
+
+    answers = db.execute(
+        select(*ans_cols)
+        .where(Answer.submission_id.in_(list(sub_by_id.keys())))
+        .where(or_(Answer.is_extra_attempt == 0, Answer.is_extra_attempt.is_(None)))
+    ).all()
+    lost_ans_ids = [
+        a.id for a in answers
+        if float(a.awarded_marks or 0.0) < float(a.max_marks or 0.0) and int(a.is_missing or 0) == 0
+    ]
+    crit_by_ans = _load_criteria_by_answer(db, lost_ans_ids, include_evidence=include_attempts)
 
     # Aggregate per (topic_key, student_id)
     per_stu_topic: Dict[Tuple[str, str, str, str], Dict[str, Any]] = {}
@@ -1724,35 +1774,36 @@ def _collect_cohort_topic_student_rows(
             aloss = _answer_mistake_losses(a, crit_by_ans)
             for k, v in aloss.items():
                 rec["losses"][k] += v
-            is_miss = int(a.is_missing or 0) == 1
-            dom_attempt = _dominant_bucket(aloss)
-            failed_criteria = [
-                {
-                    "description": (c.description or "").strip()[:140],
-                    "evidence": (getattr(c, "evidence", None) or "").strip()[:160],
-                }
-                for c in (crit_by_ans.get(a.id) or [])
-                if float(c.awarded_marks or 0.0) < float(c.max_marks or 0.0)
-            ][:3]
-            rec["attempts"].append({
-                "submission_id": a.submission_id,
-                "answer_id": a.id,
-                "exam_title": ex_obj.title,
-                "question_id": a.question_id,
-                "question_label": format_question_label(t_row.question_id),
-                "page_number": a.page_number,
-                "awarded_marks": round(awd_m, 1),
-                "max_marks": round(max_m, 1),
-                "lost_marks": round(lost, 1),
-                "is_missing": is_miss,
-                "mistake_type": _MISTAKE_DISPLAY[dom_attempt],
-                "grading_rationale": (
-                    (a.grading_rationale or "").strip()
-                    or ("Unattempted question" if is_miss else "")
-                )[:320],
-                "extracted_text": "" if is_miss else (a.extracted_text or "").strip()[:220],
-                "failed_criteria": failed_criteria,
-            })
+            if include_attempts:
+                is_miss = int(a.is_missing or 0) == 1
+                dom_attempt = _dominant_bucket(aloss)
+                failed_criteria = [
+                    {
+                        "description": (c.description or "").strip()[:140],
+                        "evidence": (getattr(c, "evidence", None) or "").strip()[:160],
+                    }
+                    for c in (crit_by_ans.get(a.id) or [])
+                    if float(c.awarded_marks or 0.0) < float(c.max_marks or 0.0)
+                ][:3]
+                rec["attempts"].append({
+                    "submission_id": a.submission_id,
+                    "answer_id": a.id,
+                    "exam_title": ex_obj.title,
+                    "question_id": a.question_id,
+                    "question_label": format_question_label(t_row.question_id),
+                    "page_number": getattr(a, "page_number", None),
+                    "awarded_marks": round(awd_m, 1),
+                    "max_marks": round(max_m, 1),
+                    "lost_marks": round(lost, 1),
+                    "is_missing": is_miss,
+                    "mistake_type": _MISTAKE_DISPLAY[dom_attempt],
+                    "grading_rationale": (
+                        (getattr(a, "grading_rationale", None) or "").strip()
+                        or ("Unattempted question" if is_miss else "")
+                    )[:320],
+                    "extracted_text": "" if is_miss else (getattr(a, "extracted_text", None) or "").strip()[:220],
+                    "failed_criteria": failed_criteria,
+                })
 
     return list(per_stu_topic.values()), available_batches, available_subjects, available_exams
 
@@ -1876,7 +1927,14 @@ def get_cohort_topic_students(
 ) -> Dict[str, Any]:
     """On-demand Teacher Revision Drawer: affected student list for one topic."""
     rows, _, _, _ = _collect_cohort_topic_student_rows(
-        db, institute_id=institute_id, branch_id=branch_id, batch_id=batch_id, subject=subject, exam_id=exam_id
+        db,
+        institute_id=institute_id,
+        branch_id=branch_id,
+        batch_id=batch_id,
+        subject=subject,
+        exam_id=exam_id,
+        include_attempts=True,
+        chapter_filter=chapter_name,
     )
     ch_norm = chapter_name.strip().lower()
     subt_norm = (subtopic or "").strip().lower()
