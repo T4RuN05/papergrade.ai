@@ -8,6 +8,7 @@ import { TeacherRevisionDrawer, type TeacherDrawerTarget } from "./TeacherRevisi
 
 interface CohortTopicRadarCardProps {
   branchId?: string;
+  initialView?: "attention" | "mastered";
 }
 
 const MISTAKE_FILTERS = [
@@ -18,6 +19,9 @@ const MISTAKE_FILTERS = [
 ] as const;
 
 function actionBadgeClass(action: string): string {
+  if (action === "Cohort Mastered" || action === "Strong Grasp") {
+    return "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/20";
+  }
   if (action === "Re-teach Concept") {
     return "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20";
   }
@@ -29,7 +33,9 @@ function actionBadgeClass(action: string): string {
 
 export const CohortTopicRadarCard = React.memo(function CohortTopicRadarCard({
   branchId,
+  initialView = "attention",
 }: CohortTopicRadarCardProps) {
+  const [viewMode, setViewMode] = useState<"attention" | "mastered">(initialView);
   const [batchId, setBatchId] = useState("");
   const [subject, setSubject] = useState("");
   const [examId, setExamId] = useState("");
@@ -37,6 +43,22 @@ export const CohortTopicRadarCard = React.memo(function CohortTopicRadarCard({
   const [showAll, setShowAll] = useState(false);
   const [barReady, setBarReady] = useState(false);
   const [drawerTarget, setDrawerTarget] = useState<TeacherDrawerTarget | null>(null);
+
+  useEffect(() => {
+    setViewMode(initialView);
+    setShowAll(false);
+  }, [initialView]);
+
+  const handleBatchChange = (nextBatchId: string) => {
+    setBatchId(nextBatchId);
+    setSubject("");
+    setExamId("");
+  };
+
+  const handleSubjectChange = (nextSubject: string) => {
+    setSubject(nextSubject);
+    setExamId("");
+  };
 
   const query = useCohortTopics({
     branchId,
@@ -49,6 +71,11 @@ export const CohortTopicRadarCard = React.memo(function CohortTopicRadarCard({
 
   const data = query.data ?? null;
   const topics: any[] = useMemo(() => (Array.isArray(data?.topics) ? data.topics : []), [data]);
+  const masteredTopics: any[] = useMemo(
+    () => (Array.isArray(data?.mastered_topics) ? data.mastered_topics : []),
+    [data]
+  );
+  const activeList = viewMode === "mastered" ? masteredTopics : topics;
   const batches: Array<{ batch_id: string; name: string }> = Array.isArray(data?.available_batches)
     ? data.available_batches
     : [];
@@ -79,7 +106,7 @@ export const CohortTopicRadarCard = React.memo(function CohortTopicRadarCard({
 
   useEffect(() => {
     setBarReady(false);
-    if (query.isPending || topics.length === 0) return;
+    if (query.isPending || activeList.length === 0) return;
     let raf2: number | null = null;
     const raf1 = requestAnimationFrame(() => {
       raf2 = requestAnimationFrame(() => setBarReady(true));
@@ -88,97 +115,138 @@ export const CohortTopicRadarCard = React.memo(function CohortTopicRadarCard({
       cancelAnimationFrame(raf1);
       if (raf2 !== null) cancelAnimationFrame(raf2);
     };
-  }, [query.isPending, topics.length, batchId, subject, examId, mistakeType, showAll]);
+  }, [query.isPending, activeList.length, viewMode, batchId, subject, examId, mistakeType, showAll]);
 
   return (
     <>
-      <FeatureCard className="p-3.5 sm:p-4 space-y-3.5 overflow-hidden">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
-          <div className="space-y-0.5 min-w-0">
-            <div className="flex items-center gap-2 text-xs font-semibold text-ink">
-              <BookOpen className="h-4 w-4 text-primary shrink-0" />
-              <span>Cohort Topic Attention Radar</span>
-              {topics.length > 0 && (
-                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-canvas-soft border border-hairline text-ink-muted shrink-0">
-                  {topics.length}
+      <FeatureCard className="p-3.5 sm:p-4 space-y-3.5 overflow-x-clip">
+        <div className="sticky top-14 z-20 -mx-3.5 sm:-mx-4 px-3.5 sm:px-4 pt-1 pb-3 bg-surface/95 backdrop-blur-md border-b border-hairline space-y-2.5">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+            <div className="space-y-0.5 min-w-0">
+              <div className="flex items-center gap-2 text-xs font-semibold text-ink">
+                <BookOpen className="h-4 w-4 text-primary shrink-0" />
+                <span>
+                  {viewMode === "mastered"
+                    ? "Cohort Solid Mastery Topics"
+                    : "Cohort Topic Attention Radar"}
                 </span>
+                {activeList.length > 0 && (
+                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-canvas-soft border border-hairline text-ink-muted shrink-0">
+                    {activeList.length}
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-ink-muted leading-relaxed">
+                {viewMode === "mastered"
+                  ? "Chapters where the cohort averages ≥75% mastery (<25% struggling) — tap any topic to view top performers."
+                  : "Chapters & subtopics students are missing — tap any topic to inspect affected students & feedback."}
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap items-center gap-2">
+              {batches.length > 0 && (
+                <AppleSelect
+                  size="sm"
+                  value={batchId}
+                  onChange={handleBatchChange}
+                  options={batchOptions}
+                  aria-label="Filter by batch"
+                  className="w-full lg:w-auto lg:min-w-[140px]"
+                />
+              )}
+              {(exams.length > 0 || Boolean(examId)) && (
+                <AppleSelect
+                  size="sm"
+                  value={examId}
+                  onChange={setExamId}
+                  options={examOptions}
+                  aria-label="Filter by exam"
+                  className="w-full lg:w-auto lg:min-w-[190px] lg:max-w-[240px]"
+                />
               )}
             </div>
-            <p className="text-[11px] text-ink-muted leading-relaxed">
-              Chapters & subtopics students are missing — tap any topic to inspect affected students & feedback.
-            </p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap items-center gap-2">
-            {batches.length > 0 && (
-              <AppleSelect
-                size="sm"
-                value={batchId}
-                onChange={setBatchId}
-                options={batchOptions}
-                aria-label="Filter by batch"
-                className="w-full lg:w-auto lg:min-w-[140px]"
-              />
-            )}
-            {exams.length > 0 && (
-              <AppleSelect
-                size="sm"
-                value={examId}
-                onChange={setExamId}
-                options={examOptions}
-                aria-label="Filter by exam"
-                className="w-full lg:w-auto lg:min-w-[190px] lg:max-w-[240px]"
-              />
-            )}
+          <div className="grid grid-cols-2 sm:inline-flex w-full sm:w-auto rounded-lg border border-hairline bg-canvas-soft p-1 gap-1">
+            <button
+              type="button"
+              onClick={() => {
+                setViewMode("attention");
+                setShowAll(false);
+              }}
+              className={`px-3 py-1.5 rounded-md text-xs font-medium text-center border transition-colors cursor-pointer ${
+                viewMode === "attention"
+                  ? "bg-surface text-ink border-hairline shadow-2xs"
+                  : "text-ink-muted hover:text-ink border-transparent"
+              }`}
+            >
+              Needs Attention ({topics.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setViewMode("mastered");
+                setShowAll(false);
+              }}
+              className={`px-3 py-1.5 rounded-md text-xs font-medium text-center border transition-colors cursor-pointer ${
+                viewMode === "mastered"
+                  ? "bg-surface text-ink border-hairline shadow-2xs"
+                  : "text-ink-muted hover:text-ink border-transparent"
+              }`}
+            >
+              Solid Mastery ({masteredTopics.length})
+            </button>
           </div>
-        </div>
 
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          {subjects.length > 0 && (
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <button
-                type="button"
-                onClick={() => setSubject("")}
-                className={`px-2.5 py-1 rounded-full text-[11px] font-medium border whitespace-nowrap transition-colors cursor-pointer ${
-                  !subject
-                    ? "bg-ink text-surface border-ink"
-                    : "bg-canvas-soft text-ink-muted border-hairline hover:text-ink"
-                }`}
-              >
-                All Subjects
-              </button>
-              {subjects.map((s) => (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            {subjects.length > 0 && (
+              <div className="flex items-center gap-1.5 flex-wrap">
                 <button
-                  key={s}
                   type="button"
-                  onClick={() => setSubject(s)}
+                  onClick={() => handleSubjectChange("")}
                   className={`px-2.5 py-1 rounded-full text-[11px] font-medium border whitespace-nowrap transition-colors cursor-pointer ${
-                    subject === s
-                      ? "bg-ink text-surface border-ink"
+                    !subject
+                      ? "bg-primary/10 text-primary border-primary/30"
                       : "bg-canvas-soft text-ink-muted border-hairline hover:text-ink"
                   }`}
                 >
-                  {s}
+                  All Subjects
                 </button>
-              ))}
-            </div>
-          )}
+                {subjects.map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => handleSubjectChange(s)}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-medium border whitespace-nowrap transition-colors cursor-pointer ${
+                      subject === s
+                        ? "bg-primary/10 text-primary border-primary/30"
+                        : "bg-canvas-soft text-ink-muted border-hairline hover:text-ink"
+                    }`}
+                  >
+                    {s}
+                  </button>
+                ))}
+              </div>
+            )}
 
-          <div className="flex items-center gap-1 flex-wrap">
-            {MISTAKE_FILTERS.map((mf) => (
-              <button
-                key={mf.id}
-                type="button"
-                onClick={() => setMistakeType(mf.id)}
-                className={`px-2 py-1 rounded-md text-[10px] font-medium border whitespace-nowrap transition-colors cursor-pointer ${
-                  mistakeType === mf.id
-                    ? "bg-primary/10 text-primary border-primary/30"
-                    : "bg-canvas-soft text-ink-muted border-hairline hover:text-ink"
-                }`}
-              >
-                {mf.label}
-              </button>
-            ))}
+            {viewMode === "attention" && (
+              <div className="flex items-center gap-1 flex-wrap">
+                {MISTAKE_FILTERS.map((mf) => (
+                  <button
+                    key={mf.id}
+                    type="button"
+                    onClick={() => setMistakeType(mf.id)}
+                    className={`px-2 py-1 rounded-md text-[10px] font-medium border whitespace-nowrap transition-colors cursor-pointer ${
+                      mistakeType === mf.id
+                        ? "bg-primary/10 text-primary border-primary/30"
+                        : "bg-canvas-soft text-ink-muted border-hairline hover:text-ink"
+                    }`}
+                  >
+                    {mf.label}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 
@@ -188,13 +256,16 @@ export const CohortTopicRadarCard = React.memo(function CohortTopicRadarCard({
               <Skeleton key={i} className="h-24 w-full rounded-lg" />
             ))}
           </div>
-        ) : topics.length === 0 ? (
+        ) : activeList.length === 0 ? (
           <p className="text-xs text-ink-muted py-6 text-center">
-            No tagged cohort topic gaps match the selected filters yet.
+            {viewMode === "mastered"
+              ? "No cohort topics have crossed ≥75% average mastery for the current filter yet."
+              : "No tagged cohort topic gaps match the selected filters yet."}
           </p>
         ) : (
           <div className="space-y-2.5">
-            {(showAll ? topics : topics.slice(0, 8)).map((t, idx) => {
+            {(showAll ? activeList : activeList.slice(0, 8)).map((t, idx) => {
+              const isMasteredCard = viewMode === "mastered";
               const ms = t.mistake_split || {};
               const conceptPct = Number(ms.concept_pct ?? 0);
               const execPct = Number(ms.execution_pct ?? 0);
@@ -202,6 +273,11 @@ export const CohortTopicRadarCard = React.memo(function CohortTopicRadarCard({
               const presPct = Number(ms.presentation_pct ?? 0);
               const delayMs = Math.min(idx, 7) * 45;
               const textbookRef = [t.book_title, t.textbook_pages].filter(Boolean).join(" · ");
+              const badgeText = isMasteredCard
+                ? t.mastery_tag === "COHORT_MASTERED"
+                  ? "Cohort Mastered"
+                  : "Strong Grasp"
+                : t.recommended_action;
 
               return (
                 <button
@@ -215,21 +291,22 @@ export const CohortTopicRadarCard = React.memo(function CohortTopicRadarCard({
                       branchId,
                       batchId: batchId || undefined,
                       examId: examId || undefined,
+                      mode: viewMode,
                     })
                   }
                   className="w-full text-left rounded-lg border border-hairline bg-canvas-soft/50 hover:bg-canvas-soft p-4 transition-colors space-y-2.5 overflow-hidden cursor-pointer"
                 >
-                  {/* Row 1: Subject badge + non-wrapping Recommended Action pill */}
+                  {/* Row 1: Subject badge + non-wrapping Status/Action pill */}
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <span className="inline-flex items-center text-[10px] font-semibold px-2 py-0.5 rounded bg-surface border border-hairline text-ink whitespace-nowrap">
                       {t.subject}
                     </span>
                     <span
                       className={`inline-flex items-center text-[10px] font-medium px-2 py-0.5 rounded-full border whitespace-nowrap ${actionBadgeClass(
-                        t.recommended_action
+                        badgeText
                       )}`}
                     >
-                      {t.recommended_action}
+                      {badgeText}
                     </span>
                   </div>
 
@@ -254,21 +331,42 @@ export const CohortTopicRadarCard = React.memo(function CohortTopicRadarCard({
                   <div className="space-y-1 pt-0.5">
                     <div className="flex items-center justify-between gap-2 text-xs">
                       <span className="inline-flex items-center gap-1.5 font-mono tabular-nums font-semibold text-ink">
-                        <Users className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+                        <Users
+                          className={`h-3.5 w-3.5 shrink-0 ${
+                            isMasteredCard ? "text-emerald-600" : "text-amber-600"
+                          }`}
+                        />
                         <span>
-                          {t.students_struggling}/{t.students_tested} struggled ({t.struggling_pct}%)
+                          {isMasteredCard
+                            ? `${t.students_mastered ?? 0}/${t.students_tested} mastered (${t.mastered_pct ?? 0}%)`
+                            : `${t.students_struggling}/${t.students_tested} struggled (${t.struggling_pct}%)`}
                         </span>
                       </span>
                       <ChevronRight className="h-4 w-4 text-ink-muted shrink-0" />
                     </div>
                     <div className="flex items-center flex-wrap gap-x-2.5 gap-y-0.5 text-[11px] font-mono tabular-nums text-ink-muted">
                       <span>{t.avg_mastery_pct}% avg mastery</span>
-                      <span>·</span>
-                      <span>−{t.total_marks_lost}m lost</span>
+                      {!isMasteredCard && (
+                        <>
+                          <span>·</span>
+                          <span>−{t.total_marks_lost}m lost</span>
+                        </>
+                      )}
                     </div>
                   </div>
 
-                  {/* Row 4: Animated 4-segment stacked mistake-mode bar */}
+                  {/* Row 4: Emerald mastery bar OR animated 4-segment mistake-mode bar */}
+                  {isMasteredCard ? (
+                    <div className="h-1.5 w-full rounded-full bg-surface overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-emerald-500 transition-[width] duration-700 ease-out"
+                        style={{
+                          width: barReady ? `${Math.max(5, Math.min(100, t.avg_mastery_pct))}%` : "0%",
+                          transitionDelay: `${delayMs}ms`,
+                        }}
+                      />
+                    </div>
+                  ) : (
                   <div className="space-y-1.5">
                     <div className="h-1.5 w-full rounded-full bg-surface overflow-hidden flex">
                       {conceptPct > 0 && (
@@ -333,16 +431,17 @@ export const CohortTopicRadarCard = React.memo(function CohortTopicRadarCard({
                       )}
                     </div>
                   </div>
+                  )}
                 </button>
               );
             })}
-            {topics.length > 8 && (
+            {activeList.length > 8 && (
               <button
                 type="button"
                 onClick={() => setShowAll((prev) => !prev)}
                 className="w-full py-2 text-[11px] font-medium text-primary hover:underline cursor-pointer"
               >
-                {showAll ? "Show top 8 attention topics" : `Show all ${topics.length} topics`}
+                {showAll ? "Show top 8 topics" : `Show all ${activeList.length} topics`}
               </button>
             )}
           </div>

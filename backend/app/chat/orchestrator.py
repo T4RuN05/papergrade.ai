@@ -45,20 +45,78 @@ _OUTAGE_REPLY = "Mark is experiencing issues at the moment, please try again lat
 _EMBED_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="mark-embed")
 
 
+_KB_INTENT_RE = re.compile(
+    r"\b(?:"
+    r"how\s+(?:to|do\s+i|can\s+i|does|should)"
+    r"|kaise|kaisa|steps|guide|manual|policy|policies|rule|rules"
+    r"|drive|pwa|install|login|claim\s+(?:account|id)|reset\s+password|reval(?:uation)?\s+process"
+    r"|setup|set\s+up|delete|create|error|issue"
+    r"|explain|samjha|define|formula|derivation|theorem|law|reaction|equation|concept"
+    r"|why|kyu|kyon|what\s+is|kya\s+hai|difference|syllabus|chapter|textbook|page"
+    r")\b",
+    re.IGNORECASE,
+)
+_LIVE_DB_QUERY_RE = re.compile(
+    r"\b(?:"
+    r"kitne|kitna|how\s+many|count|total|upload(?:ed)?|submit(?:ted)?"
+    r"|marks|score(?:d)?|rank|topper|highest|lowest|average|mean|median"
+    r"|at[-\s]?risk|list|claimed|unclaimed|pending|queue|status|attendance|absent|who"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
+def _query_needs_kb(query: str) -> bool:
+    """Skip textbook/manual embedding on pure live-DB count/status lookups; keep KB for procedural, conceptual, or ambiguous queries."""
+    q = (query or "").strip()
+    if not q:
+        return False
+    if _KB_INTENT_RE.search(q):
+        return True
+    if _LIVE_DB_QUERY_RE.search(q):
+        return False
+    return True
+
+
 def _start_embed(query: str):
+    if not _query_needs_kb(query):
+        return None
     try:
         return _EMBED_POOL.submit(embed_query, query)
     except Exception:  # pragma: no cover - a dead pool must not fail the turn
         return None
 
 
-def _resolve_embed(future, timeout: float = 10.0) -> Optional[List[float]]:
+def _resolve_embed(future, timeout: float = 6.0) -> Optional[List[float]]:
     if future is None:
         return None
     try:
         return future.result(timeout=timeout)
     except Exception:
         return None
+
+
+def _dedup_kb_sources(kb_hits: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    seen: set[tuple[str, Optional[int]]] = set()
+    sources: List[Dict[str, Any]] = []
+    for h in kb_hits or []:
+        title = str(h.get("title") or "").strip()
+        if not title:
+            continue
+        page = h.get("page_number")
+        key = (title, int(page) if isinstance(page, int) else None)
+        if key in seen:
+            continue
+        seen.add(key)
+        sources.append(
+            {
+                "title": title,
+                "doc_type": h.get("doc_type"),
+                "page_number": key[1],
+                "score": h.get("score"),
+            }
+        )
+    return sources
 
 
 def _system_prompt(role: str) -> str:
@@ -1268,7 +1326,7 @@ class ChatOrchestrator:
         kb_hits: List[Dict[str, Any]] = []
         if qvec:
             with get_chat_session() as db:
-                kb_hits = search_kb(db, inst_id, qvec, top_k=4)
+                kb_hits = search_kb(db, inst_id, qvec, top_k=4, query=query)
                 db.add(
                     ApiUsageEvent(
                         id=f"use_{uuid.uuid4().hex[:12]}",
@@ -1488,12 +1546,13 @@ class ChatOrchestrator:
                 )
             db.commit()
 
+        sources = _dedup_kb_sources(kb_hits)
         return {
             "session_id": session_id,
             "role": role,
             "reply": reply_text,
             "artifacts": artifacts,
-            "sources": [{"title": h["title"], "doc_type": h["doc_type"], "score": h["score"]} for h in kb_hits],
+            "sources": sources,
             "user_message_id": turn_user_message_id,
             "assistant_message_id": turn_assistant_message_id,
         }
@@ -1602,7 +1661,7 @@ class ChatOrchestrator:
         kb_hits: List[Dict[str, Any]] = []
         if qvec:
             with get_chat_session() as db:
-                kb_hits = search_kb(db, inst_id, qvec, top_k=4)
+                kb_hits = search_kb(db, inst_id, qvec, top_k=4, query=query)
                 db.add(
                     ApiUsageEvent(
                         id=f"use_{uuid.uuid4().hex[:12]}",
@@ -1914,5 +1973,5 @@ class ChatOrchestrator:
             ) or 0
             session_locked = turns_now >= get_role_limits(role)["max_turns_per_session"]
 
-        sources = [{"title": h["title"], "doc_type": h["doc_type"], "score": h["score"]} for h in kb_hits]
+        sources = _dedup_kb_sources(kb_hits)
         yield f"data: {json.dumps({'type': 'done', 'session_id': session_id, 'sources': sources, 'session_locked': session_locked, 'user_message_id': turn_user_message_id, 'assistant_message_id': turn_assistant_message_id})}\n\n"

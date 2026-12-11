@@ -14,10 +14,7 @@ import { StudentMarksTrajectory } from "@/components/student/StudentMarksTraject
 import { AiBriefingCard } from "@/components/analytics/AiBriefingCard";
 import { LostMarksAutopsyCard } from "@/components/analytics/LostMarksAutopsyCard";
 
-const TopicRevisionCard = dynamic(
-  () => import("@/components/analytics/TopicRevisionCard").then((m) => m.TopicRevisionCard),
-  { ssr: false, loading: () => <Skeleton className="h-44 w-full rounded-lg" /> }
-);
+import { TopicSnapshotCard } from "@/components/analytics/TopicSnapshotCard";
 
 export default function StudentAnalyticsPage() {
   const analyticsQuery = useStudentAnalytics();
@@ -115,7 +112,7 @@ export default function StudentAnalyticsPage() {
               mode="student"
             />
 
-            <TopicRevisionCard mode="student" />
+            <TopicSnapshotCard mode="student" href="/student/analytics/topics" />
           </div>
         )}
       </div>

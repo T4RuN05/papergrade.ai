@@ -355,6 +355,40 @@ def _get_scoped_entity_lookup(
         exam_stmt = select(Exam).where(Exam.institute_id == institute_id).order_by(desc(Exam.created_at)).limit(25)
     exams = db.scalars(exam_stmt).all()
 
+    exam_sub_stats: Dict[str, Dict[str, int]] = {}
+    if exams:
+        exam_id_list = [e.id for e in exams]
+        for eid, st_val, cnt_val in db.execute(
+            select(Submission.exam_id, Submission.status, func.count(Submission.id))
+            .where(Submission.exam_id.in_(exam_id_list))
+            .where(Submission.submission_status == "SUBMITTED")
+            .group_by(Submission.exam_id, Submission.status)
+        ).all():
+            bucket = exam_sub_stats.setdefault(eid, {"submitted_count": 0, "graded_count": 0})
+            c_int = int(cnt_val or 0)
+            bucket["submitted_count"] += c_int
+            if str(st_val or "").upper() in ("GRADED", "GRADED_OK", "REVIEWED", "COMPLETED"):
+                bucket["graded_count"] += c_int
+
+    targeted["recent_branch_exams"] = [
+        {
+            "exam_id": e.id,
+            "title": e.title,
+            "subject": e.subject,
+            "exam_status": e.status,
+            "is_published": bool(e.is_published),
+            "submitted_count": exam_sub_stats.get(e.id, {}).get("submitted_count", 0),
+            "graded_count": exam_sub_stats.get(e.id, {}).get("graded_count", 0),
+            "ungraded_count": max(
+                0,
+                exam_sub_stats.get(e.id, {}).get("submitted_count", 0)
+                - exam_sub_stats.get(e.id, {}).get("graded_count", 0),
+            ),
+            "route": f"/exams/{e.id}",
+        }
+        for e in exams[:12]
+    ]
+
     scored_exams = []
     for exam in exams:
         score = _entity_name_matches(exam.title, q_lower, q_words)
@@ -373,6 +407,7 @@ def _get_scoped_entity_lookup(
     if matched_exams:
         exam_rankings = []
         for ex in matched_exams[:2]:
+            st_counts = exam_sub_stats.get(ex.id, {"submitted_count": 0, "graded_count": 0})
             top_subs = db.execute(
                 select(Submission, Student.full_name, Student.roll_number)
                 .join(Student, Student.id == Submission.student_id)
@@ -384,6 +419,10 @@ def _get_scoped_entity_lookup(
                 "exam_id": ex.id,
                 "title": ex.title,
                 "subject": ex.subject,
+                "exam_status": ex.status,
+                "submitted_count": st_counts["submitted_count"],
+                "graded_count": st_counts["graded_count"],
+                "ungraded_count": max(0, st_counts["submitted_count"] - st_counts["graded_count"]),
                 "chapter_tags": ex.chapter_tags,
                 "is_published": bool(ex.is_published),
                 "route": f"/exams/{ex.id}",
@@ -1090,7 +1129,7 @@ def _get_item_analysis_summary(db: Session, exam_id: str, exam_title: str) -> Op
     return {
         "exam_id": exam_id,
         "exam_title": exam_title,
-        "submitted_count": int(data.get("submitted_count") or 0),
+        "graded_analyzed_count": int(data.get("submitted_count") or 0),
         "mean_pct": data.get("mean_pct", 0.0),
         "median_pct": data.get("median_pct", 0.0),
         "question_stats": (data.get("question_stats") or [])[:12],

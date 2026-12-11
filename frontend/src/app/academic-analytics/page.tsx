@@ -17,14 +17,7 @@ const ScoreBandsBarChart = dynamic(
   () => import("@/components/analytics/RechartsAnalytics").then((m) => m.ScoreBandsBarChart),
   { ssr: false, loading: () => <Skeleton className="h-[220px] w-full rounded-md" /> }
 );
-const CohortTopicRadarCard = dynamic(
-  () => import("@/components/analytics/CohortTopicRadarCard").then((m) => m.CohortTopicRadarCard),
-  { ssr: false, loading: () => <Skeleton className="h-48 w-full rounded-lg" /> }
-);
-const ExecutiveTopicMatrixCard = dynamic(
-  () => import("@/components/analytics/ExecutiveTopicMatrixCard").then((m) => m.ExecutiveTopicMatrixCard),
-  { ssr: false, loading: () => <Skeleton className="h-48 w-full rounded-lg" /> }
-);
+import { TopicSnapshotCard } from "@/components/analytics/TopicSnapshotCard";
 
 export default function StaffAnalyticsPage() {
   const { selectedBranch, isInstituteDirector, isRootAdmin } = useTenant();
@@ -83,12 +76,14 @@ export default function StaffAnalyticsPage() {
         </div>
 
         {canViewExecutive && (
-          <div className="grid grid-cols-2 sm:inline-flex w-full sm:w-auto rounded-lg border border-hairline bg-surface p-1 gap-1">
+          <div className="grid grid-cols-2 sm:inline-flex w-full sm:w-auto rounded-lg border border-hairline bg-canvas-soft p-1 gap-1">
             <button
               type="button"
               onClick={() => selectTab("branch")}
-              className={`px-3 py-1.5 rounded-md text-xs font-medium text-center transition-colors ${
-                tab === "branch" ? "bg-ink text-surface" : "text-ink-muted hover:text-ink"
+              className={`px-3 py-1.5 rounded-md text-xs font-medium text-center border transition-colors cursor-pointer ${
+                tab === "branch"
+                  ? "bg-surface text-ink border-hairline shadow-2xs"
+                  : "text-ink-muted hover:text-ink border-transparent"
               }`}
             >
               Branch View
@@ -96,8 +91,10 @@ export default function StaffAnalyticsPage() {
             <button
               type="button"
               onClick={() => selectTab("executive")}
-              className={`px-3 py-1.5 rounded-md text-xs font-medium text-center transition-colors ${
-                tab === "executive" ? "bg-ink text-surface" : "text-ink-muted hover:text-ink"
+              className={`px-3 py-1.5 rounded-md text-xs font-medium text-center border transition-colors cursor-pointer ${
+                tab === "executive"
+                  ? "bg-surface text-ink border-hairline shadow-2xs"
+                  : "text-ink-muted hover:text-ink border-transparent"
               }`}
             >
               All Branches
@@ -108,6 +105,7 @@ export default function StaffAnalyticsPage() {
 
       {loading ? (
         <div className="space-y-4">
+          <Skeleton className="h-24 w-full rounded-lg" />
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             {[1, 2, 3, 4].map((i) => (
               <Skeleton key={i} className="h-20 rounded-lg" />
@@ -120,7 +118,11 @@ export default function StaffAnalyticsPage() {
         </div>
       ) : tab === "branch" ? (
         <div className="cascade-group space-y-6">
-          <AiBriefingCard title="Branch Briefing" overview={overview} />
+          <AiBriefingCard
+            title="Branch Briefing"
+            overview={overview}
+            loading={overviewQuery.isPending || (overviewQuery.isFetching && !overview)}
+          />
 
           <NumberFlowGroup>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -161,7 +163,17 @@ export default function StaffAnalyticsPage() {
             </FeatureCard>
 
             <div className="order-2 lg:order-3 lg:col-span-2 min-w-0">
-              <CohortTopicRadarCard branchId={branchScopeId} />
+              <TopicSnapshotCard
+                mode="cohort"
+                branchId={branchScopeId}
+                href={
+                  branchScopeId
+                    ? `/academic-analytics/topics?tab=branch&branch_id=${encodeURIComponent(
+                        branchScopeId
+                      )}`
+                    : "/academic-analytics/topics?tab=branch"
+                }
+              />
             </div>
 
             <FeatureCard className="order-3 lg:order-2 p-4 space-y-3">
@@ -239,7 +251,11 @@ export default function StaffAnalyticsPage() {
         </div>
       ) : (
         <div className="cascade-group space-y-4">
-          <AiBriefingCard title="Executive Briefing" overview={overview} />
+          <AiBriefingCard
+            title="Executive Briefing"
+            overview={overview}
+            loading={overviewQuery.isPending || (overviewQuery.isFetching && !overview)}
+          />
           <FeatureCard className="p-4 space-y-3">
           <div className="flex items-center gap-2 text-xs font-semibold text-ink">
             <Building2 className="h-4 w-4 text-primary" />
@@ -273,7 +289,11 @@ export default function StaffAnalyticsPage() {
           </div>
           </FeatureCard>
 
-          <ExecutiveTopicMatrixCard instituteId={execData?.institute_id || undefined} />
+          <TopicSnapshotCard
+            mode="executive"
+            instituteId={execData?.institute_id || undefined}
+            href="/academic-analytics/topics?tab=executive"
+          />
         </div>
       )}
     </div>

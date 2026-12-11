@@ -17,6 +17,7 @@ export interface TeacherDrawerTarget {
   branchName?: string;
   batchId?: string;
   examId?: string;
+  mode?: "attention" | "mastered";
 }
 
 interface FailedCriterion {
@@ -66,9 +67,11 @@ const MISTAKE_LABEL: Record<string, string> = {
   EXECUTION_SLIP: "Silly Slip",
   UNATTEMPTED: "Skipped",
   PRESENTATION: "Presentation",
+  MASTERED: "Mastered",
 };
 
 function mistakePillClass(m: string): string {
+  if (m === "MASTERED") return "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/20";
   if (m === "CONCEPT_GAP") return "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20";
   if (m === "EXECUTION_SLIP") return "bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/20";
   if (m === "PRESENTATION") return "bg-violet-500/10 text-violet-600 dark:text-violet-400 border-violet-500/20";
@@ -279,18 +282,27 @@ const StudentRevisionRow = React.memo(function StudentRevisionRow({
                         </div>
                       )}
 
-                      {att.submission_id && (
-                        <div className="pt-0.5 flex justify-end">
-                          <Link
-                            href={`/grading/${att.submission_id}`}
-                            onClick={onNavigate}
-                            className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline whitespace-nowrap"
-                          >
-                            <span>Inspect Paper</span>
-                            <ArrowUpRight className="h-3 w-3" />
-                          </Link>
-                        </div>
-                      )}
+                      {att.submission_id && (() => {
+                        const qp = new URLSearchParams();
+                        if (att.answer_id) qp.set("answer", att.answer_id);
+                        if (att.question_id) qp.set("q", att.question_id);
+                        if (att.page_number && att.page_number >= 1) {
+                          qp.set("page", String(att.page_number));
+                        }
+                        const qs = qp.toString();
+                        return (
+                          <div className="pt-0.5 flex justify-end">
+                            <Link
+                              href={`/grading/${att.submission_id}${qs ? `?${qs}` : ""}`}
+                              onClick={onNavigate}
+                              className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline whitespace-nowrap"
+                            >
+                              <span>Inspect Paper</span>
+                              <ArrowUpRight className="h-3 w-3" />
+                            </Link>
+                          </div>
+                        );
+                      })()}
                     </div>
                   ))
                 )}
@@ -316,12 +328,13 @@ export const TeacherRevisionDrawer = React.memo(function TeacherRevisionDrawer({
 
   useEffect(() => {
     setExpandedId(null);
-  }, [target?.chapterName, target?.subtopic, target?.branchId, target?.batchId, target?.examId]);
+  }, [target?.chapterName, target?.subtopic, target?.branchId, target?.batchId, target?.examId, target?.mode]);
 
   useEffect(() => {
     if (!isRendered) resetStyles();
   }, [isRendered, resetStyles]);
 
+  const drawerMode = target?.mode === "mastered" ? "mastered" : "attention";
   const studentsQuery = useCohortTopicStudents({
     chapterName: target?.chapterName,
     subtopic: target?.subtopic,
@@ -329,6 +342,7 @@ export const TeacherRevisionDrawer = React.memo(function TeacherRevisionDrawer({
     branchId: target?.branchId,
     batchId: target?.batchId,
     examId: target?.examId,
+    mode: drawerMode,
     enabled: open,
   });
 
@@ -465,7 +479,9 @@ export const TeacherRevisionDrawer = React.memo(function TeacherRevisionDrawer({
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <span className="text-[11px] text-ink-muted">
               {studentsQuery.isPending
-                ? "Loading affected students..."
+                ? "Loading students..."
+                : drawerMode === "mastered"
+                ? `${data?.mastered_count ?? students.length} mastered (≥75%) · ${students.length} total`
                 : `${data?.struggling_count ?? 0} struggling (<50%) · ${students.length} total`}
             </span>
             {data?.recommended_action && !studentsQuery.isPending && (

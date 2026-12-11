@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import math
 import os
 import re
@@ -34,6 +35,8 @@ from backend.app.db.session import get_session
 ROOT_DIR = Path(__file__).resolve().parents[2]
 RESOURCES_DIR = ROOT_DIR / "resources"
 HELP_DOCS_PATH = ROOT_DIR / "frontend" / "src" / "lib" / "helpDocsData.ts"
+# Pacing between embedding batches. Developer-API keys need ~30s; Vertex paid quota does not.
+EMBED_BATCH_SLEEP_SECONDS = float(os.getenv("KB_EMBED_SLEEP_SECONDS", "30"))
 
 
 def _sha256_bytes(data: bytes) -> str:
@@ -78,6 +81,37 @@ def _extract_help_docs_chunks(ts_path: Path) -> List[str]:
     strings = re.findall(r'"([^"\\]{12,})"', raw)
     joined = "\n".join(strings)
     return _chunk_text(joined, chunk_size=1000, overlap=100)
+
+
+def _build_vertex_client() -> Optional[genai.Client]:
+    """Prefer Vertex AI (paid, GA embedding quota) when the GCP service account is configured."""
+    try:
+        from google.oauth2 import service_account
+
+        sa_data = None
+        if settings.GCP_SERVICE_ACCOUNT_JSON:
+            sa_data = json.loads(settings.GCP_SERVICE_ACCOUNT_JSON)
+        elif settings.GCP_SERVICE_ACCOUNT_PATH.exists():
+            with open(settings.GCP_SERVICE_ACCOUNT_PATH, "r", encoding="utf-8") as f:
+                sa_data = json.load(f)
+        if not sa_data:
+            return None
+
+        creds = service_account.Credentials.from_service_account_info(
+            sa_data, scopes=["https://www.googleapis.com/auth/cloud-platform"]
+        )
+        project = settings.GCP_PROJECT_ID or sa_data.get("project_id")
+        client = genai.Client(
+            vertexai=True,
+            project=project,
+            location=settings.GCP_LOCATION or "global",
+            credentials=creds,
+        )
+        print(f"[embed] Using Vertex AI project={project} location={settings.GCP_LOCATION or 'global'}")
+        return client
+    except Exception as exc:
+        print(f"[embed] Vertex AI unavailable ({exc}); falling back to API-key pool")
+        return None
 
 
 def _embed_batch(client: genai.Client, texts: List[str]) -> List[List[float]]:
@@ -164,7 +198,7 @@ def _ingest_one(
                     )
                 )
             if client and (i + batch_size) < len(chunks):
-                time.sleep(30)
+                time.sleep(EMBED_BATCH_SLEEP_SECONDS)
         db.commit()
     return "INGESTED", len(chunks)
 
@@ -186,7 +220,12 @@ def main() -> None:
         ]
         if k
     ]
-    clients = [genai.Client(api_key=k) for k in api_keys] if (api_keys and not args.dry_run) else []
+    vertex_client = None if args.dry_run else _build_vertex_client()
+    clients = (
+        [vertex_client]
+        if vertex_client
+        else ([genai.Client(api_key=k) for k in api_keys] if (api_keys and not args.dry_run) else [])
+    )
     client = clients[0] if clients else None
 
     if HELP_DOCS_PATH.exists():

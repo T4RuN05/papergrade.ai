@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import dynamic from "next/dynamic";
 import { usePathname, useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, Check, Copy, Flag, History, Lock, Plus, Send, Sparkles, X } from "lucide-react";
+import { ArrowDown, BookOpen, Check, Copy, FileText, Flag, History, Lock, Plus, Send, Sparkles, X } from "lucide-react";
 import { api, API_BASE, getAuthToken, getStoredUser } from "@/lib/api";
 import { useSlideDrawer } from "@/hooks/useSlideDrawer";
 import { useDrawerDrag } from "@/hooks/useDrawerDrag";
@@ -17,11 +17,19 @@ import VoiceMicButton, { type VoiceMicHandle } from "@/components/chat/VoiceMicB
 import { RichMarkdown } from "@/components/chat/ChatMarkdown";
 import { isArtifact, type Artifact } from "@/components/chat/artifacts/types";
 import type { MarkReportPreset } from "@/components/ReportIssueModal";
+interface ChatSource {
+  title: string;
+  doc_type?: string;
+  page_number?: number | null;
+  score?: number;
+}
+
 interface ChatMsg {
   id: string;
   sender: "USER" | "ASSISTANT";
   text: string;
   artifacts?: Artifact[];
+  sources?: ChatSource[];
   userMessageId?: string;
   assistantMessageId?: string;
 }
@@ -92,6 +100,49 @@ function CopyResponseButton({ text }: { text: string }) {
   );
 }
 
+function ChatSourcesStrip({ sources }: { sources: ChatSource[] }) {
+  const [showAll, setShowAll] = useState(false);
+  const visible = showAll ? sources : sources.slice(0, 2);
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 pt-0.5 px-0.5">
+      <span className="text-[10px] font-medium text-ink-faint mr-0.5">Sources:</span>
+      {visible.map((src, idx) => {
+        const isTextbook = (src.doc_type || "").toUpperCase() === "TEXTBOOK";
+        return (
+          <span
+            key={`${src.title}-${src.page_number ?? "none"}-${idx}`}
+            className="inline-flex items-center gap-1 rounded-md border border-hairline bg-canvas-soft px-2 py-0.5 text-[10px] text-ink-secondary max-w-[220px]"
+            title={
+              src.page_number
+                ? `${src.title} (Page ${src.page_number})`
+                : src.title
+            }
+          >
+            {isTextbook ? (
+              <BookOpen className="h-2.5 w-2.5 text-primary shrink-0" />
+            ) : (
+              <FileText className="h-2.5 w-2.5 text-ink-muted shrink-0" />
+            )}
+            <span className="truncate">{src.title}</span>
+            {src.page_number ? (
+              <span className="font-mono text-ink-muted shrink-0">p.{src.page_number}</span>
+            ) : null}
+          </span>
+        );
+      })}
+      {sources.length > 2 && (
+        <button
+          type="button"
+          onClick={() => setShowAll((prev) => !prev)}
+          className="text-[10px] font-medium text-primary hover:underline px-1 cursor-pointer"
+        >
+          {showAll ? "Less" : `+${sources.length - 2} more`}
+        </button>
+      )}
+    </div>
+  );
+}
+
 const ChatMessageBubble = React.memo(function ChatMessageBubble({
   msg,
   isStreaming,
@@ -140,6 +191,9 @@ const ChatMessageBubble = React.memo(function ChatMessageBubble({
         ) : null}
         {msg.sender === "ASSISTANT" && msg.artifacts && msg.artifacts.length > 0 ? (
           <ArtifactRenderer artifacts={msg.artifacts} onNavigate={onNavigate} />
+        ) : null}
+        {msg.sender === "ASSISTANT" && msg.sources && msg.sources.length > 0 && !isStreaming ? (
+          <ChatSourcesStrip sources={msg.sources} />
         ) : null}
         {msg.sender === "ASSISTANT" && msg.text && !isStreaming && msg.id !== "welcome" ? (
           <div className="flex items-center justify-start gap-1 px-0.5">
@@ -619,8 +673,18 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
             setMessages((prev) =>
               prev.map((m) => (m.id === assistantId ? { ...m, text: m.text + payload.text } : m))
             );
-          } else if (payload.type === "done" && payload.session_locked) {
-            setSessionLocked(true);
+          } else if (payload.type === "done") {
+            if (payload.session_locked) setSessionLocked(true);
+            if (Array.isArray(payload.sources) && payload.sources.length > 0) {
+              const srcs: ChatSource[] = payload.sources.filter(
+                (s: any) => s && typeof s.title === "string" && s.title.trim().length > 0
+              );
+              if (srcs.length > 0) {
+                setMessages((prev) =>
+                  prev.map((m) => (m.id === assistantId ? { ...m, sources: srcs } : m))
+                );
+              }
+            }
           } else if (payload.type === "error") {
             if (payload.session_locked) setSessionLocked(true);
             setMessages((prev) =>

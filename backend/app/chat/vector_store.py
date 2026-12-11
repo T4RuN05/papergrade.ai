@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import re
+import threading
 from typing import Any, Dict, List, Optional
 
 from google import genai
@@ -14,7 +15,33 @@ from sqlalchemy.orm import Session
 from backend.app.chat.key_pool import get_ordered_chat_keys, mark_key_unhealthy
 from backend.app.db.models import KbChunk, KbDocument
 
+_CLIENT_LOCK = threading.Lock()
+_GENAI_CLIENTS: Dict[str, genai.Client] = {}
+
+
+def _get_client(api_key: str) -> genai.Client:
+    """Reuse one genai.Client per API key to avoid fresh TLS handshakes on every turn."""
+    with _CLIENT_LOCK:
+        client = _GENAI_CLIENTS.get(api_key)
+        if client is None:
+            client = genai.Client(api_key=api_key)
+            _GENAI_CLIENTS[api_key] = client
+        return client
+
 _PAGE_RE = re.compile(r"\[Page\s+(\d+)\]", re.IGNORECASE)
+_TOK_RE = re.compile(r"[a-z0-9]+(?:[-.][a-z0-9]+)*")
+_QUERY_STOPWORDS = frozenset({
+    # Hinglish conversational filler (keeps semantic query untouched while removing lexical noise)
+    "ka", "ki", "ke", "ko", "me", "mein", "se", "ne", "par", "pe", "ya", "aur",
+    "kya", "hai", "hain", "kaise", "kaisa", "karta", "karti", "karte", "kar", "kare",
+    "samjhao", "batao", "bataiye", "saath", "pehle", "kisi", "bhi", "agar", "toh",
+    "kyu", "kyon", "ho", "hota", "hoti", "hote", "jata", "jati", "gaya", "gayi",
+    "lage", "sakta", "sakti",
+    # English function words
+    "explain", "derive", "what", "why", "how", "when", "where", "which", "the",
+    "for", "and", "or", "in", "of", "to", "a", "an", "is", "are", "with",
+    "from", "by", "on", "at", "as", "it", "this", "that",
+})
 
 _SUBJECT_ALIASES = {
     "mathematics": "maths",
@@ -61,7 +88,7 @@ def embed_texts_batch(texts: List[str]) -> List[Optional[List[float]]]:
         batch = [t if t else "general exam question" for t in clean[start:start + chunk_size]]
         for api_key in keys:
             try:
-                client = genai.Client(api_key=api_key)
+                client = _get_client(api_key)
                 res = client.models.embed_content(
                     model="gemini-embedding-001",
                     contents=batch,
@@ -88,7 +115,7 @@ def embed_query(query: str) -> Optional[List[float]]:
     last_exc: Optional[Exception] = None
     for api_key in keys:
         try:
-            client = genai.Client(api_key=api_key)
+            client = _get_client(api_key)
             res = client.models.embed_content(
                 model="gemini-embedding-001",
                 contents=query.strip(),
@@ -106,60 +133,174 @@ def embed_query(query: str) -> Optional[List[float]]:
     return None
 
 
+def _extract_query_tokens(query: str) -> List[str]:
+    """Extract normalized alphanumeric/equation tokens and hyphen splits from a query."""
+    raw = _TOK_RE.findall((query or "").lower())
+    out: List[str] = []
+    seen: set[str] = set()
+    for t in raw:
+        if len(t) < 2 or t in _QUERY_STOPWORDS:
+            continue
+        if t not in seen:
+            seen.add(t)
+            out.append(t)
+        if "-" in t:
+            for part in t.split("-"):
+                if len(part) >= 2 and part not in _QUERY_STOPWORDS and part not in seen:
+                    seen.add(part)
+                    out.append(part)
+    return out
+
+
+def _has_boundary_match(clow: str, token: str) -> bool:
+    """Fast O(n) substring search with alphanumeric boundary checks (<1 ms/query)."""
+    start = 0
+    tlen = len(token)
+    clen = len(clow)
+    while True:
+        idx = clow.find(token, start)
+        if idx == -1:
+            return False
+        left_ok = idx == 0 or not clow[idx - 1].isalnum()
+        right_idx = idx + tlen
+        right_ok = right_idx >= clen or not clow[right_idx].isalnum()
+        if left_ok and right_ok:
+            return True
+        start = idx + 1
+
+
+def _compute_token_coverage(q_toks: List[str], content: Optional[str]) -> float:
+    """Boundary-aware lexical coverage ratio in [0.0, 1.0] without regex-compile loops."""
+    if not q_toks or not content:
+        return 0.0
+    clow = content.lower()
+    hits = 0.0
+    for t in q_toks:
+        if _has_boundary_match(clow, t):
+            hits += 1.0
+        elif len(t) >= 4 and t in clow:
+            hits += 0.75
+    return hits / len(q_toks)
+
+
+def _rerank_kb_candidates(
+    candidates: List[Dict[str, Any]],
+    query: str,
+    top_k: int,
+) -> List[Dict[str, Any]]:
+    """Apply converged cosine-anchored token rerank (0.80*cos + 0.20*cov) and OOS gate."""
+    q_toks = _extract_query_tokens(query)
+    reranked: List[Dict[str, Any]] = []
+    for item in candidates:
+        cos_sim = float(item.get("cos_sim") or 0.0)
+        cov = _compute_token_coverage(q_toks, item.get("content")) if q_toks else 0.0
+        final_score = (0.80 * cos_sim + 0.20 * cov) if q_toks else cos_sim
+        accepted = (
+            (cos_sim >= 0.69 or (final_score >= 0.63 and cos_sim >= 0.60))
+            if q_toks
+            else (cos_sim >= 0.63)
+        )
+        if not accepted:
+            continue
+        reranked.append({
+            "title": item["title"],
+            "doc_type": item["doc_type"],
+            "subject": item["subject"],
+            "content": item["content"],
+            "score": round(final_score, 4),
+            "cos_sim": round(cos_sim, 4),
+            "page_number": _extract_pdf_page(item.get("content")),
+        })
+    reranked.sort(key=lambda x: x["score"], reverse=True)
+    return reranked[:top_k]
+
+
 def search_kb(
     db: Session,
     institute_id: Optional[str],
     query_vec: Optional[List[float]],
     top_k: int = 4,
+    query: str = "",
 ) -> List[Dict[str, Any]]:
+    """Two-stage retrieval: halfvec(768) HNSW top-24 candidates + boundary-aware Python rerank."""
     if not query_vec:
         return []
 
+    cand_k = max(24, top_k * 6)
     dialect = db.bind.dialect.name if db.bind else "sqlite"
     if dialect == "postgresql":
         vec_lit = "[" + ",".join(f"{float(x):.6f}" for x in query_vec) + "]"
-        sql = text(
-            """
-            SELECT d.title, d.doc_type, d.subject, c.content,
-                   1 - (c.embedding <=> CAST(:qvec AS vector)) AS score
-            FROM kb_chunks c
-            JOIN kb_documents d ON d.id = c.document_id
-            WHERE c.embedding IS NOT NULL
-              AND (:inst_id IS NULL OR c.institute_id = :inst_id OR d.doc_type = 'TEXTBOOK')
-            ORDER BY c.embedding <=> CAST(:qvec AS vector)
-            LIMIT :k
-            """
-        )
-        rows = db.execute(sql, {"qvec": vec_lit, "inst_id": institute_id, "k": top_k}).all()
-        return [
+        # Single-transaction PgBouncer settings for filtered HNSW iterative scan
+        db.execute(text("SET LOCAL hnsw.iterative_scan = 'relaxed_order'; SET LOCAL hnsw.ef_search = 64;"))
+        if institute_id:
+            sql = text(
+                """
+                WITH cand AS (
+                  SELECT c.id, c.document_id, c.content,
+                         1 - ((c.embedding::halfvec(768)) <=> CAST(:qvec AS halfvec(768))) AS cos_sim
+                  FROM kb_chunks c
+                  WHERE c.embedding IS NOT NULL
+                    AND (
+                      c.institute_id = :inst_id
+                      OR c.document_id = ANY(ARRAY(SELECT id FROM kb_documents WHERE doc_type = 'TEXTBOOK'))
+                    )
+                  ORDER BY (c.embedding::halfvec(768)) <=> CAST(:qvec AS halfvec(768))
+                  LIMIT :cand_k
+                )
+                SELECT d.title, d.doc_type, d.subject, c.content, c.cos_sim
+                FROM cand c
+                JOIN kb_documents d ON d.id = c.document_id
+                """
+            )
+            rows = db.execute(sql, {"qvec": vec_lit, "inst_id": institute_id, "cand_k": cand_k}).all()
+        else:
+            sql = text(
+                """
+                WITH cand AS (
+                  SELECT c.id, c.document_id, c.content,
+                         1 - ((c.embedding::halfvec(768)) <=> CAST(:qvec AS halfvec(768))) AS cos_sim
+                  FROM kb_chunks c
+                  WHERE c.embedding IS NOT NULL
+                  ORDER BY (c.embedding::halfvec(768)) <=> CAST(:qvec AS halfvec(768))
+                  LIMIT :cand_k
+                )
+                SELECT d.title, d.doc_type, d.subject, c.content, c.cos_sim
+                FROM cand c
+                JOIN kb_documents d ON d.id = c.document_id
+                """
+            )
+            rows = db.execute(sql, {"qvec": vec_lit, "cand_k": cand_k}).all()
+
+        candidates = [
             {
                 "title": r[0],
                 "doc_type": r[1],
                 "subject": r[2],
                 "content": r[3],
-                "score": round(float(r[4] or 0.0), 4),
+                "cos_sim": float(r[4] or 0.0),
             }
             for r in rows
         ]
+        return _rerank_kb_candidates(candidates, query=query, top_k=top_k)
 
-    # SQLite fallback: pure-Python dot product
+    # SQLite fallback: pure-Python dot product over top-K candidates + identical reranker
     q = select(KbChunk, KbDocument).join(KbDocument, KbChunk.document_id == KbDocument.id)
     if institute_id:
         q = q.where(or_(KbChunk.institute_id == institute_id, KbDocument.doc_type == "TEXTBOOK"))
-    scored: List[Dict[str, Any]] = []
+    candidates_sq: List[Dict[str, Any]] = []
     for chunk, doc in db.execute(q).all():
         if not chunk.embedding:
             continue
         score = sum(a * b for a, b in zip(query_vec, chunk.embedding))
-        scored.append({
+        candidates_sq.append({
             "title": doc.title,
             "doc_type": doc.doc_type,
             "subject": doc.subject,
             "content": chunk.content,
-            "score": round(float(score), 4),
+            "cos_sim": float(score),
         })
-    scored.sort(key=lambda x: x["score"], reverse=True)
-    return scored[:top_k]
+    candidates_sq.sort(key=lambda x: x["cos_sim"], reverse=True)
+    return _rerank_kb_candidates(candidates_sq[:cand_k], query=query, top_k=top_k)
 
 
 def _extract_pdf_page(content: Optional[str]) -> Optional[int]:
@@ -188,18 +329,23 @@ def search_textbook_chunks(
 
     if dialect == "postgresql":
         vec_lit = "[" + ",".join(f"{float(x):.6f}" for x in query_vec) + "]"
-        subj_filter = "AND LOWER(COALESCE(d.subject, '')) LIKE :subj_like" if norm_subj else ""
+        db.execute(text("SET LOCAL hnsw.iterative_scan = 'relaxed_order'; SET LOCAL hnsw.ef_search = 64;"))
+        subj_filter = "AND LOWER(COALESCE(subject, '')) LIKE :subj_like" if norm_subj else ""
         sql = text(
             f"""
-            SELECT d.title, d.subject, c.chunk_index, c.content,
-                   1 - (c.embedding <=> CAST(:qvec AS vector)) AS score
-            FROM kb_chunks c
+            WITH cand AS (
+              SELECT c.id, c.document_id, c.chunk_index, c.content,
+                     1 - ((c.embedding::halfvec(768)) <=> CAST(:qvec AS halfvec(768))) AS score
+              FROM kb_chunks c
+              WHERE c.embedding IS NOT NULL
+                AND c.document_id = ANY(ARRAY(SELECT id FROM kb_documents WHERE doc_type = 'TEXTBOOK' {subj_filter}))
+              ORDER BY (c.embedding::halfvec(768)) <=> CAST(:qvec AS halfvec(768))
+              LIMIT :k
+            )
+            SELECT d.title, d.subject, c.chunk_index, c.content, c.score
+            FROM cand c
             JOIN kb_documents d ON d.id = c.document_id
-            WHERE d.doc_type = 'TEXTBOOK'
-              AND c.embedding IS NOT NULL
-              {subj_filter}
-            ORDER BY c.embedding <=> CAST(:qvec AS vector)
-            LIMIT :k
+            ORDER BY c.score DESC
             """
         )
         params: Dict[str, Any] = {"qvec": vec_lit, "k": top_k}
@@ -210,14 +356,19 @@ def search_textbook_chunks(
             # Retry without subject filter if textbook subject label differs
             sql_all = text(
                 """
-                SELECT d.title, d.subject, c.chunk_index, c.content,
-                       1 - (c.embedding <=> CAST(:qvec AS vector)) AS score
-                FROM kb_chunks c
+                WITH cand AS (
+                  SELECT c.id, c.document_id, c.chunk_index, c.content,
+                         1 - ((c.embedding::halfvec(768)) <=> CAST(:qvec AS halfvec(768))) AS score
+                  FROM kb_chunks c
+                  WHERE c.embedding IS NOT NULL
+                    AND c.document_id = ANY(ARRAY(SELECT id FROM kb_documents WHERE doc_type = 'TEXTBOOK'))
+                  ORDER BY (c.embedding::halfvec(768)) <=> CAST(:qvec AS halfvec(768))
+                  LIMIT :k
+                )
+                SELECT d.title, d.subject, c.chunk_index, c.content, c.score
+                FROM cand c
                 JOIN kb_documents d ON d.id = c.document_id
-                WHERE d.doc_type = 'TEXTBOOK'
-                  AND c.embedding IS NOT NULL
-                ORDER BY c.embedding <=> CAST(:qvec AS vector)
-                LIMIT :k
+                ORDER BY c.score DESC
                 """
             )
             rows = db.execute(sql_all, {"qvec": vec_lit, "k": top_k}).all()

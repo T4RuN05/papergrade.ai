@@ -19,10 +19,7 @@ import { StudentMarksTrajectory } from "@/components/student/StudentMarksTraject
 import { AiBriefingCard } from "@/components/analytics/AiBriefingCard";
 import { LostMarksAutopsyCard } from "@/components/analytics/LostMarksAutopsyCard";
 
-const TopicRevisionCard = dynamic(
-  () => import("@/components/analytics/TopicRevisionCard").then((m) => m.TopicRevisionCard),
-  { ssr: false, loading: () => <Skeleton className="h-44 w-full rounded-lg" /> }
-);
+import { TopicSnapshotCard } from "@/components/analytics/TopicSnapshotCard";
 
 export default function ParentAnalyticsPage() {
   const requestedSid = useMemo(() => {
@@ -133,7 +130,15 @@ export default function ParentAnalyticsPage() {
               studentId={activeId}
             />
 
-            <TopicRevisionCard mode="parent" studentId={activeId} />
+            <TopicSnapshotCard
+              mode="parent"
+              studentId={activeId}
+              href={
+                activeId
+                  ? `/parent/analytics/topics?student_id=${encodeURIComponent(activeId)}`
+                  : "/parent/analytics/topics"
+              }
+            />
           </div>
         )}
       </div>

@@ -8,6 +8,7 @@ import { TeacherRevisionDrawer, type TeacherDrawerTarget } from "./TeacherRevisi
 
 interface ExecutiveTopicMatrixCardProps {
   instituteId?: string;
+  initialView?: "attention" | "mastered";
 }
 
 const MISTAKE_LABEL: Record<string, string> = {
@@ -15,11 +16,14 @@ const MISTAKE_LABEL: Record<string, string> = {
   EXECUTION_SLIP: "Silly Slip",
   UNATTEMPTED: "Skipped",
   PRESENTATION: "Presentation",
+  MASTERED: "Mastered",
 };
 
 export const ExecutiveTopicMatrixCard = React.memo(function ExecutiveTopicMatrixCard({
   instituteId,
+  initialView = "attention",
 }: ExecutiveTopicMatrixCardProps) {
+  const [viewMode, setViewMode] = useState<"attention" | "mastered">(initialView);
   const [subject, setSubject] = useState("");
   const [drawerTarget, setDrawerTarget] = useState<TeacherDrawerTarget | null>(null);
 
@@ -30,19 +34,55 @@ export const ExecutiveTopicMatrixCard = React.memo(function ExecutiveTopicMatrix
     : [];
   const subjects: string[] = Array.isArray(data?.available_subjects) ? data.available_subjects : [];
   const topics: any[] = useMemo(() => (Array.isArray(data?.topics) ? data.topics : []), [data]);
+  const masteredTopics: any[] = useMemo(
+    () => (Array.isArray(data?.mastered_topics) ? data.mastered_topics : []),
+    [data]
+  );
+  const activeTopics = viewMode === "mastered" ? masteredTopics : topics;
 
   return (
     <>
-      <FeatureCard className="p-4 space-y-3.5 overflow-hidden">
+      <FeatureCard className="p-4 space-y-3.5 overflow-x-clip">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div className="space-y-0.5">
             <div className="flex items-center gap-2 text-xs font-semibold text-ink">
               <Building2 className="h-4 w-4 text-primary shrink-0" />
-              <span>Cross-Branch Topic Attention Matrix</span>
+              <span>
+                {viewMode === "mastered"
+                  ? "Cross-Branch Solid Mastery Matrix"
+                  : "Cross-Branch Topic Attention Matrix"}
+              </span>
             </div>
             <p className="text-[11px] text-ink-muted">
-              Distinguishes institute-wide syllabus gaps from branch-specific weaknesses. Tap any cell to view affected students.
+              {viewMode === "mastered"
+                ? "Chapters mastered across branches (≥75% avg, <25% struggling). Tap any cell to view top performers."
+                : "Distinguishes institute-wide syllabus gaps from branch-specific weaknesses. Tap any cell to view affected students."}
             </p>
+          </div>
+
+          <div className="grid grid-cols-2 sm:inline-flex w-full sm:w-auto rounded-lg border border-hairline bg-canvas-soft p-1 gap-1">
+            <button
+              type="button"
+              onClick={() => setViewMode("attention")}
+              className={`px-3 py-1 rounded-md text-[11px] font-medium text-center border transition-colors cursor-pointer ${
+                viewMode === "attention"
+                  ? "bg-surface text-ink border-hairline shadow-2xs"
+                  : "text-ink-muted hover:text-ink border-transparent"
+              }`}
+            >
+              Needs Attention ({topics.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("mastered")}
+              className={`px-3 py-1 rounded-md text-[11px] font-medium text-center border transition-colors cursor-pointer ${
+                viewMode === "mastered"
+                  ? "bg-surface text-ink border-hairline shadow-2xs"
+                  : "text-ink-muted hover:text-ink border-transparent"
+              }`}
+            >
+              Solid Mastery ({masteredTopics.length})
+            </button>
           </div>
         </div>
 
@@ -51,9 +91,9 @@ export const ExecutiveTopicMatrixCard = React.memo(function ExecutiveTopicMatrix
             <button
               type="button"
               onClick={() => setSubject("")}
-              className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors ${
+              className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors cursor-pointer ${
                 !subject
-                  ? "bg-ink text-surface border-ink"
+                  ? "bg-primary/10 text-primary border-primary/30"
                   : "bg-canvas-soft text-ink-muted border-hairline hover:text-ink"
               }`}
             >
@@ -64,9 +104,9 @@ export const ExecutiveTopicMatrixCard = React.memo(function ExecutiveTopicMatrix
                 key={s}
                 type="button"
                 onClick={() => setSubject(s)}
-                className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors ${
+                className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors cursor-pointer ${
                   subject === s
-                    ? "bg-ink text-surface border-ink"
+                    ? "bg-primary/10 text-primary border-primary/30"
                     : "bg-canvas-soft text-ink-muted border-hairline hover:text-ink"
                 }`}
               >
@@ -82,9 +122,11 @@ export const ExecutiveTopicMatrixCard = React.memo(function ExecutiveTopicMatrix
               <Skeleton key={i} className="h-12 w-full rounded-lg" />
             ))}
           </div>
-        ) : topics.length === 0 ? (
+        ) : activeTopics.length === 0 ? (
           <p className="text-xs text-ink-muted py-6 text-center">
-            No cross-branch topic data available yet.
+            {viewMode === "mastered"
+              ? "No cross-branch chapters have reached solid mastery yet."
+              : "No cross-branch topic data available yet."}
           </p>
         ) : (
           <div className="overflow-x-auto">
@@ -93,7 +135,7 @@ export const ExecutiveTopicMatrixCard = React.memo(function ExecutiveTopicMatrix
                 <tr className="text-left text-ink-muted border-b border-hairline">
                   <th className="py-2 pr-3">Chapter</th>
                   <th className="py-2 pr-3">Scope</th>
-                  <th className="py-2 pr-3">Dominant Mode</th>
+                  <th className="py-2 pr-3">{viewMode === "mastered" ? "Status" : "Dominant Mode"}</th>
                   {branches.map((b) => (
                     <th key={b.branch_id} className="py-2 px-2 text-center whitespace-nowrap">
                       {b.branch_name}
@@ -102,7 +144,7 @@ export const ExecutiveTopicMatrixCard = React.memo(function ExecutiveTopicMatrix
                 </tr>
               </thead>
               <tbody>
-                {topics.map((t, idx) => (
+                {activeTopics.map((t, idx) => (
                   <tr
                     key={`${t.subject}-${t.chapter_name}-${idx}`}
                     className="border-b border-hairline last:border-0"
@@ -114,6 +156,7 @@ export const ExecutiveTopicMatrixCard = React.memo(function ExecutiveTopicMatrix
                           setDrawerTarget({
                             chapterName: t.chapter_name,
                             subject: t.subject,
+                            mode: viewMode,
                           })
                         }
                         className="text-left hover:underline cursor-pointer"
@@ -167,6 +210,7 @@ export const ExecutiveTopicMatrixCard = React.memo(function ExecutiveTopicMatrix
                                 subject: t.subject,
                                 branchId: b.branch_id,
                                 branchName: b.branch_name,
+                                mode: viewMode,
                               })
                             }
                             className={`inline-block rounded-md px-2 py-1 font-mono tabular-nums text-[11px] font-medium hover:opacity-80 cursor-pointer ${tone}`}

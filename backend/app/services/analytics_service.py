@@ -1086,7 +1086,7 @@ def get_or_generate_ai_overview(
 
     exam_key = exam_id or "ALL"
     base_hash = payload.get("data_hash") or _sha256_json(payload)
-    data_hash = _sha256_json({"v": 3, "scope_type": scope_type, "base": base_hash})
+    data_hash = _sha256_json({"v": 4, "scope_type": scope_type, "base": base_hash})
     keys = get_ordered_chat_keys()
     has_keys = bool(keys)
 
@@ -1146,7 +1146,7 @@ def get_or_generate_ai_overview(
             f"Return ONLY valid JSON with keys:\n"
             f'- "headline": short 1-sentence summary citing exact % or marks from the data\n'
             f'- "status_badge": one of IMPROVING | STEADY | ATTENTION_NEEDED\n'
-            f'- "bullets": array of 2-3 short, factual bullet strings strictly from the JSON numbers (include top lost-marks autopsy bucket & recovery topic when present)\n'
+            f'- "bullets": array of 2-3 short, factual bullet strings strictly from the JSON numbers (include top lost-marks autopsy bucket, recovery topic, and Cohort/Student Topic Attention Radar chapters when present)\n'
             f'- "action_items": array of 1-2 actionable next steps\n\n'
             f"ANALYTICS_DATA:\n{json.dumps(payload, default=str)[:5500]}"
         )
@@ -1230,6 +1230,13 @@ def get_or_generate_ai_overview(
             autopsy = payload.get("lost_marks_autopsy") or payload.get("root_cause_bars") or []
             top_bucket = max(autopsy, key=lambda b: float(b.get("lost_marks", b.get("marks", 0)) or 0), default=None)
             top_opp = (payload.get("top_recovery_opportunities") or [None])[0]
+            topic_radar = (
+                payload.get("topic_revision_radar")
+                or payload.get("cohort_topic_radar")
+                or payload.get("executive_topic_radar")
+                or []
+            )
+            top_radar = topic_radar[0] if topic_radar else None
             bullets = [
                 f"Across {cnt} published exam(s), attempt rate is {payload.get('attempt_rate_pct', 0)}% with {payload.get('accuracy_pct', 0)}% accuracy."
                 if payload.get("attempt_rate_pct") is not None
@@ -1239,7 +1246,18 @@ def get_or_generate_ai_overview(
                 bullets.append(
                     f"Largest lost-marks driver: {top_bucket['bucket']} (−{top_bucket.get('lost_marks', top_bucket.get('marks'))} marks)."
                 )
-            if top_opp:
+            if top_radar:
+                radar_ch = top_radar.get("chapter_name") or "key topic"
+                radar_subj = top_radar.get("subject") or ""
+                if top_radar.get("students_struggling") is not None:
+                    bullets.append(
+                        f"Topic Radar priority: {radar_subj} {radar_ch} ({top_radar['students_struggling']}/{top_radar.get('students_tested', 0)} struggled, {top_radar.get('avg_mastery_pct', 0)}% avg mastery)."
+                    )
+                else:
+                    bullets.append(
+                        f"Topic Radar priority: {radar_subj} {radar_ch} ({top_radar.get('mastery_pct', 0)}% mastery, −{top_radar.get('marks_lost', 0)}m)."
+                    )
+            elif top_opp:
                 bullets.append(
                     f"Top recovery opportunity: {top_opp.get('subject', '')} {top_opp.get('topic', top_opp.get('criterion', ''))} (−{top_opp.get('lost_marks')} marks)."
                 )
@@ -1248,9 +1266,13 @@ def get_or_generate_ai_overview(
                 "status_badge": payload.get("pulse", "STEADY"),
                 "bullets": bullets[:3],
                 "action_items": [
-                    f"Focus first on {top_opp.get('subject', '')} — {top_opp.get('topic', 'key weak topics')} to recover up to {top_opp.get('lost_marks')} marks."
-                    if top_opp
-                    else "Review top lost-marks categories to target next-exam recovery.",
+                    f"Prioritize {top_radar.get('subject', '')} — {top_radar.get('chapter_name', 'top attention topic')}."
+                    if top_radar
+                    else (
+                        f"Focus first on {top_opp.get('subject', '')} — {top_opp.get('topic', 'key weak topics')} to recover up to {top_opp.get('lost_marks')} marks."
+                        if top_opp
+                        else "Review top lost-marks categories to target next-exam recovery."
+                    ),
                 ],
             }
 
@@ -1443,9 +1465,10 @@ def get_student_topic_revision(
     if not subs:
         return {
             "topics": [],
+            "mastered_topics": [],
             "available_exams": [],
             "available_subjects": [],
-            "summary": {"total_topics": 0, "revise_first_count": 0, "quick_win_count": 0, "total_marks_lost": 0.0},
+            "summary": {"total_topics": 0, "revise_first_count": 0, "quick_win_count": 0, "mastered_count": 0, "total_marks_lost": 0.0},
         }
 
     all_exam_ids = list({s.exam_id for s in subs})
@@ -1458,18 +1481,23 @@ def get_student_topic_revision(
     if not pub_subs:
         return {
             "topics": [],
+            "mastered_topics": [],
             "available_exams": [],
             "available_subjects": [],
-            "summary": {"total_topics": 0, "revise_first_count": 0, "quick_win_count": 0, "total_marks_lost": 0.0},
+            "summary": {"total_topics": 0, "revise_first_count": 0, "quick_win_count": 0, "mastered_count": 0, "total_marks_lost": 0.0},
         }
 
-    available_exams = [
+    all_pub_exams = [
         {"exam_id": exams[s.exam_id].id, "title": exams[s.exam_id].title, "subject": exams[s.exam_id].subject}
         for s in pub_subs
     ]
     seen_ex: set[str] = set()
-    available_exams = [e for e in available_exams if not (e["exam_id"] in seen_ex or seen_ex.add(e["exam_id"]))]
-    available_subjects = sorted({(e.get("subject") or "").strip() for e in available_exams if (e.get("subject") or "").strip()})
+    all_pub_exams = [e for e in all_pub_exams if not (e["exam_id"] in seen_ex or seen_ex.add(e["exam_id"]))]
+    available_subjects = sorted({(e.get("subject") or "").strip() for e in all_pub_exams if (e.get("subject") or "").strip()})
+    available_exams = [
+        e for e in all_pub_exams
+        if not subject or (e.get("subject") or "").strip().lower() == subject.strip().lower()
+    ]
 
     filtered_subs = [
         s for s in pub_subs
@@ -1479,9 +1507,10 @@ def get_student_topic_revision(
     if not filtered_subs:
         return {
             "topics": [],
+            "mastered_topics": [],
             "available_exams": available_exams,
             "available_subjects": available_subjects,
-            "summary": {"total_topics": 0, "revise_first_count": 0, "quick_win_count": 0, "total_marks_lost": 0.0},
+            "summary": {"total_topics": 0, "revise_first_count": 0, "quick_win_count": 0, "mastered_count": 0, "total_marks_lost": 0.0},
         }
 
     sub_by_id = {s.id: s for s in filtered_subs}
@@ -1559,15 +1588,57 @@ def get_student_topic_revision(
                 "mistake_type": _MISTAKE_DISPLAY[dom_item],
                 "rationale": (a.grading_rationale or ("Unattempted question" if int(a.is_missing or 0) == 1 else "")).strip()[:240],
             })
+        elif max_m > 0:
+            q_label = format_question_label(t_row.question_id)
+            entry["items"].append({
+                "submission_id": a.submission_id,
+                "answer_id": a.id,
+                "exam_id": ex_obj.id,
+                "exam_title": ex_obj.title,
+                "question_id": a.question_id,
+                "question_label": q_label,
+                "page_number": a.page_number,
+                "awarded_marks": round(awd_m, 1),
+                "max_marks": round(max_m, 1),
+                "lost_marks": 0.0,
+                "mistake_type": "MASTERED",
+                "rationale": (a.grading_rationale or "Full marks awarded on this question.").strip()[:240],
+            })
 
     topics: List[Dict[str, Any]] = []
+    mastered_topics: List[Dict[str, Any]] = []
     for entry in grouped.values():
-        if entry["marks_lost"] <= 0:
+        if entry["max_marks"] <= 0:
             continue
         max_m = max(0.01, entry["max_marks"])
         mastery_pct = round(min(100.0, max(0.0, (entry["awarded_marks"] / max_m) * 100.0)), 1)
         dom = _dominant_bucket(entry["losses"])
         dom_display = _MISTAKE_DISPLAY[dom]
+        is_mastered = mastery_pct >= 80.0
+
+        if is_mastered:
+            mastery_tag = "FULL_MASTERY" if mastery_pct >= 99.9 else "SOLID_GRASP"
+            entry["items"].sort(key=lambda x: (-x["awarded_marks"], x["lost_marks"]))
+            mastered_topics.append({
+                "subject": entry["subject"],
+                "chapter_name": entry["chapter_name"],
+                "subtopic": entry["subtopic"],
+                "book_title": entry["book_title"],
+                "textbook_pages": entry["textbook_pages"],
+                "max_marks_tested": round(entry["max_marks"], 1),
+                "awarded_marks": round(entry["awarded_marks"], 1),
+                "marks_lost": round(entry["marks_lost"], 1),
+                "mastery_pct": mastery_pct,
+                "questions_count": entry["questions_count"],
+                "missed_questions_count": entry["missed_questions_count"],
+                "priority_tag": mastery_tag,
+                "dominant_mistake": "MASTERED",
+                "items": entry["items"],
+            })
+            continue
+
+        if entry["marks_lost"] <= 0:
+            continue
         if dom in ("concept_gaps", "unattempted") or mastery_pct < 45.0:
             priority_tag = "REVISE_FIRST"
         elif dom == "execution_slips" and mastery_pct >= 45.0:
@@ -1603,12 +1674,16 @@ def get_student_topic_revision(
         })
 
     topics.sort(key=lambda t: (t["priority_score"], t["marks_lost"]), reverse=True)
+    mastered_topics.sort(key=lambda t: (t["mastery_pct"], t["max_marks_tested"]), reverse=True)
     return {
         "topics": topics,
+        "mastered_topics": mastered_topics,
         "available_exams": available_exams,
         "available_subjects": available_subjects,
         "summary": {
             "total_topics": len(topics),
+            "mastered_count": len(mastered_topics),
+            "full_mastery_count": sum(1 for t in mastered_topics if t["priority_tag"] == "FULL_MASTERY"),
             "revise_first_count": sum(1 for t in topics if t["priority_tag"] == "REVISE_FIRST"),
             "quick_win_count": sum(1 for t in topics if t["priority_tag"] == "QUICK_WIN"),
             "total_marks_lost": round(sum(t["marks_lost"] for t in topics), 1),
@@ -1625,21 +1700,66 @@ def _collect_cohort_topic_student_rows(
     exam_id: Optional[str] = None,
     include_attempts: bool = False,
     chapter_filter: Optional[str] = None,
+    include_all_attempts: bool = False,
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, str]], List[str], List[Dict[str, str]]]:
     """Shared deterministic Stage 2 builder yielding per-(topic, student) rows + filter options."""
     from backend.app.services.topic_tagging_service import format_question_label, lookup_topic_for_answer
 
-    ex_q = select(Exam.id, Exam.title, Exam.subject, Exam.branch_id, Exam.created_at).where(Exam.is_published == 1)
+    ex_q = select(
+        Exam.id, Exam.title, Exam.subject, Exam.branch_id, Exam.batch_scope, Exam.batch_ids, Exam.created_at
+    ).where(Exam.is_published == 1)
     if institute_id:
         ex_q = ex_q.where(Exam.institute_id == institute_id)
     if branch_id:
         ex_q = ex_q.where(Exam.branch_id == branch_id)
     all_pub_exams = db.execute(ex_q.order_by(desc(Exam.created_at))).all()
 
-    available_subjects = sorted({(e.subject or "").strip() for e in all_pub_exams if (e.subject or "").strip()})
+    if batch_id and all_pub_exams:
+        pub_ids = [e.id for e in all_pub_exams]
+        eb_map: Dict[str, set[str]] = defaultdict(set)
+        for eid, bid in db.execute(
+            select(ExamBatch.exam_id, ExamBatch.batch_id).where(ExamBatch.exam_id.in_(pub_ids))
+        ).all():
+            if bid:
+                eb_map[eid].add(bid)
+
+        batch_sub_exam_ids = set(
+            db.scalars(
+                select(Submission.exam_id)
+                .join(Student, Student.id == Submission.student_id)
+                .where(Student.batch_id == batch_id)
+                .where(Submission.exam_id.in_(pub_ids))
+            ).all()
+        )
+
+        def _exam_matches_batch(ex_row: Any) -> bool:
+            explicit = set(eb_map.get(ex_row.id, set()))
+            raw_b = getattr(ex_row, "batch_ids", None)
+            if raw_b:
+                try:
+                    parsed = json.loads(raw_b)
+                    if isinstance(parsed, list):
+                        explicit.update(str(b).strip() for b in parsed if str(b).strip())
+                except Exception:
+                    explicit.update(b.strip() for b in str(raw_b).split(",") if b.strip())
+            scope_str = (getattr(ex_row, "batch_scope", None) or "ALL").upper()
+            return (
+                (batch_id in explicit)
+                or (ex_row.id in batch_sub_exam_ids)
+                or (scope_str == "ALL" and not explicit)
+            )
+
+        batch_scoped_exams = [e for e in all_pub_exams if _exam_matches_batch(e)]
+    else:
+        batch_scoped_exams = list(all_pub_exams)
+
+    available_subjects = sorted(
+        {(e.subject or "").strip() for e in batch_scoped_exams if (e.subject or "").strip()}
+    )
     available_exams = [
         {"exam_id": e.id, "title": e.title, "subject": e.subject}
-        for e in all_pub_exams
+        for e in batch_scoped_exams
+        if not subject or (e.subject or "").strip().lower() == subject.strip().lower()
     ]
 
     br_q = select(Batch.id, Batch.name, Batch.branch_id)
@@ -1659,7 +1779,7 @@ def _collect_cohort_topic_student_rows(
     }
 
     target_exams = [
-        e for e in all_pub_exams
+        e for e in batch_scoped_exams
         if (not exam_id or e.id == exam_id)
         and (not subject or (e.subject or "").strip().lower() == subject.strip().lower())
     ]
@@ -1770,21 +1890,28 @@ def _collect_cohort_topic_student_rows(
         rec["awarded_marks"] += awd_m
         rec["marks_lost"] += lost
         rec["exam_titles"].add(ex_obj.title)
-        if lost > 0:
-            aloss = _answer_mistake_losses(a, crit_by_ans)
-            for k, v in aloss.items():
-                rec["losses"][k] += v
+        if lost > 0 or include_all_attempts:
+            if lost > 0:
+                aloss = _answer_mistake_losses(a, crit_by_ans)
+                for k, v in aloss.items():
+                    rec["losses"][k] += v
+                dom_attempt = _MISTAKE_DISPLAY[_dominant_bucket(aloss)]
+            else:
+                dom_attempt = "MASTERED"
             if include_attempts:
                 is_miss = int(a.is_missing or 0) == 1
-                dom_attempt = _dominant_bucket(aloss)
-                failed_criteria = [
-                    {
-                        "description": (c.description or "").strip()[:140],
-                        "evidence": (getattr(c, "evidence", None) or "").strip()[:160],
-                    }
-                    for c in (crit_by_ans.get(a.id) or [])
-                    if float(c.awarded_marks or 0.0) < float(c.max_marks or 0.0)
-                ][:3]
+                failed_criteria = (
+                    [
+                        {
+                            "description": (c.description or "").strip()[:140],
+                            "evidence": (getattr(c, "evidence", None) or "").strip()[:160],
+                        }
+                        for c in (crit_by_ans.get(a.id) or [])
+                        if float(c.awarded_marks or 0.0) < float(c.max_marks or 0.0)
+                    ][:3]
+                    if lost > 0
+                    else []
+                )
                 rec["attempts"].append({
                     "submission_id": a.submission_id,
                     "answer_id": a.id,
@@ -1796,10 +1923,10 @@ def _collect_cohort_topic_student_rows(
                     "max_marks": round(max_m, 1),
                     "lost_marks": round(lost, 1),
                     "is_missing": is_miss,
-                    "mistake_type": _MISTAKE_DISPLAY[dom_attempt],
+                    "mistake_type": dom_attempt,
                     "grading_rationale": (
                         (getattr(a, "grading_rationale", None) or "").strip()
-                        or ("Unattempted question" if is_miss else "")
+                        or ("Unattempted question" if is_miss else ("Full marks awarded." if lost == 0 else ""))
                     )[:320],
                     "extracted_text": "" if is_miss else (getattr(a, "extracted_text", None) or "").strip()[:220],
                     "failed_criteria": failed_criteria,
@@ -1824,10 +1951,11 @@ def get_cohort_topic_attention(
     if not rows:
         return {
             "topics": [],
+            "mastered_topics": [],
             "available_batches": avail_batches,
             "available_subjects": avail_subjects,
             "available_exams": avail_exams,
-            "summary": {"topics_flagged": 0, "critical_topics": 0},
+            "summary": {"topics_flagged": 0, "critical_topics": 0, "topics_mastered": 0},
         }
 
     grouped: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
@@ -1845,6 +1973,7 @@ def get_cohort_topic_attention(
                 "textbook_pages": r["textbook_pages"],
                 "students_tested": 0,
                 "students_struggling": 0,
+                "students_mastered": 0,
                 "mastery_sum": 0.0,
                 "total_marks_lost": 0.0,
                 "total_max_marks": 0.0,
@@ -1856,6 +1985,8 @@ def get_cohort_topic_attention(
         g["students_tested"] += 1
         if stu_mastery < 50.0:
             g["students_struggling"] += 1
+        if stu_mastery >= 75.0:
+            g["students_mastered"] += 1
         g["mastery_sum"] += stu_mastery
         g["total_marks_lost"] += r["marks_lost"]
         g["total_max_marks"] += r["max_marks"]
@@ -1864,8 +1995,33 @@ def get_cohort_topic_attention(
 
     norm_filter = (mistake_type or "").strip().lower()
     topics: List[Dict[str, Any]] = []
+    mastered_topics: List[Dict[str, Any]] = []
     for g in grouped.values():
-        if g["students_tested"] == 0 or g["total_marks_lost"] <= 0:
+        if g["students_tested"] == 0 or g["total_max_marks"] <= 0:
+            continue
+        struggling_pct = round((g["students_struggling"] / g["students_tested"]) * 100.0, 1)
+        mastered_pct = round((g["students_mastered"] / g["students_tested"]) * 100.0, 1)
+        avg_mastery = round(g["mastery_sum"] / g["students_tested"], 1)
+
+        if avg_mastery >= 75.0 and struggling_pct < 25.0:
+            mastered_topics.append({
+                "subject": g["subject"],
+                "chapter_name": g["chapter_name"],
+                "subtopic": g["subtopic"],
+                "book_title": g["book_title"],
+                "textbook_pages": g["textbook_pages"],
+                "students_tested": g["students_tested"],
+                "students_struggling": g["students_struggling"],
+                "students_mastered": g["students_mastered"],
+                "struggling_pct": struggling_pct,
+                "mastered_pct": mastered_pct,
+                "avg_mastery_pct": avg_mastery,
+                "total_marks_lost": round(g["total_marks_lost"], 1),
+                "mastery_tag": "COHORT_MASTERED" if avg_mastery >= 90.0 else "STRONG_GRASP",
+            })
+            continue
+
+        if g["total_marks_lost"] <= 0:
             continue
         tot_lost = max(0.01, g["total_marks_lost"])
         dom = _dominant_bucket(g["losses"])
@@ -1877,8 +2033,6 @@ def get_cohort_topic_attention(
             if norm_filter in ("unattempted", "skipped") and dom != "unattempted":
                 continue
 
-        struggling_pct = round((g["students_struggling"] / g["students_tested"]) * 100.0, 1)
-        avg_mastery = round(g["mastery_sum"] / g["students_tested"], 1)
         impact_score = round(g["total_marks_lost"] * (1.0 + struggling_pct / 100.0), 2)
         topics.append({
             "subject": g["subject"],
@@ -1888,7 +2042,9 @@ def get_cohort_topic_attention(
             "textbook_pages": g["textbook_pages"],
             "students_tested": g["students_tested"],
             "students_struggling": g["students_struggling"],
+            "students_mastered": g["students_mastered"],
             "struggling_pct": struggling_pct,
+            "mastered_pct": mastered_pct,
             "avg_mastery_pct": avg_mastery,
             "total_marks_lost": round(g["total_marks_lost"], 1),
             "mistake_split": {
@@ -1903,14 +2059,17 @@ def get_cohort_topic_attention(
         })
 
     topics.sort(key=lambda t: (t["struggling_pct"], t["total_marks_lost"]), reverse=True)
+    mastered_topics.sort(key=lambda t: (t["avg_mastery_pct"], t["students_tested"]), reverse=True)
     return {
         "topics": topics,
+        "mastered_topics": mastered_topics,
         "available_batches": avail_batches,
         "available_subjects": avail_subjects,
         "available_exams": avail_exams,
         "summary": {
             "topics_flagged": len(topics),
             "critical_topics": sum(1 for t in topics if t["struggling_pct"] >= 50.0),
+            "topics_mastered": len(mastered_topics),
         },
     }
 
@@ -1924,8 +2083,10 @@ def get_cohort_topic_students(
     branch_id: Optional[str] = None,
     batch_id: Optional[str] = None,
     exam_id: Optional[str] = None,
+    mode: str = "attention",
 ) -> Dict[str, Any]:
-    """On-demand Teacher Revision Drawer: affected student list for one topic."""
+    """On-demand Teacher Revision Drawer: student list for one topic (attention or mastered mode)."""
+    is_mastered_mode = (mode or "").strip().lower() == "mastered"
     rows, _, _, _ = _collect_cohort_topic_student_rows(
         db,
         institute_id=institute_id,
@@ -1935,6 +2096,7 @@ def get_cohort_topic_students(
         exam_id=exam_id,
         include_attempts=True,
         chapter_filter=chapter_name,
+        include_all_attempts=is_mastered_mode,
     )
     ch_norm = chapter_name.strip().lower()
     subt_norm = (subtopic or "").strip().lower()
@@ -1949,15 +2111,20 @@ def get_cohort_topic_students(
             continue
         if subt_norm and r["subtopic"].strip().lower() != subt_norm:
             continue
-        if r["max_marks"] <= 0 or r["marks_lost"] <= 0:
+        if r["max_marks"] <= 0:
+            continue
+        if not is_mastered_mode and r["marks_lost"] <= 0:
             continue
         book_title = book_title or r["book_title"]
         textbook_pages = textbook_pages or r["textbook_pages"]
         for k, v in r["losses"].items():
             topic_losses[k] += v
         mastery = round((r["awarded_marks"] / r["max_marks"]) * 100.0, 1)
-        dom = _dominant_bucket(r["losses"])
-        attempts = sorted(r.get("attempts") or [], key=lambda x: x["lost_marks"], reverse=True)
+        dom = _dominant_bucket(r["losses"]) if r["marks_lost"] > 0 else "MASTERED"
+        attempts = sorted(
+            r.get("attempts") or [],
+            key=lambda x: (-x["awarded_marks"], x["lost_marks"]) if is_mastered_mode else (-x["lost_marks"], x["awarded_marks"]),
+        )
         matched.append({
             "student_id": r["student_id"],
             "full_name": r["full_name"],
@@ -1968,22 +2135,32 @@ def get_cohort_topic_students(
             "max_marks": round(r["max_marks"], 1),
             "mastery_pct": mastery,
             "struggling": mastery < 50.0,
-            "dominant_mistake": _MISTAKE_DISPLAY[dom],
+            "mastered": mastery >= 75.0,
+            "dominant_mistake": "MASTERED" if dom == "MASTERED" else _MISTAKE_DISPLAY[dom],
             "exams": sorted(r["exam_titles"]),
             "attempts": attempts,
         })
 
-    matched.sort(key=lambda x: (x["mastery_pct"], -x["marks_lost"]))
+    if is_mastered_mode:
+        matched.sort(key=lambda x: (-x["mastery_pct"], -x["max_marks"]))
+    else:
+        matched.sort(key=lambda x: (x["mastery_pct"], -x["marks_lost"]))
     tot_lost = sum(topic_losses.values())
     return {
+        "mode": "mastered" if is_mastered_mode else "attention",
         "chapter_name": chapter_name,
         "subtopic": subtopic or "",
         "subject": subject or "",
         "book_title": book_title,
         "textbook_pages": textbook_pages,
-        "recommended_action": _recommended_teacher_action(topic_losses, tot_lost),
+        "recommended_action": (
+            "Cohort Mastered — Ready for Advanced Problems"
+            if is_mastered_mode
+            else _recommended_teacher_action(topic_losses, tot_lost)
+        ),
         "students_count": len(matched),
         "struggling_count": sum(1 for m in matched if m["struggling"]),
+        "mastered_count": sum(1 for m in matched if m["mastered"]),
         "students": matched,
     }
 
@@ -2003,7 +2180,7 @@ def get_executive_topic_matrix(
     branches = [{"branch_id": b.id, "branch_name": b.name} for b in db.scalars(br_q.order_by(Branch.name)).all()]
 
     if not rows:
-        return {"branches": branches, "available_subjects": avail_subjects, "topics": []}
+        return {"branches": branches, "available_subjects": avail_subjects, "topics": [], "mastered_topics": []}
 
     # Group by (subject, chapter_name) across branches
     by_ch: Dict[Tuple[str, str], Dict[str, Any]] = {}
@@ -2043,8 +2220,9 @@ def get_executive_topic_matrix(
             pb["struggling"] += 1
 
     topics: List[Dict[str, Any]] = []
+    mastered_topics: List[Dict[str, Any]] = []
     for g in by_ch.values():
-        if g["tested"] == 0 or g["total_lost"] <= 0:
+        if g["tested"] == 0:
             continue
         branch_cells: Dict[str, Dict[str, Any]] = {}
         high_struggle_branches = 0
@@ -2061,26 +2239,37 @@ def get_executive_topic_matrix(
                     "students_struggling": pb["struggling"],
                     "students_tested": pb["tested"],
                 }
-        dom = _dominant_bucket(g["losses"])
+        dom = _dominant_bucket(g["losses"]) if g["total_lost"] > 0 else "MASTERED"
         overall_sp = round((g["struggling"] / g["tested"]) * 100.0, 1)
+        overall_mastery = round(g["mastery_sum"] / g["tested"], 1)
         scope_signal = "INSTITUTE_WIDE" if high_struggle_branches >= 2 else "BRANCH_LOCALIZED"
-        topics.append({
+        item_dict = {
             "subject": g["subject"],
             "chapter_name": g["chapter_name"],
             "book_title": g["book_title"],
             "textbook_pages": g["textbook_pages"],
             "overall_struggling_pct": overall_sp,
-            "overall_mastery_pct": round(g["mastery_sum"] / g["tested"], 1),
-            "dominant_mistake": _MISTAKE_DISPLAY[dom],
-            "recommended_action": _recommended_teacher_action(g["losses"], g["total_lost"]),
+            "overall_mastery_pct": overall_mastery,
+            "dominant_mistake": "MASTERED" if dom == "MASTERED" else _MISTAKE_DISPLAY[dom],
+            "recommended_action": (
+                "Cohort Mastered"
+                if overall_mastery >= 75.0 and overall_sp < 25.0
+                else _recommended_teacher_action(g["losses"], g["total_lost"])
+            ),
             "scope_signal": scope_signal,
             "branch_cells": branch_cells,
-        })
+        }
+        if overall_mastery >= 75.0 and overall_sp < 25.0:
+            mastered_topics.append(item_dict)
+        elif g["total_lost"] > 0:
+            topics.append(item_dict)
 
     topics.sort(key=lambda t: (t["overall_struggling_pct"], -t["overall_mastery_pct"]), reverse=True)
+    mastered_topics.sort(key=lambda t: (t["overall_mastery_pct"], -t["overall_struggling_pct"]), reverse=True)
     return {
         "branches": branches,
         "available_subjects": avail_subjects,
         "topics": topics,
+        "mastered_topics": mastered_topics,
     }
 

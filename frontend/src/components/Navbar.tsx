@@ -78,7 +78,8 @@ export function Navbar() {
     (pathname === "/student/portal" || pathname === "/parent/portal") &&
     activeStudentTab === "dashboard";
   const isAnalyticsTab =
-    isMounted && (pathname === "/student/analytics" || pathname === "/parent/analytics");
+    isMounted &&
+    (pathname.startsWith("/student/analytics") || pathname.startsWith("/parent/analytics"));
   const isRevalTab =
     isMounted && (pathname === "/student/revaluation" || pathname === "/parent/revaluation");
 

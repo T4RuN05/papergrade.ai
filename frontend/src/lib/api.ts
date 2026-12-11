@@ -2216,6 +2216,7 @@ export const api = {
     branch_id?: string;
     batch_id?: string;
     exam_id?: string;
+    mode?: "attention" | "mastered";
   }): Promise<any> {
     const qs = new URLSearchParams({ chapter_name: params.chapter_name });
     if (params.subtopic) qs.set("subtopic", params.subtopic);
@@ -2223,10 +2224,11 @@ export const api = {
     if (params.branch_id) qs.set("branch_id", params.branch_id);
     if (params.batch_id) qs.set("batch_id", params.batch_id);
     if (params.exam_id) qs.set("exam_id", params.exam_id);
+    if (params.mode) qs.set("mode", params.mode);
     const res = await fetch(`${API_BASE}/api/analytics/branch/topics/students?${qs}`, {
       headers: getAuthHeaders(),
     });
-    return safeJson(res, "Failed to load affected students");
+    return safeJson(res, "Failed to load students for topic");
   },
 
   async getExecutiveTopics(params?: { institute_id?: string; subject?: string }): Promise<any> {

@@ -149,7 +149,8 @@ export const queryKeys = {
       subject?: string,
       branchId?: string,
       batchId?: string,
-      examId?: string
+      examId?: string,
+      mode?: string
     ) =>
       [
         "analytics",
@@ -160,6 +161,7 @@ export const queryKeys = {
         branchId || "all",
         batchId || "all",
         examId || "all",
+        mode || "attention",
       ] as const,
     executiveTopics: (instituteId?: string, subject?: string) =>
       ["analytics", "executive-topics", instituteId || "all", subject || "all"] as const,

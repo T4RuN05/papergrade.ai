@@ -370,6 +370,32 @@ def get_ai_overview_endpoint(
             if isinstance(payload, dict):
                 payload["student_name"] = stu.full_name
                 payload.pop("data_hash", None)
+                try:
+                    topic_rev = analytics_service.get_student_topic_revision(db, stu.id)
+                    payload["topic_revision_radar"] = [
+                        {
+                            "subject": t.get("subject"),
+                            "chapter_name": t.get("chapter_name"),
+                            "subtopic": t.get("subtopic"),
+                            "mastery_pct": t.get("mastery_pct"),
+                            "marks_lost": t.get("marks_lost"),
+                            "dominant_mistake": t.get("dominant_mistake"),
+                            "priority_tag": t.get("priority_tag"),
+                            "textbook_pages": t.get("textbook_pages"),
+                        }
+                        for t in (topic_rev.get("topics") or [])[:5]
+                    ]
+                    payload["topic_mastery_radar"] = [
+                        {
+                            "subject": t.get("subject"),
+                            "chapter_name": t.get("chapter_name"),
+                            "mastery_pct": t.get("mastery_pct"),
+                            "priority_tag": t.get("priority_tag"),
+                        }
+                        for t in (topic_rev.get("mastered_topics") or [])[:4]
+                    ]
+                except Exception:
+                    pass
             if not inst_id and stu.batch_id:
                 inst_id = db.scalar(
                     sa_select(BranchModel.institute_id)
@@ -388,6 +414,32 @@ def get_ai_overview_endpoint(
             if stu and isinstance(payload, dict):
                 payload["student_name"] = stu.full_name
                 payload.pop("data_hash", None)
+                try:
+                    topic_rev = analytics_service.get_student_topic_revision(db, stu.id)
+                    payload["topic_revision_radar"] = [
+                        {
+                            "subject": t.get("subject"),
+                            "chapter_name": t.get("chapter_name"),
+                            "subtopic": t.get("subtopic"),
+                            "mastery_pct": t.get("mastery_pct"),
+                            "marks_lost": t.get("marks_lost"),
+                            "dominant_mistake": t.get("dominant_mistake"),
+                            "priority_tag": t.get("priority_tag"),
+                            "textbook_pages": t.get("textbook_pages"),
+                        }
+                        for t in (topic_rev.get("topics") or [])[:5]
+                    ]
+                    payload["topic_mastery_radar"] = [
+                        {
+                            "subject": t.get("subject"),
+                            "chapter_name": t.get("chapter_name"),
+                            "mastery_pct": t.get("mastery_pct"),
+                            "priority_tag": t.get("priority_tag"),
+                        }
+                        for t in (topic_rev.get("mastered_topics") or [])[:4]
+                    ]
+                except Exception:
+                    pass
             if not inst_id and stu and stu.batch_id:
                 inst_id = db.scalar(
                     sa_select(BranchModel.institute_id)
@@ -401,6 +453,30 @@ def get_ai_overview_endpoint(
                 exec_inst = current_user.get("institute_id") if role != "ROOT_ADMIN" else None
                 payload = analytics_service.get_executive_analytics(db, exec_inst, include_weak_topics=True)
                 inst_id = exec_inst or inst_id or "all"
+                if isinstance(payload, dict):
+                    try:
+                        exec_topics = analytics_service.get_executive_topic_matrix(db, exec_inst)
+                        payload["executive_topic_radar"] = [
+                            {
+                                "subject": t.get("subject"),
+                                "chapter_name": t.get("chapter_name"),
+                                "scope": t.get("scope"),
+                                "dominant_mistake": t.get("dominant_mistake"),
+                                "total_marks_lost": t.get("total_marks_lost"),
+                                "branch_breakdown": t.get("branches") or t.get("branch_breakdown"),
+                            }
+                            for t in (exec_topics.get("topics") or [])[:6]
+                        ]
+                        payload["executive_mastery_radar"] = [
+                            {
+                                "subject": t.get("subject"),
+                                "chapter_name": t.get("chapter_name"),
+                                "overall_mastery_pct": t.get("overall_mastery_pct"),
+                            }
+                            for t in (exec_topics.get("mastered_topics") or [])[:4]
+                        ]
+                    except Exception:
+                        pass
             else:
                 target_branch = scope_id or current_user.get("branch_id") or ""
                 if not inst_id and target_branch:
@@ -409,6 +485,37 @@ def get_ai_overview_endpoint(
                     if br_obj and br_obj.institute_id:
                         inst_id = br_obj.institute_id
                 payload = analytics_service.get_branch_analytics(db, inst_id, target_branch, include_weak_topics=True)
+                if isinstance(payload, dict):
+                    try:
+                        cohort = analytics_service.get_cohort_topic_attention(
+                            db, inst_id, branch_id=target_branch or None
+                        )
+                        payload["cohort_topic_radar"] = [
+                            {
+                                "subject": t.get("subject"),
+                                "chapter_name": t.get("chapter_name"),
+                                "subtopic": t.get("subtopic"),
+                                "students_struggling": t.get("students_struggling"),
+                                "students_tested": t.get("students_tested"),
+                                "struggling_pct": t.get("struggling_pct"),
+                                "avg_mastery_pct": t.get("avg_mastery_pct"),
+                                "total_marks_lost": t.get("total_marks_lost"),
+                                "recommended_action": t.get("recommended_action"),
+                            }
+                            for t in (cohort.get("topics") or [])[:6]
+                        ]
+                        payload["cohort_mastery_radar"] = [
+                            {
+                                "subject": t.get("subject"),
+                                "chapter_name": t.get("chapter_name"),
+                                "avg_mastery_pct": t.get("avg_mastery_pct"),
+                                "students_mastered": t.get("students_mastered"),
+                                "students_tested": t.get("students_tested"),
+                            }
+                            for t in (cohort.get("mastered_topics") or [])[:4]
+                        ]
+                    except Exception:
+                        pass
         else:
             raise HTTPException(status_code=403, detail="Unauthorized role")
 
@@ -528,6 +635,7 @@ def get_branch_topic_students_endpoint(
     branch_id: Optional[str] = Query(None),
     batch_id: Optional[str] = Query(None),
     exam_id: Optional[str] = Query(None),
+    mode: str = Query("attention"),
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
     if current_user.get("role") not in ("BRANCH_MANAGER", "INSTITUTE_DIRECTOR", "ROOT_ADMIN"):
@@ -547,6 +655,7 @@ def get_branch_topic_students_endpoint(
             branch_id=target_br,
             batch_id=batch_id,
             exam_id=exam_id,
+            mode=mode,
         )
 
 

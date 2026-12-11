@@ -44,6 +44,7 @@ export interface StudentTopicRow {
 interface TopicRevisionCardProps {
   mode: "student" | "parent";
   studentId?: string;
+  initialView?: "attention" | "mastered";
 }
 
 const MISTAKE_LABEL: Record<string, string> = {
@@ -51,9 +52,22 @@ const MISTAKE_LABEL: Record<string, string> = {
   EXECUTION_SLIP: "Silly Slip",
   UNATTEMPTED: "Skipped",
   PRESENTATION: "Presentation",
+  MASTERED: "Mastered",
 };
 
 function priorityBadge(tag: string, mistake: string, mode: "student" | "parent") {
+  if (tag === "FULL_MASTERY") {
+    return {
+      text: "Full Mastery",
+      cls: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/20",
+    };
+  }
+  if (tag === "SOLID_GRASP") {
+    return {
+      text: "Solid Grasp",
+      cls: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/20",
+    };
+  }
   if (tag === "REVISE_FIRST") {
     return {
       text: mode === "parent" ? "Needs Concept Revision" : "Revise Concept First",
@@ -75,12 +89,19 @@ function priorityBadge(tag: string, mistake: string, mode: "student" | "parent")
 export const TopicRevisionCard = React.memo(function TopicRevisionCard({
   mode,
   studentId,
+  initialView = "attention",
 }: TopicRevisionCardProps) {
+  const [viewMode, setViewMode] = useState<"attention" | "mastered">(initialView);
   const [selectedExamId, setSelectedExamId] = useState<string>("");
   const [selectedSubject, setSelectedSubject] = useState<string>("");
   const [showAll, setShowAll] = useState(false);
   const [barReady, setBarReady] = useState(false);
   const [activeTopic, setActiveTopic] = useState<StudentTopicRow | null>(null);
+
+  useEffect(() => {
+    setViewMode(initialView);
+    setShowAll(false);
+  }, [initialView]);
 
   const studentQuery = useStudentTopics(
     selectedExamId || undefined,
@@ -100,6 +121,11 @@ export const TopicRevisionCard = React.memo(function TopicRevisionCard({
     () => (Array.isArray(data?.topics) ? data.topics : []),
     [data]
   );
+  const masteredTopics: StudentTopicRow[] = useMemo(
+    () => (Array.isArray(data?.mastered_topics) ? data.mastered_topics : []),
+    [data]
+  );
+  const activeList = viewMode === "mastered" ? masteredTopics : topics;
   const availableExams: Array<{ exam_id: string; title: string; subject: string }> =
     Array.isArray(data?.available_exams) ? data.available_exams : [];
   const availableSubjects: string[] = Array.isArray(data?.available_subjects)
@@ -120,7 +146,7 @@ export const TopicRevisionCard = React.memo(function TopicRevisionCard({
 
   useEffect(() => {
     setBarReady(false);
-    if (query.isPending || topics.length === 0) return;
+    if (query.isPending || activeList.length === 0) return;
     let raf2: number | null = null;
     const raf1 = requestAnimationFrame(() => {
       raf2 = requestAnimationFrame(() => setBarReady(true));
@@ -129,7 +155,7 @@ export const TopicRevisionCard = React.memo(function TopicRevisionCard({
       cancelAnimationFrame(raf1);
       if (raf2 !== null) cancelAnimationFrame(raf2);
     };
-  }, [query.isPending, topics.length, selectedExamId, selectedSubject, showAll]);
+  }, [query.isPending, activeList.length, viewMode, selectedExamId, selectedSubject, showAll]);
 
   const { isRendered, isVisible } = useSlideDrawer(Boolean(activeTopic), 280);
   const { sheetRef, backdropRef, handleProps, resetStyles } = useDrawerDrag({
@@ -141,68 +167,109 @@ export const TopicRevisionCard = React.memo(function TopicRevisionCard({
   }, [isRendered, resetStyles]);
 
   const submissionPrefix = mode === "parent" ? "/parent/submissions" : "/student/submissions";
-  const title = mode === "parent" ? "Topics Needing Attention" : "Topics to Revise";
+  const title = viewMode === "mastered" ? "Solid Mastery Topics" : mode === "parent" ? "Topics Needing Attention" : "Topics to Revise";
 
   return (
     <>
-      <FeatureCard className="p-3.5 sm:p-4 space-y-3.5 overflow-hidden">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-          <div className="space-y-0.5 min-w-0">
-            <div className="flex items-center gap-2 text-xs font-semibold text-ink">
-              <BookOpen className="h-4 w-4 text-primary shrink-0" />
-              <span>{title}</span>
-              {topics.length > 0 && (
-                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-canvas-soft border border-hairline text-ink-muted shrink-0">
-                  {topics.length}
-                </span>
-              )}
+      <FeatureCard className="p-3.5 sm:p-4 space-y-3.5 overflow-x-clip">
+        <div className="sticky top-14 z-20 -mx-3.5 sm:-mx-4 px-3.5 sm:px-4 pt-1 pb-3 bg-surface/95 backdrop-blur-md border-b border-hairline space-y-2.5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="space-y-0.5 min-w-0">
+              <div className="flex items-center gap-2 text-xs font-semibold text-ink">
+                <BookOpen className="h-4 w-4 text-primary shrink-0" />
+                <span>{title}</span>
+                {activeList.length > 0 && (
+                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-canvas-soft border border-hairline text-ink-muted shrink-0">
+                    {activeList.length}
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-ink-muted leading-relaxed">
+                {viewMode === "mastered"
+                  ? "Topics scoring ≥80% mastery — tap any card to review solved questions."
+                  : "HSC textbook chapters & subtopics where marks were lost — tap any row to inspect & jump to paper."}
+              </p>
             </div>
-            <p className="text-[11px] text-ink-muted leading-relaxed">
-              HSC textbook chapters & subtopics where marks were lost — tap any row to inspect & jump to paper.
-            </p>
+
+            {availableExams.length > 0 && (
+              <AppleSelect
+                size="sm"
+                value={selectedExamId}
+                onChange={setSelectedExamId}
+                options={examOptions}
+                aria-label="Filter topics by exam"
+                className="w-full sm:w-auto sm:min-w-[190px] sm:max-w-[240px]"
+              />
+            )}
           </div>
 
-          {availableExams.length > 0 && (
-            <AppleSelect
-              size="sm"
-              value={selectedExamId}
-              onChange={setSelectedExamId}
-              options={examOptions}
-              aria-label="Filter topics by exam"
-              className="w-full sm:w-auto sm:min-w-[190px] sm:max-w-[240px]"
-            />
-          )}
-        </div>
-
-        {availableSubjects.length > 1 && (
-          <div className="flex items-center gap-1.5 flex-wrap">
+          <div className="grid grid-cols-2 sm:inline-flex w-full sm:w-auto rounded-lg border border-hairline bg-canvas-soft p-1 gap-1">
             <button
               type="button"
-              onClick={() => setSelectedSubject("")}
-              className={`px-2.5 py-1 rounded-full text-[11px] font-medium border whitespace-nowrap transition-colors cursor-pointer ${
-                !selectedSubject
-                  ? "bg-ink text-surface border-ink"
-                  : "bg-canvas-soft text-ink-muted border-hairline hover:text-ink"
+              onClick={() => {
+                setViewMode("attention");
+                setShowAll(false);
+              }}
+              className={`px-3 py-1.5 rounded-md text-xs font-medium text-center border transition-colors cursor-pointer ${
+                viewMode === "attention"
+                  ? "bg-surface text-ink border-hairline shadow-2xs"
+                  : "text-ink-muted hover:text-ink border-transparent"
               }`}
             >
-              All Subjects
+              Needs Attention ({topics.length})
             </button>
-            {availableSubjects.map((subj) => (
+            <button
+              type="button"
+              onClick={() => {
+                setViewMode("mastered");
+                setShowAll(false);
+              }}
+              className={`px-3 py-1.5 rounded-md text-xs font-medium text-center border transition-colors cursor-pointer ${
+                viewMode === "mastered"
+                  ? "bg-surface text-ink border-hairline shadow-2xs"
+                  : "text-ink-muted hover:text-ink border-transparent"
+              }`}
+            >
+              Solid Mastery ({masteredTopics.length})
+            </button>
+          </div>
+
+          {availableSubjects.length > 1 && (
+            <div className="flex items-center gap-1.5 flex-wrap">
               <button
-                key={subj}
                 type="button"
-                onClick={() => setSelectedSubject(subj)}
+                onClick={() => {
+                  setSelectedSubject("");
+                  setSelectedExamId("");
+                }}
                 className={`px-2.5 py-1 rounded-full text-[11px] font-medium border whitespace-nowrap transition-colors cursor-pointer ${
-                  selectedSubject === subj
-                    ? "bg-ink text-surface border-ink"
+                  !selectedSubject
+                    ? "bg-primary/10 text-primary border-primary/30"
                     : "bg-canvas-soft text-ink-muted border-hairline hover:text-ink"
                 }`}
               >
-                {subj}
+                All Subjects
               </button>
-            ))}
-          </div>
-        )}
+              {availableSubjects.map((subj) => (
+                <button
+                  key={subj}
+                  type="button"
+                  onClick={() => {
+                    setSelectedSubject(subj);
+                    setSelectedExamId("");
+                  }}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-medium border whitespace-nowrap transition-colors cursor-pointer ${
+                    selectedSubject === subj
+                      ? "bg-primary/10 text-primary border-primary/30"
+                      : "bg-canvas-soft text-ink-muted border-hairline hover:text-ink"
+                  }`}
+                >
+                  {subj}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
 
         {query.isPending ? (
           <div className="space-y-2.5">
@@ -210,23 +277,27 @@ export const TopicRevisionCard = React.memo(function TopicRevisionCard({
               <Skeleton key={i} className="h-20 w-full rounded-lg" />
             ))}
           </div>
-        ) : topics.length === 0 ? (
+        ) : activeList.length === 0 ? (
           <div className="py-6 text-center space-y-1">
             <Sparkles className="h-4 w-4 text-ink-faint mx-auto" />
             <p className="text-xs text-ink-muted">
-              No topic-level revision gaps found for the current filter.
+              {viewMode === "mastered"
+                ? "No topics have crossed 80% mastery for the current filter yet."
+                : "No topic-level revision gaps found for the current filter."}
             </p>
           </div>
         ) : (
           <div className="space-y-2.5">
-            {(showAll ? topics : topics.slice(0, 8)).map((t, idx) => {
+            {(showAll ? activeList : activeList.slice(0, 8)).map((t, idx) => {
               const badge = priorityBadge(t.priority_tag, t.dominant_mistake, mode);
-              const barColor =
-                t.mastery_pct < 45
-                  ? "bg-rose-500"
-                  : t.mastery_pct < 75
-                  ? "bg-amber-500"
-                  : "bg-emerald-500";
+              const isMasteredCard = viewMode === "mastered";
+              const barColor = isMasteredCard
+                ? "bg-emerald-500"
+                : t.mastery_pct < 45
+                ? "bg-rose-500"
+                : t.mastery_pct < 75
+                ? "bg-amber-500"
+                : "bg-emerald-500";
               const textbookRef = [t.book_title, t.textbook_pages].filter(Boolean).join(" · ");
               const targetWidth = Math.max(4, Math.min(100, t.mastery_pct));
 
@@ -266,13 +337,24 @@ export const TopicRevisionCard = React.memo(function TopicRevisionCard({
                     )}
                   </div>
 
-                  {/* Row 3: Mastery & Marks Lost */}
+                  {/* Row 3: Mastery & Marks Lost / Scored */}
                   <div className="flex items-center justify-between gap-2 text-[11px]">
                     <span className="font-mono tabular-nums text-ink-muted whitespace-nowrap">
-                      {t.mastery_pct}% mastery · {t.missed_questions_count} missed
+                      {t.mastery_pct}% mastery ·{" "}
+                      {isMasteredCard
+                        ? `${t.questions_count} ${t.questions_count === 1 ? "question" : "questions"}`
+                        : `${t.missed_questions_count} missed`}
                     </span>
-                    <span className="inline-flex items-center gap-1 font-mono tabular-nums font-semibold text-amber-600 whitespace-nowrap shrink-0">
-                      <span>−{t.marks_lost}m</span>
+                    <span
+                      className={`inline-flex items-center gap-1 font-mono tabular-nums font-semibold whitespace-nowrap shrink-0 ${
+                        isMasteredCard ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600"
+                      }`}
+                    >
+                      <span>
+                        {isMasteredCard
+                          ? `${t.awarded_marks}/${t.max_marks_tested}m`
+                          : `−${t.marks_lost}m`}
+                      </span>
                       <ChevronRight className="h-3.5 w-3.5 text-ink-muted" />
                     </span>
                   </div>
@@ -290,13 +372,13 @@ export const TopicRevisionCard = React.memo(function TopicRevisionCard({
                 </button>
               );
             })}
-            {topics.length > 8 && (
+            {activeList.length > 8 && (
               <button
                 type="button"
                 onClick={() => setShowAll((prev) => !prev)}
                 className="w-full py-2 text-[11px] font-medium text-primary hover:underline cursor-pointer"
               >
-                {showAll ? "Show top 8 priority topics" : `Show all ${topics.length} topics`}
+                {showAll ? "Show top 8 topics" : `Show all ${activeList.length} topics`}
               </button>
             )}
           </div>

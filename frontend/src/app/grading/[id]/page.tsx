@@ -86,6 +86,44 @@ export default function GradingPage() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isClearingReview, setIsClearingReview] = useState(false);
   const viewerContainerRef = useRef<HTMLDivElement>(null);
+  const deepLinkHandledRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const answerParam = searchParams.get("answer");
+    const qParam = searchParams.get("q");
+    const pageParam = searchParams.get("page");
+    if (!submission || (!answerParam && !qParam && !pageParam)) return;
+
+    const key = `${submission.id}|${answerParam || ""}|${qParam || ""}|${pageParam || ""}`;
+    if (deepLinkHandledRef.current === key) return;
+
+    const answersList = submission.answers || [];
+    if (answersList.length === 0 && (answerParam || qParam)) return;
+    deepLinkHandledRef.current = key;
+
+    const parsedPage = pageParam ? Number(pageParam) : NaN;
+    const normQ = (qParam || "").trim().toLowerCase();
+    const matched =
+      answersList.find((a) => answerParam && a.id === answerParam) ||
+      answersList.find(
+        (a) => normQ && (a.question_id || "").trim().toLowerCase() === normQ
+      );
+
+    if (matched) {
+      setSelectedAnswer(matched);
+      const targetPage =
+        Number.isFinite(parsedPage) && parsedPage >= 1
+          ? parsedPage
+          : matched.regions?.[0]?.page_number || matched.page_number;
+      if (targetPage && targetPage >= 1) {
+        setCurrentPage(targetPage);
+      }
+      setEditingAnswerId(null);
+      setIsModalOpen(true);
+    } else if (Number.isFinite(parsedPage) && parsedPage >= 1) {
+      setCurrentPage(parsedPage);
+    }
+  }, [submission, searchParams]);
 
   const scrollToViewer = useCallback(() => {
     if (typeof window !== "undefined" && viewerContainerRef.current) {

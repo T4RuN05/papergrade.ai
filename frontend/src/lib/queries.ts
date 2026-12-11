@@ -481,6 +481,7 @@ export function useCohortTopicStudents(params: {
   branchId?: string;
   batchId?: string;
   examId?: string;
+  mode?: "attention" | "mastered";
   enabled?: boolean;
 }) {
   return useQuery({
@@ -490,7 +491,8 @@ export function useCohortTopicStudents(params: {
       params.subject,
       params.branchId,
       params.batchId,
-      params.examId
+      params.examId,
+      params.mode
     ),
     queryFn: () =>
       api.getBranchTopicStudents({
@@ -500,6 +502,7 @@ export function useCohortTopicStudents(params: {
         branch_id: params.branchId,
         batch_id: params.batchId,
         exam_id: params.examId,
+        mode: params.mode,
       }),
     enabled: Boolean(params.chapterName) && params.enabled !== false,
     staleTime: 60 * 1000,
