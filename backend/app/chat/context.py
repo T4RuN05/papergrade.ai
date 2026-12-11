@@ -139,6 +139,43 @@ def _student_match_score(student: Any, q_lower: str, q_words: List[str]) -> floa
     return score
 
 
+def _normalize_mistake_key(val: Optional[str]) -> str:
+    return re.sub(r"[\s\-]+", "_", (val or "").strip().upper())
+
+
+_PLAIN_MISTAKE_DESCRIPTIONS = {
+    "CONCEPT_GAP": "conceptual misunderstanding or missing formula/mechanism",
+    "CONCEPT_GAPS": "conceptual misunderstanding or missing formula/mechanism",
+    "EXECUTION_SLIP": "calculation, sign, or step-level slip",
+    "EXECUTION_SLIPS": "calculation, sign, or step-level slip",
+    "UNATTEMPTED": "skipped or left unattempted (pacing/coverage)",
+    "PRESENTATION": "incomplete explanation, missing derivation steps, or notation gap",
+}
+
+
+def _translate_mistake_pattern(val: Optional[str]) -> str:
+    norm = _normalize_mistake_key(val)
+    if norm in _PLAIN_MISTAKE_DESCRIPTIONS:
+        return _PLAIN_MISTAKE_DESCRIPTIONS[norm]
+    if norm == "MASTERED":
+        return "consistent accuracy on tested questions"
+    return "mixed errors across steps and concepts"
+
+
+def _recent_user_texts(prior_turns: Optional[List[Dict[str, str]]], limit: int = 3) -> List[str]:
+    if not prior_turns:
+        return []
+    out: List[str] = []
+    for t in reversed(prior_turns):
+        if str(t.get("role") or "").lower() == "user":
+            txt = (t.get("text") or "").strip()
+            if txt:
+                out.append(txt)
+                if len(out) >= limit:
+                    break
+    return out
+
+
 def _get_student_extras(
     db: Session, student_id: str, batch_id: Optional[str], role: str = "STUDENT"
 ) -> Dict[str, Any]:
@@ -338,6 +375,7 @@ def _get_scoped_entity_lookup(
     query: str,
     institute_id: Optional[str] = None,
     branch_id: Optional[str] = None,
+    prior_turns: Optional[List[Dict[str, str]]] = None,
 ) -> Dict[str, Any]:
     """Shared exam, student, and batch roster lookup scoped by institute/branch."""
     q_lower = (query or "").lower().strip()
@@ -346,6 +384,7 @@ def _get_scoped_entity_lookup(
 
     targeted: Dict[str, Any] = {}
     q_words = [w for w in q_lower.split() if len(w) >= 3]
+    prior_user_msgs = _recent_user_texts(prior_turns, limit=3)
 
     # 1. Exam rankings + rubric summary
     exam_stmt = select(Exam).order_by(desc(Exam.created_at)).limit(25)
@@ -389,21 +428,44 @@ def _get_scoped_entity_lookup(
         for e in exams[:12]
     ]
 
-    scored_exams = []
-    for exam in exams:
-        score = _entity_name_matches(exam.title, q_lower, q_words)
-        if score:
-            scored_exams.append((score, exam))
-    if not scored_exams and q_words:
-        # Loose fallback on meaningful title words only: "test"/"paper" used to
-        # pull the newest exam into every unrelated question.
-        meaningful = [w for w in q_words if len(w) >= 4 and not _is_generic_word(w)]
+    def _match_exams(text_val: str) -> List[Any]:
+        t_low = text_val.lower().strip()
+        t_words = [w for w in t_low.split() if len(w) >= 3]
+        scored = []
         for exam in exams:
-            title_tokens = _normalize_entity_text(exam.title).split()
-            if meaningful and any(w in title_tokens for w in meaningful):
-                scored_exams.append((0.5, exam))
-    scored_exams.sort(key=lambda pair: pair[0], reverse=True)
-    matched_exams = [exam for _score, exam in scored_exams[:2]]
+            sc = _entity_name_matches(exam.title, t_low, t_words)
+            if sc:
+                scored.append((sc, exam))
+        if not scored and t_words:
+            meaningful = [w for w in t_words if len(w) >= 4 and not _is_generic_word(w)]
+            for exam in exams:
+                title_tokens = _normalize_entity_text(exam.title).split()
+                if meaningful and any(w in title_tokens for w in meaningful):
+                    scored.append((0.5, exam))
+        scored.sort(key=lambda pair: pair[0], reverse=True)
+        return [ex for _sc, ex in scored[:2]]
+
+    matched_exams = _match_exams(q_lower)
+    carried_exam_text = ""
+    if not matched_exams and prior_user_msgs:
+        for prev_txt in prior_user_msgs:
+            cand_exams = _match_exams(prev_txt)
+            if cand_exams:
+                matched_exams = cand_exams
+                carried_exam_text = prev_txt
+                break
+        if not carried_exam_text:
+            # Carry over subject words ("chemistry", "physics", "maths", "biology") if present
+            subj_hits = [
+                w for prev_txt in prior_user_msgs
+                for w in ("chemistry", "physics", "maths", "mathematics", "biology")
+                if w in prev_txt.lower()
+            ]
+            if subj_hits:
+                carried_exam_text = " ".join(subj_hits)
+
+    effective_query = f"{query} {carried_exam_text}".strip() if carried_exam_text else query
+
     if matched_exams:
         exam_rankings = []
         for ex in matched_exams[:2]:
@@ -439,54 +501,75 @@ def _get_scoped_entity_lookup(
             })
         targeted["matched_exam_rankings"] = exam_rankings
 
-    # 2. Student lookup
-    if q_words:
+    # 2. Student lookup (with multi-turn pronoun carryover from recent user turns)
+    if q_words or prior_user_msgs:
         stu_stmt = select(Student).limit(200)
         if branch_id:
             stu_stmt = select(Student).join(Batch, Batch.id == Student.batch_id).where(Batch.branch_id == branch_id).limit(200)
         elif institute_id:
             stu_stmt = select(Student).join(Batch, Batch.id == Student.batch_id).join(Branch, Branch.id == Batch.branch_id).where(Branch.institute_id == institute_id).limit(200)
         all_students = db.scalars(stu_stmt).all()
-        scored_students = []
-        for s in all_students:
-            score = _student_match_score(s, q_lower, q_words)
-            if score > 0:
-                scored_students.append((score, s))
-        if not scored_students:
-            from difflib import SequenceMatcher
-            def _phonetic(s: str) -> str:
-                return s.replace("oo", "u").replace("ee", "i").replace("aa", "a").replace("w", "v")
 
-            # Same guard as _student_match_score: this pass is what re-introduced
-            # "students" -> "Test Student 23" and "cet" -> "test" after the token
-            # scorer had already rejected them.
-            name_words = [w for w in q_words if len(w) >= 4 and not _is_generic_word(w)]
+        def _match_students_for(text_val: str) -> List[Any]:
+            t_low = (text_val or "").lower().strip()
+            t_words = [w for w in t_low.split() if len(w) >= 3]
+            if not t_words:
+                return []
+            scored = []
             for s in all_students:
-                name_tokens = [
-                    tok
-                    for tok in (s.full_name or "").lower().split()
-                    if len(tok) >= 4 and not _is_generic_word(tok)
-                ]
-                if not name_tokens or not name_words:
-                    continue
-                best = max(
-                    (
-                        SequenceMatcher(None, _phonetic(w), _phonetic(tok)).ratio()
-                        for w in name_words
-                        for tok in name_tokens
-                        if w[0] == tok[0]
-                    ),
-                    default=0.0,
-                )
-                if best >= 0.80:
-                    scored_students.append((best, s))
-        scored_students.sort(key=lambda pair: pair[0], reverse=True)
-        matched_students = [s for _score, s in scored_students[:3]]
+                sc = _student_match_score(s, t_low, t_words)
+                if sc > 0:
+                    scored.append((sc, s))
+            if not scored:
+                from difflib import SequenceMatcher
+                def _phonetic(s: str) -> str:
+                    return s.replace("oo", "u").replace("ee", "i").replace("aa", "a").replace("w", "v")
+                name_words = [w for w in t_words if len(w) >= 4 and not _is_generic_word(w)]
+                for s in all_students:
+                    name_tokens = [
+                        tok
+                        for tok in (s.full_name or "").lower().split()
+                        if len(tok) >= 4 and not _is_generic_word(tok)
+                    ]
+                    if not name_tokens or not name_words:
+                        continue
+                    best = max(
+                        (
+                            SequenceMatcher(None, _phonetic(w), _phonetic(tok)).ratio()
+                            for w in name_words
+                            for tok in name_tokens
+                            if w[0] == tok[0]
+                        ),
+                        default=0.0,
+                    )
+                    if best >= 0.80:
+                        scored.append((best, s))
+            scored.sort(key=lambda pair: pair[0], reverse=True)
+            return [s for _sc, s in scored[:3]]
+
+        matched_students = _match_students_for(q_lower)
+        carried_from_turn: Optional[str] = None
+        if not matched_students and prior_user_msgs:
+            for prev_txt in prior_user_msgs:
+                cand = _match_students_for(prev_txt)
+                if cand:
+                    matched_students = cand
+                    carried_from_turn = prev_txt
+                    break
+
         if matched_students:
             profiles = [
-                _get_student_full_profile(db, s.id, query=query, role="BRANCH_MANAGER", include_pii=True)
+                _get_student_full_profile(
+                    db, s.id, query=effective_query, role="BRANCH_MANAGER", include_pii=True, prior_turns=prior_turns
+                )
                 for s in matched_students
             ]
+            # Attach rich per-student topic autopsy & solid mastery strictly to primary matched student
+            profiles[0]["student_topic_autopsy"] = _build_student_topic_autopsy(
+                db, matched_students[0].id, query=effective_query
+            )
+            if carried_from_turn:
+                targeted["followup_carried_student"] = matched_students[0].full_name
             targeted["matched_students"] = profiles
             # PII for server-side artifact hydration ONLY. `_build_prompt_payload`
             # never serializes this key, so student names never reach the LLM.
@@ -757,7 +840,7 @@ def format_criterion_verdict(cs: CriterionScore, detail_level: str = "FULL") -> 
         "verdict": verdict,
     }
     level = normalize_detail_level(detail_level)
-    if level == "FULL" and ev_raw:
+    if level in ("CRITERIA", "FULL") and ev_raw and ev_raw.upper() != "MISSING":
         # The verdict is already emitted separately; strip redundant leading
         # "FAIL:" prefixes the grader may have left inside the quoted evidence.
         ev_body = re.sub(r"^(?:FAIL\s*:\s*)+", "", ev_raw, flags=re.IGNORECASE).strip()
@@ -818,7 +901,13 @@ def _question_payload(
     info = rubric_questions.get(
         _rubric_question_key(answer.question_id, answer.subquestion_id), {}
     )
+    sorted_criteria = sorted(
+        criteria,
+        key=lambda cs: (0 if (cs.awarded_marks or 0) < (cs.max_marks or 0) else 1, -(cs.max_marks or 0)),
+    )
     payload: Dict[str, Any] = {
+        "answer_id": answer.id,
+        "page_number": getattr(answer, "page_number", None),
         "question_id": answer.question_id,
         "subquestion_id": answer.subquestion_id,
         "awarded_marks": answer.awarded_marks,
@@ -834,11 +923,16 @@ def _question_payload(
         "is_manual_override": bool(answer.is_manual_override),
         "override_reason": (answer.override_reason or "")[:200] if answer.override_reason else None,
         "revaluation_note": (answer.revaluation_note or "")[:200] if answer.revaluation_note else None,
-        "rationale": (answer.grading_rationale or "")[:300],
+        "rationale": (answer.grading_rationale or "")[:280],
+        "ai_remark": (answer.grading_rationale or "")[:280],
         "lost_criteria": [
             format_criterion_verdict(cs, detail_level=detail_level)
             for cs in criteria
             if (cs.awarded_marks or 0) < (cs.max_marks or 0)
+        ] if detail_level in ("CRITERIA", "FULL") else [],
+        "criteria": [
+            format_criterion_verdict(cs, detail_level=detail_level)
+            for cs in sorted_criteria[:6]
         ] if detail_level in ("CRITERIA", "FULL") else [],
     }
     if topic_map:
@@ -947,6 +1041,7 @@ def _get_student_full_profile(
     query: str = "",
     role: str = "STUDENT",
     include_pii: bool = True,
+    prior_turns: Optional[List[Dict[str, str]]] = None,
 ) -> Dict[str, Any]:
     stu = db.scalar(select(Student).where(Student.id == student_id))
     if not stu:
@@ -989,18 +1084,41 @@ def _get_student_full_profile(
         .limit(20)
     ).all()
 
-    q_lower = (query or "").lower().strip()
-    q_words = [w for w in q_lower.split() if len(w) >= 3]
-    if q_words and subs:
-        matched = [
-            row for row in subs
-            if any(w in f"{row[1] or ''} {row[2] or ''} {row[6] or ''}".lower() for w in q_words)
-        ]
-        if matched:
-            matched_ids = {r[0].id for r in matched}
-            subs = matched + [r for r in subs if r[0].id not in matched_ids]
+    def _sub_match_score(row: Any, text_words: List[str], full_low: str) -> int:
+        if not text_words:
+            return 0
+        blob = f"{row[1] or ''} {row[2] or ''} {row[6] or ''}".lower()
+        title_low = str(row[1] or "").lower()
+        score = sum(
+            (3 if w in title_low else 1)
+            for w in text_words
+            if w in blob
+        )
+        # Disambiguate similar titles ("Carboxylic" vs "Sectional", "POSL", "KTG", etc.)
+        for hint in ("carboxylic", "sectional", "electrochemistry", "coordination", "solid state", "gravitation", "current electricity", "trigonometry", "posl", "straight lines", "ktg", "flash"):
+            if hint in full_low and hint in title_low:
+                score += 6
+        return score
 
-    selected_subs = subs[:6]
+    q_lower = (query or "").lower().strip()
+    q_words = [w for w in _normalize_entity_text(q_lower).split() if len(w) >= 3 and not _is_generic_word(w)]
+    if subs:
+        scored_rows = [( _sub_match_score(r, q_words, q_lower), i, r ) for i, r in enumerate(subs)]
+        if not any(sc > 0 for sc, _, _ in scored_rows) and prior_turns:
+            for prev_txt in _recent_user_texts(prior_turns, limit=3):
+                p_low = prev_txt.lower()
+                p_words = [w for w in _normalize_entity_text(p_low).split() if len(w) >= 3 and not _is_generic_word(w)]
+                if not p_words:
+                    continue
+                cand_scored = [( _sub_match_score(r, p_words, p_low), i, r ) for i, r in enumerate(subs)]
+                if any(sc > 0 for sc, _, _ in cand_scored):
+                    scored_rows = cand_scored
+                    break
+        if any(sc > 0 for sc, _, _ in scored_rows):
+            scored_rows.sort(key=lambda item: (-item[0], item[1]))
+            subs = [r for _sc, _i, r in scored_rows]
+
+    selected_subs = subs[:8]
     sub_ids = [r[0].id for r in selected_subs]
 
     ans_by_sub: Dict[str, List[Answer]] = {}
@@ -1045,10 +1163,7 @@ def _get_student_full_profile(
                 data.get("questions") or []
             )
         if selected_exam_ids:
-            for qt in db.scalars(
-                select(ExamQuestionTopic).where(ExamQuestionTopic.exam_id.in_(selected_exam_ids))
-            ).all():
-                topic_maps.setdefault(qt.exam_id, {})[qt.question_id] = qt
+            topic_maps = analytics_service._load_topic_maps_for_exams(db, selected_exam_ids)
 
     sub_prefix = "/parent/submissions" if role == "PARENT" else "/student/submissions"
     wants_rank = any(w in q_lower for w in ("rank", "standing", "position", "percentile"))
@@ -1074,6 +1189,11 @@ def _get_student_full_profile(
             _question_payload(a, q_map, detail_level, crit_by_ans.get(a.id, []), topic_map=t_map)
             for a in ans_by_sub.get(sub.id, [])
         ]
+        route_val = (
+            f"/grading/{sub.exam_id}"
+            if role in ("BRANCH_MANAGER", "INSTITUTE_DIRECTOR", "ROOT_ADMIN")
+            else f"{sub_prefix}/{sub.id}"
+        )
         entry: Dict[str, Any] = {
             "submission_id": sub.id,
             "exam_title": exam_title,
@@ -1087,7 +1207,7 @@ def _get_student_full_profile(
             "revaluation_closes_at": ret.get("revaluation_closes_at"),
             "pdf_days_remaining": ret.get("days_remaining"),
             "is_document_purged": bool(sub.is_document_purged or ex_purged),
-            "route": f"{sub_prefix}/{sub.id}",
+            "route": route_val,
             "questions": questions,
             "lost_marks_summary": _lost_marks_summary(
                 sub, ans_by_sub.get(sub.id, [])
@@ -1138,17 +1258,287 @@ def _get_item_analysis_summary(db: Session, exam_id: str, exam_title: str) -> Op
     }
 
 
+def _effective_query_text(query: str, prior_turns: Optional[List[Dict[str, str]]] = None) -> str:
+    prevs = _recent_user_texts(prior_turns, limit=3)
+    if not prevs:
+        return query or ""
+    return f"{query or ''} {' '.join(prevs)}".strip()
+
+
+def _build_student_topic_autopsy(
+    db: Session,
+    student_id: str,
+    query: str = "",
+) -> Dict[str, Any]:
+    """Compile plain-English per-student Needs Attention & Solid Mastery autopsy from analytics_service."""
+    try:
+        rev = analytics_service.get_student_topic_revision(db, student_id)
+    except Exception:
+        return {"needs_attention": [], "solid_mastery": [], "summary": {}}
+
+    q_words = [
+        w for w in _normalize_entity_text(query or "").split()
+        if len(w) >= 3 and not _is_generic_word(w)
+    ]
+
+    def _match_score(t: Dict[str, Any]) -> int:
+        if not q_words:
+            return 0
+        blob = " ".join([
+            str(t.get("subject") or ""),
+            str(t.get("chapter_name") or ""),
+            str(t.get("subtopic") or ""),
+            " ".join(str(it.get("exam_title") or "") for it in (t.get("items") or [])),
+        ]).lower()
+        return sum(1 for w in q_words if w in blob)
+
+    attn_raw = list(rev.get("topics") or [])
+    attn_raw.sort(key=lambda t: (-_match_score(t), -(float(t.get("marks_lost") or 0.0))))
+
+    needs_attention: List[Dict[str, Any]] = []
+    for t in attn_raw[:10]:
+        tb = " · ".join(p for p in (t.get("book_title"), t.get("textbook_pages")) if p) or None
+        q_labels: List[str] = []
+        for it in (t.get("items") or [])[:4]:
+            if float(it.get("lost_marks") or 0.0) <= 0:
+                continue
+            ql = str(it.get("question_label") or it.get("question_id") or "")
+            ex = str(it.get("exam_title") or "")
+            q_labels.append(f"{ql} ({ex}: {it.get('awarded_marks')}/{it.get('max_marks')})")
+        needs_attention.append({
+            "subject": t.get("subject"),
+            "chapter": t.get("chapter_name"),
+            "subtopic": t.get("subtopic"),
+            "textbook": tb,
+            "marks_lost": t.get("marks_lost"),
+            "mastery_pct": t.get("mastery_pct"),
+            "mistake_pattern": _translate_mistake_pattern(t.get("dominant_mistake")),
+            "questions": q_labels,
+        })
+
+    mast_raw = list(rev.get("mastered_topics") or [])
+    mast_raw.sort(key=lambda t: (-_match_score(t), -(float(t.get("mastery_pct") or 0.0))))
+    solid_mastery: List[Dict[str, Any]] = []
+    for t in mast_raw[:8]:
+        tb = " · ".join(p for p in (t.get("book_title"), t.get("textbook_pages")) if p) or None
+        solid_mastery.append({
+            "subject": t.get("subject"),
+            "chapter": t.get("chapter_name"),
+            "subtopic": t.get("subtopic"),
+            "textbook": tb,
+            "mastery_pct": t.get("mastery_pct"),
+            "awarded_marks": t.get("awarded_marks"),
+            "max_marks_tested": t.get("max_marks_tested"),
+        })
+
+    summ = rev.get("summary") or {}
+    return {
+        "needs_attention": needs_attention,
+        "strong_areas": solid_mastery,
+        "summary": {
+            "attention_areas_count": int(summ.get("total_topics") or len(attn_raw)),
+            "strong_areas_count": int(summ.get("mastered_count") or len(mast_raw)),
+            "total_marks_lost": summ.get("total_marks_lost", 0.0),
+        },
+    }
+
+
+def _build_cohort_topic_digest(
+    db: Session,
+    institute_id: Optional[str],
+    branch_id: Optional[str] = None,
+    query: str = "",
+    matched_exams: Optional[List[Dict[str, Any]]] = None,
+    include_students: bool = False,
+) -> Dict[str, Any]:
+    """Compile staff cohort topic attention & solid mastery summary (plain-English patterns)."""
+    if not institute_id:
+        return {"needs_attention": [], "solid_mastery": []}
+
+    q_low = (query or "").lower()
+    subj_filter: Optional[str] = None
+    for s_key, s_val in (
+        ("chemistry", "Chemistry"),
+        ("physics", "Physics"),
+        ("mathematics", "Maths"),
+        ("maths", "Maths"),
+        ("biology", "Biology"),
+    ):
+        if s_key in q_low:
+            subj_filter = s_val
+            break
+
+    exam_filter: Optional[str] = None
+    if matched_exams:
+        exam_filter = matched_exams[0].get("exam_id")
+
+    if branch_id:
+        try:
+            coh = analytics_service.get_cohort_topic_attention(
+                db, institute_id=institute_id, branch_id=branch_id, subject=subj_filter, exam_id=exam_filter
+            )
+            if not (coh.get("topics") or coh.get("mastered_topics")) and (exam_filter or subj_filter):
+                coh = analytics_service.get_cohort_topic_attention(
+                    db, institute_id=institute_id, branch_id=branch_id, subject=subj_filter
+                )
+            if not (coh.get("topics") or coh.get("mastered_topics")):
+                coh = analytics_service.get_cohort_topic_attention(db, institute_id=institute_id, branch_id=branch_id)
+        except Exception:
+            return {"needs_attention": [], "solid_mastery": []}
+
+        q_words = [w for w in _normalize_entity_text(q_low).split() if len(w) >= 3 and not _is_generic_word(w)]
+        attn_raw = list(coh.get("topics") or [])
+        if q_words:
+            attn_raw.sort(
+                key=lambda t: (
+                    -sum(
+                        1 for w in q_words
+                        if w in f"{t.get('subject') or ''} {t.get('chapter_name') or ''} {t.get('subtopic') or ''}".lower()
+                    ),
+                    -(float(t.get("struggling_pct") or 0.0)),
+                    -(float(t.get("total_marks_lost") or 0.0)),
+                )
+            )
+        needs_attention: List[Dict[str, Any]] = []
+        for idx, t in enumerate(attn_raw[:8]):
+            tb = " · ".join(p for p in (t.get("book_title"), t.get("textbook_pages")) if p) or None
+            entry: Dict[str, Any] = {
+                "subject": t.get("subject"),
+                "chapter": t.get("chapter_name"),
+                "subtopic": t.get("subtopic"),
+                "textbook": tb,
+                "students_struggling": t.get("students_struggling"),
+                "students_tested": t.get("students_tested"),
+                "struggling_pct": t.get("struggling_pct"),
+                "avg_mastery_pct": t.get("avg_mastery_pct"),
+                "mistake_pattern": _translate_mistake_pattern(t.get("dominant_mistake")),
+                "recommended_action": t.get("recommended_action"),
+            }
+            if include_students and idx < 4 and t.get("chapter_name") and t.get("subtopic"):
+                try:
+                    st_res = analytics_service.get_cohort_topic_students(
+                        db,
+                        institute_id=institute_id,
+                        branch_id=branch_id,
+                        chapter_name=t["chapter_name"],
+                        subtopic=t["subtopic"],
+                        subject=t.get("subject"),
+                        exam_id=exam_filter,
+                        mode="attention",
+                    )
+                    struggling = [
+                        {
+                            "name": s.get("full_name"),
+                            "roll": s.get("roll_number"),
+                            "mastery_pct": s.get("mastery_pct"),
+                            "marks": f"{s.get('awarded_marks')}/{s.get('max_marks')}",
+                            "pattern": _translate_mistake_pattern(s.get("dominant_mistake")),
+                        }
+                        for s in (st_res.get("students") or [])[:6]
+                        if float(s.get("mastery_pct") or 0.0) < 50.0 or float(s.get("marks_lost") or 0.0) > 0
+                    ]
+                    if struggling:
+                        entry["struggling_students"] = struggling
+                except Exception:
+                    pass
+            needs_attention.append(entry)
+
+        solid_mastery: List[Dict[str, Any]] = []
+        mast_raw = list(coh.get("mastered_topics") or [])
+        if q_words:
+            mast_raw.sort(
+                key=lambda t: (
+                    -sum(
+                        1 for w in q_words
+                        if w in f"{t.get('subject') or ''} {t.get('chapter_name') or ''} {t.get('subtopic') or ''}".lower()
+                    ),
+                    -(float(t.get("avg_mastery_pct") or 0.0)),
+                )
+            )
+        for t in mast_raw[:8]:
+            tb = " · ".join(p for p in (t.get("book_title"), t.get("textbook_pages")) if p) or None
+            solid_mastery.append({
+                "subject": t.get("subject"),
+                "chapter": t.get("chapter_name"),
+                "subtopic": t.get("subtopic"),
+                "textbook": tb,
+                "avg_mastery_pct": t.get("avg_mastery_pct"),
+                "students_mastered": t.get("students_mastered"),
+                "students_tested": t.get("students_tested"),
+            })
+        return {
+            "scope": "branch",
+            "needs_attention": needs_attention,
+            "strong_areas": solid_mastery,
+        }
+
+    # Executive (Institute-wide) topic matrix
+    try:
+        mat = analytics_service.get_executive_topic_matrix(db, institute_id=institute_id, subject=subj_filter)
+        if not (mat.get("topics") or mat.get("mastered_topics")) and subj_filter:
+            mat = analytics_service.get_executive_topic_matrix(db, institute_id=institute_id)
+    except Exception:
+        return {"needs_attention": [], "strong_areas": []}
+
+    needs_attention = [
+        {
+            "subject": t.get("subject"),
+            "chapter": t.get("chapter_name"),
+            "textbook": " · ".join(p for p in (t.get("book_title"), t.get("textbook_pages")) if p) or None,
+            "avg_mastery_pct": t.get("avg_mastery_pct"),
+            "struggling_pct": t.get("struggling_pct"),
+            "branches_struggling": t.get("branches_struggling"),
+            "mistake_pattern": _translate_mistake_pattern(t.get("dominant_mistake")),
+        }
+        for t in (mat.get("topics") or [])[:8]
+    ]
+    solid_mastery = [
+        {
+            "subject": t.get("subject"),
+            "chapter": t.get("chapter_name"),
+            "textbook": " · ".join(p for p in (t.get("book_title"), t.get("textbook_pages")) if p) or None,
+            "avg_mastery_pct": t.get("avg_mastery_pct"),
+            "struggling_pct": t.get("struggling_pct"),
+        }
+        for t in (mat.get("mastered_topics") or [])[:6]
+    ]
+    if not solid_mastery:
+        try:
+            coh_fallback = analytics_service.get_cohort_topic_attention(db, institute_id=institute_id, subject=subj_filter)
+            if not (coh_fallback.get("mastered_topics")) and subj_filter:
+                coh_fallback = analytics_service.get_cohort_topic_attention(db, institute_id=institute_id)
+            for t in (coh_fallback.get("mastered_topics") or [])[:8]:
+                solid_mastery.append({
+                    "subject": t.get("subject"),
+                    "chapter": t.get("chapter_name"),
+                    "subtopic": t.get("subtopic"),
+                    "textbook": " · ".join(p for p in (t.get("book_title"), t.get("textbook_pages")) if p) or None,
+                    "avg_mastery_pct": t.get("avg_mastery_pct"),
+                    "students_mastered": t.get("students_mastered"),
+                    "students_tested": t.get("students_tested"),
+                })
+        except Exception:
+            pass
+    return {
+        "scope": "institute",
+        "needs_attention": needs_attention,
+        "strong_areas": solid_mastery,
+    }
+
+
 def build_role_context(
     db: Session,
     current_user: Dict[str, Any],
     student_id: Optional[str] = None,
     branch_id: Optional[str] = None,
     query: str = "",
+    prior_turns: Optional[List[Dict[str, str]]] = None,
 ) -> Dict[str, Any]:
     """Load strictly role-scoped Layer 1 analytics into a plain dict (no DB session held across I/O)."""
     role = current_user.get("role")
     uid = current_user.get("sub") or current_user.get("user_id") or current_user.get("id")
     inst_id = current_user.get("institute_id")
+    eff_query = _effective_query_text(query, prior_turns)
 
     if role == "STUDENT":
         stu = db.scalar(select(Student).where(Student.user_id == uid))
@@ -1160,11 +1550,13 @@ def build_role_context(
                 "dashboard": "/student/portal",
                 "past_exams": "/student/portal?tab=exams",
                 "analytics": "/student/analytics",
+                "topic_intelligence": "/student/analytics/topics",
                 "revaluation": "/student/revaluation",
                 "help": "/help",
             },
             "analytics": analytics_service.get_student_analytics(db, stu.id),
-            **_get_student_full_profile(db, stu.id, query=query, role="STUDENT"),
+            "student_topic_autopsy": _build_student_topic_autopsy(db, stu.id, query=eff_query),
+            **_get_student_full_profile(db, stu.id, query=query, role="STUDENT", prior_turns=prior_turns),
             **_get_student_extras(db, stu.id, stu.batch_id, role="STUDENT"),
         }
 
@@ -1188,12 +1580,14 @@ def build_role_context(
                 "dashboard": "/parent/portal",
                 "past_exams": "/parent/portal?tab=exams",
                 "analytics": "/parent/analytics",
+                "topic_intelligence": "/parent/analytics/topics",
                 "revaluation": "/parent/revaluation",
                 "help": "/help",
             },
             "linked_children": linked_children,
             "analytics": analytics_service.get_parent_analytics(db, uid, target_sid),
-            **_get_student_full_profile(db, target_sid, query=query, role="PARENT"),
+            "student_topic_autopsy": _build_student_topic_autopsy(db, target_sid, query=eff_query),
+            **_get_student_full_profile(db, target_sid, query=query, role="PARENT", prior_turns=prior_turns),
             **_get_student_extras(db, target_sid, target_stu.batch_id if target_stu else None, role="PARENT"),
         }
 
@@ -1201,7 +1595,9 @@ def build_role_context(
         target_br = current_user.get("branch_id") or branch_id or ""
         if not target_br and uid:
             target_br = db.scalar(select(User.branch_id).where(User.id == uid)) or ""
-        extra = _get_scoped_entity_lookup(db, query=query, institute_id=inst_id, branch_id=target_br)
+        extra = _get_scoped_entity_lookup(
+            db, query=query, institute_id=inst_id, branch_id=target_br, prior_turns=prior_turns
+        )
         analytics = analytics_service.get_branch_analytics(db, inst_id or "", target_br, include_weak_topics=True)
         matched_exams = extra.get("matched_exam_rankings") or []
         # Item analysis must be answerable for "which question was most wrong":
@@ -1212,6 +1608,14 @@ def build_role_context(
         ) if item_exam.get("exam_id") else None
         if item:
             extra["item_analysis"] = item
+        extra["cohort_topic_intelligence"] = _build_cohort_topic_digest(
+            db,
+            institute_id=inst_id,
+            branch_id=target_br,
+            query=eff_query,
+            matched_exams=matched_exams,
+            include_students=not bool(extra.get("matched_students")),
+        )
         return {
             "role": "BRANCH_MANAGER",
             "portal_routes": _staff_portal_routes("BRANCH_MANAGER"),
@@ -1223,12 +1627,22 @@ def build_role_context(
         }
 
     if role == "INSTITUTE_DIRECTOR":
-        extra = _get_scoped_entity_lookup(db, query=query, institute_id=inst_id, branch_id=branch_id)
+        extra = _get_scoped_entity_lookup(
+            db, query=query, institute_id=inst_id, branch_id=branch_id, prior_turns=prior_turns
+        )
         matched_exams = extra.get("matched_exam_rankings") or []
         if matched_exams:
             item = _get_item_analysis_summary(db, matched_exams[0]["exam_id"], matched_exams[0]["title"])
             if item:
                 extra["item_analysis"] = item
+        extra["cohort_topic_intelligence"] = _build_cohort_topic_digest(
+            db,
+            institute_id=inst_id,
+            branch_id=branch_id,
+            query=eff_query,
+            matched_exams=matched_exams,
+            include_students=bool(branch_id) and not bool(extra.get("matched_students")),
+        )
         if branch_id:
             analytics = analytics_service.get_branch_analytics(db, inst_id or "", branch_id, include_weak_topics=True)
             item_exam = matched_exams[0] if matched_exams else (analytics.get("latest_exam") or {})

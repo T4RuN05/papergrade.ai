@@ -697,7 +697,7 @@ def get_parent_analytics(db: Session, parent_user_id: str, student_id: str) -> D
         "trajectory": trajectory,
         "root_cause_bars": student_data["lost_marks_autopsy"],
         "lost_marks_autopsy": student_data["lost_marks_autopsy"],
-        "top_recovery_opportunities": student_data["top_recovery_opportunities"],
+        "top_recovery_opportunities": student_data.get("top_recovery_opportunities", []),
         "top_weak_topics": student_data.get("top_weak_topics", []),
     }
     payload["data_hash"] = _sha256_json(payload)

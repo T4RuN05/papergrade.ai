@@ -156,11 +156,11 @@ def validate_chat_input(query: str) -> str:
 
 
 ROLE_CHAT_LIMITS: Dict[str, Dict[str, int]] = {
-    "STUDENT": {"max_output_tokens": 1500, "max_turns_per_session": 20, "max_turns_per_24h": 40},
-    "PARENT": {"max_output_tokens": 1000, "max_turns_per_session": 25, "max_turns_per_24h": 50},
-    "BRANCH_MANAGER": {"max_output_tokens": 1500, "max_turns_per_session": 40, "max_turns_per_24h": 100},
-    "INSTITUTE_DIRECTOR": {"max_output_tokens": 1500, "max_turns_per_session": 40, "max_turns_per_24h": 100},
-    "ROOT_ADMIN": {"max_output_tokens": 2500, "max_turns_per_session": 60, "max_turns_per_24h": 250},
+    "STUDENT": {"max_output_tokens": 3000, "max_turns_per_session": 20, "max_turns_per_24h": 40},
+    "PARENT": {"max_output_tokens": 3000, "max_turns_per_session": 25, "max_turns_per_24h": 50},
+    "BRANCH_MANAGER": {"max_output_tokens": 3500, "max_turns_per_session": 40, "max_turns_per_24h": 100},
+    "INSTITUTE_DIRECTOR": {"max_output_tokens": 3500, "max_turns_per_session": 40, "max_turns_per_24h": 100},
+    "ROOT_ADMIN": {"max_output_tokens": 4000, "max_turns_per_session": 60, "max_turns_per_24h": 250},
 }
 
 

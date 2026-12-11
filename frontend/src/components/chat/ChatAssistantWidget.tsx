@@ -22,6 +22,9 @@ interface ChatSource {
   doc_type?: string;
   page_number?: number | null;
   score?: number;
+  href?: string;
+  question_id?: string;
+  student_name?: string;
 }
 
 interface ChatMsg {
@@ -100,23 +103,49 @@ function CopyResponseButton({ text }: { text: string }) {
   );
 }
 
-function ChatSourcesStrip({ sources }: { sources: ChatSource[] }) {
+function ChatSourcesStrip({
+  sources,
+  onNavigate,
+}: {
+  sources: ChatSource[];
+  onNavigate: (href: string) => void;
+}) {
   const [showAll, setShowAll] = useState(false);
-  const visible = showAll ? sources : sources.slice(0, 2);
+  const visible = showAll ? sources : sources.slice(0, 3);
   return (
     <div className="flex flex-wrap items-center gap-1.5 pt-0.5 px-0.5">
       <span className="text-[10px] font-medium text-ink-faint mr-0.5">Sources:</span>
       {visible.map((src, idx) => {
-        const isTextbook = (src.doc_type || "").toUpperCase() === "TEXTBOOK";
+        const docType = (src.doc_type || "").toUpperCase();
+        const isTextbook = docType === "TEXTBOOK";
+        const isPaper = docType === "PAPER";
+        const clickableHref = src.href && src.href.startsWith("/") ? src.href : null;
+        const labelTitle = src.page_number
+          ? `${src.title} (Page ${src.page_number})`
+          : src.title;
+        if (clickableHref) {
+          return (
+            <button
+              key={`${src.title}-${src.page_number ?? "none"}-${clickableHref}-${idx}`}
+              type="button"
+              onClick={() => onNavigate(clickableHref)}
+              title={`Open ${labelTitle}`}
+              className="inline-flex items-center gap-1 rounded-md border border-hairline bg-canvas-soft px-2 py-0.5 text-[10px] text-ink-secondary max-w-[260px] cursor-pointer transition-colors hover:border-primary/40 hover:bg-primary/5 hover:text-ink active:scale-[0.98]"
+            >
+              <FileText className={`h-2.5 w-2.5 shrink-0 ${isPaper ? "text-primary" : "text-ink-muted"}`} />
+              <span className="truncate">{src.title}</span>
+              {src.page_number ? (
+                <span className="font-mono text-ink-muted shrink-0">p.{src.page_number}</span>
+              ) : null}
+              <span className="text-primary/80 shrink-0" aria-hidden="true">→</span>
+            </button>
+          );
+        }
         return (
           <span
             key={`${src.title}-${src.page_number ?? "none"}-${idx}`}
-            className="inline-flex items-center gap-1 rounded-md border border-hairline bg-canvas-soft px-2 py-0.5 text-[10px] text-ink-secondary max-w-[220px]"
-            title={
-              src.page_number
-                ? `${src.title} (Page ${src.page_number})`
-                : src.title
-            }
+            className="inline-flex items-center gap-1 rounded-md border border-hairline bg-canvas-soft px-2 py-0.5 text-[10px] text-ink-secondary max-w-[260px]"
+            title={labelTitle}
           >
             {isTextbook ? (
               <BookOpen className="h-2.5 w-2.5 text-primary shrink-0" />
@@ -130,13 +159,13 @@ function ChatSourcesStrip({ sources }: { sources: ChatSource[] }) {
           </span>
         );
       })}
-      {sources.length > 2 && (
+      {sources.length > 3 && (
         <button
           type="button"
           onClick={() => setShowAll((prev) => !prev)}
           className="text-[10px] font-medium text-primary hover:underline px-1 cursor-pointer"
         >
-          {showAll ? "Less" : `+${sources.length - 2} more`}
+          {showAll ? "Less" : `+${sources.length - 3} more`}
         </button>
       )}
     </div>
@@ -193,7 +222,7 @@ const ChatMessageBubble = React.memo(function ChatMessageBubble({
           <ArtifactRenderer artifacts={msg.artifacts} onNavigate={onNavigate} />
         ) : null}
         {msg.sender === "ASSISTANT" && msg.sources && msg.sources.length > 0 && !isStreaming ? (
-          <ChatSourcesStrip sources={msg.sources} />
+          <ChatSourcesStrip sources={msg.sources} onNavigate={onNavigate} />
         ) : null}
         {msg.sender === "ASSISTANT" && msg.text && !isStreaming && msg.id !== "welcome" ? (
           <div className="flex items-center justify-start gap-1 px-0.5">

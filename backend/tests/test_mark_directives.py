@@ -285,7 +285,7 @@ def test_criterion_verdict_respects_detail_level_and_strips_fail_prefix():
 
     criteria = format_criterion_verdict(cs, detail_level="CRITERIA")
     assert criteria["verdict"] == "FAIL"
-    assert "criterion_evidence" not in criteria
+    assert criteria["criterion_evidence"] == 'FAIL : quote : "Unit omitted"'
 
     marks = format_criterion_verdict(cs, detail_level="MARKS")
     assert "criterion_evidence" not in marks
@@ -341,7 +341,7 @@ def test_student_profile_uses_each_exams_chat_detail_level(sqlite_factory):
 
         criteria_c = by_title["CRITERIA Exam"]["questions"][0]["lost_criteria"][0]
         assert criteria_c["verdict"] == "FAIL"
-        assert "criterion_evidence" not in criteria_c
+        assert criteria_c["criterion_evidence"] == 'FAIL : quote : "Unit omitted"'
 
         full_c = by_title["FULL Exam"]["questions"][0]["lost_criteria"][0]
         assert full_c["criterion_evidence"] == 'FAIL : quote : "Unit omitted"'
@@ -545,4 +545,82 @@ def test_root_admin_allowed_on_kb_and_chat_analytics_but_blocked_on_academic_cha
         assert "sessions" in res.json() and "breakdown" in res.json()
     finally:
         app.dependency_overrides.pop(get_db, None)
+
+
+# ---------------------------------------------------------------------------
+# 6. Paper/question citation chips & deep-link sanitizer
+# ---------------------------------------------------------------------------
+
+def test_extract_paper_sources_and_compact_stripping():
+    from backend.app.chat.orchestrator import (
+        _compact_submission,
+        _extract_paper_sources,
+        _sanitize_submission_links,
+    )
+
+    sample_sub = {
+        "submission_id": "sub_abc123def456",
+        "exam_title": "Aldehydes, Ketones & Carboxylic Acids Test",
+        "questions": [
+            {
+                "answer_id": "ans_q41",
+                "page_number": 3,
+                "question_id": "Q4.1",
+                "awarded_marks": 1.0,
+                "max_marks": 3.0,
+                "ai_remark": "Missing mechanism.",
+            },
+            {
+                "answer_id": "ans_q11",
+                "page_number": 1,
+                "question_id": "Q1.1",
+                "awarded_marks": 1.0,
+                "max_marks": 1.0,
+            },
+        ],
+    }
+
+    # Internal answer_id / page_number must NEVER leak into LLM compacted submissions
+    for mode in ("full", "focused", "brief"):
+        comp = _compact_submission(sample_sub, detail=mode)
+        for q in comp.get("questions") or []:
+            assert "answer_id" not in q
+            assert "page_number" not in q
+
+    student_ctx = {"recent_published_submissions": [sample_sub]}
+    reply_q = "In the Aldehydes, Ketones & Carboxylic Acids Test, you lost 2 marks on Q4.1 due to missing mechanism."
+
+    stu_chips = _extract_paper_sources("STUDENT", student_ctx, reply_q)
+    assert len(stu_chips) == 1
+    assert stu_chips[0]["doc_type"] == "PAPER"
+    assert stu_chips[0]["page_number"] == 3
+    assert stu_chips[0]["question_id"] == "Q4.1"
+    assert stu_chips[0]["href"] == "/student/submissions/sub_abc123def456?q=Q4.1&page=3&answer=ans_q41"
+
+    par_chips = _extract_paper_sources("PARENT", student_ctx, reply_q)
+    assert par_chips[0]["href"] == "/parent/submissions/sub_abc123def456?q=Q4.1&page=3&answer=ans_q41"
+
+    staff_ctx = {
+        "matched_students": [
+            {"student_id": "stu_1", "full_name": "Aarav Mehta", "recent_published_submissions": [sample_sub]}
+        ]
+    }
+    bm_chips = _extract_paper_sources("BRANCH_MANAGER", staff_ctx, reply_q)
+    assert bm_chips[0]["href"] == "/grading/sub_abc123def456?q=Q4.1&page=3&answer=ans_q41"
+
+    # Paper-level fallback when no specific Q is mentioned
+    paper_only = _extract_paper_sources("STUDENT", student_ctx, "You scored 46% in Aldehydes, Ketones & Carboxylic Acids Test.")
+    assert paper_only == [{
+        "title": "Aldehydes, Ketones & Carboxylic Acids Test",
+        "doc_type": "PAPER",
+        "page_number": None,
+        "href": "/student/submissions/sub_abc123def456",
+    }]
+
+    # Unreferenced papers produce no chips
+    assert _extract_paper_sources("STUDENT", student_ctx, "General study tips for tomorrow.") == []
+
+    # Bare (sub_...) markdown link gets normalized to the role submission route
+    repaired = _sanitize_submission_links("Check [Topic Autopsy](sub_abc123def456).", student_ctx, "PARENT")
+    assert repaired == "Check [Topic Autopsy](/parent/submissions/sub_abc123def456)."
 

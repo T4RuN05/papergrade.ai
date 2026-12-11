@@ -10,6 +10,7 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, Generator, List, Optional
+from urllib.parse import urlencode
 
 logger = logging.getLogger(__name__)
 
@@ -119,6 +120,187 @@ def _dedup_kb_sources(kb_hits: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return sources
 
 
+_EXAM_STOPWORDS = frozenset({
+    "test", "exam", "unit", "practice", "paper", "boards", "sectional",
+    "comprehensive", "mastery", "weekly", "monthly", "full", "mock",
+})
+
+
+def _submission_base_route(role: str, submission_id: str) -> str:
+    if role == "STUDENT":
+        return f"/student/submissions/{submission_id}"
+    if role == "PARENT":
+        return f"/parent/submissions/{submission_id}"
+    return f"/grading/{submission_id}"
+
+
+def _extract_paper_sources(
+    role: str,
+    ctx: Dict[str, Any],
+    reply_text: str,
+) -> List[Dict[str, Any]]:
+    """Build clickable deep-link paper/question citation chips from referenced papers in ctx."""
+    if not reply_text or not isinstance(ctx, dict):
+        return []
+
+    is_staff = role in ("BRANCH_MANAGER", "INSTITUTE_DIRECTOR", "ROOT_ADMIN")
+    candidates: List[tuple[str, Dict[str, Any]]] = []
+    seen_sub_ids: set[str] = set()
+
+    def _add_candidate(student_name: str, sub: Any) -> None:
+        if not isinstance(sub, dict):
+            return
+        sid = str(sub.get("submission_id") or "").strip()
+        if not sid.startswith("sub_") or sid in seen_sub_ids:
+            return
+        seen_sub_ids.add(sid)
+        candidates.append((student_name, sub))
+
+    for sub in ctx.get("recent_published_submissions") or []:
+        _add_candidate("", sub)
+    matched_students = list(ctx.get("matched_students") or [])
+    for stu in (ctx.get("artifact_pii") or {}).get("matched_students") or []:
+        matched_students.append(stu)
+    matched_student_count = 0
+    seen_stu_ids: set[str] = set()
+    for stu in matched_students:
+        if not isinstance(stu, dict):
+            continue
+        st_id = str(stu.get("student_id") or stu.get("full_name") or "").strip()
+        if st_id and st_id not in seen_stu_ids:
+            seen_stu_ids.add(st_id)
+            matched_student_count += 1
+        st_name = str(stu.get("full_name") or "").strip()
+        for sub in stu.get("recent_published_submissions") or []:
+            _add_candidate(st_name, sub)
+
+    if not candidates:
+        return []
+
+    reply_norm = _normalize_entity_text(reply_text)
+    reply_words = set(reply_norm.split())
+
+    def _student_mentioned(st_name: str) -> bool:
+        if not st_name:
+            return True
+        norm_name = _normalize_entity_text(st_name)
+        if not norm_name:
+            return True
+        if norm_name in reply_norm:
+            return True
+        first = norm_name.split()[0]
+        return len(first) >= 3 and first in reply_words
+
+    def _exam_mentioned(exam_title: str) -> bool:
+        norm_ex = _normalize_entity_text(exam_title)
+        if not norm_ex:
+            return False
+        if norm_ex in reply_norm:
+            return True
+        sig_words = [
+            w for w in norm_ex.split()
+            if (len(w) >= 3 or w in {"ac", "em", "2d", "3d"}) and w not in _EXAM_STOPWORDS
+        ]
+        if not sig_words:
+            return False
+        hits = sum(1 for w in sig_words if w in reply_words)
+        if len(sig_words) == 1:
+            return hits == 1
+        return hits >= min(2, len(sig_words))
+
+    # Map unique question_ids across candidates for fallback when a reply cites a specific Q
+    # without repeating the exam title (guarded to single-student / unique-Q matches).
+    qid_owners: Dict[str, List[str]] = {}
+    for _, sub in candidates:
+        sid = str(sub.get("submission_id") or "")
+        for q in sub.get("questions") or []:
+            qid = str(q.get("question_id") or "").strip()
+            if qid:
+                qid_owners.setdefault(qid.lower(), []).append(sid)
+
+    out: List[Dict[str, Any]] = []
+    seen_hrefs: set[str] = set()
+    multi_student_staff = is_staff and matched_student_count > 1
+
+    for st_name, sub in candidates:
+        sid = str(sub.get("submission_id") or "")
+        exam_title = str(sub.get("exam_title") or "Paper").strip()
+        base_route = _submission_base_route(role, sid)
+        direct_sub_ref = sid in reply_text
+        student_ok = (not multi_student_staff) or direct_sub_ref or _student_mentioned(st_name)
+        if not student_ok:
+            continue
+
+        title_ref = direct_sub_ref or _exam_mentioned(exam_title)
+        matched_qs: List[tuple[int, Dict[str, Any]]] = []
+        seen_qids: set[str] = set()
+        for q in sub.get("questions") or []:
+            qid = str(q.get("question_id") or "").strip()
+            if not qid or qid.lower() in seen_qids:
+                continue
+            m = re.search(r"(?<![A-Za-z0-9])" + re.escape(qid) + r"(?![A-Za-z0-9])", reply_text, re.IGNORECASE)
+            if not m:
+                continue
+            if not title_ref:
+                # Only match by question alone when unique across candidates
+                owners = set(qid_owners.get(qid.lower(), []))
+                if len(owners) != 1 or sid not in owners:
+                    continue
+            seen_qids.add(qid.lower())
+            matched_qs.append((m.start(), q))
+
+        if not title_ref and not matched_qs:
+            continue
+
+        prefix = f"{st_name.split()[0]} · " if (multi_student_staff and st_name) else ""
+
+        if matched_qs:
+            matched_qs.sort(key=lambda pair: pair[0])
+            for _, q in matched_qs:
+                qid = str(q.get("question_id") or "").strip()
+                page_num = q.get("page_number")
+                ans_id = q.get("answer_id")
+                params: List[tuple[str, str]] = [("q", qid)]
+                valid_page = int(page_num) if isinstance(page_num, int) and page_num > 0 else None
+                if valid_page is not None:
+                    params.append(("page", str(valid_page)))
+                if ans_id:
+                    params.append(("answer", str(ans_id)))
+                href = f"{base_route}?{urlencode(params)}"
+                if href in seen_hrefs:
+                    continue
+                seen_hrefs.add(href)
+                item: Dict[str, Any] = {
+                    "title": f"{prefix}{exam_title} · {qid}",
+                    "doc_type": "PAPER",
+                    "page_number": valid_page,
+                    "question_id": qid,
+                    "href": href,
+                }
+                if st_name:
+                    item["student_name"] = st_name
+                out.append(item)
+                if len(out) >= 4:
+                    return out
+        else:
+            if base_route in seen_hrefs:
+                continue
+            seen_hrefs.add(base_route)
+            item = {
+                "title": f"{prefix}{exam_title}",
+                "doc_type": "PAPER",
+                "page_number": None,
+                "href": base_route,
+            }
+            if st_name:
+                item["student_name"] = st_name
+            out.append(item)
+            if len(out) >= 4:
+                return out
+
+    return out
+
+
 def _system_prompt(role: str) -> str:
     base = (
         "You are Mark, PaperGrade AI's academic assistant. Answer concisely and accurately using ONLY "
@@ -137,7 +319,8 @@ def _system_prompt(role: str) -> str:
         "When asked whether a named student has a pending revaluation, read REVALUATION_SUMMARY.recent and match student_name: if that student is not listed, say they have no revaluation request (only mention others if the user asks for the branch summary). Never say revaluation data is unavailable when REVALUATION_SUMMARY is present. "
         "If the person the user names has no exact match but MATCHED_STUDENTS contains closely-spelled names, answer for the closest one and say which name you used ('Priya Deshmukh ke liye...'); do not reply that nothing was found while a close match is right there in the context. "
         "If a candidate's name word appears verbatim in the question (voice input often turns 'Priya ne last' into 'Priya Ne Lash'), treat that candidate as the intended student and answer their question directly instead of asking or hedging. "
-        "Never print context field names, JSON keys or internal column names in a reply ('drive_connected_students:', 'mean_pct:', 'publication_status:'); translate them into normal words. "
+        "Never print context field names, JSON keys or internal column names in a reply ('drive_connected_students:', 'mean_pct:', 'publication_status:', 'criterion_evidence:'); translate them into normal words. "
+        "Explain mistake patterns in natural, everyday academic language (e.g., 'missing concept or formula', 'calculation or sign slip', 'missing diagram or final step', 'left unattempted', and 'strong areas') rather than internal rubric or analytics category labels; stitch topic tags, textbook pages, rubric criteria (PASS/PARTIAL/FAIL), evaluator quotes from criterion_evidence, and ai_remark notes into clear insights — always highlighting strong areas alongside revision needs when summarizing performance. "
         "For 'how many exams has this student taken' use total_results_count (published_results_count + pending_results_count) from MATCHED_STUDENTS. Never count, add up or infer the count from the submission rows shown — they are a shortened sample on purpose. "
         "For batch-level performance use the batches list in ANALYTICS_CONTEXT (students, mean_pct, pass_pct, at_risk_count) and for top students use top_performers; never describe a batch from a roster alone."
         "For navigation, reporting or 'where do I click' questions, use only the exact paths in PORTAL_ROUTES. Never invent a route, never send a staff user to /analytics or /admin/reports (branch managers are redirected away from both). A technical issue is reported with the 'Report Technical Issue' button at the bottom of the left sidebar — that has no URL, so describe the button and never write it as a link. "
@@ -147,7 +330,8 @@ def _system_prompt(role: str) -> str:
     if role == "STUDENT":
         return (
             base
-            + " Speak like a friendly, encouraging study mentor. Balance any academic or grading terms with plain, everyday language—when explaining mistakes, cite the specific question or topic from the context and explain *what* went wrong simply (e.g. mixing up a +/- sign or skipping a step) rather than using vague jargon like 'execution slips' or 'algebraic sign management' alone. "
+            + " Persona — Encouraging Study Mentor: speak like a warm, motivating, perceptive mentor who catches a student's real weak spots even when they ask vaguely. "
+            "Whenever summarizing or diagnosing performance, celebrate 1–2 strong areas from TOPIC_AUTOPSY.strong_areas first, then prioritize top 2–3 revision topics with exact textbook chapter/pages, plain-English explanations of what happened, cited questions/criteria, evaluator quotes from criterion_evidence, ai_remark feedback, and a clear next study step. "
             "You may share the student's own batch_rank and batch_total_ranked when present in the context for published exams. "
             "Never mention peer names, toppers, other students' scores, or institute-wide rankings. "
             "Never print raw database IDs (like sub_..., stu_..., exam_...) in visible text. "
@@ -159,9 +343,17 @@ def _system_prompt(role: str) -> str:
     if role == "PARENT":
         return (
             base
-            + " You are speaking with a parent about their own child. Share their child's profile, exam scores, batch_rank (within their batch when present), anonymized batch_average_pct (when present), live windows, deadlines, and question-level rubric rationales. "
-            "Use plain, supportive language and avoid technical grading jargon. Never reveal peer names, toppers, other students' scores, or institute-wide rankings. "
+            + " Persona — Reassuring Academic Counselor: speak warmly and clearly in everyday parent-friendly language without technical grading jargon, while keeping 100% factual precision. "
+            "Always anchor answers in exact exam marks, batch_rank (within their batch when present), anonymized batch_average_pct (when present), specific chapters/topics and textbook pages, plain-English explanations of what their child skipped or wrote incorrectly (grounded in criteria, criterion_evidence quotes, and ai_remark), strong areas worth appreciating, and 1–2 practical home support steps. "
+            "Never reveal peer names, toppers, other students' scores, or institute-wide rankings. "
             "Never print raw database IDs in visible text. Always format page or paper references as clickable markdown links using exact literal paths from portal_routes or submissions (e.g. [Past Exams](/parent/portal?tab=exams), [Analytics](/parent/analytics)), never {placeholders} or backtick paths."
+        )
+    if role in ("BRANCH_MANAGER", "INSTITUTE_DIRECTOR"):
+        return (
+            base
+            + " Persona — Surgical Teacher-to-Teacher Academic Bridge: speak directly and concisely to an educator/head who teaches the syllabus and needs fast, actionable diagnostics. "
+            "For student questions, stitch MATCHED_STUDENTS[*].student_topic_autopsy, focused paper questions, structured criteria verdicts, evaluator criterion_evidence quotes, and ai_remark notes into a clear teacher briefing: exact scores, skipped vs attempted breakdown, tagged chapters/subtopics + textbook pages, verbatim evidence quotes, strong areas, and concrete remedial focus. "
+            "For cohort/batch questions, use COHORT_NEEDS_ATTENTION (weak topics & struggling student lists) and COHORT_STRONG_AREAS alongside ANALYTICS_CONTEXT. Never invent generic syllabus topics if a paper's question breakdown is present; never share an Answer Key for an unpublished or unattempted paper."
         )
     if role == "ROOT_ADMIN":
         return (
@@ -201,46 +393,109 @@ _PROMPT_SUBMISSIONS_BUDGET = 40000
 _TIERED_DETAIL_SUBMISSIONS = 2
 
 
-def _compact_submission(sub: Dict[str, Any], brief: bool = False) -> Dict[str, Any]:
-    """Same marks, less prose: the fields that make a submission block huge.
+def _compact_criteria_list(items: Any, max_items: int, ev_limit: int, desc_limit: int = 120) -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
+    if not isinstance(items, list):
+        return out
+    for c in items[:max_items]:
+        if not isinstance(c, dict):
+            continue
+        entry: Dict[str, Any] = {
+            "verdict": c.get("verdict"),
+            "awarded": c.get("awarded"),
+            "max": c.get("max"),
+            "description": str(c.get("description") or "")[:desc_limit],
+        }
+        ev = c.get("criterion_evidence")
+        if ev:
+            entry["criterion_evidence"] = str(ev)[:ev_limit]
+        out.append(entry)
+    return out
 
-    ``brief`` drops every question's wording and rationale but keeps every question
-    row, so an older paper still contributes its marks instead of vanishing.
-    """
-    compact = {k: v for k, v in sub.items() if k != "questions"}
+
+def _compact_submission(
+    sub: Dict[str, Any],
+    brief: bool = False,
+    detail: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Structured submission compaction preserving topic tags, criteria, evidence, and ai_remark."""
+    mode = detail or ("brief" if brief else "full")
+    compact = {
+        k: v for k, v in sub.items()
+        if k != "questions" and v is not None
+        and not (mode in ("focused", "header_only") and k in ("lost_marks_summary", "revaluation_closes_at", "pdf_days_remaining", "is_document_purged", "chapter_tags", "graded_at"))
+    }
+    if mode == "header_only":
+        return compact
+
     questions = []
     for question in sub.get("questions") or []:
-        if brief:
-            row = {
+        awd = float(question.get("awarded_marks") or 0.0)
+        mx = float(question.get("max_marks") or 0.0)
+        is_miss = bool(question.get("is_missing"))
+        is_full_score = (mx > 0 and awd >= mx and not is_miss)
+
+        if mode == "brief" or (mode == "focused" and is_full_score):
+            row: Dict[str, Any] = {
                 k: v
                 for k, v in question.items()
-                if k
-                in (
-                    "question_id",
-                    "subquestion_id",
-                    "awarded_marks",
-                    "max_marks",
-                    "is_missing",
-                    "is_extra_attempt",
-                    "needs_review",
-                )
+                if k in ("question_id", "awarded_marks", "max_marks", "is_missing", "topic")
+                and not (k == "is_missing" and not v)
             }
+            if question.get("subquestion_id"):
+                row["subquestion_id"] = question["subquestion_id"]
             questions.append(row)
             continue
-        row = {
-            k: v
-            for k, v in question.items()
-            if k not in ("rationale", "lost_criteria")
-        }
-        row["question_text"] = str(question.get("question_text") or "")[:200]
-        if not row["question_text"]:
-            row.pop("question_text")
-        rationale = str(question.get("rationale") or "")
-        if rationale:
-            row["rationale"] = rationale[:120]
-        criteria = question.get("lost_criteria") or []
-        if criteria:
-            row["lost_criteria"] = [str(c)[:100] for c in criteria[:3]]
+
+        is_focused = mode == "focused"
+        if is_focused and is_miss:
+            row = {
+                "question_id": question.get("question_id"),
+                "awarded_marks": awd,
+                "max_marks": mx,
+                "is_missing": True,
+            }
+            if question.get("topic"):
+                row["topic"] = question["topic"]
+            questions.append(row)
+            continue
+
+        if is_focused:
+            row = {
+                "question_id": question.get("question_id"),
+                "awarded_marks": awd,
+                "max_marks": mx,
+            }
+            if question.get("subquestion_id"):
+                row["subquestion_id"] = question["subquestion_id"]
+            if question.get("topic"):
+                row["topic"] = question["topic"]
+            q_txt = str(question.get("question_text") or "")[:100]
+            if q_txt:
+                row["question_text"] = q_txt
+            remark = str(question.get("ai_remark") or question.get("rationale") or "")[:180]
+            if remark:
+                row["ai_remark"] = remark
+            crit_src = question.get("criteria") or question.get("lost_criteria") or []
+            crit_compact = _compact_criteria_list(crit_src, max_items=3, ev_limit=120, desc_limit=90)
+            if crit_compact:
+                row["criteria"] = crit_compact
+            questions.append(row)
+            continue
+
+        drop_keys = {"rationale", "ai_remark", "lost_criteria", "criteria", "answer_id", "page_number"}
+        row = {k: v for k, v in question.items() if k not in drop_keys and v is not None and v is not False}
+        q_txt = str(question.get("question_text") or "")[:180]
+        if q_txt:
+            row["question_text"] = q_txt
+        remark = str(question.get("ai_remark") or question.get("rationale") or "")[:240]
+        if remark:
+            row["ai_remark"] = remark
+        if not is_full_score:
+            crit_src = question.get("criteria") or question.get("lost_criteria") or []
+            crit_compact = _compact_criteria_list(crit_src, max_items=5, ev_limit=180, desc_limit=120)
+            if crit_compact:
+                row["criteria"] = crit_compact
         questions.append(row)
     if questions:
         compact["questions"] = questions
@@ -291,26 +546,48 @@ def _json_budgeted(value: Any, limit: int, label: str) -> str:
     return _clip(text, limit)
 
 
-def _prompt_submissions(subs: List[Dict[str, Any]]) -> str:
-    """Whole submissions; compaction keeps all papers when the raw JSON will not fit."""
+def _prompt_submissions(subs: List[Dict[str, Any]], query: str = "") -> str:
+    """Whole submissions; progressive focused compaction preserves 4+ matched papers' criteria/evidence."""
     budget = _PROMPT_SUBMISSIONS_BUDGET
+    q_low = (query or "").lower()
+    wants_key = any(w in q_low for w in ("answer key", "official answer", "model answer", "rubric", "solution"))
     full = _json_budgeted(subs, budget, "submissions")
     if "prompt budget" not in full:
         return full
-    compact = _json_budgeted(
-        [_compact_submission(s) for s in subs], budget, "submissions"
-    )
-    if "prompt budget" not in compact:
-        return compact
-    # Detail where it matters most (the newest papers), marks-only for the rest.
-    return _json_budgeted(
+    focused_4 = _json_budgeted(
         [
-            _compact_submission(s, brief=index >= _TIERED_DETAIL_SUBMISSIONS)
+            _compact_submission(
+                s,
+                detail=("full" if (wants_key and index < 2) else ("focused" if index < 4 else "brief")),
+            )
             for index, s in enumerate(subs)
         ],
         budget,
         "submissions",
     )
+    if "prompt budget" not in focused_4:
+        return focused_4
+    return _json_budgeted(
+        [
+            _compact_submission(s, detail=("focused" if index < _TIERED_DETAIL_SUBMISSIONS else "header_only"))
+            for index, s in enumerate(subs)
+        ],
+        budget,
+        "submissions",
+    )
+
+
+_AUTOPSY_PLAIN_MAP = {
+    "CONCEPT GAPS": "conceptual or formula gaps",
+    "CONCEPT GAP": "conceptual or formula gaps",
+    "NEEDS CONCEPT REVISION": "conceptual or formula gaps",
+    "EXECUTION SLIPS": "calculation or step slips",
+    "EXECUTION SLIP": "calculation or step slips",
+    "SILLY / CALCULATION MISTAKES": "calculation or step slips",
+    "PRESENTATION": "incomplete explanation or notation",
+    "UNATTEMPTED": "skipped or unattempted questions",
+    "LEFT BLANK": "skipped or unattempted questions",
+}
 
 
 # The analytics object is the densest block in the prompt. Its long at-risk list used
@@ -333,10 +610,25 @@ def _prompt_analytics(value: Any) -> Any:
         key: value[key] for key in _PROMPT_ANALYTICS_ORDER if key in value
     }
     for key, item in value.items():
-        if key not in ordered and key != "data_hash":
+        if key not in ordered and key not in ("data_hash", "root_cause_bars"):
             ordered[key] = item
     if isinstance(ordered.get("at_risk_students"), list):
         ordered["at_risk_students"] = ordered["at_risk_students"][:_PROMPT_AT_RISK_LIMIT]
+    if isinstance(ordered.get("lost_marks_autopsy"), list):
+        cleaned_autopsy = []
+        for row in ordered["lost_marks_autopsy"]:
+            if not isinstance(row, dict):
+                cleaned_autopsy.append(row)
+                continue
+            r_copy = dict(row)
+            lbl = str(r_copy.get("label") or r_copy.get("category") or "").strip().upper()
+            if lbl in _AUTOPSY_PLAIN_MAP:
+                r_copy["category_summary"] = _AUTOPSY_PLAIN_MAP[lbl]
+                r_copy.pop("label", None)
+                r_copy.pop("category", None)
+            cleaned_autopsy.append(r_copy)
+        ordered["marks_loss_breakdown"] = cleaned_autopsy
+        ordered.pop("lost_marks_autopsy", None)
     return ordered
 
 
@@ -387,7 +679,16 @@ def _prioritize_matched(
 
 def _intended_student_note(query: str, ctx: Dict[str, Any]) -> str:
     """Name that student once, at the end of the prompt, so the answer is deterministic."""
+    carried = ctx.get("followup_carried_student")
     students = ctx.get("matched_students") or []
+    if carried and students:
+        profile = students[0].get("student_profile") or {}
+        name = profile.get("full_name") or carried
+        roll = profile.get("roll_number") or ""
+        return (
+            f"\n\nINTENDED_STUDENT (carried over from earlier turn): the follow-up refers to "
+            f"{name} (roll {roll}). Answer about that student directly without asking who is meant."
+        )
     intended = _pick_intended_student(query, students)
     if intended is None:
         return ""
@@ -409,6 +710,66 @@ def _intended_student_note(query: str, ctx: Dict[str, Any]) -> str:
     )
 
 
+def _format_staff_matched_students(query: str, raw_students: List[Any], budget: int = 24000) -> str:
+    """Serialize MATCHED_STUDENTS progressively so primary student autopsy & focused papers are NEVER dropped."""
+    prioritized = _prioritize_matched(query, raw_students)[:2]
+    if not prioritized:
+        return "[]"
+
+    def _build_list(focused_n: int, brief_n: int, header_n: int, include_secondary: bool = True) -> List[Any]:
+        out: List[Any] = []
+        for idx, s in enumerate(prioritized):
+            if not isinstance(s, dict):
+                out.append(s)
+                continue
+            if idx > 0 and not include_secondary:
+                continue
+            subs = s.get("recent_published_submissions") or []
+            if idx == 0:
+                compact_subs: List[Dict[str, Any]] = []
+                for s_i, sub in enumerate(subs):
+                    if s_i < focused_n:
+                        compact_subs.append(_compact_submission(sub, detail="focused"))
+                    elif s_i < focused_n + brief_n:
+                        compact_subs.append(_compact_submission(sub, detail="brief"))
+                    elif s_i < focused_n + brief_n + header_n:
+                        compact_subs.append(_compact_submission(sub, detail="header_only"))
+                out.append({
+                    "student_profile": s.get("student_profile"),
+                    "published_results_count": s.get("published_results_count"),
+                    "pending_results_count": s.get("pending_results_count"),
+                    "total_results_count": int(s.get("published_results_count") or 0) + int(s.get("pending_results_count") or 0),
+                    "student_topic_autopsy": s.get("student_topic_autopsy"),
+                    "recent_published_submissions": compact_subs,
+                })
+            else:
+                out.append({
+                    "student_profile": s.get("student_profile"),
+                    "published_results_count": s.get("published_results_count"),
+                    "pending_results_count": s.get("pending_results_count"),
+                    "total_results_count": int(s.get("published_results_count") or 0) + int(s.get("pending_results_count") or 0),
+                    "recent_published_submissions": [_compact_submission(sub, detail="header_only") for sub in subs[:3]],
+                })
+        return out
+
+    # Progressive fitting: always preserve student_profile + student_topic_autopsy + focused questions
+    for args in (
+        (2, 1, 3, True),
+        (2, 0, 4, True),
+        (2, 0, 4, False),
+        (2, 0, 2, False),
+        (1, 0, 4, False),
+        (1, 0, 2, False),
+        (0, 0, 6, False),
+    ):
+        cand = _build_list(*args)
+        txt = json.dumps(cand, default=str)
+        if len(txt) <= budget:
+            return txt
+
+    return _json_budgeted(_build_list(0, 0, 2, False), budget, "matched students")
+
+
 def _build_prompt_payload(
     role: str,
     ctx: Dict[str, Any],
@@ -422,17 +783,21 @@ def _build_prompt_payload(
     # ANALYTICS is deliberately absent here: ANALYTICS_CONTEXT below already carries
     # the same object, and shipping it twice cost ~1-2k input tokens on every staff
     # turn (every token is latency and money on a 10k-token prompt).
+    cti = ctx.get("cohort_topic_intelligence") or {}
     extra_block = (
         f"PORTAL_ROUTES:\n{_json_budgeted(ctx.get('portal_routes', {}), 800, 'routes')}\n\n"
         f"ITEM_ANALYSIS:\n{_json_budgeted(ctx.get('item_analysis', {}), 3000, 'item analysis')}\n\n"
         f"SYSTEM_SNAPSHOT:\n{_json_budgeted(ctx.get('system_snapshot', {}), 9000 if role == 'ROOT_ADMIN' else 5000, 'snapshot')}\n\n"
+        f"COHORT_NEEDS_ATTENTION:\n{_json_budgeted(cti.get('needs_attention', []), 4200, 'cohort attention')}\n\n"
+        f"COHORT_STRONG_AREAS:\n{_json_budgeted(cti.get('strong_areas', []), 2200, 'cohort strong areas')}\n\n"
         f"MATCHED_EXAM_RANKINGS:\n{_json_budgeted(ctx.get('matched_exam_rankings', []), 4000, 'exam rankings')}\n\n"
-        f"MATCHED_STUDENTS:\n{_json_budgeted([{'student_profile': s.get('student_profile'), 'published_results_count': s.get('published_results_count'), 'pending_results_count': s.get('pending_results_count'), 'total_results_count': int(s.get('published_results_count') or 0) + int(s.get('pending_results_count') or 0), 'recent_published_submissions': [_compact_submission(sub, brief=True) for sub in (s.get('recent_published_submissions') or [])[:2]]} if isinstance(s, dict) else s for s in _prioritize_matched(query, ctx.get('matched_students') or [])[:2]], 12000, 'matched students')}\n\n"
+        f"MATCHED_STUDENTS:\n{_format_staff_matched_students(query, ctx.get('matched_students') or [], budget=24000)}\n\n"
         f"MATCHED_BATCH_ROSTERS:\n{_json_budgeted(ctx.get('matched_batch_rosters', []), 3000, 'rosters')}\n\n"
         f"REVALUATION_SUMMARY:\n{_json_budgeted(ctx.get('revaluation_summary', {}), 2500, 'revaluation')}\n\n"
         if role in ("ROOT_ADMIN", "INSTITUTE_DIRECTOR", "BRANCH_MANAGER")
         else (
             f"PORTAL_ROUTES:\n{_json_budgeted(ctx.get('portal_routes', {}), 800, 'routes')}\n\n"
+            f"TOPIC_AUTOPSY:\n{_json_budgeted(ctx.get('student_topic_autopsy', {}), 4200, 'topic autopsy')}\n\n"
             f"LIVE_WINDOWS:\n{_json_budgeted(ctx.get('live_windows', []), 1200, 'windows')}\n\n"
             f"PENDING_SUBMISSIONS:\n{_json_budgeted(ctx.get('pending_submissions', []), 1200, 'pending submissions')}\n\n"
             f"MISSED_OR_UPCOMING_EXAMS:\n{_json_budgeted(ctx.get('missed_or_upcoming_exams', []), 1500, 'exams')}\n\n"
@@ -466,7 +831,7 @@ def _build_prompt_payload(
         f"STUDENT_PROFILE:\n{_json_budgeted(ctx.get('student_profile', {}), 1500, 'profile')}\n\n"
         f"SUBMISSION_STATUS_SUMMARY:\n{_json_budgeted(ctx.get('submission_status_summary', {}), 1200, 'submission status')}\n\n"
         f"ANALYTICS_CONTEXT:\n{_json_budgeted(_prompt_analytics(ctx.get('analytics', {})), 6500, 'analytics')}\n\n"
-        f"RECENT_PUBLISHED_SUBMISSIONS_AND_QUESTIONS:\n{_prompt_submissions(ctx.get('recent_published_submissions', []))}\n\n"
+        f"RECENT_PUBLISHED_SUBMISSIONS_AND_QUESTIONS:\n{_prompt_submissions(ctx.get('recent_published_submissions', []), query=query)}\n\n"
         f"KNOWLEDGE_BASE_EXCERPTS:\n{_json_budgeted(kb_hits, 3000, 'excerpts')}\n\n"
         f"USER_QUESTION: {query.strip()}"
         + (f"\n\n{narrative_hint(artifacts)}" if artifacts else "")
@@ -661,13 +1026,10 @@ _FOLLOWUP_SYSTEM = (
 
 
 def _followup_config(role: str, model_name: str, max_output_tokens: Optional[int] = None):
-    """Config for the post-tool-call turn: small prompt, no tools, minimal thinking.
-
-    This turn writes 2-5 sentences from figures the server already computed, so it
-    does not need LOW thinking; MINIMAL roughly halves its latency.
-    """
+    """Config for post-artifact-call turn: full role persona, full token headroom, no tools."""
+    limits = get_role_limits(role)
     base = _generation_config(
-        role, model_name, max_output_tokens or 400, thinking_level="MINIMAL"
+        role, model_name, max_output_tokens or limits["max_output_tokens"], thinking_level="LOW"
     )
     disabled = types.ToolConfig(
         function_calling_config=types.FunctionCallingConfig(mode="NONE")
@@ -675,16 +1037,59 @@ def _followup_config(role: str, model_name: str, max_output_tokens: Optional[int
     try:
         return base.model_copy(
             update={
-                "system_instruction": _FOLLOWUP_SYSTEM,
                 "tools": None,
                 "tool_config": disabled,
             }
         )
     except AttributeError:  # pragma: no cover - older pydantic
-        base.system_instruction = _FOLLOWUP_SYSTEM
         base.tools = None
         base.tool_config = disabled
         return base
+
+
+def _append_artifact_followup_turn(
+    turn_contents: List[types.Content],
+    tool_calls: List[Dict[str, Any]],
+    raw_parts: Optional[List[Any]],
+    artifacts: List[Dict[str, Any]],
+    navigation: bool,
+    routes: Optional[List[tuple[str, str]]] = None,
+) -> List[types.Content]:
+    """Preserve the FULL prompt + prior_turns when continuing after a request_artifact tool call."""
+    if raw_parts:
+        model_parts = raw_parts
+    else:
+        model_parts = [
+            types.Part.from_function_call(name="request_artifact", args=dict(c or {}))
+            for c in (tool_calls or [{"artifact_type": "structured_data_table"}])
+        ]
+    hint = narrative_hint(artifacts) if artifacts else ""
+    route_note = (
+        "; ".join(f"[{label}]({href})" for label, href in routes)
+        if (navigation and routes)
+        else ""
+    )
+    resp_parts = [
+        types.Part.from_function_response(
+            name="request_artifact",
+            response={
+                "status": "attached" if artifacts else "skipped",
+                "cards_summary": hint or "Attached UI summary.",
+                "navigation_routes": route_note,
+                "instruction": (
+                    "Now write the complete, accurate prose answer directly from the full context "
+                    "already provided above (including TOPIC_AUTOPSY, COHORT_NEEDS_ATTENTION, "
+                    "COHORT_STRONG_AREAS, MATCHED_STUDENTS, and RECENT_PUBLISHED_SUBMISSIONS_AND_QUESTIONS). "
+                    "Do NOT claim details are missing if they appear above."
+                ),
+            },
+        )
+    ]
+    return [
+        *turn_contents,
+        types.Content(role="model", parts=model_parts),
+        types.Content(role="user", parts=resp_parts),
+    ]
 
 
 def _clip(value: Any, limit: int) -> str:
@@ -904,7 +1309,7 @@ def _known_submission_ids(ctx: Dict[str, Any]) -> set[str]:
         for item in ctx.get(key) or []:
             if isinstance(item, dict) and item.get("submission_id"):
                 ids.add(str(item["submission_id"]))
-    for student in (ctx.get("artifact_pii") or {}).get("matched_students") or []:
+    for student in (ctx.get("matched_students") or []) + ((ctx.get("artifact_pii") or {}).get("matched_students") or []):
         for item in student.get("recent_published_submissions") or []:
             if item.get("submission_id"):
                 ids.add(str(item["submission_id"]))
@@ -946,6 +1351,11 @@ def _sanitize_submission_links(text: str, ctx: Dict[str, Any], role: str) -> str
         if not link:
             return original
         label, href = link.group(1), link.group(2)
+        stripped = href.strip()
+        if re.fullmatch(r"sub_[A-Za-z0-9]{6,}", stripped):
+            if stripped in known:
+                return f"[{label}]({_submission_base_route(role, stripped)})"
+            return f"[{label}]({fallback})"
         ids = _SUB_ID_RE.findall(href)
         if ids and any(record_id not in known for record_id in ids):
             return f"[{label}]({fallback})"
@@ -1286,7 +1696,9 @@ class ChatOrchestrator:
                     "error": True,
                 }
             prior_turns = _load_prior_turns(db, session_id)
-            ctx = build_role_context(db, current_user, student_id=student_id, branch_id=branch_id, query=query)
+            ctx = build_role_context(
+                db, current_user, student_id=student_id, branch_id=branch_id, query=query, prior_turns=prior_turns
+            )
             if not session_id:
                 prune_user_chat_sessions(db, uid, role)
                 session_id = f"chs_{uuid.uuid4().hex[:12]}"
@@ -1358,12 +1770,16 @@ class ChatOrchestrator:
         finish_reason = None
         contents: List[types.Content] = []
         llm_started = time.perf_counter()
+        turn_contents = list(contents)
+        raw_artifact_parts: Optional[List[Any]] = None
         if keys:
+            limits = get_role_limits(role)
             prompt = _build_prompt_payload(role, ctx, kb_hits, query, artifacts)
             contents = _build_gemini_contents(prior_turns, prompt)
-            config = _generation_config(role, model_name)
+            config = _generation_config(role, model_name, limits["max_output_tokens"])
             for api_key in keys:
                 requested_calls = []  # never carry cards over from a failed key attempt
+                raw_artifact_parts = None
                 try:
                     client = _chat_client(api_key)
                     turn_contents = list(contents)
@@ -1393,6 +1809,9 @@ class ChatOrchestrator:
                             in_tokens += int(getattr(usage, "prompt_token_count", 0) or 0)
                             out_tokens += int(getattr(usage, "candidates_token_count", 0) or 0)
                         root_calls: List[tuple[str, Dict[str, Any]]] = []
+                        cand_parts = None
+                        if candidates and getattr(candidates[0], "content", None):
+                            cand_parts = list(getattr(candidates[0].content, "parts", None) or [])
                         for fc in getattr(resp, "function_calls", None) or []:
                             fc_name = getattr(fc, "name", None)
                             fc_args = dict(getattr(fc, "args", None) or {})
@@ -1401,11 +1820,10 @@ class ChatOrchestrator:
                             elif role == "ROOT_ADMIN" and fc_name in ROOT_ADMIN_TOOL_NAMES:
                                 root_calls.append((fc_name, fc_args))
                         if root_calls and _tool_round < 3:
-                            raw_parts = None
-                            if candidates and getattr(candidates[0], "content", None):
-                                raw_parts = list(getattr(candidates[0].content, "parts", None) or [])
-                            turn_contents = _append_root_tool_round(turn_contents, root_calls, raw_parts)
+                            turn_contents = _append_root_tool_round(turn_contents, root_calls, cand_parts)
                             continue
+                        if requested_calls and not text and cand_parts:
+                            raw_artifact_parts = cand_parts
                         has_text = bool(text)
                         reply_text = text or reply_text
                         break
@@ -1448,21 +1866,26 @@ class ChatOrchestrator:
 
         followup_routes = _navigation_routes(role, query, ctx) if wants_navigation else None
         if tool_calls and not has_text and llm_client is not None:
-            # The function call ended the model turn with no prose. Ask once more (with a
-            # retry) using only the cards' figures, so the turn always ends in an answer.
+            # Continue on the FULL turn_contents so TOPIC_AUTOPSY, MATCHED_STUDENTS, and
+            # RECENT_PUBLISHED_SUBMISSIONS stay intact instead of falling back to a stub.
+            followup_contents = (
+                _append_artifact_followup_turn(
+                    turn_contents, tool_calls, raw_artifact_parts, artifacts, wants_navigation, followup_routes
+                )
+                if turn_contents
+                else _followup_contents(query, artifacts, wants_navigation, followup_routes, facts=_followup_facts(ctx, role))
+            )
+            followup_limit = get_role_limits(role)["max_output_tokens"]
             for attempt in range(2):
                 try:
                     followup = llm_client.models.generate_content(
                         model=model_name,
-                        contents=_followup_contents(
-                            query,
-                            artifacts,
-                            wants_navigation,
-                            followup_routes,
-                            facts=_followup_facts(ctx, role),
-                        ),
-                        config=_followup_config(role, model_name, 400),
+                        contents=followup_contents,
+                        config=_followup_config(role, model_name, followup_limit),
                     )
+                    f_cands = getattr(followup, "candidates", None) or []
+                    if f_cands and getattr(f_cands[0], "finish_reason", None):
+                        finish_reason = f_cands[0].finish_reason
                     followup_text = (followup.text or "").strip()
                     if followup_text:
                         reply_text = followup_text
@@ -1546,7 +1969,7 @@ class ChatOrchestrator:
                 )
             db.commit()
 
-        sources = _dedup_kb_sources(kb_hits)
+        sources = ([] if served_outage else _extract_paper_sources(role, ctx, reply_text)) + _dedup_kb_sources(kb_hits)
         return {
             "session_id": session_id,
             "role": role,
@@ -1622,7 +2045,9 @@ class ChatOrchestrator:
                 yield f"data: {json.dumps({'type': 'error', 'message': err_msg, 'session_locked': locked})}\n\n"
                 return
             prior_turns = _load_prior_turns(db, session_id)
-            ctx = build_role_context(db, current_user, student_id=student_id, branch_id=branch_id, query=query)
+            ctx = build_role_context(
+                db, current_user, student_id=student_id, branch_id=branch_id, query=query, prior_turns=prior_turns
+            )
             if not session_id:
                 prune_user_chat_sessions(db, uid, role)
                 session_id = f"chs_{uuid.uuid4().hex[:12]}"
@@ -1721,6 +2146,8 @@ class ChatOrchestrator:
             stream_had_text = False
 
         llm_started = time.perf_counter()
+        turn_contents_stream: List[types.Content] = []
+        raw_artifact_parts_stream: Optional[List[Any]] = None
         if keys:
             limits = get_role_limits(role)
             prompt = _build_prompt_payload(role, ctx, kb_hits, query, artifacts)
@@ -1728,6 +2155,7 @@ class ChatOrchestrator:
             config = _generation_config(role, model_name, limits["max_output_tokens"])
             for api_key in keys:
                 requested_calls = []  # never carry cards over from a failed key attempt
+                raw_artifact_parts_stream = None
                 try:
                     client = _chat_client(api_key)
                     turn_contents = list(contents)
@@ -1786,6 +2214,9 @@ class ChatOrchestrator:
                                 raw_stream_parts or None,
                             )
                             continue
+                        turn_contents_stream = turn_contents
+                        if requested_calls and not stream_had_text and raw_stream_parts:
+                            raw_artifact_parts_stream = raw_stream_parts
                         break
                     llm_client = client
                     llm_status = "SUCCESS"
@@ -1840,22 +2271,25 @@ class ChatOrchestrator:
 
         followup_routes = _navigation_routes(role, query, ctx) if wants_navigation else None
         if tool_calls and not stream_had_text and llm_client is not None:
-            # The function call ended the model turn with no prose. Ask once more (with a
-            # retry when nothing was emitted) so the turn always ends in a real answer.
+            followup_contents_stream = (
+                _append_artifact_followup_turn(
+                    turn_contents_stream, tool_calls, raw_artifact_parts_stream, artifacts, wants_navigation, followup_routes
+                )
+                if turn_contents_stream
+                else _followup_contents(query, artifacts, wants_navigation, followup_routes, facts=_followup_facts(ctx, role))
+            )
+            followup_limit = get_role_limits(role)["max_output_tokens"]
             for attempt in range(2):
                 emitted = False
                 try:
                     for part in llm_client.models.generate_content_stream(
                         model=model_name,
-                        contents=_followup_contents(
-                            query,
-                            artifacts,
-                            wants_navigation,
-                            followup_routes,
-                            facts=_followup_facts(ctx, role),
-                        ),
-                        config=_followup_config(role, model_name, 400),
+                        contents=followup_contents_stream,
+                        config=_followup_config(role, model_name, followup_limit),
                     ):
+                        part_cands = getattr(part, "candidates", None) or []
+                        if part_cands and getattr(part_cands[0], "finish_reason", None):
+                            finish_reason = part_cands[0].finish_reason
                         txt = getattr(part, "text", None) or ""
                         if txt:
                             emitted = True
@@ -1973,5 +2407,5 @@ class ChatOrchestrator:
             ) or 0
             session_locked = turns_now >= get_role_limits(role)["max_turns_per_session"]
 
-        sources = _dedup_kb_sources(kb_hits)
+        sources = ([] if served_outage else _extract_paper_sources(role, ctx, reply_text)) + _dedup_kb_sources(kb_hits)
         yield f"data: {json.dumps({'type': 'done', 'session_id': session_id, 'sources': sources, 'session_locked': session_locked, 'user_message_id': turn_user_message_id, 'assistant_message_id': turn_assistant_message_id})}\n\n"
