@@ -624,3 +624,72 @@ def test_extract_paper_sources_and_compact_stripping():
     repaired = _sanitize_submission_links("Check [Topic Autopsy](sub_abc123def456).", student_ctx, "PARENT")
     assert repaired == "Check [Topic Autopsy](/parent/submissions/sub_abc123def456)."
 
+
+# ---------------------------------------------------------------------------
+# 7. Topic snapshot & VPS RAM cache hit + invalidation
+# ---------------------------------------------------------------------------
+
+def test_cohort_topic_snapshot_and_ram_cache_invalidation(sqlite_factory):
+    from backend.app.db.models.analytics import ExamQuestionTopic
+    from backend.app.services import analytics_service
+    from sqlalchemy import event
+
+    with _session_ctx(sqlite_factory) as db:
+        _seed_basic_tenant(db)
+        db.add(Student(id="stu_snap_1", batch_id="batch_a", student_id_num="SNAP1", roll_number="S1", full_name="Snap One"))
+        db.add(Exam(
+            id="exam_snap_1", institute_id="inst_test_local", branch_id="br_a",
+            title="Optics Unit Test", subject="Physics",
+            status="GRADED_OK", is_published=1, total_marks=10.0,
+        ))
+        db.add(ExamQuestionTopic(
+            id="eqt_snap_1", exam_id="exam_snap_1", question_id="Q1",
+            subject="Physics", book_title="Physics XII", chapter_name="Wave Optics",
+            subtopic="Interference", textbook_pages="pp. 160-175",
+            confidence=0.95, source="AI_VECTOR", updated_at="2026-12-01T00:00:00Z",
+        ))
+        db.add(_make_submission("sub_snap_1", "stu_snap_1", "S1", 40.0, exam_id="exam_snap_1"))
+        db.add(Answer(
+            id="ans_snap_1", submission_id="sub_snap_1", question_id="Q1",
+            max_marks=10.0, awarded_marks=4.0, is_missing=0,
+        ))
+        db.add(CriterionScore(
+            id="cs_snap_1", answer_id="ans_snap_1", criterion_id="c1",
+            description="Incorrect path difference formula", max_marks=10.0, awarded_marks=4.0,
+            evidence="FAIL: wrote d sin theta wrong",
+        ))
+        db.commit()
+
+        analytics_service.invalidate_analytics_ram_caches()
+        snap = analytics_service.compute_exam_snapshot(db, "exam_snap_1")
+        db.commit()
+        assert snap is not None and snap.topic_snapshot_json
+
+        # Clear L1 cohort cache so cold read executes, then verify L2 snapshot reads NO raw answers
+        analytics_service._COHORT_TOPIC_CACHE.clear()
+        sql_log: list[str] = []
+
+        def _track(conn, cursor, statement, parameters, context, executemany):
+            sql_log.append(statement)
+
+        event.listen(db.bind, "before_cursor_execute", _track)
+        try:
+            res_cold = analytics_service.get_cohort_topic_attention(db, institute_id="inst_test_local", branch_id="br_a")
+            assert len(res_cold["topics"]) == 1
+            assert res_cold["topics"][0]["subtopic"] == "Interference"
+            assert not any("FROM answers" in s or "FROM criterion_scores" in s for s in sql_log)
+
+            # Warm L1 RAM cache hit must emit ZERO SQL queries
+            sql_log.clear()
+            res_warm = analytics_service.get_cohort_topic_attention(db, institute_id="inst_test_local", branch_id="br_a")
+            assert len(sql_log) == 0
+            assert res_warm == res_cold
+
+            # Invalidation clears L1 RAM cache cleanly
+            analytics_service.invalidate_analytics_ram_caches("exam_snap_1")
+            assert analytics_service._COHORT_TOPIC_CACHE.get(
+                "cohort|inst_test_local|br_a||||"
+            ) is None
+        finally:
+            event.remove(db.bind, "before_cursor_execute", _track)
+

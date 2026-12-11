@@ -7,6 +7,7 @@ Layer 2: Hash-cached AI Overview briefings in `analytics_ai_summaries`.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import logging
@@ -22,6 +23,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from sqlalchemy import desc, func, or_, select
 from sqlalchemy.orm import Session
 
+from backend.app.services.auth import BoundedTTLCache
 from backend.app.db.base import get_iso_now
 from backend.app.db.models import (
     Answer,
@@ -41,6 +43,20 @@ from backend.app.db.models import (
 )
 
 logger = logging.getLogger(__name__)
+
+_EXAM_TOPIC_SNAP_CACHE = BoundedTTLCache(maxsize=256, ttl=1800.0)
+_COHORT_TOPIC_CACHE = BoundedTTLCache(maxsize=256, ttl=600.0)
+_STUDENT_TOPIC_CACHE = BoundedTTLCache(maxsize=512, ttl=600.0)
+
+
+def invalidate_analytics_ram_caches(exam_id: Optional[str] = None) -> None:
+    """Drop in-memory topic rollups after exam publish, topic tagging, override, or roster edit."""
+    _COHORT_TOPIC_CACHE.clear()
+    _STUDENT_TOPIC_CACHE.clear()
+    if exam_id:
+        _EXAM_TOPIC_SNAP_CACHE.invalidate(exam_id)
+    else:
+        _EXAM_TOPIC_SNAP_CACHE.clear()
 
 CONCEPT_SKILLS = {"FORMULA_RECALL", "CONCEPT_EXPLANATION", "TERMINOLOGY", "ASSUMPTIONS_GIVEN_DATA"}
 EXECUTION_SKILLS = {"SUBSTITUTION_CALC", "ALGEBRAIC_STEPS", "UNIT_HANDLING", "FINAL_ANSWER", "MCQ_SELECTION"}
@@ -245,6 +261,162 @@ def _compute_stats_from_submissions(
     }
 
 
+def _build_exam_topic_snapshot_payload(db: Session, exam_id: str) -> Dict[str, Any]:
+    """Build compact per-(topic, student) topic snapshot JSON payload for one exam."""
+    from backend.app.services.topic_tagging_service import lookup_topic_for_answer
+
+    exam = db.scalar(select(Exam).where(Exam.id == exam_id))
+    if not exam:
+        return {"v": 1, "exam_id": exam_id, "rows": []}
+
+    topic_maps = _load_topic_maps_for_exams(db, [exam_id])
+    if not topic_maps.get(exam_id):
+        return {"v": 1, "exam_id": exam_id, "rows": []}
+
+    subs = db.execute(
+        select(Submission.id, Submission.student_id)
+        .where(Submission.exam_id == exam_id)
+        .where(Submission.status.in_(["COMPLETED", "GRADED_OK"]))
+    ).all()
+    if not subs:
+        return {"v": 1, "exam_id": exam_id, "rows": []}
+
+    sub_by_id = {s.id: s for s in subs}
+    stu_ids = list({s.student_id for s in subs if s.student_id})
+    students = {
+        st.id: st
+        for st in db.execute(
+            select(Student.id, Student.full_name, Student.roll_number, Student.batch_id)
+            .where(Student.id.in_(stu_ids))
+        ).all()
+    }
+    batch_ids = list({st.batch_id for st in students.values() if st.batch_id})
+    batches = (
+        {
+            b.id: b
+            for b in db.execute(
+                select(Batch.id, Batch.name, Batch.branch_id).where(Batch.id.in_(batch_ids))
+            ).all()
+        }
+        if batch_ids
+        else {}
+    )
+    branch_ids = list({b.branch_id for b in batches.values() if b.branch_id} | ({exam.branch_id} if exam.branch_id else set()))
+    br_names = (
+        {
+            br.id: br.name
+            for br in db.execute(select(Branch.id, Branch.name).where(Branch.id.in_(branch_ids))).all()
+        }
+        if branch_ids
+        else {}
+    )
+
+    answers = db.execute(
+        select(
+            Answer.id,
+            Answer.submission_id,
+            Answer.question_id,
+            Answer.subquestion_id,
+            Answer.max_marks,
+            Answer.awarded_marks,
+            Answer.is_missing,
+        )
+        .where(Answer.submission_id.in_(list(sub_by_id.keys())))
+        .where(or_(Answer.is_extra_attempt == 0, Answer.is_extra_attempt.is_(None)))
+    ).all()
+    lost_ans_ids = [
+        a.id for a in answers
+        if float(a.awarded_marks or 0.0) < float(a.max_marks or 0.0) and int(a.is_missing or 0) == 0
+    ]
+    crit_by_ans = _load_criteria_by_answer(db, lost_ans_ids, include_evidence=False)
+
+    per_stu_topic: Dict[Tuple[str, str, str, str], Dict[str, Any]] = {}
+    tmap = topic_maps.get(exam_id, {})
+    for a in answers:
+        sub_obj = sub_by_id.get(a.submission_id)
+        stu_obj = students.get(sub_obj.student_id) if sub_obj else None
+        if not stu_obj:
+            continue
+        t_row = lookup_topic_for_answer(
+            tmap,
+            getattr(a, "question_id", None),
+            getattr(a, "subquestion_id", None),
+        )
+        if not t_row:
+            continue
+
+        subj = (t_row.subject or exam.subject or "General").strip()
+        ch_name = (t_row.chapter_name or "").strip()
+        subtopic = (t_row.subtopic or ch_name).strip()
+        key = (subj, ch_name, subtopic, stu_obj.id)
+        rec = per_stu_topic.get(key)
+        if not rec:
+            b_obj = batches.get(stu_obj.batch_id) if stu_obj.batch_id else None
+            stu_branch_id = (b_obj.branch_id or "") if b_obj else ""
+            disp_branch_id = stu_branch_id or (exam.branch_id or "")
+            rec = {
+                "s": subj,
+                "c": ch_name,
+                "st": subtopic,
+                "bt": t_row.book_title,
+                "tp": t_row.textbook_pages,
+                "sid": stu_obj.id,
+                "fn": stu_obj.full_name,
+                "rn": stu_obj.roll_number,
+                "bid": stu_obj.batch_id or "",
+                "bn": b_obj.name if b_obj else "",
+                "sbrid": stu_branch_id,
+                "brid": disp_branch_id,
+                "brn": br_names.get(disp_branch_id, ""),
+                "mm": 0.0,
+                "am": 0.0,
+                "ml": 0.0,
+                "ls": {"concept_gaps": 0.0, "execution_slips": 0.0, "unattempted": 0.0, "presentation": 0.0},
+            }
+            per_stu_topic[key] = rec
+
+        max_m = max(0.0, float(a.max_marks or 0.0))
+        awd_m = max(0.0, float(a.awarded_marks or 0.0))
+        lost = max(0.0, max_m - awd_m)
+        rec["mm"] += max_m
+        rec["am"] += awd_m
+        rec["ml"] += lost
+        if lost > 0:
+            aloss = _answer_mistake_losses(a, crit_by_ans)
+            for k, v in aloss.items():
+                rec["ls"][k] += v
+
+    rows = []
+    for r in per_stu_topic.values():
+        r["mm"] = round(r["mm"], 4)
+        r["am"] = round(r["am"], 4)
+        r["ml"] = round(r["ml"], 4)
+        r["ls"] = {k: round(v, 4) for k, v in r["ls"].items()}
+        rows.append(r)
+    return {"v": 1, "exam_id": exam_id, "rows": rows}
+
+
+def compute_exam_topic_snapshot(
+    db: Session,
+    exam_id: str,
+    snap: Optional[ExamAnalyticsSnapshot] = None,
+) -> Dict[str, Any]:
+    """Compute, persist on ExamAnalyticsSnapshot.topic_snapshot_json, and cache per-exam topic rows."""
+    payload = _build_exam_topic_snapshot_payload(db, exam_id)
+    target_snap = snap
+    if target_snap is None:
+        target_snap = db.scalar(
+            select(ExamAnalyticsSnapshot)
+            .where(ExamAnalyticsSnapshot.exam_id == exam_id)
+            .where(ExamAnalyticsSnapshot.scope_key == "ALL")
+        )
+    if target_snap is not None:
+        target_snap.topic_snapshot_json = json.dumps(payload, separators=(",", ":"))
+        db.flush()
+    _EXAM_TOPIC_SNAP_CACHE.set(exam_id, copy.deepcopy(payload))
+    return payload
+
+
 def compute_exam_snapshot(db: Session, exam_id: str) -> Optional[ExamAnalyticsSnapshot]:
     """Compute and upsert the exam-wide snapshot in `exam_analytics_snapshots`."""
     exam = db.scalar(select(Exam).where(Exam.id == exam_id))
@@ -331,11 +503,20 @@ def compute_exam_snapshot(db: Session, exam_id: str) -> Optional[ExamAnalyticsSn
     except Exception as exc:
         logger.warning("Lazy topic tagging skipped for %s: %s", exam_id, exc)
 
+    try:
+        topic_payload = _build_exam_topic_snapshot_payload(db, exam_id)
+        snap.topic_snapshot_json = json.dumps(topic_payload, separators=(",", ":"))
+        db.flush()
+        _EXAM_TOPIC_SNAP_CACHE.set(exam_id, copy.deepcopy(topic_payload))
+    except Exception as exc:
+        logger.warning("Failed to build topic snapshot for %s: %s", exam_id, exc)
+
     return snap
 
 
 def invalidate_exam_snapshot(db: Session, exam_id: str) -> None:
     """Recompute exam snapshot synchronously on publish/override/revaluation."""
+    invalidate_analytics_ram_caches(exam_id)
     try:
         # Isolate the snapshot upsert in a SAVEPOINT so a failure here can never
         # poison the caller's transaction (e.g. start-evaluation commit).
@@ -343,6 +524,8 @@ def invalidate_exam_snapshot(db: Session, exam_id: str) -> None:
             compute_exam_snapshot(db, exam_id)
     except Exception:
         logger.exception("Failed to recompute exam analytics snapshot for %s", exam_id)
+    finally:
+        invalidate_analytics_ram_caches(exam_id)
 
 
 def get_student_analytics(db: Session, student_id: str) -> Dict[str, Any]:
@@ -1454,6 +1637,11 @@ def get_student_topic_revision(
     subject: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Stage 2 personalized exam-wise or longitudinal topic revision list for Student / Parent."""
+    cache_key = f"stu|{student_id}|{exam_id or ''}|{(subject or '').strip().lower()}"
+    cached = _STUDENT_TOPIC_CACHE.get(cache_key)
+    if cached is not None:
+        return copy.deepcopy(cached)
+
     from backend.app.services.topic_tagging_service import format_question_label, lookup_topic_for_answer
 
     subs = db.scalars(
@@ -1675,7 +1863,7 @@ def get_student_topic_revision(
 
     topics.sort(key=lambda t: (t["priority_score"], t["marks_lost"]), reverse=True)
     mastered_topics.sort(key=lambda t: (t["mastery_pct"], t["max_marks_tested"]), reverse=True)
-    return {
+    out = {
         "topics": topics,
         "mastered_topics": mastered_topics,
         "available_exams": available_exams,
@@ -1689,6 +1877,8 @@ def get_student_topic_revision(
             "total_marks_lost": round(sum(t["marks_lost"] for t in topics), 1),
         },
     }
+    _STUDENT_TOPIC_CACHE.set(cache_key, copy.deepcopy(out))
+    return out
 
 
 def _collect_cohort_topic_student_rows(
@@ -1788,6 +1978,94 @@ def _collect_cohort_topic_student_rows(
 
     target_exam_ids = [e.id for e in target_exams]
     exam_map = {e.id: e for e in target_exams}
+
+    if not include_attempts and not chapter_filter:
+        snap_payloads: Dict[str, Dict[str, Any]] = {}
+        missing_ram: List[str] = []
+        for eid in target_exam_ids:
+            hit = _EXAM_TOPIC_SNAP_CACHE.get(eid)
+            if hit is not None:
+                snap_payloads[eid] = hit
+            else:
+                missing_ram.append(eid)
+        if missing_ram:
+            db_snaps = db.execute(
+                select(ExamAnalyticsSnapshot.exam_id, ExamAnalyticsSnapshot.topic_snapshot_json)
+                .where(ExamAnalyticsSnapshot.exam_id.in_(missing_ram))
+                .where(ExamAnalyticsSnapshot.scope_key == "ALL")
+            ).all()
+            raw_by_eid = {r[0]: r[1] for r in db_snaps}
+            for eid in missing_ram:
+                raw_json = raw_by_eid.get(eid)
+                if raw_json:
+                    try:
+                        parsed = json.loads(raw_json)
+                        if isinstance(parsed, dict) and isinstance(parsed.get("rows"), list):
+                            snap_payloads[eid] = parsed
+                            _EXAM_TOPIC_SNAP_CACHE.set(eid, copy.deepcopy(parsed))
+                            continue
+                    except Exception:
+                        pass
+                snap_payloads[eid] = compute_exam_topic_snapshot(db, eid)
+                # Persist once so future cold reads after a VPS restart don't recompute
+                if eid in raw_by_eid:
+                    try:
+                        from backend.app.db.session import get_session
+                        raw_str = json.dumps(snap_payloads[eid], separators=(",", ":"))
+                        with get_session() as wdb:
+                            from sqlalchemy import update as sa_update
+                            wdb.execute(
+                                sa_update(ExamAnalyticsSnapshot)
+                                .where(ExamAnalyticsSnapshot.exam_id == eid)
+                                .where(ExamAnalyticsSnapshot.scope_key == "ALL")
+                                .values(topic_snapshot_json=raw_str)
+                            )
+                            wdb.commit()
+                    except Exception:
+                        pass
+
+        merged: Dict[Tuple[str, str, str, str], Dict[str, Any]] = {}
+        for eid in target_exam_ids:
+            ex_obj = exam_map.get(eid)
+            payload = snap_payloads.get(eid) or {}
+            for sr in payload.get("rows") or []:
+                if batch_id and sr.get("bid") != batch_id:
+                    continue
+                elif not batch_id and branch_id and sr.get("sbrid") != branch_id:
+                    continue
+                key = (sr["s"], sr["c"], sr["st"], sr["sid"])
+                rec = merged.get(key)
+                if not rec:
+                    rec = {
+                        "subject": sr["s"],
+                        "chapter_name": sr["c"],
+                        "subtopic": sr["st"],
+                        "book_title": sr.get("bt"),
+                        "textbook_pages": sr.get("tp"),
+                        "student_id": sr["sid"],
+                        "full_name": sr["fn"],
+                        "roll_number": sr["rn"],
+                        "batch_name": sr.get("bn", ""),
+                        "branch_id": sr.get("brid", ""),
+                        "branch_name": sr.get("brn", ""),
+                        "max_marks": 0.0,
+                        "awarded_marks": 0.0,
+                        "marks_lost": 0.0,
+                        "losses": {"concept_gaps": 0.0, "execution_slips": 0.0, "unattempted": 0.0, "presentation": 0.0},
+                        "exam_titles": set(),
+                        "attempts": [],
+                    }
+                    merged[key] = rec
+                rec["max_marks"] += float(sr.get("mm") or 0.0)
+                rec["awarded_marks"] += float(sr.get("am") or 0.0)
+                rec["marks_lost"] += float(sr.get("ml") or 0.0)
+                for k, v in (sr.get("ls") or {}).items():
+                    if k in rec["losses"]:
+                        rec["losses"][k] += float(v or 0.0)
+                if ex_obj:
+                    rec["exam_titles"].add(ex_obj.title)
+        return list(merged.values()), available_batches, available_subjects, available_exams
+
     topic_maps = _load_topic_maps_for_exams(db, target_exam_ids, chapter_filter=chapter_filter)
     # Keep only exams that have Stage 1 question topics
     tagged_exam_ids = [eid for eid, tmap in topic_maps.items() if tmap]
@@ -1945,11 +2223,19 @@ def get_cohort_topic_attention(
     mistake_type: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Stage 2 cohort/batch/branch topic attention radar for staff."""
+    cache_key = (
+        f"cohort|{institute_id}|{branch_id or ''}|{batch_id or ''}|"
+        f"{(subject or '').strip().lower()}|{exam_id or ''}|{(mistake_type or '').strip().lower()}"
+    )
+    cached = _COHORT_TOPIC_CACHE.get(cache_key)
+    if cached is not None:
+        return copy.deepcopy(cached)
+
     rows, avail_batches, avail_subjects, avail_exams = _collect_cohort_topic_student_rows(
         db, institute_id=institute_id, branch_id=branch_id, batch_id=batch_id, subject=subject, exam_id=exam_id
     )
     if not rows:
-        return {
+        out = {
             "topics": [],
             "mastered_topics": [],
             "available_batches": avail_batches,
@@ -1957,6 +2243,8 @@ def get_cohort_topic_attention(
             "available_exams": avail_exams,
             "summary": {"topics_flagged": 0, "critical_topics": 0, "topics_mastered": 0},
         }
+        _COHORT_TOPIC_CACHE.set(cache_key, copy.deepcopy(out))
+        return out
 
     grouped: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
     for r in rows:
@@ -2060,7 +2348,7 @@ def get_cohort_topic_attention(
 
     topics.sort(key=lambda t: (t["struggling_pct"], t["total_marks_lost"]), reverse=True)
     mastered_topics.sort(key=lambda t: (t["avg_mastery_pct"], t["students_tested"]), reverse=True)
-    return {
+    out = {
         "topics": topics,
         "mastered_topics": mastered_topics,
         "available_batches": avail_batches,
@@ -2072,6 +2360,8 @@ def get_cohort_topic_attention(
             "topics_mastered": len(mastered_topics),
         },
     }
+    _COHORT_TOPIC_CACHE.set(cache_key, copy.deepcopy(out))
+    return out
 
 
 def get_cohort_topic_students(
@@ -2171,6 +2461,11 @@ def get_executive_topic_matrix(
     subject: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Director & Root Admin cross-branch chapter mastery matrix."""
+    cache_key = f"exec|{institute_id or ''}|{(subject or '').strip().lower()}"
+    cached = _COHORT_TOPIC_CACHE.get(cache_key)
+    if cached is not None:
+        return copy.deepcopy(cached)
+
     rows, _, avail_subjects, _ = _collect_cohort_topic_student_rows(
         db, institute_id=institute_id, subject=subject
     )
@@ -2180,7 +2475,9 @@ def get_executive_topic_matrix(
     branches = [{"branch_id": b.id, "branch_name": b.name} for b in db.scalars(br_q.order_by(Branch.name)).all()]
 
     if not rows:
-        return {"branches": branches, "available_subjects": avail_subjects, "topics": [], "mastered_topics": []}
+        out = {"branches": branches, "available_subjects": avail_subjects, "topics": [], "mastered_topics": []}
+        _COHORT_TOPIC_CACHE.set(cache_key, copy.deepcopy(out))
+        return out
 
     # Group by (subject, chapter_name) across branches
     by_ch: Dict[Tuple[str, str], Dict[str, Any]] = {}
@@ -2266,10 +2563,12 @@ def get_executive_topic_matrix(
 
     topics.sort(key=lambda t: (t["overall_struggling_pct"], -t["overall_mastery_pct"]), reverse=True)
     mastered_topics.sort(key=lambda t: (t["overall_mastery_pct"], -t["overall_struggling_pct"]), reverse=True)
-    return {
+    out = {
         "branches": branches,
         "available_subjects": avail_subjects,
         "topics": topics,
         "mastered_topics": mastered_topics,
     }
+    _COHORT_TOPIC_CACHE.set(cache_key, copy.deepcopy(out))
+    return out
 

@@ -1,3 +1,4 @@
+import copy
 import uuid
 import random
 import io
@@ -40,6 +41,7 @@ from backend.app.db.models import (
     ExperimentBenchmark,
 )
 from backend.app.services.auth import (
+    BoundedTTLCache,
     get_current_user,
     require_root_admin,
     require_branch_manager,
@@ -255,6 +257,15 @@ def _format_student_dict(student: Student) -> Dict[str, Any]:
     return result
 
 
+_INSTITUTES_CACHE = BoundedTTLCache(maxsize=64, ttl=300.0)
+_BRANCHES_CACHE = BoundedTTLCache(maxsize=128, ttl=300.0)
+
+
+def _invalidate_tenancy_caches() -> None:
+    _INSTITUTES_CACHE.clear()
+    _BRANCHES_CACHE.clear()
+
+
 @router.get("/institutes")
 def list_institutes(
     include_deleted: bool = Query(False, description="Whether to include soft-deleted institutes in trash (Root Admin only)"),
@@ -262,12 +273,24 @@ def list_institutes(
     db: Session = Depends(get_db)
 ):
     user_role = current_user.get("role")
+    if user_role not in ("ROOT_ADMIN", "BRANCH_MANAGER", "INSTITUTE_DIRECTOR"):
+        return []
+
+    cache_key = (
+        f"root|{int(include_deleted)}"
+        if user_role == "ROOT_ADMIN"
+        else f"scope|{user_role}|{current_user.get('institute_id') or ''}|{current_user.get('branch_id') or ''}"
+    )
+    cached = _INSTITUTES_CACHE.get(cache_key)
+    if cached is not None:
+        return copy.deepcopy(cached)
+
     if user_role == "ROOT_ADMIN":
         stmt = select(Institute).order_by(Institute.created_at.desc())
         if not include_deleted:
             stmt = stmt.where(Institute.is_deleted == 0)
         institutes = db.scalars(stmt).all()
-    elif user_role in ["BRANCH_MANAGER", "INSTITUTE_DIRECTOR"]:
+    else:
         inst_id = current_user.get("institute_id")
         if not inst_id and current_user.get("branch_id"):
             branch = db.scalar(select(Branch).where(Branch.id == current_user["branch_id"]))
@@ -277,10 +300,10 @@ def list_institutes(
             institutes = db.scalars(select(Institute).where(Institute.id == inst_id, Institute.is_deleted == 0)).all()
         else:
             institutes = []
-    else:
-        return []
 
-    return [_format_institute_dict(inst) for inst in institutes]
+    out = [_format_institute_dict(inst) for inst in institutes]
+    _INSTITUTES_CACHE.set(cache_key, copy.deepcopy(out))
+    return out
 
 
 @router.post("/institutes")
@@ -324,6 +347,7 @@ def create_institute(
         db.add(subj)
 
     db.commit()
+    _invalidate_tenancy_caches()
 
     return {
         "status": "success",
@@ -459,6 +483,7 @@ def add_institute_subjects(
             b.subjects = new_json
 
     db.commit()
+    _invalidate_tenancy_caches()
     return {"status": "success", "subjects": current_subs, "added": added}
 
 
@@ -490,6 +515,15 @@ def list_branches(
     db: Session = Depends(get_db)
 ):
     user_role = current_user["role"]
+    cache_key = (
+        "root"
+        if user_role == "ROOT_ADMIN"
+        else f"{user_role}|{current_user.get('institute_id') or ''}|{current_user.get('branch_id') or ''}"
+    )
+    cached = _BRANCHES_CACHE.get(cache_key)
+    if cached is not None:
+        return copy.deepcopy(cached)
+
     if user_role == "ROOT_ADMIN":
         branches = db.scalars(select(Branch).order_by(Branch.name.asc())).all()
     elif user_role == "INSTITUTE_DIRECTOR":
@@ -501,7 +535,9 @@ def list_branches(
         branch_id = current_user.get("branch_id")
         branches = db.scalars(select(Branch).where(Branch.id == branch_id)).all()
 
-    return [_format_branch_dict(b) for b in branches]
+    out = [_format_branch_dict(b) for b in branches]
+    _BRANCHES_CACHE.set(cache_key, copy.deepcopy(out))
+    return out
 
 
 @router.post("/branches")
@@ -524,6 +560,7 @@ def create_branch(
     )
     db.add(branch)
     db.commit()
+    _invalidate_tenancy_caches()
 
     return {"status": "success", "id": branch_id, "name": req.name, "code": clean_code}
 
@@ -572,6 +609,7 @@ def update_branch(
             branch.code = clean_code
 
     db.commit()
+    _invalidate_tenancy_caches()
     db.refresh(branch)
     return {"status": "success", "branch": _format_branch_dict(branch)}
 
@@ -768,6 +806,7 @@ def delete_branch(
     db.execute(delete(Subject).where(Subject.branch_id == branch_id))
     db.delete(branch)
     db.commit()
+    _invalidate_tenancy_caches()
 
     # 8. Post-commit storage cleanup
     storage = get_storage_service()
@@ -1055,6 +1094,23 @@ def update_student(
         )
 
     db.commit()
+    if batch.branch_id and (student.full_name != old_name or student.roll_number != old_roll):
+        try:
+            from backend.app.db.models.analytics import ExamAnalyticsSnapshot
+            db.execute(
+                update(ExamAnalyticsSnapshot)
+                .where(ExamAnalyticsSnapshot.branch_id == batch.branch_id)
+                .values(topic_snapshot_json=None)
+            )
+            db.commit()
+        except Exception:
+            pass
+    if student.full_name != old_name or student.roll_number != old_roll:
+        try:
+            from backend.app.services.analytics_service import invalidate_analytics_ram_caches
+            invalidate_analytics_ram_caches()
+        except Exception:
+            pass
     if batch.branch_id:
         PortalStateEpochManager.bump_branch(batch.branch_id)
     return {"status": "success", **_format_student_dict(student)}
@@ -1892,12 +1948,14 @@ def delete_institute(
 
     if permanent:
         res = purge_institute_cascade(db, institute_id, caller_email=current_user.get("email"))
+        _invalidate_tenancy_caches()
         return res
 
     now = get_iso_now()
     inst.is_deleted = 1
     inst.deleted_at = now
     db.commit()
+    _invalidate_tenancy_caches()
 
     logger.info(f"Institute '{inst.name}' ({institute_id}) soft-deleted by {current_user.get('email')} (7-day recovery grace period).")
     return {
@@ -1930,6 +1988,7 @@ def restore_institute(
     inst.is_deleted = 0
     inst.deleted_at = None
     db.commit()
+    _invalidate_tenancy_caches()
 
     logger.info(f"Institute '{inst.name}' ({institute_id}) restored by {current_user.get('email')}.")
     return {

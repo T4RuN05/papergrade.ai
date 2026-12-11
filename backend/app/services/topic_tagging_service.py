@@ -24,7 +24,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from google import genai
 from google.genai import types
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from backend.app.chat.key_pool import get_ordered_chat_keys, mark_key_unhealthy
@@ -436,6 +436,17 @@ def tag_exam_questions(
 
     db.flush()
     _refresh_exam_chapter_tags(db, exam)
+    try:
+        from backend.app.db.models.analytics import ExamAnalyticsSnapshot
+        from backend.app.services.analytics_service import invalidate_analytics_ram_caches
+        db.execute(
+            update(ExamAnalyticsSnapshot)
+            .where(ExamAnalyticsSnapshot.exam_id == exam_id)
+            .values(topic_snapshot_json=None)
+        )
+        invalidate_analytics_ram_caches(exam_id)
+    except Exception:
+        pass
     return saved
 
 
@@ -485,4 +496,15 @@ def update_exam_question_topic(
         row.updated_at = now
     db.flush()
     _refresh_exam_chapter_tags(db, exam)
+    try:
+        from backend.app.db.models.analytics import ExamAnalyticsSnapshot
+        from backend.app.services.analytics_service import invalidate_analytics_ram_caches
+        db.execute(
+            update(ExamAnalyticsSnapshot)
+            .where(ExamAnalyticsSnapshot.exam_id == exam_id)
+            .values(topic_snapshot_json=None)
+        )
+        invalidate_analytics_ram_caches(exam_id)
+    except Exception:
+        pass
     return row

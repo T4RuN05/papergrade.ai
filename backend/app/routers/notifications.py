@@ -1,7 +1,10 @@
+import copy
+import hashlib
+import json
 import uuid
 from typing import Dict, Any, Optional
 from pydantic import BaseModel
-from fastapi import APIRouter, HTTPException, Depends, Header
+from fastapi import APIRouter, HTTPException, Depends, Header, Response
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import select, delete, update
@@ -11,7 +14,11 @@ from backend.app.db.session import get_db
 from backend.app.db.base import get_iso_now
 from backend.app.db.models import Notification, PushSubscription
 from backend.app.services.auth import get_current_user, BoundedTTLCache
-from backend.app.services.notification_service import dispatch_webpush_for_user
+from backend.app.services.notification_service import (
+    _NOTIF_LIST_CACHE,
+    dispatch_webpush_for_user,
+    invalidate_notification_cache,
+)
 
 router = APIRouter(prefix="/api/notifications", tags=["In-App Notifications"])
 _test_push_cooldown = BoundedTTLCache(maxsize=500, ttl=15.0)
@@ -122,31 +129,46 @@ def test_closed_app_push(current_user: Dict[str, Any] = Depends(get_current_user
 
 @router.get("")
 def list_my_notifications(
+    if_none_match: Optional[str] = Header(None, alias="If-None-Match"),
     current_user: Dict[str, Any] = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    """Fetch all in-app notifications for the authenticated user."""
+    """Fetch in-app notifications with 60s RAM cache + weak ETag 304 fast path."""
     user_id = current_user["sub"]
-    notifs = db.scalars(
-        select(Notification)
-        .where(Notification.user_id == user_id)
-        .order_by(Notification.created_at.desc())
-        .limit(50)
-    ).all()
+    items = _NOTIF_LIST_CACHE.get(user_id)
+    if items is None:
+        notifs = db.scalars(
+            select(Notification)
+            .where(Notification.user_id == user_id)
+            .order_by(Notification.created_at.desc())
+            .limit(50)
+        ).all()
+        items = [
+            {
+                "id": n.id,
+                "user_id": n.user_id,
+                "type": n.type,
+                "title": n.title,
+                "message": n.message,
+                "link_url": n.link_url,
+                "is_read": n.is_read,
+                "created_at": n.created_at,
+            }
+            for n in notifs
+        ]
+        _NOTIF_LIST_CACHE.set(user_id, copy.deepcopy(items))
 
-    return [
-        {
-            "id": n.id,
-            "user_id": n.user_id,
-            "type": n.type,
-            "title": n.title,
-            "message": n.message,
-            "link_url": n.link_url,
-            "is_read": n.is_read,
-            "created_at": n.created_at,
-        }
-        for n in notifs
-    ]
+    digest = hashlib.sha256(
+        json.dumps(items, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    ).hexdigest()[:16]
+    etag = f'W/"{digest}"'
+    headers = {
+        "ETag": etag,
+        "Cache-Control": "private, max-age=0, must-revalidate",
+    }
+    if if_none_match and if_none_match.strip() == etag:
+        return Response(status_code=304, headers=headers)
+    return JSONResponse(content=copy.deepcopy(items), headers=headers)
 
 
 @router.post("/{notification_id}/read")
@@ -162,6 +184,7 @@ def mark_notification_read(
         .values(is_read=1)
     )
     db.commit()
+    invalidate_notification_cache(user_id)
     return {"status": "success", "id": notification_id}
 
 
@@ -177,4 +200,5 @@ def mark_all_read(
         .values(is_read=1)
     )
     db.commit()
+    invalidate_notification_cache(user_id)
     return {"status": "success"}

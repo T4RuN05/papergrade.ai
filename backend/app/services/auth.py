@@ -48,6 +48,10 @@ class BoundedTTLCache:
         with self._lock:
             self._data.pop(key, None)
 
+    def clear(self) -> None:
+        with self._lock:
+            self._data.clear()
+
     def __len__(self) -> int:
         now = time.time()
         with self._lock:

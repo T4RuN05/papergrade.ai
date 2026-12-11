@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import select, or_, func
 
 from backend.app.config import settings
+from backend.app.services.auth import BoundedTTLCache
 from backend.app.db.session import get_session
 from backend.app.db.base import get_iso_now
 from backend.app.db.models import (
@@ -36,6 +37,15 @@ _PRUNE_MIN_INTERVAL_SECONDS = 60.0
 _bm_cache_lock = threading.Lock()
 _bm_branch_cache: Dict[str, tuple[float, List[str]]] = {}
 _BM_CACHE_TTL_SECONDS = 30.0
+
+_NOTIF_LIST_CACHE = BoundedTTLCache(maxsize=1000, ttl=60.0)
+
+
+def invalidate_notification_cache(user_id: Optional[str] = None) -> None:
+    if user_id:
+        _NOTIF_LIST_CACHE.invalidate(user_id)
+    else:
+        _NOTIF_LIST_CACHE.clear()
 
 
 def _is_test_runtime() -> bool:
@@ -527,6 +537,7 @@ def send_notification(
 
     # Offload table pruning via debounced global cleanup so upload bursts never spawn DB prune storms
     dispatch_async_prune_all(keep_limit=50)
+    invalidate_notification_cache(user_id)
 
     dispatch_webpush_for_user(user_id, title, message, link_url, image=image)
     return notif_id
@@ -637,6 +648,8 @@ def notify_branch_students(
             ))
 
         dispatch_async_prune_all(keep_limit=50)
+        for uid in uids:
+            invalidate_notification_cache(uid)
         dispatch_webpush_for_users(uids, title, message, link_url, image=image)
         return len(uids)
 
@@ -767,6 +780,8 @@ def notify_branch_managers(
                 created_at=now,
             ))
         dispatch_async_prune_all(keep_limit=50)
+        for uid in uids:
+            invalidate_notification_cache(uid)
         dispatch_webpush_for_users(uids, title, message, link_url)
         return len(uids)
 
@@ -840,6 +855,8 @@ def notify_institute_directors(
                 is_read=0,
                 created_at=now,
             ))
+        for uid in uids:
+            invalidate_notification_cache(uid)
         dispatch_webpush_for_users(uids, title, message, link_url)
         return len(uids)
     return 0
@@ -874,6 +891,8 @@ def notify_root_admins(
                 created_at=now,
             ))
         dispatch_async_prune_all(keep_limit=50)
+        for uid in uids:
+            invalidate_notification_cache(uid)
         dispatch_webpush_for_users(uids, title, message, link_url)
         return len(uids)
 
@@ -1164,6 +1183,8 @@ def background_dispatch_results_published(
 
                 # Commit notifications to database first
                 session.commit()
+                for _, u_id in students_to_notify:
+                    invalidate_notification_cache(u_id)
 
                 # Dispatch WebPush using 1 single subscription query + bounded 8-worker pool (no per-user thread storm)
                 if settings.VAPID_PRIVATE_KEY and link_by_uid:

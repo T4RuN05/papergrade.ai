@@ -32,6 +32,7 @@ class ExamAnalyticsSnapshot(Base):
     question_stats_json: Mapped[str] = mapped_column(Text, nullable=False)
     criterion_stats_json: Mapped[str] = mapped_column(Text, nullable=False)
     integrity_stats_json: Mapped[str] = mapped_column(Text, nullable=False)
+    topic_snapshot_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     data_hash: Mapped[str] = mapped_column(Text, nullable=False)
     computed_at: Mapped[str] = mapped_column(Text, nullable=False)
 
