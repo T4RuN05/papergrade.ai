@@ -97,26 +97,25 @@ export const TopicRevisionCard = React.memo(function TopicRevisionCard({
   const [showAll, setShowAll] = useState(false);
   const [barReady, setBarReady] = useState(false);
   const [activeTopic, setActiveTopic] = useState<StudentTopicRow | null>(null);
-  const [isScrolled, setIsScrolled] = useState(false);
-  const [manualFilterOpen, setManualFilterOpen] = useState<boolean | null>(null);
-  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const [isScrolledPastFilters, setIsScrolledPastFilters] = useState(false);
+  const [overlayOpen, setOverlayOpen] = useState(false);
+  const inlineFiltersRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    const el = sentinelRef.current;
+    const el = inlineFiltersRef.current;
     if (!el || typeof IntersectionObserver === "undefined") return;
     const obs = new IntersectionObserver(
       ([entry]) => {
-        const scrolled = !entry.isIntersecting;
-        setIsScrolled(scrolled);
-        if (!scrolled) setManualFilterOpen(null);
+        const past = !entry.isIntersecting;
+        setIsScrolledPastFilters(past);
+        if (!past) setOverlayOpen(false);
       },
-      { rootMargin: "-64px 0px 0px 0px", threshold: 0 }
+      { rootMargin: "-104px 0px 0px 0px", threshold: 0 }
     );
     obs.observe(el);
     return () => obs.disconnect();
   }, []);
 
-  const isFilterExpanded = isScrolled ? Boolean(manualFilterOpen) : (manualFilterOpen ?? true);
   const hasActiveFilters = Boolean(selectedExamId || selectedSubject);
 
   useEffect(() => {
@@ -190,15 +189,107 @@ export const TopicRevisionCard = React.memo(function TopicRevisionCard({
   const submissionPrefix = mode === "parent" ? "/parent/submissions" : "/student/submissions";
   const title = viewMode === "mastered" ? "Solid Mastery Topics" : mode === "parent" ? "Topics Needing Attention" : "Topics to Revise";
 
+  const renderFilterControls = () => (
+    <div className="space-y-2.5">
+      <p className="text-[11px] text-ink-muted leading-relaxed">
+        {viewMode === "mastered"
+          ? "Topics scoring ≥80% mastery — tap any card to review solved questions."
+          : "HSC textbook chapters & subtopics where marks were lost — tap any row to inspect & jump to paper."}
+      </p>
+
+      {availableExams.length > 0 && (
+        <AppleSelect
+          size="sm"
+          value={selectedExamId}
+          onChange={setSelectedExamId}
+          options={examOptions}
+          aria-label="Filter topics by exam"
+          className="w-full sm:w-auto sm:min-w-[190px] sm:max-w-[240px]"
+        />
+      )}
+
+      <div className="grid grid-cols-2 sm:inline-flex w-full sm:w-auto rounded-lg border border-hairline bg-canvas-soft p-1 gap-1">
+        <button
+          type="button"
+          onClick={() => {
+            setViewMode("attention");
+            setShowAll(false);
+          }}
+          className={`px-3 py-1.5 rounded-md text-xs font-medium text-center border transition-colors cursor-pointer ${
+            viewMode === "attention"
+              ? "bg-surface text-ink border-hairline shadow-2xs"
+              : "text-ink-muted hover:text-ink border-transparent"
+          }`}
+        >
+          Needs Attention ({topics.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setViewMode("mastered");
+            setShowAll(false);
+          }}
+          className={`px-3 py-1.5 rounded-md text-xs font-medium text-center border transition-colors cursor-pointer ${
+            viewMode === "mastered"
+              ? "bg-surface text-ink border-hairline shadow-2xs"
+              : "text-ink-muted hover:text-ink border-transparent"
+          }`}
+        >
+          Solid Mastery ({masteredTopics.length})
+        </button>
+      </div>
+
+      {availableSubjects.length > 1 && (
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedSubject("");
+              setSelectedExamId("");
+            }}
+            className={`px-2.5 py-1 rounded-full text-[11px] font-medium border whitespace-nowrap transition-colors cursor-pointer ${
+              !selectedSubject
+                ? "bg-primary/10 text-primary border-primary/30"
+                : "bg-canvas-soft text-ink-muted border-hairline hover:text-ink"
+            }`}
+          >
+            All Subjects
+          </button>
+          {availableSubjects.map((subj) => (
+            <button
+              key={subj}
+              type="button"
+              onClick={() => {
+                setSelectedSubject(subj);
+                setSelectedExamId("");
+              }}
+              className={`px-2.5 py-1 rounded-full text-[11px] font-medium border whitespace-nowrap transition-colors cursor-pointer ${
+                selectedSubject === subj
+                  ? "bg-primary/10 text-primary border-primary/30"
+                  : "bg-canvas-soft text-ink-muted border-hairline hover:text-ink"
+              }`}
+            >
+              {subj}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <>
       <FeatureCard className="p-3.5 sm:p-4 space-y-3.5 overflow-x-clip">
-        <div ref={sentinelRef} className="h-px w-full -mt-1" aria-hidden="true" />
         <div
-          className="sticky top-14 z-20 -mx-3.5 sm:-mx-4 -mt-3.5 sm:-mt-4 px-3.5 sm:px-4 py-2.5 bg-white/85 dark:bg-[#191919]/85 backdrop-blur-md border-b border-hairline shadow-[0_1px_8px_rgba(0,0,0,0.04)]"
-          style={{ backgroundColor: "color-mix(in srgb, var(--surface) 84%, transparent)" }}
+          data-liquid-glass-backdrop
+          className="sticky top-14 z-20 -mx-3.5 sm:-mx-4 -mt-3.5 sm:-mt-4 px-3.5 sm:px-4 py-2.5 bg-white/75 dark:bg-[#202020]/75 backdrop-blur-sm border-b border-hairline shadow-[0_1px_8px_rgba(0,0,0,0.04)]"
+          style={{
+            backgroundColor: "color-mix(in srgb, var(--surface) 74%, transparent)",
+            WebkitBackdropFilter: "blur(8px)",
+            backdropFilter: "blur(8px)",
+          }}
         >
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center justify-between gap-2 min-h-[28px]">
             <div className="flex items-center gap-2 text-xs font-semibold text-ink min-w-0">
               <BookOpen className="h-4 w-4 text-primary shrink-0" />
               <span className="truncate">{title}</span>
@@ -211,117 +302,55 @@ export const TopicRevisionCard = React.memo(function TopicRevisionCard({
 
             <button
               type="button"
-              onClick={() => setManualFilterOpen((prev) => !(prev ?? isFilterExpanded))}
-              className={`notion-btn-utility px-2.5 py-1 text-xs shrink-0 select-none ${
-                isFilterExpanded || hasActiveFilters ? "border-primary text-primary" : ""
-              }`}
-              title={isFilterExpanded ? "Collapse filters" : "Expand filters"}
-              aria-expanded={isFilterExpanded}
+              onClick={() => setOverlayOpen((prev) => !prev)}
+              className={`notion-btn-utility px-2.5 py-1 text-xs shrink-0 select-none transition-[opacity,transform] duration-200 ${
+                isScrolledPastFilters
+                  ? "opacity-100 scale-100"
+                  : "opacity-0 scale-95 pointer-events-none"
+              } ${overlayOpen || hasActiveFilters ? "border-primary text-primary" : ""}`}
+              title={overlayOpen ? "Close filters" : "Open filters"}
+              aria-expanded={overlayOpen}
+              tabIndex={isScrolledPastFilters ? 0 : -1}
             >
               <Sliders className="h-3.5 w-3.5" />
               <span>Filters</span>
               {hasActiveFilters && <span className="h-1.5 w-1.5 rounded-full bg-primary shrink-0" />}
               <ChevronDown
                 className={`h-3 w-3 transition-transform duration-200 ${
-                  isFilterExpanded ? "rotate-180" : ""
+                  overlayOpen ? "rotate-180" : ""
                 }`}
               />
             </button>
           </div>
 
           <div
-            className={`grid transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-              isFilterExpanded
-                ? "grid-rows-[1fr] opacity-100 mt-2.5"
-                : "grid-rows-[0fr] opacity-0 mt-0 pointer-events-none"
+            data-liquid-glass-backdrop
+            className={`absolute left-0 right-0 top-full z-30 px-3.5 sm:px-4 py-3 border-b border-hairline shadow-lg bg-white/90 dark:bg-[#202020]/90 backdrop-blur-md transition-[opacity,transform] duration-200 ease-out ${
+              isScrolledPastFilters && overlayOpen
+                ? "opacity-100 translate-y-0"
+                : "opacity-0 -translate-y-1.5 pointer-events-none"
             }`}
+            style={{
+              backgroundColor: "color-mix(in srgb, var(--surface) 92%, transparent)",
+              WebkitBackdropFilter: "blur(10px)",
+              backdropFilter: "blur(10px)",
+            }}
           >
-            <div className="overflow-hidden space-y-2.5">
-              <p className="text-[11px] text-ink-muted leading-relaxed">
-                {viewMode === "mastered"
-                  ? "Topics scoring ≥80% mastery — tap any card to review solved questions."
-                  : "HSC textbook chapters & subtopics where marks were lost — tap any row to inspect & jump to paper."}
-              </p>
-
-              {availableExams.length > 0 && (
-                <AppleSelect
-                  size="sm"
-                  value={selectedExamId}
-                  onChange={setSelectedExamId}
-                  options={examOptions}
-                  aria-label="Filter topics by exam"
-                  className="w-full sm:w-auto sm:min-w-[190px] sm:max-w-[240px]"
-                />
-              )}
-
-              <div className="grid grid-cols-2 sm:inline-flex w-full sm:w-auto rounded-lg border border-hairline bg-canvas-soft p-1 gap-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setViewMode("attention");
-                    setShowAll(false);
-                  }}
-                  className={`px-3 py-1.5 rounded-md text-xs font-medium text-center border transition-colors cursor-pointer ${
-                    viewMode === "attention"
-                      ? "bg-surface text-ink border-hairline shadow-2xs"
-                      : "text-ink-muted hover:text-ink border-transparent"
-                  }`}
-                >
-                  Needs Attention ({topics.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setViewMode("mastered");
-                    setShowAll(false);
-                  }}
-                  className={`px-3 py-1.5 rounded-md text-xs font-medium text-center border transition-colors cursor-pointer ${
-                    viewMode === "mastered"
-                      ? "bg-surface text-ink border-hairline shadow-2xs"
-                      : "text-ink-muted hover:text-ink border-transparent"
-                  }`}
-                >
-                  Solid Mastery ({masteredTopics.length})
-                </button>
-              </div>
-
-              {availableSubjects.length > 1 && (
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedSubject("");
-                      setSelectedExamId("");
-                    }}
-                    className={`px-2.5 py-1 rounded-full text-[11px] font-medium border whitespace-nowrap transition-colors cursor-pointer ${
-                      !selectedSubject
-                        ? "bg-primary/10 text-primary border-primary/30"
-                        : "bg-canvas-soft text-ink-muted border-hairline hover:text-ink"
-                    }`}
-                  >
-                    All Subjects
-                  </button>
-                  {availableSubjects.map((subj) => (
-                    <button
-                      key={subj}
-                      type="button"
-                      onClick={() => {
-                        setSelectedSubject(subj);
-                        setSelectedExamId("");
-                      }}
-                      className={`px-2.5 py-1 rounded-full text-[11px] font-medium border whitespace-nowrap transition-colors cursor-pointer ${
-                        selectedSubject === subj
-                          ? "bg-primary/10 text-primary border-primary/30"
-                          : "bg-canvas-soft text-ink-muted border-hairline hover:text-ink"
-                      }`}
-                    >
-                      {subj}
-                    </button>
-                  ))}
-                </div>
-              )}
+            {renderFilterControls()}
+            <div className="mt-2.5 pt-2 border-t border-hairline flex justify-end">
+              <button
+                type="button"
+                onClick={() => setOverlayOpen(false)}
+                className="notion-btn-utility px-3 py-1 text-xs"
+              >
+                Done
+              </button>
             </div>
           </div>
+        </div>
+
+        <div ref={inlineFiltersRef} className="pt-0.5 pb-1">
+          {renderFilterControls()}
         </div>
 
         {query.isPending ? (
