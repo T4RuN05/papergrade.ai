@@ -529,6 +529,29 @@ body {
 .cascade-fast > *:nth-child(7) { animation-delay: 195ms; }
 .cascade-fast > *:nth-child(8) { animation-delay: 225ms; }
 
+/* App-open banner: soft pop-in, and the stacked cards behind settle as the
+   front card is dismissed and the next one moves forward. */
+@keyframes bannerPopIn {
+  0% {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.banner-pop {
+  animation: bannerPopIn 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .banner-pop {
+    animation: none;
+  }
+}
+
 /* Explicit delay utilities */
 .cascade-delay-1 { animation-delay: 30ms; }
 .cascade-delay-2 { animation-delay: 70ms; }

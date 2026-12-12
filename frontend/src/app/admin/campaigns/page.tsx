@@ -89,6 +89,8 @@ type Funnel = {
   inbox_rows: number;
   read: number;
   read_rate: number;
+  banner_delivered?: number;
+  banner_dismissed?: number;
 };
 
 type BranchRow = { id: string; name: string; code?: string };
@@ -1782,6 +1784,7 @@ function CampaignDetail({
 }) {
   const statusFilters = ["", "PENDING", "INAPP_WRITTEN", "PUSH_SENT", "SKIPPED", "FAILED"];
   const editable = campaign.status === "DRAFT";
+  const bannerMode = (campaign.surface || "STANDARD") !== "STANDARD";
 
   return (
     <div className="space-y-4">
@@ -1848,8 +1851,14 @@ function CampaignDetail({
         </div>
 
         {funnel ? (
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <div className={`grid grid-cols-2 gap-2 ${bannerMode ? "sm:grid-cols-3" : "sm:grid-cols-4"}`}>
             {[
+              ...(bannerMode
+                ? [
+                    { label: "Banner delivered", value: funnel.banner_delivered || 0 },
+                    { label: "Dismissed", value: funnel.banner_dismissed || 0 },
+                  ]
+                : []),
               { label: "Inbox rows", value: funnel.inbox_rows },
               { label: "Read", value: funnel.read },
               { label: "Read rate", value: `${Math.round((funnel.read_rate || 0) * 100)}%` },

@@ -272,6 +272,33 @@ def test_banner_surface_campaign_writes_no_notification_and_no_push(db_session, 
     assert recipient.notification_id is None
 
 
+def test_funnel_reports_banner_delivered_and_dismissed(db_session):
+    _seed(db_session)
+    _campaign(db_session, surface="BANNER", status="SENT", cmp_id="cmp_funnel")
+
+    from backend.app.services.campaign_service import campaign_funnel
+
+    funnel = campaign_funnel(db_session, "cmp_funnel")
+    assert funnel["banner_delivered"] == 1
+    assert funnel["banner_dismissed"] == 0
+
+    dismiss_banner(db_session, "usr_x", "campaign:cmp_funnel")
+    funnel = campaign_funnel(db_session, "cmp_funnel")
+    assert funnel["banner_delivered"] == 1
+    assert funnel["banner_dismissed"] == 1
+
+
+def test_funnel_has_no_banner_counts_for_standard_surface(db_session):
+    _seed(db_session)
+    _campaign(db_session, surface="STANDARD", status="SENT", cmp_id="cmp_standard_funnel")
+
+    from backend.app.services.campaign_service import campaign_funnel
+
+    funnel = campaign_funnel(db_session, "cmp_standard_funnel")
+    assert funnel["banner_delivered"] == 0
+    assert funnel["banner_dismissed"] == 0
+
+
 def test_both_surface_campaign_writes_inbox_row_once(db_session, monkeypatch):
     _seed(db_session)
     campaign = _campaign(db_session, surface="BOTH", status="SENT", cmp_id="cmp_both_send")

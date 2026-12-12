@@ -493,12 +493,35 @@ def campaign_funnel(db: Session, campaign_id: str) -> Dict[str, Any]:
         select(func.count(Notification.id)).where(Notification.campaign_id == campaign_id)
     ) or 0
 
+    # Banner surface: how many students got the card in their queue, and how
+    # many have closed it. Only meaningful for BANNER and BOTH campaigns.
+    surface = db.scalar(
+        select(NotificationCampaign.surface).where(NotificationCampaign.id == campaign_id)
+    )
+    banner_delivered = 0
+    banner_dismissed = 0
+    if (surface or "STANDARD").upper() in ("BANNER", "BOTH"):
+        banner_delivered = db.scalar(
+            select(func.count(CampaignRecipient.id)).where(
+                CampaignRecipient.campaign_id == campaign_id,
+                CampaignRecipient.status.in_(("BANNER_READY", "INAPP_WRITTEN", "PUSH_SENT")),
+            )
+        ) or 0
+        banner_dismissed = db.scalar(
+            select(func.count(CampaignRecipient.id)).where(
+                CampaignRecipient.campaign_id == campaign_id,
+                CampaignRecipient.banner_dismissed_at.isnot(None),
+            )
+        ) or 0
+
     return {
         "by_status": by_status,
         "skip_reasons": {reason: count for reason, count in skip_rows},
         "inbox_rows": total_notifications,
         "read": read_count,
         "read_rate": round(read_count / total_notifications, 3) if total_notifications else 0,
+        "banner_delivered": banner_delivered,
+        "banner_dismissed": banner_dismissed,
     }
 
 

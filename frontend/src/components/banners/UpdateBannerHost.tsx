@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight, BellRing, Megaphone, Pencil, ShieldCheck, X } from "lucide-react";
 import {
@@ -23,6 +23,59 @@ export function UpdateBannerHost() {
   const [editOpen, setEditOpen] = useState(false);
   const [phoneDraft, setPhoneDraft] = useState("");
   const [saving, setSaving] = useState(false);
+
+  // Swipe-to-dismiss, touch only. A short tap never dismisses; a horizontal
+  // drag past SWIPE_DISMISS_PX on either side does. Vertical drags stay scroll.
+  const SWIPE_DISMISS_PX = 88;
+  const [dragX, setDragX] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const dragRef = useRef({ active: false, startX: 0, startY: 0, dx: 0, horizontal: false });
+
+  const onPointerDown = (e: React.PointerEvent) => {
+    if (e.pointerType !== "touch") return;
+    dragRef.current = { active: true, startX: e.clientX, startY: e.clientY, dx: 0, horizontal: false };
+    setDragging(true);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      /* capture is best-effort */
+    }
+  };
+
+  const onPointerMove = (e: React.PointerEvent) => {
+    const drag = dragRef.current;
+    if (!drag.active) return;
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+    if (!drag.horizontal) {
+      if (Math.abs(dy) > Math.abs(dx)) {
+        if (Math.abs(dy) > 8) {
+          drag.active = false;
+          drag.dx = 0;
+          setDragging(false);
+          setDragX(0);
+        }
+        return;
+      }
+      if (Math.abs(dx) < 8) return;
+      drag.horizontal = true;
+    }
+    drag.dx = dx;
+    setDragX(dx);
+  };
+
+  const endDrag = () => {
+    const drag = dragRef.current;
+    if (!drag.active) return;
+    drag.active = false;
+    setDragging(false);
+    setDragX(0);
+    if (current && drag.horizontal && Math.abs(drag.dx) >= SWIPE_DISMISS_PX) {
+      dismiss(current);
+    }
+    drag.horizontal = false;
+    drag.dx = 0;
+  };
 
   useEffect(() => {
     if (current?.kind === "PARENT_PHONE_PENDING" || current?.kind === "PARENT_PHONE_MISSING") {
@@ -85,7 +138,40 @@ export function UpdateBannerHost() {
   return (
     <>
       <div className="pointer-events-none fixed inset-x-0 top-[72px] z-40 flex justify-center px-3">
-        <div className="pointer-events-auto w-full max-w-[760px] overflow-hidden rounded-xl border border-hairline bg-canvas shadow-lg shadow-black/5">
+        <div className="relative w-full max-w-[760px]">
+          {/* Decorative stack: one layer per queued banner behind the front card. */}
+          <div
+            aria-hidden
+            className="absolute inset-x-0 top-0 h-full rounded-xl border border-hairline bg-ink/10 transition-all duration-300 ease-out"
+            style={{
+              transform:
+                banners.length > 2 ? "translateY(16px) scale(0.94)" : "translateY(0px) scale(1)",
+              opacity: banners.length > 2 ? 0.9 : 0,
+            }}
+          />
+          <div
+            aria-hidden
+            className="absolute inset-x-0 top-0 h-full rounded-xl border border-hairline bg-ink/10 transition-all duration-300 ease-out"
+            style={{
+              transform:
+                banners.length > 1 ? "translateY(8px) scale(0.97)" : "translateY(0px) scale(1)",
+              opacity: banners.length > 1 ? 1 : 0,
+            }}
+          />
+          <div key={current.id} className="banner-pop relative z-10">
+        <div
+          className="pointer-events-auto w-full overflow-hidden rounded-xl border border-hairline bg-canvas shadow-lg shadow-black/5"
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
+          style={{
+            transform: dragX ? `translateX(${dragX}px)` : "translateX(0px)",
+            opacity: dragX ? Math.max(0.4, 1 - Math.abs(dragX) / 320) : 1,
+            transition: dragging ? "none" : "transform 180ms ease, opacity 180ms ease",
+            touchAction: "pan-y",
+          }}
+        >
           <div className="flex items-start gap-3 p-3.5 sm:p-4">
             <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-hairline bg-canvas-soft text-primary">
               {sourceIcon}
@@ -143,17 +229,22 @@ export function UpdateBannerHost() {
                       </ButtonPrimary>
                     );
                   })}
-                {current.actions.some((a) => a.kind === "dismiss") && (
-                  <button
-                    type="button"
-                    className="px-1 text-[11px] font-medium text-ink-muted hover:text-ink"
-                    onClick={() => dismiss(current)}
-                  >
-                    Not now
-                  </button>
-                )}
+                                  {current.actions.some((a) => a.kind === "dismiss") && (
+                    <button
+                      type="button"
+                      className="px-1 text-[11px] font-medium text-ink-muted hover:text-ink"
+                      onClick={() => dismiss(current)}
+                    >
+                      Not now
+                    </button>
+                  )}
+                  <span className="hidden text-[11px] text-ink-muted max-sm:inline">
+                    or swipe
+                  </span>
               </div>
             </div>
+          </div>
+        </div>
           </div>
         </div>
       </div>
