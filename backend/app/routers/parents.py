@@ -264,6 +264,7 @@ def _build_portal_state(db: Session, parent_user: Dict[str, Any], student_id: Op
                 "graded_at": sub.graded_at if sub else None,
                 "retention_expires_at": sub.retention_expires_at if sub else None,
                 "exam_published_at": ex.published_at,
+                "exam_revaluation_window_until": ex.revaluation_window_until,
             }
         ) if sub else {}
 
@@ -407,6 +408,7 @@ def _past_submissions_sync(
                     "graded_at": sub.graded_at,
                     "retention_expires_at": sub.retention_expires_at,
                     "exam_published_at": ex.published_at,
+                    "exam_revaluation_window_until": ex.revaluation_window_until,
                 }
             )
             items.append(

@@ -1029,6 +1029,8 @@ class GradingService:
                 "ttl_days": sub.ttl_days,
                 "retention_expires_at": sub.retention_expires_at,
                 "exam_date": exam_date_iso,
+                "exam_published_at": exam.published_at if exam else None,
+                "exam_revaluation_window_until": exam.revaluation_window_until if exam else None,
                 "exam": {
                     "id": exam.id if exam else sub.exam_id,
                     "title": exam.title if exam else None,
@@ -1037,6 +1039,7 @@ class GradingService:
                     "is_published": exam.is_published if exam else 0,
                     "created_at": exam.created_at if exam else None,
                     "exam_date": exam_date_iso,
+                    "revaluation_window_until": exam.revaluation_window_until if exam else None,
                     "has_question_paper": bool(exam.question_paper_path) if exam else False,
                     "has_answer_key": bool(exam.answer_key_path) if exam else False,
                     "is_document_purged": bool(exam.is_document_purged) if exam else False,

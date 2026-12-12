@@ -426,6 +426,7 @@ def _fetch_portal_state_sync(user_id: str, user_role: str) -> Dict[str, Any]:
             sub["is_published"] = is_pub
             exam_purged = bool(ex.is_document_purged)
             sub["exam_published_at"] = ex.published_at
+            sub["exam_revaluation_window_until"] = ex.revaluation_window_until
             sub["has_question_paper"] = bool(is_pub and ex.question_paper_path and not exam_purged)
             sub["has_answer_key"] = bool(is_pub and ex.answer_key_path and not exam_purged)
             sub["exam_is_document_purged"] = exam_purged
@@ -884,6 +885,8 @@ def _fetch_past_submissions_sync(
                     "exam_total_marks": ex.total_marks,
                     "exam_created_at": ex.created_at,
                     "exam_date": slice_first_opened_map.get(s.exam_id) or ex.created_at,
+                    "exam_published_at": ex.published_at,
+                    "exam_revaluation_window_until": ex.revaluation_window_until,
                     "exam_is_published": exam_is_pub,
                     "exam_status": ex.status,
                     "exam_lifecycle_status": ex.lifecycle_status,

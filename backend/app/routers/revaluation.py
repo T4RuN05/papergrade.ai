@@ -109,11 +109,11 @@ def request_revaluation(
     if not is_published:
         raise HTTPException(status_code=400, detail="Cannot request revaluation before official results publication.")
 
-    # Check 7-calendar-day window
+    # Check 7-calendar-day window (honours an operational reopen/extension).
     from backend.app.services.authorization import parse_iso_utc
+    from backend.app.services.revaluation_service import revaluation_window_closes_at
     now_dt = datetime.now(timezone.utc)
-    pub_dt = parse_iso_utc(exam.published_at) or parse_iso_utc(sub.created_at) or now_dt
-    window_expiry_dt = pub_dt + timedelta(days=settings.REVALUATION_WINDOW_DAYS)
+    window_expiry_dt = revaluation_window_closes_at(exam, sub.created_at) or now_dt
 
     if now_dt > window_expiry_dt:
         raise HTTPException(

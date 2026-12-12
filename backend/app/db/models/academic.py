@@ -26,6 +26,9 @@ class Exam(Base, UpdatedTimestampMixin):
     lifecycle_status: Mapped[str] = mapped_column(Text, nullable=False, default="DRAFT")
     is_published: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     published_at: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # Operational override: reopens/extends the student revaluation window
+    # without rewriting the historical publication timestamp.
+    revaluation_window_until: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     retention_expires_at: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     is_document_purged: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     purged_at: Mapped[Optional[str]] = mapped_column(Text, nullable=True)

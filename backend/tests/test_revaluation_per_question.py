@@ -29,8 +29,11 @@ from backend.app.routers.revaluation import (
 from backend.app.services.revaluation_service import (
     is_fully_resolved,
     question_progress,
+    revaluation_window_closes_at,
     token_for_answer,
 )
+from types import SimpleNamespace
+from datetime import datetime, timedelta, timezone
 
 
 @pytest.fixture()
@@ -258,3 +261,28 @@ def test_service_progress_helper():
     tokens = ["Q4", "Q5"]
     assert is_fully_resolved(tokens, []) is False
     assert question_progress(tokens, [])["resolved_questions"] == 0
+
+
+def test_revaluation_window_override_reopens_closed_exam():
+    published = datetime.now(timezone.utc) - timedelta(days=20)
+    override = datetime.now(timezone.utc) + timedelta(days=7)
+    exam = SimpleNamespace(
+        published_at=published.isoformat(),
+        revaluation_window_until=override.isoformat(),
+    )
+    assert revaluation_window_closes_at(exam) == override
+
+    # Without the override the default 7-day window stays closed.
+    exam.revaluation_window_until = None
+    assert revaluation_window_closes_at(exam) == published + timedelta(days=7)
+
+
+def test_revaluation_window_override_can_extend_an_open_window():
+    now = datetime.now(timezone.utc)
+    published = now - timedelta(days=2)
+    override = now + timedelta(days=7)
+    exam = SimpleNamespace(
+        published_at=published.isoformat(),
+        revaluation_window_until=override.isoformat(),
+    )
+    assert revaluation_window_closes_at(exam) == override

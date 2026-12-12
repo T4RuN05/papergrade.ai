@@ -8,7 +8,43 @@ parent token (``Q4``). These helpers keep matching rules identical everywhere.
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterable, List, Optional, Sequence
+
+from backend.app.config import settings
+
+
+def parse_window_timestamp(value: Any) -> Optional[datetime]:
+    """Parse a stored ISO timestamp into an aware UTC datetime."""
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def revaluation_window_closes_at(exam: Any, fallback_start: Any = None) -> Optional[datetime]:
+    """Effective revaluation deadline for an exam.
+
+    The default window is ``REVALUATION_WINDOW_DAYS`` days after publication.
+    ``Exam.revaluation_window_until`` is an operational override that can reopen
+    or extend the window without rewriting the historical publication timestamp.
+    """
+    closes: List[datetime] = []
+    published = parse_window_timestamp(getattr(exam, "published_at", None))
+    if published:
+        closes.append(published + timedelta(days=settings.REVALUATION_WINDOW_DAYS))
+    fallback = parse_window_timestamp(fallback_start)
+    if fallback:
+        closes.append(fallback + timedelta(days=settings.REVALUATION_WINDOW_DAYS))
+    override = parse_window_timestamp(getattr(exam, "revaluation_window_until", None))
+    if override:
+        closes.append(override)
+    return max(closes) if closes else None
 
 
 def normalize_token(value: Any) -> str:

@@ -432,6 +432,7 @@ def list_submissions(
             "exam_total_marks": s_exam.total_marks if s_exam else None,
             "exam_is_published": s_exam.is_published if s_exam else 0,
             "exam_published_at": s_exam.published_at if s_exam else None,
+            "exam_revaluation_window_until": s_exam.revaluation_window_until if s_exam else None,
             "capture_source": getattr(s_sub, "capture_source", None) if is_staff_user else None,
             "integrity_flags": _parse_json_list(getattr(s_sub, "integrity_flags_json", None)) if is_staff_user else [],
         }

@@ -127,14 +127,29 @@ class RetentionService:
         # The exam's publication timestamp is the window start enforced by the
         # revaluation endpoint, so it wins over the submission's own timestamps.
         pub_iso = _get("exam_published_at") or _get("published_at") or graded_at or _get("created_at")
+        reval_override_iso = _get("exam_revaluation_window_until")
         reval_days_left = 0.0
         reval_sec_left = 0
         reval_closes_at = None
         reval_open = False
+        reval_exp = None
         if pub_iso:
             try:
                 pub_dt = datetime.fromisoformat(pub_iso.replace("Z", "+00:00"))
                 reval_exp = pub_dt + timedelta(days=settings.REVALUATION_WINDOW_DAYS)
+            except Exception:
+                reval_exp = None
+        if reval_override_iso:
+            try:
+                override_dt = datetime.fromisoformat(str(reval_override_iso).replace("Z", "+00:00"))
+                if override_dt.tzinfo is None:
+                    override_dt = override_dt.replace(tzinfo=timezone.utc)
+                if reval_exp is None or override_dt > reval_exp:
+                    reval_exp = override_dt
+            except Exception:
+                pass
+        if reval_exp is not None:
+            try:
                 reval_closes_at = reval_exp.isoformat()
                 reval_sec = int((reval_exp - now_dt).total_seconds())
                 if reval_sec > 0:
