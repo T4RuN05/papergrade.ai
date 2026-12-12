@@ -1,8 +1,8 @@
 "use client";
 
-import React from "react";
+import React, { useEffect } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import {
   ArrowLeft,
   ArrowRight,
@@ -13,21 +13,51 @@ import {
   BookOpen,
 } from "lucide-react";
 import {
+  canAccessHelpRole,
   getArticleBySlug,
   getAdjacentArticles,
   HELP_ROLE_TRACKS,
-  RoleId,
+  normalizeHelpRoleParam,
 } from "@/lib/helpDocsData";
 import { HelpSidebar } from "@/components/help/HelpSidebar";
 import { UIReferencePill } from "@/components/help/UIReferencePill";
 import { CalloutBox } from "@/components/help/CalloutBox";
 import { ScreenshotFigure } from "@/components/help/ScreenshotFigure";
 import { HelpTableOfContents } from "@/components/help/HelpTableOfContents";
+import { HelpPrerequisitesBar } from "@/components/help/HelpPrerequisitesBar";
+import { HelpWalkthroughTable } from "@/components/help/HelpWalkthroughTable";
+import { useHelpViewerRole } from "@/components/help/useHelpViewerRole";
 
 export default function HelpArticlePage() {
   const params = useParams();
-  const role = params.role as RoleId;
-  const slug = params.slug as string;
+  const router = useRouter();
+  const { ready, userRole } = useHelpViewerRole();
+
+  const rawRole = typeof params.role === "string" ? params.role : "";
+  const slug = typeof params.slug === "string" ? params.slug : "";
+  const role = normalizeHelpRoleParam(rawRole);
+  const authorized = ready && role !== null && canAccessHelpRole(role, userRole);
+
+  useEffect(() => {
+    if (!ready) return;
+    if (!role || !canAccessHelpRole(role, userRole)) {
+      router.replace("/help");
+      return;
+    }
+    if (rawRole !== role) {
+      router.replace(`/help/${role}/${slug}`);
+    }
+  }, [ready, role, rawRole, slug, userRole, router]);
+
+  if (!ready || !authorized || !role) {
+    return (
+      <div className="flex min-h-[calc(100vh-3.5rem)] items-center justify-center bg-canvas-soft px-4">
+        <p className="text-xs text-ink-muted">
+          {ready ? "Redirecting to Help Center..." : "Loading guide..."}
+        </p>
+      </div>
+    );
+  }
 
   const article = getArticleBySlug(role, slug);
   const track = HELP_ROLE_TRACKS.find((t) => t.id === role);
@@ -61,7 +91,7 @@ export default function HelpArticlePage() {
   return (
     <div className="flex flex-col md:flex-row min-h-[calc(100vh-3.5rem)] bg-canvas-soft">
       {/* Left Navigation Sidebar (Desktop sticky + Mobile compact chapter bar & drawer) */}
-      <HelpSidebar currentGuideCode={article.guideCode} currentRoleBadge={track.badge} />
+      <HelpSidebar currentGuideCode={article.guideCode} currentRoleBadge={track.label} />
 
       {/* Center Editorial Reading Column + Right Sticky TOC */}
       <div className="flex-1 min-w-0 flex justify-center px-4 sm:px-8 lg:px-10 py-6 sm:py-10">
@@ -93,7 +123,7 @@ export default function HelpArticlePage() {
                   <span className="px-2 py-0.5 rounded-xs font-mono text-xs font-semibold bg-surface border border-hairline text-primary">
                     {article.guideCode}
                   </span>
-                  <span className="text-xs font-medium text-ink-muted">{track.badge}</span>
+                  <span className="text-xs font-medium text-ink-muted">{track.label}</span>
                 </div>
 
                 <div className="flex items-center gap-3 text-xs text-ink-muted tabular-nums">
@@ -115,6 +145,13 @@ export default function HelpArticlePage() {
               </p>
             </header>
 
+            {/* Role / Where / Rules Prerequisite Bar */}
+            <HelpPrerequisitesBar
+              who={article.prerequisites.who}
+              where={article.prerequisites.where}
+              rules={article.prerequisites.rules}
+            />
+
             {/* Overview */}
             {article.overview && (
               <div className="rounded-lg border border-hairline bg-surface p-4 sm:p-5 space-y-1.5 shadow-notion-card">
@@ -129,6 +166,13 @@ export default function HelpArticlePage() {
                 src={article.screenshotSlot.suggestedPath}
                 caption={article.screenshotSlot.caption}
                 pins={article.screenshotSlot.pins}
+              />
+            )}
+
+            {article.walkthroughTable && article.walkthroughTable.length > 0 && (
+              <HelpWalkthroughTable
+                rows={article.walkthroughTable}
+                caption="Screen Labels Explained"
               />
             )}
 
@@ -187,6 +231,10 @@ export default function HelpArticlePage() {
                           caption={step.screenshot.caption}
                           pins={step.screenshot.pins}
                         />
+                      )}
+
+                      {step.walkthroughTable && step.walkthroughTable.length > 0 && (
+                        <HelpWalkthroughTable rows={step.walkthroughTable} />
                       )}
 
                       {step.note && (
@@ -280,11 +328,11 @@ export default function HelpArticlePage() {
                   className="group p-4 rounded-lg border border-hairline bg-surface hover:border-ink-faint transition-colors flex flex-col justify-between gap-1.5 text-left sm:text-right"
                 >
                   <div className="flex items-center sm:justify-end gap-1.5 text-xs font-medium text-ink-muted">
-                    <span>End of {track.badge}</span>
+                    <span>End of {track.label}</span>
                     <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
                   </div>
                   <div className="text-sm font-semibold text-ink group-hover:text-primary transition-colors">
-                    View all {track.badge} chapters
+                    View all {track.label} chapters
                   </div>
                 </Link>
               )}

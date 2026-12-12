@@ -399,7 +399,7 @@ export default function StudentSubmissionViewerPage() {
                 : !isPublished
                 ? "Read-only preview of your registered answer script. Evaluated marks and rubrics will appear here once officially published."
                 : isPurged
-                ? "Archived question marks record. Scanned pages removed after 15 days to conserve storage."
+                ? "Archived question marks record. Scanned pages removed after 360 days to conserve storage."
                 : "Read-only paper viewer. Tap any question box on the canvas to inspect marks and request revaluation."}
             </p>
           </div>
@@ -475,7 +475,7 @@ export default function StudentSubmissionViewerPage() {
               <div>
                 <h2 className="notion-heading-3 text-ink">Official Archived Marks Ledger</h2>
                 <p className="text-xs text-ink-muted mt-0.5">
-                  Scanned document was purged per 15-day storage retention policy. Question marks and evaluator remarks are permanently preserved.
+                  Scanned document was purged per the 360-day cloud retention policy (link Google Drive in Settings to keep copies permanently). Question marks and evaluator remarks remain permanently preserved.
                 </p>
               </div>
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-canvas-soft text-ink-secondary border border-hairline shrink-0">

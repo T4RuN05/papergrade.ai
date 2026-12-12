@@ -7,14 +7,14 @@ import { buildFaqJsonLd, PUBLIC_FAQ_ENTRIES, SITE_URL } from "@/lib/seoSchema";
 export const metadata: Metadata = {
   title: "Frequently Asked Questions (FAQ)",
   description:
-    "Answers to common questions about PaperGrade AI handwritten subjective exam grading, teacher-locked step-marking rubrics, student PDF uploads, appeals, and coaching branch workflows.",
+    "Answers to common questions about PaperGrade AI handwritten subjective exam grading, camera-only submissions, 360-day paper retention, Parent Portal, Mark AI limits, and multi-branch workflows.",
   alternates: {
     canonical: "/faq",
   },
   openGraph: {
     title: "Frequently Asked Questions | PaperGrade AI",
     description:
-      "Everything coaching institutes, faculty, and students ask about PaperGrade AI handwritten paper evaluation.",
+      "Everything coaching institutes, branch managers, parents, and students ask about PaperGrade AI handwritten paper evaluation and Mark AI.",
     url: `${SITE_URL}/faq`,
   },
 };
@@ -51,7 +51,7 @@ export default function FaqPage() {
             Frequently Asked Questions
           </h1>
           <p className="text-xs sm:text-sm text-ink-muted leading-relaxed">
-            Direct answers on how PaperGrade AI evaluates handwritten answer sheets, preserves faculty rubric control, and organizes multi-branch coaching tests.
+            Direct answers on how PaperGrade AI evaluates handwritten answer sheets, enforces camera-only exam security, retains papers for 360 days, and supports Parents, Students, Branch Managers, and Directors.
           </p>
         </header>
 
@@ -75,7 +75,7 @@ export default function FaqPage() {
           <div className="space-y-1">
             <h2 className="text-sm font-semibold text-ink">Looking for workflow screenshots or role steps?</h2>
             <p className="text-xs text-ink-muted">
-              Browse the full Student, Faculty, and Director manuals in the Help Center.
+              Browse the full Student, Parent, Branch Manager, and Director manuals in the Help Center.
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -88,6 +88,23 @@ export default function FaqPage() {
           </div>
         </section>
       </main>
+
+      <footer className="border-t border-hairline bg-canvas-soft py-6 text-xs text-ink-muted">
+        <div className="max-w-3xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left">
+          <span>&copy; {new Date().getFullYear()} PaperGrade AI. All rights reserved.</span>
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            <Link href="/terms" className="hover:text-ink transition-colors">
+              Terms of Service
+            </Link>
+            <Link href="/privacy" className="hover:text-ink transition-colors">
+              Privacy Policy
+            </Link>
+            <Link href="/help" className="hover:text-ink transition-colors">
+              User Manual
+            </Link>
+          </div>
+        </div>
+      </footer>
     </div>
   );
 }

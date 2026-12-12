@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   GraduationCap,
+  UserCheck,
   Users,
   Building2,
   Search,
@@ -14,11 +15,13 @@ import {
   X,
   Menu,
 } from "lucide-react";
-import { HELP_ROLE_TRACKS } from "@/lib/helpDocsData";
+import { getVisibleHelpTracks } from "@/lib/helpDocsData";
+import { useHelpViewerRole } from "@/components/help/useHelpViewerRole";
 import { useSlideDrawer } from "@/hooks/useSlideDrawer";
 
 const iconMap = {
   GraduationCap,
+  UserCheck,
   Users,
   Building2,
 };
@@ -30,10 +33,16 @@ export interface HelpSidebarProps {
 
 export function HelpSidebar({ currentGuideCode, currentRoleBadge }: HelpSidebarProps = {}) {
   const pathname = usePathname();
+  const { ready, userRole } = useHelpViewerRole();
   const [searchFilter, setSearchFilter] = useState("");
   const [mobileOpen, setMobileOpen] = useState(false);
   const { isRendered: drawerRendered, isVisible: drawerVisible } = useSlideDrawer(mobileOpen, 360);
   const [collapsedTracks, setCollapsedTracks] = useState<Record<string, boolean>>({});
+
+  const visibleTracks = useMemo(
+    () => (ready ? getVisibleHelpTracks(userRole) : []),
+    [ready, userRole]
+  );
 
   useEffect(() => {
     if (mobileOpen) {
@@ -61,7 +70,7 @@ export function HelpSidebar({ currentGuideCode, currentRoleBadge }: HelpSidebarP
   }, [pathname]);
 
   useEffect(() => {
-    const activeTrack = HELP_ROLE_TRACKS.find((track) =>
+    const activeTrack = visibleTracks.find((track) =>
       track.articles.some((a) => pathname === `/help/${track.id}/${a.slug}`)
     );
     if (activeTrack) {
@@ -70,23 +79,27 @@ export function HelpSidebar({ currentGuideCode, currentRoleBadge }: HelpSidebarP
         return { ...prev, [activeTrack.id]: false };
       });
     }
-  }, [pathname]);
+  }, [pathname, visibleTracks]);
 
   const toggleTrack = (id: string) => {
     setCollapsedTracks((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
-  const filteredTracks = HELP_ROLE_TRACKS.map((track) => {
-    if (!searchFilter.trim()) return track;
-    const clean = searchFilter.toLowerCase();
-    const matchingArticles = track.articles.filter(
-      (a) =>
-        a.title.toLowerCase().includes(clean) ||
-        a.guideCode.toLowerCase().includes(clean) ||
-        a.summary.toLowerCase().includes(clean)
-    );
-    return { ...track, articles: matchingArticles };
-  });
+  const filteredTracks = useMemo(
+    () =>
+      visibleTracks.map((track) => {
+        if (!searchFilter.trim()) return track;
+        const clean = searchFilter.toLowerCase();
+        const matchingArticles = track.articles.filter(
+          (a) =>
+            a.title.toLowerCase().includes(clean) ||
+            a.guideCode.toLowerCase().includes(clean) ||
+            a.summary.toLowerCase().includes(clean)
+        );
+        return { ...track, articles: matchingArticles };
+      }),
+    [visibleTracks, searchFilter]
+  );
 
   const renderTrackList = (onNavigate?: () => void) => (
     <div className="space-y-4 flex-1">
@@ -104,7 +117,7 @@ export function HelpSidebar({ currentGuideCode, currentRoleBadge }: HelpSidebarP
             >
               <div className="flex items-center gap-2 min-w-0">
                 <Icon className="h-4 w-4 text-ink-muted shrink-0" />
-                <span className="text-xs font-semibold text-ink truncate">{track.badge}</span>
+                <span className="text-xs font-semibold text-ink truncate">{track.label}</span>
               </div>
               <ChevronDown
                 className={`h-3.5 w-3.5 shrink-0 transition-transform duration-200 ${
@@ -218,49 +231,49 @@ export function HelpSidebar({ currentGuideCode, currentRoleBadge }: HelpSidebarP
               drawerVisible ? "translate-x-0" : "-translate-x-full"
             }`}
           >
-          <div className="flex items-center justify-between pb-3 border-b border-hairline shrink-0">
-            <Link
-              href="/help"
-              onClick={() => setMobileOpen(false)}
-              className="flex items-center gap-2 text-xs font-semibold text-ink hover:text-primary transition-colors"
-            >
-              <BookOpen className="h-4 w-4 text-primary shrink-0" />
-              <span>Help Center Home</span>
-            </Link>
-            <button
-              type="button"
-              onClick={() => setMobileOpen(false)}
-              className="p-1.5 rounded-md text-ink-muted hover:text-ink hover:bg-canvas-soft transition-colors cursor-pointer"
-              aria-label="Close chapters menu"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-
-          <div className="relative my-3 shrink-0">
-            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-ink-muted pointer-events-none" />
-            <input
-              type="text"
-              placeholder="Filter chapters..."
-              value={searchFilter}
-              onChange={(e) => setSearchFilter(e.target.value)}
-              className="w-full bg-canvas-soft border border-hairline rounded-xs pl-8 pr-7 py-1.5 text-xs text-ink placeholder:text-ink-faint focus:outline-none focus:border-primary"
-            />
-            {searchFilter && (
+            <div className="flex items-center justify-between pb-3 border-b border-hairline shrink-0">
+              <Link
+                href="/help"
+                onClick={() => setMobileOpen(false)}
+                className="flex items-center gap-2 text-xs font-semibold text-ink hover:text-primary transition-colors"
+              >
+                <BookOpen className="h-4 w-4 text-primary shrink-0" />
+                <span>Help Center Home</span>
+              </Link>
               <button
                 type="button"
-                onClick={() => setSearchFilter("")}
-                aria-label="Clear filter"
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-ink-muted hover:text-ink cursor-pointer"
+                onClick={() => setMobileOpen(false)}
+                className="p-1.5 rounded-md text-ink-muted hover:text-ink hover:bg-canvas-soft transition-colors cursor-pointer"
+                aria-label="Close chapters menu"
               >
-                <X className="h-3.5 w-3.5" />
+                <X className="h-4 w-4" />
               </button>
-            )}
-          </div>
+            </div>
 
-          <div className="flex-1 overflow-y-auto sleek-scrollbar pr-1">
-            {renderTrackList(() => setMobileOpen(false))}
-          </div>
+            <div className="relative my-3 shrink-0">
+              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-ink-muted pointer-events-none" />
+              <input
+                type="text"
+                placeholder="Filter chapters..."
+                value={searchFilter}
+                onChange={(e) => setSearchFilter(e.target.value)}
+                className="w-full bg-canvas-soft border border-hairline rounded-xs pl-8 pr-7 py-1.5 text-xs text-ink placeholder:text-ink-faint focus:outline-none focus:border-primary"
+              />
+              {searchFilter && (
+                <button
+                  type="button"
+                  onClick={() => setSearchFilter("")}
+                  aria-label="Clear filter"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-ink-muted hover:text-ink cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            <div className="flex-1 overflow-y-auto sleek-scrollbar pr-1">
+              {renderTrackList(() => setMobileOpen(false))}
+            </div>
           </aside>
         </div>
       )}
@@ -275,7 +288,7 @@ export function HelpSidebar({ currentGuideCode, currentRoleBadge }: HelpSidebarP
             <ChevronLeft className="h-3.5 w-3.5 text-ink-muted" />
             <span>Help Center</span>
           </Link>
-          <p className="text-xs text-ink-muted pl-5">User Manual & Guides</p>
+          <p className="text-xs text-ink-muted pl-5">User Manual &amp; Guides</p>
         </div>
 
         <div className="relative mb-4">

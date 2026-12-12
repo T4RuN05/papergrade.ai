@@ -242,7 +242,7 @@ def search_kb(
                   WHERE c.embedding IS NOT NULL
                     AND (
                       c.institute_id = :inst_id
-                      OR c.document_id = ANY(ARRAY(SELECT id FROM kb_documents WHERE doc_type = 'TEXTBOOK'))
+                      OR c.document_id = ANY(ARRAY(SELECT id FROM kb_documents WHERE doc_type IN ('TEXTBOOK', 'POLICY')))
                     )
                   ORDER BY (c.embedding::halfvec(768)) <=> CAST(:qvec AS halfvec(768))
                   LIMIT :cand_k
@@ -286,7 +286,7 @@ def search_kb(
     # SQLite fallback: pure-Python dot product over top-K candidates + identical reranker
     q = select(KbChunk, KbDocument).join(KbDocument, KbChunk.document_id == KbDocument.id)
     if institute_id:
-        q = q.where(or_(KbChunk.institute_id == institute_id, KbDocument.doc_type == "TEXTBOOK"))
+        q = q.where(or_(KbChunk.institute_id == institute_id, KbDocument.doc_type.in_(("TEXTBOOK", "POLICY"))))
     candidates_sq: List[Dict[str, Any]] = []
     for chunk, doc in db.execute(q).all():
         if not chunk.embedding:

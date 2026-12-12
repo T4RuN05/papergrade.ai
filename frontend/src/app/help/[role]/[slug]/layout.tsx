@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import React from "react";
-import { getArticleBySlug, HELP_ROLE_TRACKS, RoleId } from "@/lib/helpDocsData";
+import { getArticleBySlug, HELP_ROLE_TRACKS, normalizeHelpRoleParam } from "@/lib/helpDocsData";
 
 interface HelpArticleLayoutProps {
   children: React.ReactNode;
@@ -12,9 +12,9 @@ export async function generateMetadata({
 }: {
   params: { role: string; slug: string };
 }): Promise<Metadata> {
-  const role = params.role as RoleId;
-  const article = getArticleBySlug(role, params.slug);
-  const track = HELP_ROLE_TRACKS.find((t) => t.id === role);
+  const role = normalizeHelpRoleParam(params.role);
+  const article = role ? getArticleBySlug(role, params.slug) : undefined;
+  const track = role ? HELP_ROLE_TRACKS.find((t) => t.id === role) : undefined;
 
   if (!article || !track) {
     return {
@@ -33,14 +33,6 @@ export async function generateMetadata({
   };
 }
 
-export default function HelpArticleLayout({ children, params }: HelpArticleLayoutProps) {
-  const role = params.role as RoleId;
-  const article = getArticleBySlug(role, params.slug);
-  const track = HELP_ROLE_TRACKS.find((t) => t.id === role);
-
-  if (!article || !track) {
-    return <>{children}</>;
-  }
-
+export default function HelpArticleLayout({ children }: HelpArticleLayoutProps) {
   return <>{children}</>;
 }

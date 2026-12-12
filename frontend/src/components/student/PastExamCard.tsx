@@ -205,7 +205,7 @@ export const PastExamCard = React.memo(function PastExamCard({
                 title={
                   sub.is_document_purged
                     ? "PDF purged per retention policy; marks archived"
-                    : `${sub.days_remaining ?? 15} days until PDF archival`
+                    : `${sub.days_remaining ?? 360} days until PDF archival`
                 }
               >
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
@@ -426,7 +426,7 @@ export const PastExamCard = React.memo(function PastExamCard({
                     <button
                       type="button"
                       disabled
-                      title="Graded PDF was permanently purged after 15 days to preserve storage. Question marks remain archived."
+                      title="Graded PDF was removed after 360 days per cloud retention policy (link Google Drive in Settings for permanent archival). Question marks remain archived."
                       className="notion-btn-utility opacity-55 cursor-not-allowed text-ink-muted"
                     >
                       <Download className="h-3.5 w-3.5 text-ink-faint shrink-0" />
@@ -441,7 +441,7 @@ export const PastExamCard = React.memo(function PastExamCard({
                         toast.info("Opening evaluated answer sheet...", { title: "Graded Paper" })
                       }
                       className="notion-btn-utility"
-                      title={`Download before expiration (${sub.days_remaining ?? 15} days remaining)`}
+                      title={`Download before expiration (${sub.days_remaining ?? 360} days remaining)`}
                     >
                       <Download className="h-3.5 w-3.5 text-primary shrink-0" />
                       <span>Download PDF</span>

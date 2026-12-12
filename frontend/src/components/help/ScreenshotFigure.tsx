@@ -47,11 +47,11 @@ export function ScreenshotFigure({ src, caption, pins = [] }: ScreenshotFigurePr
               <Image
                 src={src}
                 alt={caption}
-                width={1200}
-                height={800}
+                width={780}
+                height={1688}
                 unoptimized={isGif}
-                sizes="(max-width: 768px) 100vw, 768px"
-                className="w-auto h-auto max-w-full max-h-64 sm:max-h-80 md:max-h-96 object-contain rounded-md border border-hairline bg-surface"
+                sizes="(max-width: 640px) 92vw, 360px"
+                className="w-auto h-auto max-w-full sm:max-w-[360px] max-h-[520px] sm:max-h-[580px] object-contain rounded-lg border border-hairline bg-surface shadow-sm"
                 onError={() => setImageError(true)}
               />
             </div>
@@ -116,7 +116,7 @@ export function ScreenshotFigure({ src, caption, pins = [] }: ScreenshotFigurePr
             >
               <X className="h-4 w-4" />
             </button>
-            <div className="relative w-full h-[70vh] sm:h-[75vh] bg-canvas-soft">
+            <div className="relative w-full h-[78vh] sm:h-[82vh] bg-canvas-soft">
               <Image
                 src={src}
                 alt={caption}

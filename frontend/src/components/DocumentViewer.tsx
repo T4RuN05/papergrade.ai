@@ -969,7 +969,7 @@ export function DocumentViewer({
                         </h3>
                         <p className="text-xs text-ink-muted max-w-sm mx-auto leading-relaxed">
                           {isDocumentPurged
-                            ? "Scanned answer sheet pages and crop previews for this paper have been purged in accordance with the 15-day storage retention policy. Question marks and evaluator rationales remain permanently archived."
+                            ? "Scanned answer sheet pages for this paper were removed per the 360-day cloud retention policy (link Google Drive in Settings to keep copies permanently). Question marks and evaluator rationales remain permanently archived."
                             : "Unable to render this page image. Please verify your connection or click retry below."}
                         </p>
                         {!isDocumentPurged && (

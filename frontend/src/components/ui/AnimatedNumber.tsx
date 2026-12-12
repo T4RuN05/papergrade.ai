@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import NumberFlow, {
   NumberFlowGroup,
   continuous,
+  usePrefersReducedMotion,
   type Format,
   type Trend,
 } from "@number-flow/react";
@@ -55,6 +56,7 @@ export function AnimatedNumber({
   className = "",
 }: AnimatedNumberProps) {
   const safeValue = Number.isFinite(value) ? value : 0;
+  const prefersReducedMotion = usePrefersReducedMotion();
   const [hasMounted, setHasMounted] = useState(false);
   const [displayValue, setDisplayValue] = useState<number>(() =>
     animateOnMount ? 0 : safeValue
@@ -66,13 +68,17 @@ export function AnimatedNumber({
 
   useEffect(() => {
     if (!hasMounted) return;
+    if (prefersReducedMotion || !animateOnMount) {
+      setDisplayValue(safeValue);
+      return;
+    }
     const id = window.requestAnimationFrame(() => {
       setDisplayValue(safeValue);
     });
     return () => window.cancelAnimationFrame(id);
-  }, [hasMounted, safeValue]);
+  }, [hasMounted, prefersReducedMotion, animateOnMount, safeValue]);
 
-  if (!hasMounted) {
+  if (!hasMounted || prefersReducedMotion || !animateOnMount) {
     let formatted: string;
     try {
       formatted = new Intl.NumberFormat(locales, format).format(safeValue);
@@ -89,20 +95,21 @@ export function AnimatedNumber({
   }
 
   return (
-    <NumberFlow
-      value={displayValue}
-      format={format}
-      locales={locales}
-      prefix={prefix}
-      suffix={suffix}
-      trend={trend}
-      plugins={useContinuous ? [continuous] : undefined}
-      transformTiming={NOTION_TRANSFORM_TIMING}
-      spinTiming={NOTION_SPIN_TIMING}
-      opacityTiming={NOTION_OPACITY_TIMING}
-      respectMotionPreference
-      className={className}
-    />
+    <span className={`inline-flex items-baseline tabular-nums ${className}`}>
+      {prefix ? <span>{prefix}</span> : null}
+      <NumberFlow
+        value={displayValue}
+        format={format}
+        locales={locales}
+        trend={trend}
+        plugins={useContinuous ? [continuous] : undefined}
+        transformTiming={NOTION_TRANSFORM_TIMING}
+        spinTiming={NOTION_SPIN_TIMING}
+        opacityTiming={NOTION_OPACITY_TIMING}
+        respectMotionPreference
+      />
+      {suffix ? <span className="ml-[0.06em]">{suffix}</span> : null}
+    </span>
   );
 }
 

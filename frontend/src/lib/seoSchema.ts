@@ -11,7 +11,7 @@ export const PUBLIC_FAQ_ENTRIES: FaqEntry[] = [
   {
     question: "What is PaperGrade AI?",
     answer:
-      "PaperGrade AI is a handwritten answer sheet evaluation and academic workflow platform built for coaching institutes and schools. Students write subjective tests on paper and submit scanned scripts, while AI evaluates answers strictly against teacher-locked rubrics with bounding-box citations for fast faculty verification.",
+      "PaperGrade AI is a handwritten answer sheet evaluation, academic analytics, and parent communication platform built for coaching institutes and schools. Students write subjective tests on paper and submit live camera scans, while AI evaluates answers strictly against teacher-locked rubrics with bounding-box citations for fast faculty verification.",
   },
   {
     question: "How does AI grade handwritten subjective exams accurately?",
@@ -21,22 +21,37 @@ export const PUBLIC_FAQ_ENTRIES: FaqEntry[] = [
   {
     question: "Do teachers keep final authority over scores and appeals?",
     answer:
-      "Yes. Evaluated papers remain unpublished until faculty reviews flagged items, adjusts bounding boxes or criterion scores if needed, and clicks Publish Results. After publication, students can request question-level revaluation directly with cropped handwriting and audit trails.",
+      "Yes. Evaluated papers remain unpublished until faculty reviews flagged items, adjusts bounding boxes or criterion scores if needed, and clicks Publish Results. After publication, students can request question-level revaluation within 7 days directly with cropped handwriting and audit trails.",
   },
   {
-    question: "Which subjects and exam formats does PaperGrade AI support?",
+    question: "How do students submit answer sheets during live exams?",
     answer:
-      "PaperGrade AI handles multi-page handwritten descriptive papers across Physics, Chemistry, Mathematics, Biology, and general board or competitive subjective exams—including equations, derivations, labeled diagrams, and optional best-of-N question sections.",
+      "Students sign in to the PaperGrade Student Portal on their phone or mobile browser and use the built-in live camera scanner during the timed submission window (plus grace period). Pre-saved gallery photos and device PDF uploads are disabled for live student submissions to uphold exam integrity, and automated checks flag suspected duplicate sheets for faculty review.",
   },
   {
-    question: "How do students submit answer sheets and view graded papers?",
+    question: "How long are graded papers retained, and is Google Drive required?",
     answer:
-      "Students sign in to the PaperGrade Student Portal on their phone or browser, capture or upload their answer pages as a PDF during a timed submission window, and later inspect published annotated scripts, question breakdowns, class rankings, and subject trajectories.",
+      "PaperGrade AI retains submitted answer sheets and graded PDFs in encrypted cloud storage for 360 days after result publication, while keeping final marks, rubric scores, and topic analytics permanently in the academic ledger. Connecting a personal Google Drive (My Drive/PaperGrade AI) is completely optional and only needed if you want permanent personal copies beyond 360 days.",
+  },
+  {
+    question: "How does the Parent Portal protect student and peer privacy?",
+    answer:
+      "Parents receive a strictly read-only Guardian login linked by the Branch Manager to their verified child(ren) with sibling switching. Parents can view published papers, missed tests, revaluation status, and analytics—while anonymized class benchmark comparisons appear only when at least 10 students (n >= 10) have been evaluated in that exam, and individual peer scores are never disclosed.",
+  },
+  {
+    question: "What are Topic Intelligence, Needs Attention, and Solid Mastery insights?",
+    answer:
+      "PaperGrade maps exam questions to textbook chapters and subtopics so students, parents, and faculty can inspect lost-marks breakdowns, jump straight from an insight to the exact graded PDF page via 'View Paper', and distinguish topics needing revision from areas of solid mastery.",
+  },
+  {
+    question: "What is Mark AI, and what are its usage limits and rules?",
+    answer:
+      "Mark AI is a role-scoped academic assistant supporting English, Hinglish, and Minglish queries (plus voice input and clickable paper links). Fair-use limits apply per role: Students get 20 messages/chat and 40/24h (45-day history); Parents get 25/chat and 50/24h (45-day history); Branch Managers and Institute Directors get 40/chat and 100/24h (14-day history), with up to 10 saved chats and 1,500 characters per message. Mark locks automatically for students during active exam windows, never discloses peer marks or unpublished answer keys, includes a Report button on every answer, and should always be verified against your official graded sheet.",
   },
   {
     question: "Can PaperGrade AI manage multiple coaching branches and batches?",
     answer:
-      "Yes. PaperGrade supports multi-institute and multi-branch isolation with Role-Based Access for Institute Directors, Branch Managers, and Students, batch roster CSV imports, ranked standings exports, and optional personal Google Drive backup for graded student PDFs.",
+      "Yes. PaperGrade supports multi-institute and multi-branch isolation with Role-Based Access for Institute Directors, Branch Managers, Parents, and Students, unified Excel student and guardian roster imports, real-time or overnight batch evaluation modes, cross-branch topic matrices, and CSV and JPEG standings exports.",
   },
 ];
 

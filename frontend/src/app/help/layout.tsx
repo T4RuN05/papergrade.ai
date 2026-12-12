@@ -5,7 +5,7 @@ import { HelpScrollToTopButton } from "@/components/help/HelpScrollToTopButton";
 export const metadata: Metadata = {
   title: "User Manual & Help Center",
   description:
-    "Step-by-step documentation for students, coaching faculty, branch managers, and institute directors using PaperGrade AI for handwritten exam uploads, rubrics, grading, and revaluations.",
+    "Step-by-step documentation for students, parents, branch managers, and institute directors using PaperGrade AI for live camera exam uploads, results, academic analytics, and Mark AI.",
   robots: {
     index: false,
     follow: false,

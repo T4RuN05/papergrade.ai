@@ -693,3 +693,24 @@ def test_cohort_topic_snapshot_and_ram_cache_invalidation(sqlite_factory):
         finally:
             event.remove(db.bind, "before_cursor_execute", _track)
 
+
+def test_query_needs_kb_triggers_on_policy_and_camera_rules_even_with_upload_words():
+    """Policy/eligibility questions containing 'upload' or 'exam' must still trigger KB lookup."""
+    from backend.app.chat.orchestrator import _query_needs_kb
+
+    for policy_q in (
+        "Can students upload PDF or gallery files during a live exam or is only camera scan allowed?",
+        "Are gallery uploads allowed during an exam?",
+        "How long are uploaded papers retained?",
+        "What is the anti-cheat duplicate sheet policy?",
+        "What is Mark's daily turn limit for students and parents?",
+    ):
+        assert _query_needs_kb(policy_q) is True, f"Expected KB lookup for policy query: {policy_q}"
+
+    for live_db_q in (
+        "How many students submitted?",
+        "kitne students ne upload kiya?",
+        "Check my submission status",
+    ):
+        assert _query_needs_kb(live_db_q) is False, f"Expected pure DB lookup for: {live_db_q}"
+

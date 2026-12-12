@@ -132,9 +132,6 @@ export function RouteGuard({ children }: RouteGuardProps) {
       if (isSettingsRoute) {
         return `/auth/login?redirect=${encodeURIComponent(fullCurrentPath)}`;
       }
-      if (isHelpRoute) {
-        return `/auth/login?redirect=${encodeURIComponent(fullCurrentPath)}`;
-      }
       return null;
     }
 
@@ -187,7 +184,7 @@ export function RouteGuard({ children }: RouteGuardProps) {
         pathname +
         (typeof window !== "undefined" ? window.location.search + window.location.hash : "");
 
-      if (!liveToken && (isAdminRoute || isStudentRoute || isParentRoute || isSettingsRoute || isHelpRoute)) {
+      if (!liveToken && (isAdminRoute || isStudentRoute || isParentRoute || isSettingsRoute)) {
         window.location.replace(
           isParentRoute
             ? "/parent/login"
@@ -210,7 +207,7 @@ export function RouteGuard({ children }: RouteGuardProps) {
         return;
       }
 
-      if (liveRole === "PARENT" && (isSettingsRoute || isHelpRoute)) {
+      if (liveRole === "PARENT" && isSettingsRoute) {
         window.location.replace("/parent/settings");
         return;
       }

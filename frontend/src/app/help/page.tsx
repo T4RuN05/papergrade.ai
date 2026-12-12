@@ -4,48 +4,71 @@ import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   GraduationCap,
+  UserCheck,
   Users,
   Building2,
   Search,
   ArrowRight,
   Clock,
   Camera,
-  KeyRound,
-  FileSpreadsheet,
-  HardDrive,
+  Sparkles,
+  BarChart3,
   ShieldCheck,
+  FileSpreadsheet,
   X,
   BookOpen,
   ChevronRight,
 } from "lucide-react";
-import { HELP_ROLE_TRACKS, RoleId, searchHelpDocs } from "@/lib/helpDocsData";
+import {
+  getPermittedHelpRoles,
+  getVisibleHelpTracks,
+  normalizeHelpRoleParam,
+  RoleId,
+  searchHelpDocs,
+} from "@/lib/helpDocsData";
+import { useHelpViewerRole } from "@/components/help/useHelpViewerRole";
+import { Skeleton } from "@/components/ui";
 
 const trackIcons = {
   GraduationCap,
+  UserCheck,
   Users,
   Building2,
 };
 
 type RoleFilter = "all" | RoleId;
 
-const ROLE_TABS: Array<{ id: RoleFilter; label: string }> = [
-  { id: "all", label: "All Guides" },
-  { id: "student", label: "Student Guide" },
-  { id: "faculty", label: "Faculty Guide" },
-  { id: "director", label: "Admin Guide" },
-];
-
 export default function HelpHubPage() {
+  const { ready, userRole } = useHelpViewerRole();
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedRole, setSelectedRole] = useState<RoleFilter>("all");
 
+  const permittedRoles = useMemo(
+    () => (ready ? getPermittedHelpRoles(userRole) : []),
+    [ready, userRole]
+  );
+
+  const visibleTracks = useMemo(
+    () => (ready ? getVisibleHelpTracks(userRole) : []),
+    [ready, userRole]
+  );
+
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    const roleParam = new URLSearchParams(window.location.search).get("role");
-    if (roleParam === "student" || roleParam === "faculty" || roleParam === "director") {
-      setSelectedRole(roleParam);
+    if (!ready || typeof window === "undefined") return;
+    const rawParam = new URLSearchParams(window.location.search).get("role");
+    const normalized = normalizeHelpRoleParam(rawParam);
+    if (normalized && permittedRoles.includes(normalized)) {
+      setSelectedRole(normalized);
+      if (rawParam !== normalized) {
+        window.history.replaceState(null, "", `/help?role=${normalized}`);
+      }
+    } else {
+      setSelectedRole("all");
+      if (rawParam) {
+        window.history.replaceState(null, "", "/help");
+      }
     }
-  }, []);
+  }, [ready, permittedRoles]);
 
   const handleRoleChange = (role: RoleFilter) => {
     setSelectedRole(role);
@@ -56,65 +79,83 @@ export default function HelpHubPage() {
   };
 
   const totalChapters = useMemo(
-    () => HELP_ROLE_TRACKS.reduce((sum, track) => sum + track.articles.length, 0),
-    []
+    () => visibleTracks.reduce((sum, track) => sum + track.articles.length, 0),
+    [visibleTracks]
   );
 
+  const roleTabs = useMemo(() => {
+    if (visibleTracks.length <= 1) {
+      return visibleTracks.map((t) => ({ id: t.id as RoleFilter, label: t.label }));
+    }
+    return [
+      { id: "all" as RoleFilter, label: "All Guides" },
+      ...visibleTracks.map((t) => ({ id: t.id as RoleFilter, label: t.label })),
+    ];
+  }, [visibleTracks]);
+
   const searchResults = useMemo(() => {
-    if (!searchQuery.trim()) return [];
-    const results = searchHelpDocs(searchQuery);
+    if (!ready || !searchQuery.trim()) return [];
+    const results = searchHelpDocs(searchQuery, userRole);
     if (selectedRole === "all") return results;
     return results.filter((article) => article.role === selectedRole);
-  }, [searchQuery, selectedRole]);
+  }, [ready, searchQuery, selectedRole, userRole]);
 
   const popularShortcuts = useMemo(
     () => [
       {
-        title: "Scanning Answer Sheets & Replacing Pages",
+        title: "Taking Live Exams with Camera Scan",
         role: "student" as RoleId,
         slug: "taking-exams-and-scanning",
         guideCode: "S-02",
-        roleLabel: "Student",
+        roleLabel: "Student Guide",
         icon: Camera,
       },
       {
-        title: "Resetting a Forgotten Password",
+        title: "Analytics, Topics to Revise & Solid Mastery",
         role: "student" as RoleId,
-        slug: "student-password-recovery",
-        guideCode: "S-05",
-        roleLabel: "Student",
-        icon: KeyRound,
+        slug: "student-analytics-and-topics",
+        guideCode: "S-04",
+        roleLabel: "Student Guide",
+        icon: BarChart3,
       },
       {
-        title: "Account Settings & Google Drive Backup",
+        title: "Mark AI Study Mentor: Guide & Terms",
         role: "student" as RoleId,
-        slug: "account-settings-and-drive-backup",
-        guideCode: "S-06",
-        roleLabel: "Student",
-        icon: HardDrive,
+        slug: "mark-ai-study-mentor",
+        guideCode: "S-08",
+        roleLabel: "Student Guide",
+        icon: Sparkles,
       },
       {
-        title: "Opening Live Submission Windows & Extensions",
+        title: "Parent Analytics & Topics Needing Attention",
+        role: "parent" as RoleId,
+        slug: "parent-analytics-and-topics",
+        guideCode: "P-03",
+        roleLabel: "Parent Guide",
+        icon: UserCheck,
+      },
+      {
+        title: "Live Windows, Grace Periods & Integrity Alerts",
         role: "faculty" as RoleId,
         slug: "submission-windows-and-extensions",
-        guideCode: "F-04",
-        roleLabel: "Faculty",
+        guideCode: "B-04",
+        roleLabel: "Branch Manager Guide",
         icon: Clock,
       },
       {
-        title: "Ranked Standings, Marks Matrix & Exports",
+        title: "Ranked Standings, Exports & Publishing",
         role: "faculty" as RoleId,
         slug: "publishing-and-marks-matrix",
-        guideCode: "F-06",
-        roleLabel: "Faculty",
+        guideCode: "B-06",
+        roleLabel: "Branch Manager Guide",
         icon: FileSpreadsheet,
       },
       {
-        title: "Batch Evaluation & Publishing Results",
+        title: "Executive Analytics & Cross-Branch Matrix",
         role: "director" as RoleId,
-        slug: "platform-governance-and-operations",
-        guideCode: "D-04",
-        roleLabel: "Admin",
+        slug: "executive-analytics-and-topic-matrix",
+        guideCode: "D-02",
+        roleLabel: "Institute Director Guide",
         icon: ShieldCheck,
       },
     ],
@@ -122,22 +163,46 @@ export default function HelpHubPage() {
   );
 
   const visibleShortcuts = useMemo(() => {
-    if (selectedRole === "all") return popularShortcuts;
-    return popularShortcuts.filter((s) => s.role === selectedRole);
-  }, [popularShortcuts, selectedRole]);
+    const scoped = popularShortcuts.filter((s) => permittedRoles.includes(s.role));
+    if (selectedRole === "all") return scoped.slice(0, 6);
+    return scoped.filter((s) => s.role === selectedRole);
+  }, [popularShortcuts, permittedRoles, selectedRole]);
 
   const activeTrack = useMemo(() => {
+    if (visibleTracks.length === 1) return visibleTracks[0];
     if (selectedRole === "all") return null;
-    return HELP_ROLE_TRACKS.find((t) => t.id === selectedRole) || null;
-  }, [selectedRole]);
+    return visibleTracks.find((t) => t.id === selectedRole) || null;
+  }, [visibleTracks, selectedRole]);
 
   const trackMetaById = useMemo(() => {
     const map: Record<string, string> = {};
-    for (const t of HELP_ROLE_TRACKS) {
-      map[t.id] = t.badge;
+    for (const t of visibleTracks) {
+      map[t.id] = t.label;
     }
     return map;
-  }, []);
+  }, [visibleTracks]);
+
+  const trackGridClass =
+    visibleTracks.length === 3
+      ? "grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch"
+      : "grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch";
+
+  if (!ready) {
+    return (
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 space-y-8 pb-16">
+        <div className="pb-6 border-b border-hairline space-y-4">
+          <Skeleton className="h-4 w-36 rounded" />
+          <Skeleton className="h-9 w-72 rounded" />
+          <Skeleton className="h-4 w-96 max-w-full rounded" />
+          <Skeleton className="h-10 w-full max-w-xl rounded-md" />
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <Skeleton className="h-72 rounded-lg" />
+          <Skeleton className="h-72 rounded-lg" />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 space-y-8 sm:space-y-10 pb-16">
@@ -153,7 +218,7 @@ export default function HelpHubPage() {
             PaperGrade AI Help Center
           </h1>
           <p className="text-sm text-ink-muted max-w-2xl leading-relaxed">
-            Clear, step-by-step guides for students, teachers, branch managers, and institute administrators.
+            Clear, step-by-step guides for students, parents, branch managers, and institute directors.
           </p>
         </div>
 
@@ -163,7 +228,7 @@ export default function HelpHubPage() {
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-ink-muted pointer-events-none" />
             <input
               type="text"
-              placeholder="Search guides by topic, keyword, or code (e.g. camera, rubric, S-02)..."
+              placeholder="Search guides by topic, keyword, or code (e.g. camera, 360, Mark, S-02)..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="w-full bg-surface border border-hairline rounded-md pl-9 pr-9 py-2.5 text-sm text-ink placeholder:text-ink-faint focus:outline-none focus:border-primary transition-colors"
@@ -180,44 +245,46 @@ export default function HelpHubPage() {
             )}
           </div>
 
-          {/* Role Switcher Tabs (uniform 2x2 on mobile, inline tray on sm+) */}
-          <div
-            role="tablist"
-            aria-label="Filter manuals by role"
-            className="grid grid-cols-2 sm:inline-flex gap-1.5 p-1 rounded-lg bg-surface border border-hairline w-full sm:w-auto"
-          >
-            {ROLE_TABS.map((tab) => {
-              const isSelected = selectedRole === tab.id;
-              const count =
-                tab.id === "all"
-                  ? totalChapters
-                  : HELP_ROLE_TRACKS.find((t) => t.id === tab.id)?.articles.length ?? 0;
+          {/* Role Switcher Tabs (only shown when more than 1 role track is accessible) */}
+          {roleTabs.length > 1 && (
+            <div
+              role="tablist"
+              aria-label="Filter manuals by role"
+              className="grid grid-cols-2 sm:inline-flex gap-1.5 p-1 rounded-lg bg-surface border border-hairline w-full sm:w-auto"
+            >
+              {roleTabs.map((tab) => {
+                const isSelected = selectedRole === tab.id;
+                const count =
+                  tab.id === "all"
+                    ? totalChapters
+                    : visibleTracks.find((t) => t.id === tab.id)?.articles.length ?? 0;
 
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={isSelected}
-                  onClick={() => handleRoleChange(tab.id)}
-                  className={`inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                    isSelected
-                      ? "bg-primary text-on-primary"
-                      : "text-ink-secondary hover:text-ink hover:bg-canvas-soft"
-                  }`}
-                >
-                  <span>{tab.label}</span>
-                  <span
-                    className={`text-[11px] tabular-nums ${
-                      isSelected ? "text-white/80" : "text-ink-faint"
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    onClick={() => handleRoleChange(tab.id)}
+                    className={`inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                      isSelected
+                        ? "bg-primary text-on-primary"
+                        : "text-ink-secondary hover:text-ink hover:bg-canvas-soft"
                     }`}
                   >
-                    {count}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+                    <span>{tab.label}</span>
+                    <span
+                      className={`text-[11px] tabular-nums ${
+                        isSelected ? "text-white/80" : "text-ink-faint"
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       </header>
 
@@ -320,7 +387,7 @@ export default function HelpHubPage() {
                           <p className="text-[11px] text-ink-muted mt-0.5 flex items-center gap-1.5">
                             <span className="font-mono">{item.guideCode}</span>
                             <span className="text-ink-faint">·</span>
-                            <span>{item.roleLabel}</span>
+                            <span className="truncate">{item.roleLabel}</span>
                           </p>
                         </div>
                       </div>
@@ -332,7 +399,7 @@ export default function HelpHubPage() {
             </section>
           )}
 
-          {/* All Roles Symmetrical 3-Column Grid OR Focused Role Chapter Grid */}
+          {/* Focused Single-Role Chapter Grid OR Multi-Track Symmetrical Grid */}
           {activeTrack ? (
             <section className="space-y-4">
               {(() => {
@@ -413,12 +480,12 @@ export default function HelpHubPage() {
                   Manuals by role
                 </h2>
                 <span className="text-xs text-ink-muted tabular-nums">
-                  3 guides · {totalChapters} chapters
+                  {visibleTracks.length} {visibleTracks.length === 1 ? "guide" : "guides"} · {totalChapters} chapters
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch">
-                {HELP_ROLE_TRACKS.map((track) => {
+              <div className={trackGridClass}>
+                {visibleTracks.map((track) => {
                   const Icon = trackIcons[track.iconName];
                   return (
                     <div
@@ -467,7 +534,7 @@ export default function HelpHubPage() {
                         href={`/help/${track.id}/${track.articles[0].slug}`}
                         className="notion-btn-utility w-full justify-between px-3 py-2 text-xs font-medium"
                       >
-                        <span>Open {track.badge} Guide</span>
+                        <span>Open {track.label}</span>
                         <ArrowRight className="h-3.5 w-3.5 text-ink-muted" />
                       </Link>
                     </div>

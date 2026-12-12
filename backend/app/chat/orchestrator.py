@@ -48,7 +48,13 @@ _EMBED_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="mark-embed")
 
 _KB_INTENT_RE = re.compile(
     r"\b(?:"
-    r"how\s+(?:to|do\s+i|can\s+i|does|should)"
+    r"how\s+(?:to|do\s+i|can\s+i|does|should|long)"
+    r"|can\s+(?:i|we|students?|parents?|teachers?|staff|branch\s+managers?|directors?)"
+    r"|(?:is|are)\s+.*?\b(?:allowed|permitted|enabled|disabled|required|optional|mandatory|locked|paused|retained|kept|stored|purged|deleted)"
+    r"|allow(?:ed|s)?|permit(?:ted)?|disabl(?:e|ed)|enabl(?:e|ed)|optional|mandatory|required"
+    r"|camera|scan(?:ning)?|gallery|anti[-\s]?cheat|cheat(?:ing)?|duplicate|grace\s+period|exam\s+window|lockout"
+    r"|retention|retain(?:ed)?|purg(?:e|ed)|kitne\s+din|limit|limits|quota|turns?|tele[-\s]?manas|14416|benchmark|anonymized|parent\s+portal|guardian|terms|privacy"
+    r"|kar\s+sakt[ae]|ho\s+sakt[ae]|zaroori|compulsory"
     r"|kaise|kaisa|steps|guide|manual|policy|policies|rule|rules"
     r"|drive|pwa|install|login|claim\s+(?:account|id)|reset\s+password|reval(?:uation)?\s+process"
     r"|setup|set\s+up|delete|create|error|issue"
