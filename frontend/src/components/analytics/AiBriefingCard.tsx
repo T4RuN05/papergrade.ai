@@ -21,7 +21,7 @@ export const AiBriefingCard = React.memo(function AiBriefingCard({
   loading = false,
 }: AiBriefingCardProps) {
   const [expanded, setExpanded] = useState(false);
-  const innerRef = useRef<HTMLUListElement | null>(null);
+  const innerRef = useRef<HTMLDivElement | null>(null);
   const [contentHeight, setContentHeight] = useState<number>(COLLAPSED_HEIGHT_PX);
 
   const bullets = useMemo(() => overview?.bullets || [], [overview?.bullets]);
@@ -119,22 +119,21 @@ export const AiBriefingCard = React.memo(function AiBriefingCard({
           className="overflow-hidden transition-[height] duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[height]"
           style={{ height: expanded ? `${contentHeight}px` : `${COLLAPSED_HEIGHT_PX}px` }}
         >
-          <ul
-            ref={innerRef}
-            className="text-xs text-ink-secondary space-y-1.5 list-disc pl-4 border-t border-hairline mt-2.5 pt-2.5 pb-4"
-          >
-            {bullets.map((b, i) => (
-              <li
-                key={i}
-                style={{
-                  animation: "markBriefingFadeIn 0.28s cubic-bezier(0.16, 1, 0.3, 1) both",
-                  animationDelay: `${Math.min(i * 0.05, 0.2)}s`,
-                }}
-              >
-                {b}
-              </li>
-            ))}
-          </ul>
+          <div ref={innerRef} className="pt-2.5 pb-4">
+            <ul className="text-xs text-ink-secondary space-y-1.5 list-disc pl-4 border-t border-hairline pt-2.5">
+              {bullets.map((b, i) => (
+                <li
+                  key={i}
+                  style={{
+                    animation: "markBriefingFadeIn 0.28s cubic-bezier(0.16, 1, 0.3, 1) both",
+                    animationDelay: `${Math.min(i * 0.05, 0.2)}s`,
+                  }}
+                >
+                  {b}
+                </li>
+              ))}
+            </ul>
+          </div>
         </div>
       )}
 

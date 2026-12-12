@@ -175,24 +175,27 @@ function ChatSourcesStrip({
 const ChatMessageBubble = React.memo(function ChatMessageBubble({
   msg,
   isStreaming,
+  animateWelcome = false,
   onNavigate,
   onReport,
 }: {
   msg: ChatMsg;
   isStreaming: boolean;
+  animateWelcome?: boolean;
   onNavigate: (href: string) => void;
   onReport?: (msg: ChatMsg) => void;
 }) {
+  const bubbleAnim =
+    msg.id === "welcome" && !animateWelcome
+      ? undefined
+      : msg.sender === "USER"
+        ? "chatBubbleRise 0.36s cubic-bezier(0.22, 1, 0.36, 1)"
+        : "geminiWordIn 0.28s cubic-bezier(0.16, 1, 0.3, 1)";
   return (
     <div
       data-user-turn={msg.sender === "USER" ? "true" : undefined}
       className={`flex ${msg.sender === "USER" ? "justify-end origin-bottom-right" : "justify-start"}`}
-      style={{
-        animation:
-          msg.sender === "USER"
-            ? "chatBubbleRise 0.36s cubic-bezier(0.22, 1, 0.36, 1)"
-            : "geminiWordIn 0.28s cubic-bezier(0.16, 1, 0.3, 1)",
-      }}
+      style={bubbleAnim ? { animation: bubbleAnim } : undefined}
     >
       <div
         className={`flex min-w-0 flex-col gap-1 ${
@@ -208,7 +211,7 @@ const ChatMessageBubble = React.memo(function ChatMessageBubble({
             }`}
           >
             {msg.sender === "ASSISTANT" ? (
-              isStreaming || msg.id === "welcome" ? (
+              isStreaming || Boolean(animateWelcome) ? (
                 <StreamingWords text={msg.text} />
               ) : (
                 <RichMarkdown text={msg.text} onNavigate={onNavigate} />
@@ -948,6 +951,7 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
                           key={m.id}
                           msg={m}
                           isStreaming={m.id === streamingMsgId}
+                          animateWelcome={m.id === "welcome" && messages.length === 1}
                           onNavigate={handleNavigate}
                           onReport={canReportAnswer ? handleReportMessage : undefined}
                         />
