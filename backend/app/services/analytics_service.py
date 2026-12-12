@@ -49,6 +49,47 @@ _COHORT_TOPIC_CACHE = BoundedTTLCache(maxsize=256, ttl=600.0)
 _STUDENT_TOPIC_CACHE = BoundedTTLCache(maxsize=512, ttl=600.0)
 
 
+# Column lists for the analytics read paths. Reading whole ORM rows pulled
+# extracted_text, evidence and other large text the maths never uses, and every
+# extra column is paid for as database egress.
+_ANSWER_STATS_COLS = (
+    Answer.id,
+    Answer.submission_id,
+    Answer.question_id,
+    Answer.max_marks,
+    Answer.awarded_marks,
+    Answer.is_missing,
+    Answer.needs_review,
+)
+_CRITERION_STATS_COLS = (
+    CriterionScore.criterion_id,
+    CriterionScore.description,
+    CriterionScore.max_marks,
+    CriterionScore.awarded_marks,
+)
+_ANSWER_PAGE_COLS = (
+    Answer.id,
+    Answer.submission_id,
+    Answer.question_id,
+    Answer.max_marks,
+    Answer.awarded_marks,
+    Answer.is_missing,
+    Answer.is_extra_attempt,
+    Answer.page_number,
+)
+_ANSWER_TOPIC_COLS = _ANSWER_PAGE_COLS + (
+    Answer.subquestion_id,
+    Answer.grading_rationale,
+)
+_CRITERION_PAGE_COLS = (
+    CriterionScore.answer_id,
+    CriterionScore.criterion_id,
+    CriterionScore.description,
+    CriterionScore.max_marks,
+    CriterionScore.awarded_marks,
+)
+
+
 def invalidate_analytics_ram_caches(exam_id: Optional[str] = None) -> None:
     """Drop in-memory topic rollups after exam publish, topic tagging, override, or roster edit."""
     _COHORT_TOPIC_CACHE.clear()
@@ -146,13 +187,15 @@ def _compute_stats_from_submissions(
 
     sub_ids = [s.id for s in submissions]
     answers = (
-        db.scalars(select(Answer).where(Answer.submission_id.in_(sub_ids))).all()
+        db.execute(select(*_ANSWER_STATS_COLS).where(Answer.submission_id.in_(sub_ids))).all()
         if sub_ids
         else []
     )
     ans_ids = [a.id for a in answers]
     criteria = (
-        db.scalars(select(CriterionScore).where(CriterionScore.answer_id.in_(ans_ids))).all()
+        db.execute(
+            select(*_CRITERION_STATS_COLS).where(CriterionScore.answer_id.in_(ans_ids))
+        ).all()
         if ans_ids
         else []
     )
@@ -570,13 +613,15 @@ def get_student_analytics(db: Session, student_id: str) -> Dict[str, Any]:
 
     pub_sub_ids = [s.id for s in published_subs]
     answers = (
-        db.scalars(select(Answer).where(Answer.submission_id.in_(pub_sub_ids))).all()
+        db.execute(select(*_ANSWER_PAGE_COLS).where(Answer.submission_id.in_(pub_sub_ids))).all()
         if pub_sub_ids
         else []
     )
     ans_ids = [a.id for a in answers]
     criteria = (
-        db.scalars(select(CriterionScore).where(CriterionScore.answer_id.in_(ans_ids))).all()
+        db.execute(
+            select(*_CRITERION_PAGE_COLS).where(CriterionScore.answer_id.in_(ans_ids))
+        ).all()
         if ans_ids
         else []
     )
@@ -759,8 +804,8 @@ def get_student_autopsy_items(
         return {"bucket": bucket, "items": [], "total_lost_marks": 0.0}
 
     sub_by_id = {s.id: s for s in pub_subs}
-    answers = db.scalars(
-        select(Answer).where(Answer.submission_id.in_(list(sub_by_id.keys())))
+    answers = db.execute(
+        select(*_ANSWER_PAGE_COLS).where(Answer.submission_id.in_(list(sub_by_id.keys())))
     ).all()
     non_extra = [a for a in answers if int(getattr(a, "is_extra_attempt", 0) or 0) == 0]
     items: List[Dict[str, Any]] = []
@@ -789,8 +834,10 @@ def get_student_autopsy_items(
     else:
         ans_by_id = {a.id: a for a in non_extra if int(a.is_missing or 0) == 0}
         if ans_by_id:
-            criteria = db.scalars(
-                select(CriterionScore).where(CriterionScore.answer_id.in_(list(ans_by_id.keys())))
+            criteria = db.execute(
+                select(*_CRITERION_PAGE_COLS).where(
+                    CriterionScore.answer_id.in_(list(ans_by_id.keys()))
+                )
             ).all()
             for c in criteria:
                 lost = max(0.0, float(c.max_marks or 0.0) - float(c.awarded_marks or 0.0))
@@ -1706,7 +1753,9 @@ def get_student_topic_revision(
     topic_maps = _load_topic_maps_for_exams(db, f_exam_ids)
 
     answers = [
-        a for a in db.scalars(select(Answer).where(Answer.submission_id.in_(list(sub_by_id.keys())))).all()
+        a for a in db.execute(
+            select(*_ANSWER_TOPIC_COLS).where(Answer.submission_id.in_(list(sub_by_id.keys())))
+        ).all()
         if int(getattr(a, "is_extra_attempt", 0) or 0) == 0
     ]
     crit_by_ans = _load_criteria_by_answer(db, [a.id for a in answers])

@@ -413,6 +413,10 @@ def _stats_payload_for_n(n):
             self.calls += 1
             return FakeRows(answers if self.calls == 1 else [])
 
+        def execute(self, _stmt):
+            self.calls += 1
+            return FakeRows(answers if self.calls == 1 else [])
+
     return analytics_service._compute_stats_from_submissions(FakeDB(), exam, submissions, n)
 
 
