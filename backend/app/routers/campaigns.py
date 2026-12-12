@@ -49,6 +49,7 @@ CATEGORIES = {
     "ONBOARDING",
     "ANNOUNCEMENT",
 }
+SURFACES = {"STANDARD", "BANNER", "BOTH"}
 EDITABLE_STATUSES = {"DRAFT"}
 CANCELLABLE_STATUSES = {"DRAFT", "SCHEDULED", "PAUSED", "SENDING"}
 
@@ -62,6 +63,9 @@ class CampaignPayload(BaseModel):
     link_url: Optional[str] = Field(None, max_length=500)
     audience: Dict[str, Any] = Field(default_factory=dict)
     schedule_at: Optional[str] = None
+    surface: str = Field("STANDARD", max_length=20)
+    banner_priority: int = Field(40, ge=0, le=100)
+    banner_ends_at: Optional[str] = None
 
 
 class CampaignUpdatePayload(BaseModel):
@@ -73,6 +77,9 @@ class CampaignUpdatePayload(BaseModel):
     link_url: Optional[str] = Field(None, max_length=500)
     audience: Optional[Dict[str, Any]] = None
     schedule_at: Optional[str] = None
+    surface: Optional[str] = Field(None, max_length=20)
+    banner_priority: Optional[int] = Field(None, ge=0, le=100)
+    banner_ends_at: Optional[str] = None
 
 
 class AudiencePreviewPayload(BaseModel):
@@ -91,6 +98,9 @@ def _campaign_dict(c: NotificationCampaign) -> Dict[str, Any]:
         "name": c.name,
         "category": c.category,
         "tier": c.tier,
+        "surface": getattr(c, "surface", None) or "STANDARD",
+        "banner_priority": getattr(c, "banner_priority", None) or 40,
+        "banner_ends_at": getattr(c, "banner_ends_at", None),
         "status": c.status,
         "title": c.title,
         "body": c.body,
@@ -175,6 +185,9 @@ def create_campaign(
 ):
     if payload.category not in CATEGORIES:
         raise HTTPException(status_code=400, detail="Unknown campaign category.")
+    surface = (payload.surface or "STANDARD").upper()
+    if surface not in SURFACES:
+        raise HTTPException(status_code=400, detail="Unknown campaign surface.")
 
     now = get_iso_now()
     campaign = NotificationCampaign(
@@ -184,7 +197,10 @@ def create_campaign(
         name=payload.name.strip(),
         category=payload.category,
         tier="BROADCAST",
-        channels_json=json.dumps(["inapp", "push"]),
+        channels_json=json.dumps(["banner"] if surface == "BANNER" else ["inapp", "push"]),
+        surface=surface,
+        banner_priority=payload.banner_priority,
+        banner_ends_at=(payload.banner_ends_at or "").strip() or None,
         title=payload.title.strip(),
         body=payload.body.strip(),
         image_url=(payload.image_url or "").strip() or None,
@@ -236,6 +252,18 @@ def update_campaign(
         campaign.image_url = payload.image_url.strip() or None
     if payload.link_url is not None:
         campaign.link_url = payload.link_url.strip() or None
+    if payload.surface is not None:
+        surface = payload.surface.upper()
+        if surface not in SURFACES:
+            raise HTTPException(status_code=400, detail="Unknown campaign surface.")
+        campaign.surface = surface
+        campaign.channels_json = json.dumps(
+            ["banner"] if surface == "BANNER" else ["inapp", "push"]
+        )
+    if payload.banner_priority is not None:
+        campaign.banner_priority = payload.banner_priority
+    if payload.banner_ends_at is not None:
+        campaign.banner_ends_at = payload.banner_ends_at.strip() or None
     if payload.audience is not None:
         campaign.audience_json = json.dumps(normalize_spec(payload.audience))
         campaign.audience_count = None
@@ -323,10 +351,13 @@ def _freeze_and_schedule(
     if resolved["count"] == 0:
         raise HTTPException(status_code=400, detail="The audience is empty. Adjust the segment and preview again.")
 
+    surface = (getattr(campaign, "surface", None) or "STANDARD").upper()
     if requested_at:
-        schedule_at = next_sendable_instant(requested_at)
+        schedule_at = requested_at if surface != "STANDARD" else next_sendable_instant(requested_at)
     else:
-        schedule_at = next_sendable_instant(get_iso_now())
+        schedule_at = (
+            get_iso_now() if surface != "STANDARD" else next_sendable_instant(get_iso_now())
+        )
 
     freeze_audience(db, campaign, audience)
     now = get_iso_now()

@@ -322,8 +322,10 @@ def send_campaign_chunk(db: Session, campaign: NotificationCampaign, limit: int 
         u.id: u
         for u in db.scalars(select(User).where(User.id.in_(user_ids))).all()
     }
-    subscribed = _users_with_push(db, user_ids)
-    history = _recent_delivery_history(db, user_ids, campaign.category)
+    surface = (getattr(campaign, "surface", None) or "STANDARD").upper()
+    banner_only = surface == "BANNER"
+    subscribed = set() if banner_only else _users_with_push(db, user_ids)
+    history = {} if banner_only else _recent_delivery_history(db, user_ids, campaign.category)
 
     now_dt = datetime.now(timezone.utc)
     now_iso = to_iso(now_dt)
@@ -340,15 +342,21 @@ def send_campaign_chunk(db: Session, campaign: NotificationCampaign, limit: int 
             continue
 
         hist = history.get(recipient.user_id)
-        if hist and hist["same_category_24h"] > 0:
+        if not banner_only and hist and hist["same_category_24h"] > 0:
             recipient.status = "SKIPPED"
             recipient.skip_reason = "DUPLICATE"
             skip_queued.append(recipient)
             continue
-        if hist and (hist["count_48h"] >= CAP_48H or hist["count_7d"] >= CAP_7D):
+        if not banner_only and hist and (hist["count_48h"] >= CAP_48H or hist["count_7d"] >= CAP_7D):
             recipient.status = "SKIPPED"
             recipient.skip_reason = "CAP_EXCEEDED"
             skip_queued.append(recipient)
+            continue
+
+        if banner_only:
+            # Passive surface: no push, no frequency caps, no notification row.
+            recipient.push_status = "BANNER_ONLY"
+            eligible.append(recipient)
             continue
 
         has_push = recipient.user_id in subscribed
@@ -375,6 +383,11 @@ def send_campaign_chunk(db: Session, campaign: NotificationCampaign, limit: int 
 
     notification_rows = []
     for recipient in eligible:
+        if banner_only:
+            recipient.status = "BANNER_READY"
+            recipient.sent_at = now_iso
+            recipient.attempts += 1
+            continue
         notification_id = f"notif_{uuid.uuid4().hex[:12]}"
         recipient.notification_id = notification_id
         recipient.status = "INAPP_WRITTEN"

@@ -38,6 +38,7 @@ from backend.app.routers import (
     parent_auth,
     parent_invites,
     kb,
+    banners,
 )
 
 @asynccontextmanager
@@ -131,6 +132,7 @@ app.include_router(exams.router, prefix="/api/exams")
 app.include_router(submissions.router, prefix="/api/submissions")
 app.include_router(revaluation.router)
 app.include_router(notifications.router)
+app.include_router(banners.router)
 app.include_router(campaign_media.router)
 app.include_router(campaigns.router)
 app.include_router(students.router)

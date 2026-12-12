@@ -161,7 +161,11 @@ class CampaignWorker:
             ).all()
 
             for campaign in due:
-                if campaign.tier == "BROADCAST" and is_quiet_hours(now):
+                if (
+                    campaign.tier == "BROADCAST"
+                    and (getattr(campaign, "surface", None) or "STANDARD") == "STANDARD"
+                    and is_quiet_hours(now)
+                ):
                     campaign.schedule_at = next_quiet_end(now)
                     db.commit()
                     print(f"[CampaignWorker] {campaign.id} deferred out of quiet hours -> {campaign.schedule_at}")

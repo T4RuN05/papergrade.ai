@@ -1652,6 +1652,44 @@ export const api = {
     return safeJson(res, "Failed to mark all notifications read");
   },
 
+  // -------------------------------------------------------------
+  // App-open banners
+  // -------------------------------------------------------------
+  async getBanners(): Promise<any[]> {
+    const res = await fetch(`${API_BASE}/api/banners`, {
+      headers: { ...getAuthHeaders() },
+      cache: "no-store",
+    });
+    if (!res.ok) return [];
+    const data = await safeJson<{ banners?: any[] }>(res, "Failed to load banners").catch(
+      () => null
+    );
+    return data?.banners || [];
+  },
+
+  async dismissBanner(bannerId: string): Promise<any> {
+    const res = await fetch(
+      `${API_BASE}/api/banners/${encodeURIComponent(bannerId)}/dismiss`,
+      {
+        method: "POST",
+        headers: { ...getAuthHeaders() },
+      }
+    );
+    return safeJson(res, "Failed to dismiss banner");
+  },
+
+  async updateMyParentPhone(parentPhone: string): Promise<any> {
+    const res = await fetch(`${API_BASE}/api/student/me/parent-phone`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        ...getAuthHeaders(),
+      },
+      body: JSON.stringify({ parent_phone: parentPhone }),
+    });
+    return safeJson(res, "Failed to update parent number");
+  },
+
   async getVapidPublicKey(): Promise<string | null> {
     if (process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY) {
       return process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;

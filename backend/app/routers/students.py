@@ -12,13 +12,17 @@ import time
 import json
 import asyncio
 import threading
+import uuid
 from datetime import datetime, timezone
 from typing import Optional, Dict, Any, List, Set
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from sqlalchemy import select, or_, func
+from pydantic import BaseModel, Field
+from sqlalchemy import select, or_, func, update
 
+from backend.app.db.base import get_iso_now
 from backend.app.services.portal_cache import PortalStateEpochManager, register_window_cache_invalidator
 from backend.app.services.authorization import parse_iso_utc
+from backend.app.utils.phone import normalize_phone_number
 
 from backend.app.db.session import get_session
 from backend.app.db.models import (
@@ -31,6 +35,8 @@ from backend.app.db.models import (
     Submission,
     RevaluationRequest,
     Answer,
+    AuditLog,
+    ParentStudent,
 )
 from backend.app.db.models.byos import PublishedDocumentArchive
 from backend.app.services.auth import get_current_user
@@ -947,3 +953,105 @@ async def get_student_past_submissions(
         subject,
         status,
     )
+
+
+# --- Parent onboarding: student self-service guardian number -----------------
+
+_phone_edit_log: Dict[str, List[float]] = {}
+_phone_edit_lock = threading.Lock()
+PHONE_EDIT_DAILY_CAP = 3
+
+
+class ParentPhoneUpdateRequest(BaseModel):
+    parent_phone: str = Field(..., min_length=1, max_length=20)
+
+
+@router.patch("/me/parent-phone")
+def update_my_parent_phone(
+    req: ParentPhoneUpdateRequest,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """Let a claimed student correct the guardian mobile used by the Parent Portal.
+
+    This is the recovery path behind the app-open banner: the branch may have
+    linked a wrong number, and re-entering it at the branch is slow. Changing the
+    number immediately deactivates the old read-only parent link so an outdated
+    guardian cannot keep access.
+    """
+    user_id = current_user.get("sub") or current_user.get("id")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+
+    clean = normalize_phone_number(req.parent_phone)
+    if not clean:
+        raise HTTPException(
+            status_code=422,
+            detail="Enter a valid 10-digit Indian mobile number.",
+        )
+
+    now_ts = time.time()
+    with _phone_edit_lock:
+        attempts = [t for t in _phone_edit_log.get(user_id, []) if now_ts - t < 86400]
+        if len(attempts) >= PHONE_EDIT_DAILY_CAP:
+            raise HTTPException(
+                status_code=429,
+                detail="Too many parent number changes today. Contact your branch.",
+            )
+        attempts.append(now_ts)
+        _phone_edit_log[user_id] = attempts
+
+    with get_session() as session:
+        student = session.scalar(
+            select(Student)
+            .where(Student.user_id == user_id)
+            .order_by(Student.claimed_at.desc())
+            .limit(1)
+        )
+        if not student:
+            raise HTTPException(status_code=404, detail="Student profile not found")
+
+        old_phone = student.parent_phone
+        if old_phone == clean:
+            return {
+                "status": "success",
+                "changed": False,
+                "parent_phone": clean,
+            }
+
+        if old_phone:
+            session.execute(
+                update(ParentStudent)
+                .where(ParentStudent.student_id == student.id)
+                .values(is_active=0)
+            )
+
+        student.parent_phone = clean
+        session.add(
+            AuditLog(
+                id=f"audit_{uuid.uuid4().hex[:12]}",
+                user_id=user_id,
+                field_name="parent_phone",
+                old_value=old_phone,
+                new_value=clean,
+                action="STUDENT_PARENT_PHONE_UPDATE",
+                resource_type="STUDENT",
+                resource_id=student.id,
+                details_json=json.dumps({"source": "student_banner"}),
+                created_at=get_iso_now(),
+            )
+        )
+        session.commit()
+
+        branch_id = None
+        if student.batch_id:
+            branch_id = session.scalar(
+                select(Batch.branch_id).where(Batch.id == student.batch_id)
+            )
+        if branch_id:
+            PortalStateEpochManager.bump_branch(branch_id)
+
+    return {
+        "status": "success",
+        "changed": True,
+        "parent_phone": clean,
+    }

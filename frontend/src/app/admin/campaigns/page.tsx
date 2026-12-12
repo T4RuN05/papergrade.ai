@@ -48,6 +48,9 @@ type Campaign = {
   name: string;
   category: string;
   tier: string;
+  surface?: string;
+  banner_priority?: number;
+  banner_ends_at?: string | null;
   status: string;
   title: string;
   body: string;
@@ -106,6 +109,9 @@ type Draft = {
   id?: string;
   name: string;
   category: string;
+  surface: string;
+  banner_priority: number;
+  banner_ends_at: string;
   title: string;
   body: string;
   image_url: string;
@@ -121,6 +127,12 @@ const CATEGORIES: { value: string; label: string }[] = [
   { value: "MAINTENANCE", label: "Maintenance" },
   { value: "ONBOARDING", label: "Onboarding" },
   { value: "ANNOUNCEMENT", label: "Announcement" },
+];
+
+const SURFACES: { value: string; label: string; hint: string }[] = [
+  { value: "STANDARD", label: "In-app + push", hint: "Bell inbox row and device push." },
+  { value: "BANNER", label: "App-open banner", hint: "Banner only. No bell row, no push." },
+  { value: "BOTH", label: "Banner + in-app + push", hint: "Everywhere, once." },
 ];
 
 const ROLE_OPTIONS = [
@@ -160,6 +172,9 @@ function emptyDraft(): Draft {
   return {
     name: "",
     category: "ANNOUNCEMENT",
+    surface: "STANDARD",
+    banner_priority: 40,
+    banner_ends_at: "",
     title: "",
     body: "",
     image_url: "",
@@ -842,6 +857,11 @@ export default function CampaignsPage() {
       id: campaign.id,
       name: campaign.name,
       category: campaign.category,
+      surface: campaign.surface || "STANDARD",
+      banner_priority: campaign.banner_priority ?? 40,
+      banner_ends_at: campaign.banner_ends_at
+        ? new Date(campaign.banner_ends_at).toISOString().slice(0, 16)
+        : "",
       title: campaign.title,
       body: campaign.body,
       image_url: campaign.image_url || "",
@@ -864,6 +884,11 @@ export default function CampaignsPage() {
   const buildPayload = () => ({
     name: draft.name.trim() || "Untitled campaign",
     category: draft.category,
+    surface: draft.surface,
+    banner_priority: draft.banner_priority,
+    banner_ends_at: draft.banner_ends_at
+      ? new Date(draft.banner_ends_at).toISOString()
+      : "",
     title: draft.title.trim(),
     body: draft.body.trim(),
     image_url: draft.image_url.trim() || null,
@@ -1237,6 +1262,11 @@ function CampaignList({
             <div className="flex items-center gap-2 flex-wrap">
               <span className="text-sm font-semibold text-ink truncate">{c.name}</span>
               <StatusPill status={c.status} />
+              {c.surface && c.surface !== "STANDARD" ? (
+                <span className="rounded-full border border-hairline bg-canvas-soft px-2 py-0.5 text-[10px] font-medium text-ink-muted">
+                  {c.surface === "BANNER" ? "Banner" : "Banner + push"}
+                </span>
+              ) : null}
             </div>
             <p className="text-xs text-ink-muted truncate mt-0.5">
               {c.title || "No title yet"}
@@ -1448,6 +1478,58 @@ function Composer({
               </div>
 
               <div>
+                <FieldLabel hint="Where it appears">Delivery surface</FieldLabel>
+                <select
+                  className={inputCls}
+                  value={draft.surface}
+                  onChange={(e) =>
+                    setDraft((d) => ({ ...d, surface: e.target.value }))
+                  }
+                >
+                  {SURFACES.map((s) => (
+                    <option key={s.value} value={s.value}>
+                      {s.label}
+                    </option>
+                  ))}
+                </select>
+                <p className="mt-1 text-[11px] text-ink-muted">
+                  {SURFACES.find((s) => s.value === draft.surface)?.hint}
+                </p>
+              </div>
+
+              {draft.surface !== "STANDARD" && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <FieldLabel hint="0-100, higher shows first">Banner priority</FieldLabel>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      className={inputCls}
+                      value={draft.banner_priority}
+                      onChange={(e) =>
+                        setDraft((d) => ({
+                          ...d,
+                          banner_priority: Number(e.target.value) || 0,
+                        }))
+                      }
+                    />
+                  </div>
+                  <div>
+                    <FieldLabel hint="Optional">Stop showing after</FieldLabel>
+                    <input
+                      type="datetime-local"
+                      className={inputCls}
+                      value={draft.banner_ends_at}
+                      onChange={(e) =>
+                        setDraft((d) => ({ ...d, banner_ends_at: e.target.value }))
+                      }
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div>
                 <FieldLabel hint={`${draft.title.length}/80`}>Title</FieldLabel>
                 <input
                   className={inputCls}
@@ -1578,7 +1660,12 @@ function ReviewStep({
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-medium text-ink-muted">Channels</span>
           <span className="text-xs text-ink-secondary inline-flex items-center gap-1.5">
-            <Bell className="h-3 w-3" /> In-app + Web push
+            <Bell className="h-3 w-3" />
+            {draft.surface === "BANNER"
+              ? "App-open banner only"
+              : draft.surface === "BOTH"
+                ? "Banner + in-app + Web push"
+                : "In-app + Web push"}
           </span>
         </div>
         <div className="flex items-center justify-between gap-2">

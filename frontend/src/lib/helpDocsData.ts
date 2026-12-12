@@ -1622,7 +1622,7 @@ export function normalizeHelpRoleParam(raw?: string | null): RoleId | null {
 export function getPermittedHelpRoles(userRole?: string | null): RoleId[] {
   const role = (userRole || "").trim().toUpperCase();
   if (!role) return ["student", "parent"];
-  if (role === "STUDENT") return ["student"];
+  if (role === "STUDENT") return ["student", "parent"];
   if (role === "PARENT") return ["student", "parent"];
   if (role === "BRANCH_MANAGER" || role === "TEACHER" || role === "EVALUATOR") {
     return ["student", "parent", "faculty"];
