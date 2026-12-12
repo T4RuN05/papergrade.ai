@@ -210,3 +210,46 @@ class RevaluationRequest(Base):
     submission: Mapped["Submission"] = relationship("Submission", back_populates="revaluation_requests")
     student: Mapped["Student"] = relationship("Student")
     exam: Mapped["Exam"] = relationship("Exam")
+    question_decisions: Mapped[List["RevaluationQuestionDecision"]] = relationship(
+        "RevaluationQuestionDecision",
+        back_populates="request",
+        cascade="all, delete-orphan",
+        order_by="RevaluationQuestionDecision.resolved_at",
+    )
+
+
+class RevaluationQuestionDecision(Base):
+    """Per-question verdict for a revaluation request.
+
+    A request may challenge several questions. Each question is reviewed and
+    resolved independently; the request is only RESOLVED once every challenged
+    question has a decision here.
+    """
+    __tablename__ = "revaluation_question_decisions"
+    __table_args__ = (
+        Index("idx_reval_qdecision_req", "request_id"),
+        Index(
+            "ux_reval_qdecision_request_question",
+            "request_id",
+            "question_id",
+            unique=True,
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True, default=lambda: f"rqd_{uuid.uuid4().hex[:12]}")
+    request_id: Mapped[str] = mapped_column(
+        Text, ForeignKey("revaluation_requests.id", ondelete="CASCADE"), nullable=False
+    )
+    # Requested token exactly as stored in RevaluationRequest.question_ids_json.
+    question_id: Mapped[str] = mapped_column(Text, nullable=False)
+    decision: Mapped[str] = mapped_column(Text, nullable=False)
+    revised_marks: Mapped[Optional[float]] = mapped_column(REAL, nullable=True)
+    reviewer_notes: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    delta_marks: Mapped[Optional[float]] = mapped_column(REAL, nullable=True)
+    resolved_by: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    resolved_at: Mapped[str] = mapped_column(Text, nullable=False, default=get_iso_now)
+    created_at: Mapped[str] = mapped_column(Text, nullable=False, default=get_iso_now)
+
+    request: Mapped["RevaluationRequest"] = relationship(
+        "RevaluationRequest", back_populates="question_decisions"
+    )

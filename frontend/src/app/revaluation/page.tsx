@@ -70,6 +70,32 @@ function parseQuestionIds(raw: any): string[] {
   }
 }
 
+function normalizeQuestionToken(value: any): string {
+  return String(value ?? "").trim().toUpperCase().replace(/\s+/g, "");
+}
+
+function tokenForAnswer(tokens: string[], answerQuestionId?: string | null): string | null {
+  const a = normalizeQuestionToken(answerQuestionId);
+  if (!a) return null;
+  for (const token of tokens) {
+    if (normalizeQuestionToken(token) === a) return token;
+  }
+  for (const token of tokens) {
+    const t = normalizeQuestionToken(token);
+    if (a.startsWith(`${t}.`)) return token;
+  }
+  return null;
+}
+
+function decisionForAnswer(request: any, answerQuestionId?: string | null): any | null {
+  if (!request) return null;
+  const token = tokenForAnswer(parseQuestionIds(request.question_ids_json), answerQuestionId);
+  if (!token) return null;
+  const decisions = Array.isArray(request.question_decisions) ? request.question_decisions : [];
+  const key = normalizeQuestionToken(token);
+  return decisions.find((d: any) => normalizeQuestionToken(d.question_id) === key) || null;
+}
+
 export default function RevaluationDeskPage() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -251,7 +277,7 @@ export default function RevaluationDeskPage() {
     }
     if (openModal) {
       const matchingReq = selectedGroup?.requests.find((r) =>
-        parseQuestionIds(r.question_ids_json).includes(current.question_id)
+        Boolean(tokenForAnswer(parseQuestionIds(r.question_ids_json), current.question_id))
       );
       if (matchingReq) {
         setSelectedReqId(matchingReq.id);
@@ -265,7 +291,9 @@ export default function RevaluationDeskPage() {
     setSelectedReqId(req.id);
     const qids = parseQuestionIds(req.question_ids_json);
     if (submission?.answers) {
-      const match = submission.answers.find((a: any) => qids.includes(a.question_id));
+      const match = submission.answers.find((a: any) =>
+        Boolean(tokenForAnswer(qids, a.question_id))
+      );
       if (match) {
         handleSelectAnswer(match, false);
       }
@@ -367,19 +395,23 @@ export default function RevaluationDeskPage() {
     return submission.answers.map((ans: any) => {
       let reval = ans.revaluation;
       if (!reval && selectedGroup) {
-        const matchReq = selectedGroup.requests.find((r) => {
-          const qids = parseQuestionIds(r.question_ids_json);
-          return qids.includes(ans.question_id);
-        });
+        const matchReq = selectedGroup.requests.find((r) =>
+          Boolean(tokenForAnswer(parseQuestionIds(r.question_ids_json), ans.question_id))
+        );
         if (matchReq) {
+          const decision = decisionForAnswer(matchReq, ans.question_id);
+          const token = tokenForAnswer(parseQuestionIds(matchReq.question_ids_json), ans.question_id);
           reval = {
             id: matchReq.id,
-            status: matchReq.status,
-            decision: matchReq.decision,
+            question_id: token,
+            status: decision ? "RESOLVED" : matchReq.status,
+            request_status: matchReq.status,
+            decision: decision ? decision.decision : matchReq.decision,
             student_reason: matchReq.student_reason,
-            reviewer_notes: matchReq.reviewer_notes,
+            reviewer_notes: decision ? decision.reviewer_notes : matchReq.reviewer_notes,
+            revised_marks: decision?.revised_marks ?? null,
             requested_at: matchReq.requested_at,
-            resolved_at: matchReq.resolved_at,
+            resolved_at: decision?.resolved_at ?? matchReq.resolved_at,
           };
         }
       }
@@ -823,8 +855,9 @@ export default function RevaluationDeskPage() {
                       );
 
                       const matchedReq = selectedGroup?.requests.find((r) =>
-                        parseQuestionIds(r.question_ids_json).includes(ans.question_id)
+                        Boolean(tokenForAnswer(parseQuestionIds(r.question_ids_json), ans.question_id))
                       );
+                      const matchedDecision = decisionForAnswer(matchedReq, ans.question_id);
                       const matchedReqIdx =
                         matchedReq && selectedGroup
                           ? selectedGroup.requests.indexOf(matchedReq) + 1
@@ -888,6 +921,32 @@ export default function RevaluationDeskPage() {
                               </div>
                             )}
 
+                          {/* Per-question faculty verdict for this answer */}
+                          {matchedDecision?.reviewer_notes && (
+                            <div className="text-xs text-ink-secondary bg-surface p-2 rounded-xs border border-hairline space-y-1">
+                              <div className="flex items-center gap-1.5 font-medium text-ink">
+                                <span
+                                  className={`h-1.5 w-1.5 rounded-full shrink-0 ${
+                                    matchedDecision.decision === "MARKS_REVISED"
+                                      ? "bg-[#1aae39]"
+                                      : "bg-ink-muted"
+                                  }`}
+                                />
+                                <span>
+                                  {matchedDecision.decision === "MARKS_REVISED"
+                                    ? "Marks Revised"
+                                    : "Marks Upheld"}
+                                </span>
+                                <span className="text-[11px] text-ink-muted font-normal">
+                                  · {matchedDecision.question_id}
+                                </span>
+                              </div>
+                              <p className="line-clamp-3 italic">
+                                &ldquo;{matchedDecision.reviewer_notes}&rdquo;
+                              </p>
+                            </div>
+                          )}
+
                           {/* Action buttons inside card */}
                           <div className="flex items-center justify-between pt-1.5 border-t border-hairline text-xs">
                             <span className="text-ink-muted">Page {ans.page_number || 1}</span>
@@ -922,10 +981,21 @@ export default function RevaluationDeskPage() {
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
         revaluationRequest={
-          selectedGroup?.requests.find((r: any) => {
-            const qids = parseQuestionIds(r.question_ids_json);
-            return selectedAnswer && qids.includes(selectedAnswer.question_id);
-          }) || selectedReq
+          selectedGroup?.requests.find((r: any) =>
+            selectedAnswer
+              ? Boolean(tokenForAnswer(parseQuestionIds(r.question_ids_json), selectedAnswer.question_id))
+              : false
+          ) || selectedReq
+        }
+        questionDecision={
+          selectedAnswer
+            ? decisionForAnswer(
+                selectedGroup?.requests.find((r: any) =>
+                  Boolean(tokenForAnswer(parseQuestionIds(r.question_ids_json), selectedAnswer.question_id))
+                ) || selectedReq,
+                selectedAnswer.question_id
+              )
+            : null
         }
         studentName={submission?.student_name}
         rollNumber={submission?.roll_number}

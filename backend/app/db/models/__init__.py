@@ -39,6 +39,7 @@ from backend.app.db.models.grading import (
     EvaluationQueue,
     VertexBatchRun,
     RevaluationRequest,
+    RevaluationQuestionDecision,
 )
 
 # Telemetry Domain
@@ -108,6 +109,7 @@ __all__ = [
     "EvaluationQueue",
     "VertexBatchRun",
     "RevaluationRequest",
+    "RevaluationQuestionDecision",
     # Telemetry
     "Notification",
     "PushSubscription",

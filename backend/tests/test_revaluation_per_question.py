@@ -1,0 +1,260 @@
+"""Regression tests for per-question revaluation resolution.
+
+Local SQLite only; nothing here touches the production database.
+"""
+
+import pytest
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from backend.app.db.base import Base
+from backend.app.db.models import (
+    Answer,
+    Batch,
+    Branch,
+    Exam,
+    Institute,
+    RevaluationQuestionDecision,
+    RevaluationRequest,
+    Student,
+    Submission,
+)
+from backend.app.routers import revaluation as reval_router
+from backend.app.routers.revaluation import (
+    ResolveRevaluationRequest,
+    resolve_revaluation_request,
+    list_revaluation_requests,
+)
+from backend.app.services.revaluation_service import (
+    is_fully_resolved,
+    question_progress,
+    token_for_answer,
+)
+
+
+@pytest.fixture()
+def db_session():
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    with Session() as db:
+        yield db
+    Base.metadata.drop_all(engine)
+    engine.dispose()
+
+
+def _seed(db):
+    db.add(Institute(id="inst_x", name="Test Institute", code="TX"))
+    db.add(
+        Branch(
+            id="br_x",
+            institute_id="inst_x",
+            name="Branch X",
+            code="BX",
+            city="Pune",
+            last_roll_sequence=0,
+        )
+    )
+    db.add(Batch(id="batch_x", branch_id="br_x", name="Batch A", academic_year="2026"))
+    db.add(
+        Student(
+            id="stu_v",
+            batch_id="batch_x",
+            student_id_num="1",
+            roll_number="C25-BVI-098",
+            full_name="Vivin Doshi",
+        )
+    )
+    db.add(
+        Exam(
+            id="exam_x",
+            institute_id="inst_x",
+            branch_id="br_x",
+            title="11th Physics Sound",
+            subject="Physics",
+            total_marks=25.0,
+            is_published=1,
+            published_at="2026-12-06T10:00:00+00:00",
+        )
+    )
+    db.add(
+        Submission(
+            id="sub_x",
+            exam_id="exam_x",
+            batch_id="batch_x",
+            student_id="stu_v",
+            student_name="Vivin Doshi",
+            roll_number="C25-BVI-098",
+            original_file_path="p.pdf",
+            canonical_pdf_path="c.pdf",
+            status="COMPLETED",
+            publication_status="PUBLISHED",
+            total_awarded_marks=20.0,
+            max_marks=25.0,
+            percentage=80.0,
+        )
+    )
+    db.add_all([
+        Answer(
+            id="ans_q4",
+            submission_id="sub_x",
+            question_id="Q4.1",
+            subquestion_id="1",
+            max_marks=3.0,
+            awarded_marks=1.5,
+        ),
+        Answer(
+            id="ans_q5",
+            submission_id="sub_x",
+            question_id="Q5.1",
+            subquestion_id="1",
+            max_marks=2.0,
+            awarded_marks=1.5,
+        ),
+    ])
+    db.add(
+        RevaluationRequest(
+            id="rev_x",
+            submission_id="sub_x",
+            student_id="stu_v",
+            exam_id="exam_x",
+            status="SUBMITTED",
+            question_ids_json='["Q4", "Q5"]',
+            student_reason="Q.4.1 and 5.1 have answer according to the Board class module",
+            requested_at="2026-12-12T13:57:13+00:00",
+            expires_at="2026-12-19T13:57:13+00:00",
+        )
+    )
+    db.commit()
+
+
+@pytest.fixture()
+def quiet_notifications(monkeypatch):
+    calls = {"student": [], "managers": [], "root": []}
+
+    def fake_notify(**kwargs):
+        calls["student"].append(kwargs)
+
+    def fake_managers(**kwargs):
+        calls["managers"].append(kwargs)
+
+    def fake_root(**kwargs):
+        calls["root"].append(kwargs)
+
+    monkeypatch.setattr(reval_router, "send_notification", fake_notify)
+    monkeypatch.setattr(reval_router, "notify_branch_managers", fake_managers)
+    monkeypatch.setattr(reval_router, "notify_root_admins", fake_root)
+    monkeypatch.setattr(reval_router, "get_branch_name", lambda db, branch: "Branch X")
+    monkeypatch.setattr(reval_router.PortalStateEpochManager, "bump_user", lambda *a, **k: None)
+    monkeypatch.setattr(reval_router.PortalStateEpochManager, "bump_branch", lambda *a, **k: None)
+    import backend.app.services.authorization as auth
+
+    monkeypatch.setattr(auth, "verify_staff_exam_scope", lambda *a, **k: None)
+    return calls
+
+
+def test_token_matching_handles_parent_and_answer_level_tokens():
+    assert token_for_answer(["Q4", "Q5"], "Q4.1") == "Q4"
+    assert token_for_answer(["Q4.1", "Q5.1"], "Q4.1") == "Q4.1"
+    assert token_for_answer(["Q1"], "Q11") is None
+
+
+def test_resolving_one_question_does_not_close_the_request(db_session, quiet_notifications):
+    _seed(db_session)
+
+    first = resolve_revaluation_request(
+        "rev_x",
+        ResolveRevaluationRequest(
+            decision="MARKS_UPHELD",
+            reviewer_notes="Q5 frequency unit note.",
+            question_id="Q5",
+        ),
+        current_user={"sub": "usr_admin", "role": "BRANCH_MANAGER"},
+        db=db_session,
+    )
+    assert first["fully_resolved"] is False
+    assert first["request_status"] == "UNDER_REVIEW"
+    assert first["resolved_question_count"] == 1
+
+    req = db_session.scalar(select(RevaluationRequest).where(RevaluationRequest.id == "rev_x"))
+    db_session.refresh(req)
+    assert req.status == "UNDER_REVIEW"
+    assert req.decision is None
+
+    # Re-deciding the same question must fail instead of overwriting it.
+    with pytest.raises(Exception):
+        resolve_revaluation_request(
+            "rev_x",
+            ResolveRevaluationRequest(
+                decision="MARKS_UPHELD",
+                reviewer_notes="duplicate",
+                question_id="Q5",
+            ),
+            current_user={"sub": "usr_admin", "role": "BRANCH_MANAGER"},
+            db=db_session,
+        )
+
+    second = resolve_revaluation_request(
+        "rev_x",
+        ResolveRevaluationRequest(
+            decision="MARKS_UPHELD",
+            reviewer_notes="Progressive wave definition note.",
+            question_id="Q4",
+        ),
+        current_user={"sub": "usr_admin", "role": "BRANCH_MANAGER"},
+        db=db_session,
+    )
+    assert second["fully_resolved"] is True
+    assert second["request_status"] == "RESOLVED"
+    assert second["resolved_question_count"] == 2
+
+    db_session.refresh(req)
+    assert req.status == "RESOLVED"
+    assert req.decision == "MARKS_UPHELD"
+    assert "Q4: Progressive wave definition note." in (req.reviewer_notes or "")
+    assert "Q5: Q5 frequency unit note." in (req.reviewer_notes or "")
+
+    decisions = db_session.scalars(
+        select(RevaluationQuestionDecision).where(
+            RevaluationQuestionDecision.request_id == "rev_x"
+        )
+    ).all()
+    assert {d.question_id for d in decisions} == {"Q4", "Q5"}
+
+
+def test_list_payload_exposes_question_progress(db_session):
+    _seed(db_session)
+    db_session.add(
+        RevaluationQuestionDecision(
+            id="rqd_x",
+            request_id="rev_x",
+            question_id="Q4",
+            decision="MARKS_UPHELD",
+            reviewer_notes="Q4 reason",
+            resolved_by="usr_admin",
+            resolved_at="2026-12-12T14:00:00+00:00",
+            created_at="2026-12-12T14:00:00+00:00",
+        )
+    )
+    db_session.commit()
+
+    rows = list_revaluation_requests(
+        current_user={"sub": "usr_admin", "role": "ROOT_ADMIN"},
+        db=db_session,
+    )
+    row = next(r for r in rows if r["id"] == "rev_x")
+    assert row["total_question_count"] == 2
+    assert row["resolved_question_count"] == 1
+    assert row["fully_resolved"] is False
+    assert row["question_decisions"][0]["question_id"] == "Q4"
+
+
+def test_service_progress_helper():
+    tokens = ["Q4", "Q5"]
+    assert is_fully_resolved(tokens, []) is False
+    assert question_progress(tokens, [])["resolved_questions"] == 0

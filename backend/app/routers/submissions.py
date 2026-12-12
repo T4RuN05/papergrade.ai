@@ -463,6 +463,17 @@ def list_submissions(
             .where(RevaluationRequest.submission_id.in_(sub_ids))
             .order_by(RevaluationRequest.requested_at.desc())
         ).all()
+        rev_ids = [r.id for r in rev_rows]
+        dec_by_req: Dict[str, List[Any]] = {}
+        if rev_ids:
+            from backend.app.db.models import RevaluationQuestionDecision
+            from backend.app.services.revaluation_service import serialize_decision
+            for d in db.scalars(
+                select(RevaluationQuestionDecision)
+                .where(RevaluationQuestionDecision.request_id.in_(rev_ids))
+                .order_by(RevaluationQuestionDecision.resolved_at.asc())
+            ).all():
+                dec_by_req.setdefault(d.request_id, []).append(serialize_decision(d))
         for r in rev_rows:
             if r.submission_id not in reval_by_sub:
                 reval_by_sub[r.submission_id] = {
@@ -473,6 +484,7 @@ def list_submissions(
                     "student_reason": r.student_reason,
                     "requested_at": r.requested_at,
                     "resolved_at": r.resolved_at,
+                    "question_decisions": dec_by_req.get(r.id, []),
                 }
 
     # Attach answers, revaluation, and retention lifecycle info

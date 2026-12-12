@@ -12,6 +12,7 @@ from backend.app.db.session import get_db
 from backend.app.db.base import get_iso_now
 from backend.app.db.models import (
     RevaluationRequest,
+    RevaluationQuestionDecision,
     Submission,
     Exam,
     Student,
@@ -34,6 +35,16 @@ from backend.app.services.notification_service import (
     get_branch_name,
 )
 from backend.app.services.portal_cache import PortalStateEpochManager
+from backend.app.services.revaluation_service import (
+    normalize_token,
+    request_question_tokens,
+    token_for_answer,
+    decision_for_token,
+    is_fully_resolved,
+    aggregate_decision,
+    serialize_decision,
+    question_progress,
+)
 
 router = APIRouter(prefix="/api/revaluation", tags=["Manual Revaluation (Strictly Human)"])
 
@@ -55,6 +66,9 @@ class RevisedAnswerItem(BaseModel):
 class ResolveRevaluationRequest(BaseModel):
     decision: str  # "MARKS_REVISED" or "MARKS_UPHELD"
     reviewer_notes: str
+    # The requested token being decided (e.g. "Q4" or "Q4.1"). Required for
+    # multi-question requests; inferred when unambiguous for older clients.
+    question_id: Optional[str] = None
     revised_answers: Optional[List[RevisedAnswerItem]] = None
 
 
@@ -279,8 +293,21 @@ def get_my_revaluation_requests(
     )
 
     rows = db.execute(stmt).all()
+    req_ids = [r.id for r, _s, _e in rows]
+    decisions_by_req: Dict[str, List[RevaluationQuestionDecision]] = {}
+    if req_ids:
+        for d in db.scalars(
+            select(RevaluationQuestionDecision)
+            .where(RevaluationQuestionDecision.request_id.in_(req_ids))
+            .order_by(RevaluationQuestionDecision.resolved_at.asc())
+        ).all():
+            decisions_by_req.setdefault(d.request_id, []).append(d)
+
     output = []
     for r, s, e in rows:
+        decisions = decisions_by_req.get(r.id, [])
+        tokens = request_question_tokens(r)
+        progress = question_progress(tokens, decisions)
         output.append({
             "id": r.id,
             "submission_id": r.submission_id,
@@ -301,6 +328,10 @@ def get_my_revaluation_requests(
             "max_marks": s.max_marks,
             "exam_title": e.title,
             "exam_subject": e.subject,
+            "question_decisions": [serialize_decision(d) for d in decisions],
+            "resolved_question_count": progress["resolved_questions"],
+            "total_question_count": progress["total_questions"],
+            "fully_resolved": progress["fully_resolved"],
         })
     return output
 
@@ -353,13 +384,26 @@ def list_revaluation_requests(
 
     stmt = stmt.order_by(RevaluationRequest.requested_at.asc())
     rows = db.execute(stmt).all()
+    req_ids = [r.id for r, _s, _e in rows]
+    decisions_by_req: Dict[str, List[RevaluationQuestionDecision]] = {}
+    if req_ids:
+        for d in db.scalars(
+            select(RevaluationQuestionDecision)
+            .where(RevaluationQuestionDecision.request_id.in_(req_ids))
+            .order_by(RevaluationQuestionDecision.resolved_at.asc())
+        ).all():
+            decisions_by_req.setdefault(d.request_id, []).append(d)
 
     output = []
     for r, s, e in rows:
+        decisions = decisions_by_req.get(r.id, [])
+        tokens = request_question_tokens(r)
+        progress = question_progress(tokens, decisions)
         output.append({
             "id": r.id,
             "submission_id": r.submission_id,
             "student_id": r.student_id,
+            "exam_id": e.id,
             "question_ids_json": r.question_ids_json,
             "student_reason": r.student_reason,
             "status": r.status,
@@ -375,6 +419,10 @@ def list_revaluation_requests(
             "total_awarded_marks": s.total_awarded_marks,
             "max_marks": s.max_marks,
             "exam_title": e.title,
+            "question_decisions": [serialize_decision(d) for d in decisions],
+            "resolved_question_count": progress["resolved_questions"],
+            "total_question_count": progress["total_questions"],
+            "fully_resolved": progress["fully_resolved"],
         })
     return output
 
@@ -394,6 +442,10 @@ def resolve_revaluation_request(
     if req.decision not in ["MARKS_REVISED", "MARKS_UPHELD"]:
         raise HTTPException(status_code=400, detail="Decision must be MARKS_REVISED or MARKS_UPHELD.")
 
+    notes = (req.reviewer_notes or "").strip()
+    if not notes:
+        raise HTTPException(status_code=400, detail="A per-question evaluator reason is required.")
+
     reval = db.scalar(
         select(RevaluationRequest)
         .where(RevaluationRequest.id == request_id)
@@ -402,7 +454,52 @@ def resolve_revaluation_request(
     if not reval:
         raise HTTPException(status_code=404, detail="Revaluation request not found.")
     if reval.status not in ("SUBMITTED", "UNDER_REVIEW"):
-        raise HTTPException(status_code=400, detail=f"Revaluation request has already been resolved (status={reval.status}).")
+        raise HTTPException(
+            status_code=400,
+            detail=f"Revaluation request cannot be resolved in status={reval.status}.",
+        )
+
+    tokens = request_question_tokens(reval)
+    if not tokens:
+        raise HTTPException(status_code=400, detail="Revaluation request has no challenged questions.")
+
+    existing_decisions = db.scalars(
+        select(RevaluationQuestionDecision)
+        .where(RevaluationQuestionDecision.request_id == reval.id)
+        .order_by(RevaluationQuestionDecision.resolved_at.asc())
+    ).all()
+
+    # Identify the requested question this verdict applies to. Older clients
+    # omit question_id; infer it only when that is unambiguous.
+    target_token = (req.question_id or "").strip() or None
+    if not target_token and req.revised_answers:
+        for item in req.revised_answers:
+            inferred = token_for_answer(tokens, item.question_id)
+            if inferred:
+                target_token = inferred
+                break
+    if not target_token and len(tokens) == 1:
+        target_token = tokens[0]
+    if not target_token:
+        raise HTTPException(
+            status_code=400,
+            detail="question_id is required to resolve one question of a multi-question request.",
+        )
+
+    canonical_token = next(
+        (t for t in tokens if normalize_token(t) == normalize_token(target_token)),
+        None,
+    )
+    if not canonical_token:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Question '{target_token}' is not part of this revaluation request.",
+        )
+    if decision_for_token(existing_decisions, canonical_token):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Question '{canonical_token}' has already been resolved for this request.",
+        )
 
     sub_id = reval.submission_id
     now = get_iso_now()
@@ -417,6 +514,9 @@ def resolve_revaluation_request(
 
     from backend.app.services.authorization import verify_staff_exam_scope
     verify_staff_exam_scope(current_user, exam.institute_id, exam.branch_id, exam_id=exam.id)
+
+    delta_total = 0.0
+    revised_marks_value: Optional[float] = None
 
     # If marks revised, apply human overrides to the answers table
     if req.decision == "MARKS_REVISED":
@@ -433,6 +533,14 @@ def resolve_revaluation_request(
             ans_map.setdefault(_rubric_question_key(a.question_id, a.subquestion_id), []).append(a)
 
         for item in req.revised_answers:
+            if token_for_answer([canonical_token], item.question_id) is None:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"Revised answer '{item.question_id}' does not belong to "
+                        f"challenged question '{canonical_token}'."
+                    ),
+                )
             candidates = ans_map.get(_rubric_question_key(item.question_id, item.subquestion_id)) or []
             if not candidates and item.subquestion_id is None:
                 # A payload naming only the question is safe only when it is unambiguous.
@@ -450,11 +558,15 @@ def resolve_revaluation_request(
                     )
                 )
             target_ans = candidates[0]
-            target_ans.awarded_marks = max(0.0, min(float(item.revised_marks), float(target_ans.max_marks)))
+            previous_marks = float(target_ans.awarded_marks or 0.0)
+            new_marks = max(0.0, min(float(item.revised_marks), float(target_ans.max_marks)))
+            delta_total += new_marks - previous_marks
+            target_ans.awarded_marks = new_marks
             target_ans.is_manual_override = 1
             target_ans.is_missing = 0
             target_ans.override_reason = f"[Revaluation] {item.comment}"
             target_ans.updated_at = now
+            revised_marks_value = new_marks
         db.flush()
 
         # Recalculate submission total and percentage via Best-of-N rules and section limits
@@ -477,12 +589,39 @@ def resolve_revaluation_request(
         sub.reviewed_at = now
         sub.updated_at = now
 
-    # Resolve request
-    reval.status = 'RESOLVED'
-    reval.decision = req.decision
-    reval.reviewer_notes = req.reviewer_notes.strip() if req.reviewer_notes else None
-    reval.resolved_by = current_user["sub"]
-    reval.resolved_at = now
+    decision_row = RevaluationQuestionDecision(
+        id=f"rqd_{uuid.uuid4().hex[:12]}",
+        request_id=reval.id,
+        question_id=canonical_token,
+        decision=req.decision,
+        revised_marks=revised_marks_value,
+        reviewer_notes=notes,
+        delta_marks=delta_total if req.decision == "MARKS_REVISED" else 0.0,
+        resolved_by=current_user["sub"],
+        resolved_at=now,
+        created_at=now,
+    )
+    db.add(decision_row)
+    db.flush()
+
+    all_decisions = list(existing_decisions) + [decision_row]
+    fully_resolved = is_fully_resolved(tokens, all_decisions)
+
+    if fully_resolved:
+        reval.status = "RESOLVED"
+        reval.decision = aggregate_decision(all_decisions)
+        reval.reviewer_notes = " | ".join(
+            f"{d.question_id}: {d.reviewer_notes}" for d in all_decisions if d.reviewer_notes
+        ) or notes
+        reval.resolved_by = current_user["sub"]
+        reval.resolved_at = now
+    else:
+        # The request stays open until every challenged question is decided.
+        reval.status = "UNDER_REVIEW"
+        reval.decision = None
+        reval.reviewer_notes = None
+        reval.resolved_by = None
+        reval.resolved_at = None
 
     # Notify student and management
     sub_owner = db.execute(
@@ -540,13 +679,17 @@ def resolve_revaluation_request(
         exam_title = e_obj.title or "Exam"
         exam_branch = e_obj.branch_id
         roll_num = s_obj.roll_number or "Student"
+        outcome_text = req.decision.replace("_", " ").title()
         if student_user_id:
             send_notification(
                 cursor=db,
                 user_id=student_user_id,
                 notif_type="REVALUATION_DECIDED",
-                title="Revaluation Resolved",
-                message=f"Your revaluation request for '{exam_title}' has been resolved: {req.decision.replace('_', ' ')}.",
+                title=f"Revaluation Update: {canonical_token}",
+                message=(
+                    f"Your revaluation request for '{exam_title}', question {canonical_token}, "
+                    f"was reviewed: {outcome_text}. {notes}"
+                ),
                 link_url="/student/revaluation"
             )
 
@@ -554,19 +697,25 @@ def resolve_revaluation_request(
             cursor=db,
             branch_id=exam_branch,
             notif_type="REVALUATION_DECIDED",
-            title="Revaluation Appeal Resolved",
-            message=f"Revaluation for student {roll_num} on '{exam_title}' has been resolved: {req.decision.replace('_', ' ')}.",
+            title=f"Revaluation Question Decided: {canonical_token}",
+            message=(
+                f"Revaluation for student {roll_num} on '{exam_title}', question {canonical_token}, "
+                f"was decided: {outcome_text}."
+            ),
             link_url="/revaluation",
             exclude_user_id=current_user["sub"]
         )
 
-        if current_user.get("role") == "BRANCH_MANAGER":
+        if fully_resolved and current_user.get("role") == "BRANCH_MANAGER":
             b_name = get_branch_name(db, exam_branch)
             notify_root_admins(
                 cursor=db,
                 notif_type="REVALUATION_DECIDED",
                 title="Branch Revaluation Resolved",
-                message=f"{b_name} • Revaluation for student {roll_num} on '{exam_title}' was resolved as {req.decision.replace('_', ' ')}.",
+                message=(
+                    f"{b_name} • Revaluation for student {roll_num} on '{exam_title}' was fully resolved "
+                    f"as {reval.decision.replace('_', ' ')}."
+                ),
                 link_url="/revaluation",
                 exclude_user_id=current_user["sub"]
             )
@@ -577,7 +726,12 @@ def resolve_revaluation_request(
         action="RESOLVE_REVALUATION",
         resource_type="REVALUATION_REQUEST",
         resource_id=request_id,
-        details_json=json.dumps({"decision": req.decision, "notes": (req.reviewer_notes or "").strip()}),
+        details_json=json.dumps({
+            "decision": req.decision,
+            "question_id": canonical_token,
+            "notes": notes,
+            "fully_resolved": fully_resolved,
+        }),
         created_at=now
     ))
 
@@ -597,9 +751,15 @@ def resolve_revaluation_request(
         from backend.app.services.grading_service import GradingService
         GradingService.trigger_background_export_pdf(sub_id)
 
+    progress = question_progress(tokens, all_decisions)
     return {
         "status": "success",
         "request_id": request_id,
+        "question_id": canonical_token,
         "decision": req.decision,
-        "resolved_at": now
+        "request_status": reval.status,
+        "fully_resolved": fully_resolved,
+        "resolved_question_count": progress["resolved_questions"],
+        "total_question_count": progress["total_questions"],
+        "resolved_at": now,
     }

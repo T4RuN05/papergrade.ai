@@ -23,6 +23,7 @@ interface AdminRevaluationModalProps {
   isOpen: boolean;
   onClose: () => void;
   revaluationRequest?: any;
+  questionDecision?: any;
   studentName?: string;
   rollNumber?: string;
   examTitle?: string;
@@ -35,12 +36,42 @@ interface AdminRevaluationModalProps {
   ) => void;
 }
 
+function parseQuestionTokens(raw: any): string[] {
+  if (!raw) return [];
+  if (Array.isArray(raw)) return raw.map(String);
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
+function normalizeToken(value: any): string {
+  return String(value ?? "").trim().toUpperCase().replace(/\s+/g, "");
+}
+
+function tokenForAnswer(tokens: string[], answerQuestionId?: string | null): string | null {
+  const a = normalizeToken(answerQuestionId);
+  if (!a) return null;
+  for (const token of tokens) {
+    const t = normalizeToken(token);
+    if (t === a) return token;
+  }
+  for (const token of tokens) {
+    const t = normalizeToken(token);
+    if (a.startsWith(`${t}.`)) return token;
+  }
+  return null;
+}
+
 export function AdminRevaluationModal({
   submissionId,
   answer,
   isOpen,
   onClose,
   revaluationRequest,
+  questionDecision,
   studentName,
   rollNumber,
   examTitle,
@@ -55,6 +86,24 @@ export function AdminRevaluationModal({
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [selectedRegionIndex, setSelectedRegionIndex] = useState(0);
 
+  const requestedTokens = useMemo(
+    () => parseQuestionTokens(revaluationRequest?.question_ids_json),
+    [revaluationRequest?.question_ids_json]
+  );
+  const activeQuestionToken = useMemo(() => {
+    if (questionDecision?.question_id) return String(questionDecision.question_id);
+    const matched = tokenForAnswer(requestedTokens, answer?.question_id);
+    return matched || answer?.question_id || null;
+  }, [questionDecision, requestedTokens, answer?.question_id]);
+  const matchingDecision = useMemo(() => {
+    if (questionDecision?.question_id) return questionDecision;
+    const decisions = Array.isArray(revaluationRequest?.question_decisions)
+      ? revaluationRequest.question_decisions
+      : [];
+    const key = normalizeToken(activeQuestionToken);
+    return decisions.find((d: any) => normalizeToken(d.question_id) === key) || null;
+  }, [questionDecision, revaluationRequest?.question_decisions, activeQuestionToken]);
+
   // Cleanly initialize and reset form and region selection when modal opens or answer changes
   useEffect(() => {
     if (isOpen) {
@@ -63,7 +112,10 @@ export function AdminRevaluationModal({
       if (answer) {
         setRevisedMarks(Number(answer.awarded_marks || 0));
       }
-      if (revaluationRequest) {
+      if (matchingDecision) {
+        setDecision(matchingDecision.decision || "MARKS_REVISED");
+        setReviewerNotes(matchingDecision.reviewer_notes || "");
+      } else if (revaluationRequest) {
         setDecision(revaluationRequest.decision || "MARKS_REVISED");
         setReviewerNotes(revaluationRequest.reviewer_notes || "");
       } else {
@@ -71,7 +123,7 @@ export function AdminRevaluationModal({
         setReviewerNotes("");
       }
     }
-  }, [isOpen, answer, revaluationRequest]);
+  }, [isOpen, answer, revaluationRequest, matchingDecision]);
 
   const allRegions = useMemo(() => {
     if (!answer) return [];
@@ -98,11 +150,20 @@ export function AdminRevaluationModal({
 
   if (!isOpen || !answer) return null;
 
-  const reval = answer.revaluation || revaluationRequest;
-  const isFlaggedForReval = Boolean(
+  const baseReval = answer.revaluation || revaluationRequest;
+  const reval = matchingDecision
+    ? {
+        ...(revaluationRequest || baseReval || {}),
+        status: "RESOLVED",
+        decision: matchingDecision.decision,
+        reviewer_notes: matchingDecision.reviewer_notes,
+        resolved_at: matchingDecision.resolved_at,
+      }
+    : baseReval;
+  const isResolved = Boolean(matchingDecision) || Boolean(reval && reval.status === "RESOLVED");
+  const isFlaggedForReval = !isResolved && Boolean(
     reval && (reval.status === "SUBMITTED" || reval.status === "UNDER_REVIEW")
   );
-  const isResolved = Boolean(reval && reval.status === "RESOLVED");
 
   const scorePct =
     answer.max_marks > 0
@@ -141,6 +202,7 @@ export function AdminRevaluationModal({
       await api.resolveRevaluation(reval.id, {
         decision,
         reviewer_notes: reviewerNotes.trim(),
+        question_id: activeQuestionToken || undefined,
         revised_answers: revisedAnswers,
       });
 
@@ -179,7 +241,7 @@ export function AdminRevaluationModal({
     <ModalCard
       isOpen={isOpen}
       onClose={onClose}
-      title={`Revaluation Desk • ${answer.question_id}`}
+      title={`Revaluation Desk • ${activeQuestionToken || answer.question_id}`}
     >
       <div className="space-y-4 text-xs">
         {/* Header Metadata Banner */}
@@ -361,14 +423,26 @@ export function AdminRevaluationModal({
             <div className="p-3.5 rounded-lg bg-canvas-soft border border-hairline text-xs text-ink space-y-1.5">
               <div className="font-semibold flex items-center gap-1.5">
                 <CheckCircle2 className="h-4 w-4 text-[#1aae39]" />
-                <span>Grievance Formally Resolved</span>
+                <span>Question {activeQuestionToken || answer.question_id} Formally Resolved</span>
               </div>
               <p className="text-ink-secondary">
                 Decision: <strong className="text-ink">{reval.decision || "MARKS_REVISED"}</strong>
+                {matchingDecision?.revised_marks != null && (
+                  <span className="ml-2 font-mono">
+                    · Final marks {Number(matchingDecision.revised_marks).toFixed(1)} / {answer.max_marks}
+                  </span>
+                )}
               </p>
               {reval.reviewer_notes && (
                 <p className="text-xs italic bg-surface p-2.5 rounded-xs border border-hairline text-ink-secondary">
                   Notes: &ldquo;{reval.reviewer_notes}&rdquo;
+                </p>
+              )}
+              {revaluationRequest && !revaluationRequest.fully_resolved && (
+                <p className="text-[11px] text-ink-muted">
+                  {revaluationRequest.resolved_question_count ?? 0} of{" "}
+                  {revaluationRequest.total_question_count ?? 0} challenged questions decided.
+                  Other questions stay pending until faculty review them.
                 </p>
               )}
             </div>

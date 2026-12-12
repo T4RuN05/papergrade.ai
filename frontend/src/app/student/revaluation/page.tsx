@@ -45,6 +45,17 @@ interface StudentRevaluationItem {
   resolved_by?: string;
   requested_at: string;
   resolved_at?: string | null;
+  question_decisions?: Array<{
+    id?: string;
+    question_id: string;
+    decision: "MARKS_REVISED" | "MARKS_UPHELD" | string;
+    reviewer_notes?: string | null;
+    revised_marks?: number | null;
+    resolved_at?: string | null;
+  }>;
+  resolved_question_count?: number;
+  total_question_count?: number;
+  fully_resolved?: boolean;
   student_name?: string;
   roll_number?: string;
   total_awarded_marks?: number;
@@ -160,24 +171,46 @@ export default function StudentRevaluationPage() {
     [requests]
   );
   const revisedCount = useMemo(
-    () => requests.filter((r) => r.status === "RESOLVED" && r.decision === "MARKS_REVISED").length,
+    () =>
+      requests.filter((r) => {
+        const decisions = Array.isArray(r.question_decisions) ? r.question_decisions : [];
+        return (
+          decisions.some((d) => d.decision === "MARKS_REVISED") ||
+          (r.status === "RESOLVED" && r.decision === "MARKS_REVISED")
+        );
+      }).length,
     [requests]
   );
   const upheldCount = useMemo(
-    () => requests.filter((r) => r.status === "RESOLVED" && r.decision === "MARKS_UPHELD").length,
+    () =>
+      requests.filter((r) => {
+        const decisions = Array.isArray(r.question_decisions) ? r.question_decisions : [];
+        return (
+          decisions.some((d) => d.decision === "MARKS_UPHELD") ||
+          (r.status === "RESOLVED" && r.decision === "MARKS_UPHELD")
+        );
+      }).length,
     [requests]
   );
 
   // Filtered requests
   const filteredRequests = useMemo(() => {
     return requests.filter((r) => {
+      const decisions = Array.isArray(r.question_decisions) ? r.question_decisions : [];
+      const hasRevised =
+        decisions.some((d) => d.decision === "MARKS_REVISED") ||
+        (r.status === "RESOLVED" && r.decision === "MARKS_REVISED");
+      const hasUpheld =
+        decisions.some((d) => d.decision === "MARKS_UPHELD") ||
+        (r.status === "RESOLVED" && r.decision === "MARKS_UPHELD");
+
       // 1. Status Filter
       if (activeFilter === "PENDING") {
         if (r.status !== "SUBMITTED" && r.status !== "UNDER_REVIEW") return false;
       } else if (activeFilter === "REVISED") {
-        if (r.status !== "RESOLVED" || r.decision !== "MARKS_REVISED") return false;
+        if (!hasRevised) return false;
       } else if (activeFilter === "UPHELD") {
-        if (r.status !== "RESOLVED" || r.decision !== "MARKS_UPHELD") return false;
+        if (!hasUpheld) return false;
       }
 
       // 2. Search Query Filter
@@ -406,10 +439,18 @@ export default function StudentRevaluationPage() {
           <div className="space-y-3.5">
             {filteredRequests.map((req) => {
               const qids = parseQuestionIds(req.question_ids_json);
-              const isResolved = req.status === "RESOLVED";
-              const isRevised = isResolved && req.decision === "MARKS_REVISED";
-              const isUpheld = isResolved && req.decision === "MARKS_UPHELD";
-              const isPending = req.status === "SUBMITTED" || req.status === "UNDER_REVIEW";
+              const decisions = Array.isArray(req.question_decisions) ? req.question_decisions : [];
+              const totalQuestions = Number(req.total_question_count ?? qids.length ?? decisions.length);
+              const resolvedQuestions = Number(req.resolved_question_count ?? decisions.length);
+              const isResolved = req.status === "RESOLVED" || Boolean(req.fully_resolved);
+              const hasRevised =
+                decisions.some((d) => d.decision === "MARKS_REVISED") ||
+                (isResolved && req.decision === "MARKS_REVISED");
+              const hasUpheld =
+                decisions.some((d) => d.decision === "MARKS_UPHELD") ||
+                (isResolved && req.decision === "MARKS_UPHELD");
+              const isPartiallyResolved = !isResolved && decisions.length > 0;
+              const isPending = !isResolved;
 
               return (
                 <FeatureCard
@@ -435,14 +476,22 @@ export default function StudentRevaluationPage() {
                       </div>
                     </div>
 
-                    <div className="shrink-0">
-                      {isPending && (
+                    <div className="shrink-0 flex flex-wrap items-center gap-1.5 justify-end">
+                      {isPartiallyResolved && (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-canvas-soft text-ink-secondary border border-hairline">
+                          <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+                          <span>
+                            Partially Reviewed ({resolvedQuestions}/{totalQuestions})
+                          </span>
+                        </span>
+                      )}
+                      {isPending && !isPartiallyResolved && (
                         <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-canvas-soft text-ink-secondary border border-hairline">
                           <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
                           <span>Under Faculty Review</span>
                         </span>
                       )}
-                      {isRevised && (
+                      {hasRevised && (
                         <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-canvas-soft text-ink-secondary border border-hairline">
                           <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
                           <span>
@@ -450,7 +499,7 @@ export default function StudentRevaluationPage() {
                           </span>
                         </span>
                       )}
-                      {isUpheld && (
+                      {hasUpheld && !hasRevised && (
                         <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-canvas-soft text-ink-secondary border border-hairline">
                           <span className="w-1.5 h-1.5 rounded-full bg-ink-faint shrink-0" />
                           <span>Evaluation Upheld</span>
@@ -467,24 +516,74 @@ export default function StudentRevaluationPage() {
                     </div>
                   )}
 
-                  {/* Evaluator Notes / Decision Banner */}
-                  {isResolved && (req.reviewer_notes || req.resolution_notes) && (
-                    <div className="p-3.5 rounded-md border border-hairline bg-canvas-soft text-xs space-y-1.5">
+                  {/* Per-question faculty verdicts */}
+                  {decisions.length > 0 ? (
+                    <div className="p-3.5 rounded-md border border-hairline bg-canvas-soft text-xs space-y-2">
                       <div className="flex items-center justify-between font-semibold text-ink">
                         <span className="flex items-center gap-1.5">
                           <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
-                          <span>Faculty Review Decision</span>
+                          <span>Faculty Review Decisions</span>
                         </span>
-                        {req.resolved_at && (
-                          <span className="text-[11px] font-normal text-ink-muted">
-                            {formatDate(req.resolved_at)}
-                          </span>
-                        )}
+                        <span className="text-[11px] font-normal text-ink-muted">
+                          {resolvedQuestions} of {totalQuestions} questions
+                        </span>
                       </div>
-                      <p className="text-ink-secondary leading-relaxed">
-                        {req.reviewer_notes || req.resolution_notes}
-                      </p>
+                      <div className="space-y-2">
+                        {decisions.map((d) => (
+                          <div
+                            key={d.id || d.question_id}
+                            className="rounded-xs border border-hairline bg-surface p-2.5 space-y-1"
+                          >
+                            <div className="flex items-center justify-between gap-2 font-medium text-ink">
+                              <span className="flex items-center gap-1.5">
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                    d.decision === "MARKS_REVISED" ? "bg-emerald-500" : "bg-ink-faint"
+                                  }`}
+                                />
+                                <span>Question {d.question_id}</span>
+                                <span className="text-[11px] font-normal text-ink-muted">
+                                  {d.decision === "MARKS_REVISED" ? "Marks Revised" : "Marks Upheld"}
+                                </span>
+                              </span>
+                              {d.revised_marks != null && (
+                                <span className="font-mono text-[11px] text-ink-secondary">
+                                  {Number(d.revised_marks).toFixed(1)}m
+                                </span>
+                              )}
+                            </div>
+                            {d.reviewer_notes && (
+                              <p className="text-ink-secondary leading-relaxed">
+                                {d.reviewer_notes}
+                              </p>
+                            )}
+                            {d.resolved_at && (
+                              <p className="text-[11px] text-ink-muted">{formatDate(d.resolved_at)}</p>
+                            )}
+                          </div>
+                        ))}
+                      </div>
                     </div>
+                  ) : (
+                    isResolved &&
+                    (req.reviewer_notes || req.resolution_notes) && (
+                      <div className="p-3.5 rounded-md border border-hairline bg-canvas-soft text-xs space-y-1.5">
+                        <div className="flex items-center justify-between font-semibold text-ink">
+                          <span className="flex items-center gap-1.5">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                            <span>Faculty Review Decision</span>
+                          </span>
+                          {req.resolved_at && (
+                            <span className="text-[11px] font-normal text-ink-muted">
+                              {formatDate(req.resolved_at)}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-ink-secondary leading-relaxed">
+                          {req.reviewer_notes || req.resolution_notes}
+                        </p>
+                      </div>
+                    )
                   )}
 
                   {/* Footer: Link to Paper View */}

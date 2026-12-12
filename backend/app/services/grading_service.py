@@ -18,8 +18,19 @@ from backend.app.db.models import (
     RubricVersion,
     AuditLog,
     RevaluationRequest,
+    RevaluationQuestionDecision,
     Exam,
     SubmissionWindow,
+)
+from backend.app.services.revaluation_service import (
+    request_question_tokens,
+    token_for_answer,
+    decision_for_token,
+    serialize_decision,
+    is_fully_resolved,
+    aggregate_decision,
+    resolved_tokens,
+    normalize_token,
 )
 from backend.app.schemas import (
     StudentGradingExtractionResult,
@@ -928,8 +939,22 @@ class GradingService:
                 .where(RevaluationRequest.submission_id == submission_id)
                 .order_by(RevaluationRequest.requested_at.desc())
             ).all()
-            reval_rows = [
-                {
+
+            reval_ids = [r.id for r in reval_objs]
+            reval_decisions = session.scalars(
+                select(RevaluationQuestionDecision)
+                .where(RevaluationQuestionDecision.request_id.in_(reval_ids))
+                .order_by(RevaluationQuestionDecision.resolved_at.asc())
+            ).all() if reval_ids else []
+            decisions_by_req: Dict[str, List[RevaluationQuestionDecision]] = {}
+            for d in reval_decisions:
+                decisions_by_req.setdefault(d.request_id, []).append(d)
+
+            reval_rows = []
+            for r in reval_objs:
+                decisions = decisions_by_req.get(r.id, [])
+                tokens = request_question_tokens(r)
+                reval_rows.append({
                     "id": r.id,
                     "submission_id": r.submission_id,
                     "student_id": r.student_id,
@@ -943,9 +968,11 @@ class GradingService:
                     "resolved_by": r.resolved_by,
                     "requested_at": r.requested_at,
                     "resolved_at": r.resolved_at,
-                }
-                for r in reval_objs
-            ]
+                    "question_decisions": [serialize_decision(d) for d in decisions],
+                    "resolved_question_count": len(resolved_tokens(decisions)),
+                    "total_question_count": len(tokens),
+                    "fully_resolved": is_fully_resolved(tokens, decisions),
+                })
 
             audit_objs = session.scalars(
                 select(AuditLog)
@@ -1085,28 +1112,34 @@ class GradingService:
             # Criterion scores
             a_dict["criterion_scores"] = criteria_by_ans.get(a.id, [])
 
-            # Revaluation matching
+            # Revaluation matching (per-question verdicts)
             qid = str(a.question_id or "")
             matching_reval = None
+            matching_token = None
             for r in reval_rows:
-                try:
-                    q_ids = json.loads(r.get("question_ids_json") or "[]")
-                except Exception:
-                    q_ids = []
-                norm_qids = [str(x).lower().replace("q_", "").replace("q", "").replace(".", "") for x in q_ids]
-                norm_curr = qid.lower().replace("q_", "").replace("q", "").replace(".", "")
-                if qid in q_ids or norm_curr in norm_qids:
+                token = token_for_answer(request_question_tokens(r), qid)
+                if token:
                     matching_reval = r
+                    matching_token = token
                     break
             if matching_reval:
+                decisions = decisions_by_req.get(matching_reval["id"], [])
+                q_decision = decision_for_token(decisions, matching_token)
                 a_dict["revaluation"] = {
                     "id": matching_reval["id"],
-                    "status": matching_reval["status"],
-                    "decision": matching_reval.get("decision"),
+                    "question_id": matching_token,
+                    "status": "RESOLVED" if q_decision else matching_reval["status"],
+                    "request_status": matching_reval["status"],
+                    "decision": q_decision.decision if q_decision else matching_reval.get("decision"),
                     "student_reason": matching_reval.get("student_reason"),
-                    "reviewer_notes": matching_reval.get("reviewer_notes"),
+                    "reviewer_notes": (
+                        q_decision.reviewer_notes if q_decision else matching_reval.get("reviewer_notes")
+                    ),
+                    "revised_marks": q_decision.revised_marks if q_decision else None,
                     "requested_at": matching_reval.get("requested_at"),
-                    "resolved_at": matching_reval.get("resolved_at"),
+                    "resolved_at": (
+                        q_decision.resolved_at if q_decision else matching_reval.get("resolved_at")
+                    ),
                 }
             else:
                 a_dict["revaluation"] = None

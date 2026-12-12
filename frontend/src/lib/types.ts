@@ -138,10 +138,13 @@ export interface GradedAnswer {
   _lastUpdated?: number;
   revaluation?: {
     id: string;
+    question_id?: string | null;
     status: "SUBMITTED" | "UNDER_REVIEW" | "RESOLVED" | string;
+    request_status?: string;
     decision?: "MARKS_REVISED" | "MARKS_UPHELD" | string | null;
     student_reason?: string;
     reviewer_notes?: string | null;
+    revised_marks?: number | null;
     requested_at?: string;
     resolved_at?: string | null;
   } | null;
