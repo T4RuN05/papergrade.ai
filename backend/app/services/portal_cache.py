@@ -41,11 +41,28 @@ class PortalStateEpochManager:
     _global_epoch: int = 1
     _MAX_BRANCH_CACHE_SIZE: int = 500
     _MAX_USER_CACHE_SIZE: int = 10000
+    # 0 disables the coarse bucket (safe for uvicorn --workers 1, the documented
+    # production mode). Multi-worker deployments must set
+    # PORTAL_ETAG_SYNC_BUCKET_SECONDS=60 so desynchronised workers converge.
+    _sync_bucket_seconds: int = 0
+
+    @classmethod
+    def configure_sync_bucket(cls, seconds: int) -> None:
+        cls._sync_bucket_seconds = max(0, int(seconds or 0))
 
     @classmethod
     def get_etag(cls, branch_id: Optional[str] = None, user_id: Optional[str] = None) -> str:
-        """Returns a weak ETag representing composite state + 60s worker-sync bucket."""
-        bucket = int(time.time() // 60)
+        """Return a weak ETag for the composite state.
+
+        When `_sync_bucket_seconds` is 0 (default) the validator changes only
+        when an epoch is bumped, so an idle portal keeps returning 304 instead
+        of re-downloading the whole state every minute.
+        """
+        bucket = (
+            int(time.time() // cls._sync_bucket_seconds)
+            if cls._sync_bucket_seconds > 0
+            else 0
+        )
         with cls._lock:
             g = cls._global_epoch
             b_key = branch_id or "all"
@@ -95,4 +112,10 @@ class PortalStateEpochManager:
         with cls._lock:
             cls._global_epoch += 1
         _invalidate_window_caches()
+
+
+from backend.app.config import settings  # noqa: E402
+
+PortalStateEpochManager.configure_sync_bucket(settings.PORTAL_ETAG_SYNC_BUCKET_SECONDS)
+
 

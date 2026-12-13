@@ -2182,9 +2182,19 @@ def get_exam_rankings(
         if student_record:
             caller_roll = student_record.roll_number or caller_roll
 
-    # Base query for evaluated submissions
+    # Base query for evaluated submissions. Only the columns the leaderboard
+    # renders are read; whole Submission rows cost needless egress.
     stmt = (
-        select(Submission)
+        select(
+            Submission.id,
+            Submission.student_id,
+            Submission.student_name,
+            Submission.roll_number,
+            Submission.total_awarded_marks,
+            Submission.percentage,
+            Submission.max_marks,
+            Submission.status,
+        )
         .where(
             Submission.exam_id == exam_id,
             Submission.total_awarded_marks.isnot(None),
@@ -2195,7 +2205,7 @@ def get_exam_rankings(
             )
         )
     )
-    subs = db.scalars(stmt).all()
+    subs = db.execute(stmt).all()
 
     is_exam_published = bool(
         exam.status == 'PUBLISHED' 

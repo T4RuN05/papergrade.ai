@@ -135,6 +135,13 @@ class Settings:
     DB_POOL_MAX_OVERFLOW: int = int(os.getenv("DB_POOL_MAX_OVERFLOW", "20"))
     DB_POOL_TIMEOUT: float = float(os.getenv("DB_POOL_TIMEOUT", "5.0"))
     DB_POOL_RECYCLE: int = int(os.getenv("DB_POOL_RECYCLE", "900"))
+    # Coarse time bucket folded into the student portal ETag so that multiple
+    # uvicorn workers (which do not share RAM epochs) resynchronise. Production
+    # runs a single worker, so 0 is the default: no forced full re-download every
+    # minute. Set to 60 if `uvicorn --workers > 1` is ever used.
+    PORTAL_ETAG_SYNC_BUCKET_SECONDS: int = int(
+        os.getenv("PORTAL_ETAG_SYNC_BUCKET_SECONDS", "0") or 0
+    )
 
     # Cloudflare R2 / S3 Object Storage Settings
     STORAGE_BACKEND: str = (os.getenv("STORAGE_BACKEND") or os.getenv("STORAGE_PROVIDER") or "cloudinary").strip().lower() # "auto", "cloudinary", "r2", "local"

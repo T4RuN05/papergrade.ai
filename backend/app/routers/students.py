@@ -18,6 +18,7 @@ from typing import Optional, Dict, Any, List, Set
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select, or_, func, update
+from sqlalchemy.orm import defer
 
 from backend.app.db.base import get_iso_now
 from backend.app.services.portal_cache import PortalStateEpochManager, register_window_cache_invalidator
@@ -331,6 +332,12 @@ def _fetch_portal_state_sync(user_id: str, user_role: str) -> Dict[str, Any]:
 
         sub_stmt = (
             select(Submission, Exam)
+            .options(
+                # Legacy large TEXT blob the portal never renders; deferring it
+                # removes it from the wire on every portal poll. page_hashes_json
+                # and integrity_flags_json hold nothing, so they stay as they are.
+                defer(Submission.stage1_extraction_json),
+            )
             .join(Exam, Submission.exam_id == Exam.id)
             .where(or_(*sub_filters), Submission.submission_status == 'SUBMITTED')
         )
@@ -648,6 +655,12 @@ def _fetch_past_submissions_sync(
 
         sub_stmt = (
             select(Submission, Exam)
+            .options(
+                # Legacy large TEXT blob the portal never renders; deferring it
+                # removes it from the wire on every portal poll. page_hashes_json
+                # and integrity_flags_json hold nothing, so they stay as they are.
+                defer(Submission.stage1_extraction_json),
+            )
             .join(Exam, Submission.exam_id == Exam.id)
             .where(or_(*sub_filters), Submission.submission_status == 'SUBMITTED')
         )

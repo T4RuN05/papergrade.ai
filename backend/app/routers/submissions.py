@@ -723,6 +723,8 @@ def get_submissions_for_exam(
 
     subs = db.scalars(
         select(Submission)
+        # Legacy oversized column; the ledger never reads it.
+        .options(defer(Submission.stage1_extraction_json))
         .where(Submission.exam_id == exam_id, Submission.submission_status == 'SUBMITTED')
         .order_by(Submission.roll_number.asc())
     ).all()
@@ -730,8 +732,21 @@ def get_submissions_for_exam(
     sub_ids = [s.id for s in subs]
     answers_by_sub: Dict[str, List[Dict[str, Any]]] = {}
     if include_answers and sub_ids:
-        all_ans = db.scalars(
-            select(Answer).where(Answer.submission_id.in_(sub_ids)).order_by(Answer.question_id.asc())
+        # Read only the columns the ledger renders. Selecting whole Answer rows
+        # pulled extracted_text/grading_rationale for every answer in the exam
+        # and every extra byte is billed database egress.
+        all_ans = db.execute(
+            select(
+                Answer.id,
+                Answer.submission_id,
+                Answer.question_id,
+                Answer.awarded_marks,
+                Answer.max_marks,
+                Answer.needs_review,
+                Answer.is_extra_attempt,
+            )
+            .where(Answer.submission_id.in_(sub_ids))
+            .order_by(Answer.question_id.asc())
         ).all()
         for a in all_ans:
             answers_by_sub.setdefault(a.submission_id, []).append({
