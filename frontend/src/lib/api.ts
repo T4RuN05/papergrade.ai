@@ -231,36 +231,45 @@ async function fetchApiReadWithFallback(
   }
 }
 
-export async function safeJson<T = any>(res: Response, fallbackDetail = "Request failed"): Promise<T> {
+function buildHttpError(res: Response, message: string, clearAuthOn401 = false): Error {
+  if (res.status === 401 && clearAuthOn401) {
+    removeAuthToken();
+  }
+  const error: any = new Error(message);
+  error.status = res.status;
+  if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
+    error.nonRetryable = true;
+  }
+  return error;
+}
+
+export async function safeJson<T = any>(
+  res: Response,
+  fallbackDetail = "Request failed",
+  options?: { clearAuthOn401?: boolean }
+): Promise<T> {
+  const clearAuthOn401 = Boolean(options?.clearAuthOn401);
   let text = "";
   try {
     text = await res.text();
   } catch (err: any) {
     if (!res.ok) {
-      if (res.status === 401) {
-        removeAuthToken();
-      }
-      const error: any = new Error(`Server returned HTTP ${res.status}: ${res.statusText || fallbackDetail}`);
-      error.status = res.status;
-      if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
-        error.nonRetryable = true;
-      }
-      throw error;
+      throw buildHttpError(
+        res,
+        `Server returned HTTP ${res.status}: ${res.statusText || fallbackDetail}`,
+        clearAuthOn401
+      );
     }
     throw new Error(`Failed to read response: ${err.message}`);
   }
 
   if (!text || !text.trim()) {
     if (!res.ok) {
-      if (res.status === 401) {
-        removeAuthToken();
-      }
-      const error: any = new Error(`Server returned HTTP ${res.status}: ${res.statusText || fallbackDetail}`);
-      error.status = res.status;
-      if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
-        error.nonRetryable = true;
-      }
-      throw error;
+      throw buildHttpError(
+        res,
+        `Server returned HTTP ${res.status}: ${res.statusText || fallbackDetail}`,
+        clearAuthOn401
+      );
     }
     return {} as T;
   }
@@ -270,30 +279,22 @@ export async function safeJson<T = any>(res: Response, fallbackDetail = "Request
     data = JSON.parse(text);
   } catch (parseErr: any) {
     if (!res.ok) {
-      if (res.status === 401) {
-        removeAuthToken();
-      }
       const cleanSnippet = text.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 150);
-      const error: any = new Error(`Server returned HTTP ${res.status}: ${cleanSnippet || res.statusText || fallbackDetail}`);
-      error.status = res.status;
-      if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
-        error.nonRetryable = true;
-      }
-      throw error;
+      throw buildHttpError(
+        res,
+        `Server returned HTTP ${res.status}: ${cleanSnippet || res.statusText || fallbackDetail}`,
+        clearAuthOn401
+      );
     }
     throw new Error(`Invalid JSON received from server: ${parseErr.message}`);
   }
 
   if (!res.ok) {
-    if (res.status === 401) {
-      removeAuthToken();
-    }
-    const error: any = new Error(parseErrorDetail(data, `Server returned HTTP ${res.status}: ${res.statusText || fallbackDetail}`));
-    error.status = res.status;
-    if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
-      error.nonRetryable = true;
-    }
-    throw error;
+    throw buildHttpError(
+      res,
+      parseErrorDetail(data, `Server returned HTTP ${res.status}: ${res.statusText || fallbackDetail}`),
+      clearAuthOn401
+    );
   }
   return data as T;
 }
