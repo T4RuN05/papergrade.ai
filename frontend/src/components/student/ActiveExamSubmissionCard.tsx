@@ -709,9 +709,7 @@ export function ActiveExamSubmissionCard({
                 ? windowStatus?.is_in_grace
                   ? "Grace Period (2m)"
                   : "Submission Window Open"
-                : isLockedForSubmittedStudent
-                  ? "Reopened for Unsubmitted Only"
-                  : "Window Closed"}
+                : "Window Closed"}
             </span>
             <span className="text-ink-faint">•</span>
             <span className="text-ink-muted font-medium">{activeExam.subject}</span>
