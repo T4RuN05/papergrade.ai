@@ -176,9 +176,12 @@ def _verify_student_exam_eligibility(
     batch_id: Optional[str],
     current_user_id: Optional[str],
     db: Session,
+    window_number: int = 1,
+    window_reopen_reason: Optional[str] = None,
 ) -> None:
     """Shared eligibility validator across request-upload, confirm-upload, and direct multipart upload."""
-    if window_reopen_scope == "UNSUBMITTED_ONLY":
+    is_reopened_window = (window_number or 1) > 1 or bool(window_reopen_reason)
+    if is_reopened_window and window_reopen_scope == "UNSUBMITTED_ONLY":
         prior_sub = db.scalar(
             select(Submission.id).where(
                 Submission.exam_id == exam.id,
@@ -247,10 +250,12 @@ def get_exam_and_active_window(
             Exam.total_marks,
             Exam.batch_scope,
             Exam.batch_ids,
+            SubmissionWindow.window_number,
             SubmissionWindow.status,
             SubmissionWindow.deadline_at,
             SubmissionWindow.grace_deadline_at,
             SubmissionWindow.reopen_scope,
+            SubmissionWindow.reopen_reason,
         )
         .outerjoin(SubmissionWindow, SubmissionWindow.exam_id == Exam.id)
         .where(Exam.id == exam_id)
@@ -271,10 +276,12 @@ def get_exam_and_active_window(
     )
     window = (
         SimpleNamespace(
+            window_number=row.window_number,
             status=row.status,
             deadline_at=row.deadline_at,
             grace_deadline_at=row.grace_deadline_at,
             reopen_scope=row.reopen_scope,
+            reopen_reason=row.reopen_reason,
         )
         if row.status is not None
         else None
@@ -545,7 +552,7 @@ def get_submission_pdf_stream(
         if sub.is_document_purged:
             raise HTTPException(
                 status_code=410,
-                detail="Document unavailable: Graded answer sheets are permanently purged in accordance with the 15-day storage retention policy."
+                detail="Document unavailable: Graded answer sheets are permanently purged in accordance with the 360-day storage retention policy."
             )
 
         user_role = current_user.get("role")
@@ -898,6 +905,8 @@ def request_presigned_upload(
         batch_id=req.batch_id or (current_user or {}).get("batch_id"),
         current_user_id=(current_user or {}).get("sub"),
         db=db,
+        window_number=getattr(window, "window_number", 1) or 1,
+        window_reopen_reason=getattr(window, "reopen_reason", None),
     )
 
     upload_session_id = f"upsess_{uuid.uuid4().hex}"
@@ -1039,6 +1048,8 @@ def _do_confirm_presigned_upload(
                 batch_id=req.batch_id,
                 current_user_id=current_user.get("sub"),
                 db=db,
+                window_number=getattr(window, "window_number", 1) or 1,
+                window_reopen_reason=getattr(window, "reopen_reason", None),
             )
     except Exception:
         try:
@@ -1252,6 +1263,8 @@ def _process_submission_sync(
             batch_id=batch_id,
             current_user_id=current_sub,
             db=session,
+            window_number=getattr(window, "window_number", 1) or 1,
+            window_reopen_reason=getattr(window, "reopen_reason", None),
         )
 
     sub_id = f"sub_{uuid.uuid4().hex[:12]}"

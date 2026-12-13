@@ -87,7 +87,7 @@ class SubmissionWindow(Base, TimestampMixin):
     grace_deadline_at: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(Text, nullable=False, default="OPEN")
     reopen_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    reopen_scope: Mapped[Optional[str]] = mapped_column(Text, default="UNSUBMITTED_ONLY")
+    reopen_scope: Mapped[Optional[str]] = mapped_column(Text, nullable=True, default=None)
     created_by: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     # Relationships

@@ -21,7 +21,7 @@ import {
   Calendar,
 } from "lucide-react";
 import { FeatureCard, BadgePill, ButtonPrimary } from "@/components/ui";
-import { api } from "@/lib/api";
+import { API_BASE, api, getAuthToken } from "@/lib/api";
 import { formatExamDate, resolveExamDate } from "@/lib/dateFormat";
 import { useToast } from "@/lib/ToastContext";
 import { useWindowCountdown } from "@/hooks/useWindowCountdown";
@@ -40,12 +40,69 @@ async function retryWithBackoff<T>(fn: () => Promise<T>, attempts = 3): Promise<
       return await fn();
     } catch (err: any) {
       lastError = err;
-      if (err?.nonRetryable || i === attempts - 1) throw err;
+      const isNonRetryable4xx =
+        typeof err?.status === "number" &&
+        err.status >= 400 &&
+        err.status < 500 &&
+        err.status !== 408 &&
+        err.status !== 429;
+      if (err?.nonRetryable || isNonRetryable4xx || i === attempts - 1) throw err;
       const delay = 400 * Math.pow(2, i) + Math.floor(Math.random() * 1200);
       await new Promise((r) => setTimeout(r, delay));
     }
   }
   throw lastError;
+}
+
+function uploadXhrWithProgress(
+  url: string,
+  method: string,
+  body: Document | XMLHttpRequestBodyInit,
+  headers: Record<string, string>,
+  timeoutMs: number,
+  onProgress?: (ratio: number) => void
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open(method, url, true);
+    xhr.timeout = timeoutMs;
+    Object.entries(headers).forEach(([k, v]) => {
+      xhr.setRequestHeader(k, v);
+    });
+    if (xhr.upload && onProgress) {
+      xhr.upload.onprogress = (ev) => {
+        if (ev.lengthComputable && ev.total > 0) {
+          onProgress(Math.min(1, ev.loaded / ev.total));
+        }
+      };
+    }
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(xhr.responseText || "{}");
+      } else {
+        let msg = `Upload failed (${xhr.status})`;
+        try {
+          const parsed = JSON.parse(xhr.responseText);
+          if (parsed?.detail) msg = String(parsed.detail);
+        } catch {
+          /* non-JSON error body */
+        }
+        const err: any = new Error(msg);
+        err.status = xhr.status;
+        if (xhr.status >= 400 && xhr.status < 500 && xhr.status !== 408 && xhr.status !== 429) {
+          err.nonRetryable = true;
+        }
+        reject(err);
+      }
+    };
+    xhr.onerror = () => {
+      reject(new Error("Network error while uploading answer sheet."));
+    };
+    xhr.ontimeout = () => {
+      reject(new Error("Upload timed out due to slow network connection."));
+    };
+    xhr.send(body);
+  });
 }
 
 async function computeSha256Hex(file: File): Promise<string | undefined> {
@@ -77,6 +134,9 @@ export interface ActiveExamSubmissionCardProps {
     deadline_at?: string;
     grace_deadline_at?: string;
     closed_at?: string;
+    window_number?: number;
+    reopen_scope?: string | null;
+    reopen_reason?: string | null;
   } | null;
   activeExamSubmission: any | null;
   user: any;
@@ -492,45 +552,44 @@ export function ActiveExamSubmissionCard({
           totalPages: scannedPages.length,
           percent: 95,
           stage: "finalizing",
-          statusMessage: "Uploading answer sheet directly to storage...",
+          statusMessage: "Uploading answer sheet to storage...",
         });
 
-        await retryWithBackoff(async () => {
-          if (ticket.is_direct_cloud && ticket.fields) {
-            const cloudFormData = new FormData();
-            Object.entries(ticket.fields).forEach(([k, v]) => {
-              cloudFormData.append(k, String(v));
-            });
-            cloudFormData.append("file", finalPdfFile);
+        const reportByteProgress = (ratio: number) => {
+          const pct = Math.min(98, 95 + Math.floor(ratio * 3));
+          setAssemblyProgress({
+            currentPage: scannedPages.length,
+            totalPages: scannedPages.length,
+            percent: pct,
+            stage: "finalizing",
+            statusMessage: `Uploading answer sheet (${Math.round(ratio * 100)}%)...`,
+          });
+        };
 
-            const cloudRes = await fetch(ticket.upload_url, {
-              method: "POST",
-              body: cloudFormData,
-            });
-
-            if (!cloudRes.ok) {
-              const cloudErr = await cloudRes.text().catch(() => "Cloud storage rejected upload");
-              const err: any = new Error(`Direct cloud upload failed: ${cloudErr}`);
-              if (cloudRes.status >= 400 && cloudRes.status < 500 && cloudRes.status !== 429 && cloudRes.status !== 408) {
-                err.nonRetryable = true;
-              }
-              throw err;
-            }
-          } else {
-            const putRes = await fetch(ticket.upload_url, {
-              method: ticket.method || "PUT",
-              headers: ticket.headers || { "Content-Type": "application/pdf" },
-              body: finalPdfFile,
-            });
-            if (!putRes.ok) {
-              const err: any = new Error(`Direct storage PUT upload failed (${putRes.status}).`);
-              if (putRes.status >= 400 && putRes.status < 500 && putRes.status !== 429 && putRes.status !== 408) {
-                err.nonRetryable = true;
-              }
-              throw err;
-            }
-          }
-        }, 3);
+        if (ticket.is_direct_cloud && ticket.fields) {
+          const cloudFormData = new FormData();
+          Object.entries(ticket.fields).forEach(([k, v]) => {
+            cloudFormData.append(k, String(v));
+          });
+          cloudFormData.append("file", finalPdfFile);
+          await uploadXhrWithProgress(
+            ticket.upload_url,
+            "POST",
+            cloudFormData,
+            {},
+            30000,
+            reportByteProgress
+          );
+        } else {
+          await uploadXhrWithProgress(
+            ticket.upload_url,
+            ticket.method || "PUT",
+            finalPdfFile,
+            ticket.headers || { "Content-Type": "application/pdf" },
+            30000,
+            reportByteProgress
+          );
+        }
 
         setAssemblyProgress({
           currentPage: scannedPages.length,
@@ -560,7 +619,17 @@ export function ActiveExamSubmissionCard({
           3
         );
       } catch (directErr: any) {
-        console.warn("Direct cloud upload failed or unsupported, falling back to server multipart:", directErr);
+        const isClientRejection =
+          directErr?.nonRetryable ||
+          (typeof directErr?.status === "number" &&
+            directErr.status >= 400 &&
+            directErr.status < 500 &&
+            directErr.status !== 408 &&
+            directErr.status !== 429);
+        if (isClientRejection) {
+          throw directErr;
+        }
+        console.warn("Direct cloud upload failed or timed out, falling back to server multipart:", directErr);
         const formData = new FormData();
         formData.append("file", finalPdfFile);
         formData.append("roll_number", roll);
@@ -572,7 +641,27 @@ export function ActiveExamSubmissionCard({
         if (user?.batch_id || user?.student?.batch_id) {
           formData.append("batch_id", user?.batch_id || user?.student?.batch_id || "");
         }
-        result = await api.uploadSingleMultipart(activeExam.id, formData);
+        const token = getAuthToken();
+        const headers: Record<string, string> = {};
+        if (token) headers.Authorization = `Bearer ${token}`;
+        const rawJson = await uploadXhrWithProgress(
+          `${API_BASE}/api/submissions/${activeExam.id}/upload-single`,
+          "POST",
+          formData,
+          headers,
+          60000,
+          (ratio) => {
+            const pct = Math.min(98, 95 + Math.floor(ratio * 3));
+            setAssemblyProgress({
+              currentPage: scannedPages.length,
+              totalPages: scannedPages.length,
+              percent: pct,
+              stage: "finalizing",
+              statusMessage: `Uploading answer sheet (${Math.round(ratio * 100)}%)...`,
+            });
+          }
+        );
+        result = JSON.parse(rawJson);
       }
 
       const successMsg = result.is_replacement
@@ -735,7 +824,11 @@ export function ActiveExamSubmissionCard({
                 <span>View Submitted Sheet →</span>
               </Link>
 
-              {windowStatus?.is_active && (
+              {windowStatus?.is_active &&
+                !(
+                  windowStatus.reopen_scope === "UNSUBMITTED_ONLY" &&
+                  ((windowStatus.window_number ?? 1) > 1 || Boolean(windowStatus.reopen_reason))
+                ) && (
                 <button
                   type="button"
                   onClick={() => {

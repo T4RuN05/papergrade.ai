@@ -212,6 +212,9 @@ export async function safeJson<T = any>(res: Response, fallbackDetail = "Request
       }
       const error: any = new Error(`Server returned HTTP ${res.status}: ${res.statusText || fallbackDetail}`);
       error.status = res.status;
+      if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
+        error.nonRetryable = true;
+      }
       throw error;
     }
     throw new Error(`Failed to read response: ${err.message}`);
@@ -224,6 +227,9 @@ export async function safeJson<T = any>(res: Response, fallbackDetail = "Request
       }
       const error: any = new Error(`Server returned HTTP ${res.status}: ${res.statusText || fallbackDetail}`);
       error.status = res.status;
+      if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
+        error.nonRetryable = true;
+      }
       throw error;
     }
     return {} as T;
@@ -240,6 +246,9 @@ export async function safeJson<T = any>(res: Response, fallbackDetail = "Request
       const cleanSnippet = text.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 150);
       const error: any = new Error(`Server returned HTTP ${res.status}: ${cleanSnippet || res.statusText || fallbackDetail}`);
       error.status = res.status;
+      if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
+        error.nonRetryable = true;
+      }
       throw error;
     }
     throw new Error(`Invalid JSON received from server: ${parseErr.message}`);
@@ -251,6 +260,9 @@ export async function safeJson<T = any>(res: Response, fallbackDetail = "Request
     }
     const error: any = new Error(parseErrorDetail(data, `Server returned HTTP ${res.status}: ${res.statusText || fallbackDetail}`));
     error.status = res.status;
+    if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
+      error.nonRetryable = true;
+    }
     throw error;
   }
   return data as T;

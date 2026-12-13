@@ -242,6 +242,8 @@ def open_submission_window(
         deadline_at=deadline_iso,
         grace_deadline_at=grace_iso,
         status="OPEN",
+        reopen_reason=None,
+        reopen_scope=None,
         created_by=current_user["sub"],
         created_at=now_iso,
     )

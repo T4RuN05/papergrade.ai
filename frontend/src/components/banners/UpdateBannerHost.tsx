@@ -33,13 +33,10 @@ export function UpdateBannerHost() {
 
   const onPointerDown = (e: React.PointerEvent) => {
     if (e.pointerType !== "touch") return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("button, a, input, select, textarea")) return;
     dragRef.current = { active: true, startX: e.clientX, startY: e.clientY, dx: 0, horizontal: false };
     setDragging(true);
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      /* capture is best-effort */
-    }
   };
 
   const onPointerMove = (e: React.PointerEvent) => {
@@ -59,6 +56,11 @@ export function UpdateBannerHost() {
       }
       if (Math.abs(dx) < 8) return;
       drag.horizontal = true;
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        /* capture is best-effort */
+      }
     }
     drag.dx = dx;
     setDragX(dx);
@@ -78,6 +80,9 @@ export function UpdateBannerHost() {
   };
 
   useEffect(() => {
+    dragRef.current = { active: false, startX: 0, startY: 0, dx: 0, horizontal: false };
+    setDragging(false);
+    setDragX(0);
     if (current?.kind === "PARENT_PHONE_PENDING" || current?.kind === "PARENT_PHONE_MISSING") {
       setPhoneDraft(current.phone || "");
     }
