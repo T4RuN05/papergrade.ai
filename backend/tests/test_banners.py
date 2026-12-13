@@ -371,3 +371,11 @@ def test_live_student_banners_audit_surfaces_state_and_notifications(db_session)
     assert by_kind["RESULT_PUBLISHED"]["dismiss_scope"] == "PERSISTED_DB"
     assert by_kind["REVALUATION_DECIDED"]["source"] == "NOTIFICATION"
     assert by_kind["REVALUATION_DECIDED"]["dismissed"] is True
+
+    page_1 = list_live_student_banners_audit(db_session, limit=2, offset=0)
+    page_2 = list_live_student_banners_audit(db_session, limit=2, offset=2)
+    assert page_1["total"] == 3
+    assert len(page_1["banners"]) == 2
+    assert page_2["total"] == 3
+    assert len(page_2["banners"]) == 1
+    assert page_1["banners"][0]["banner_id"] != page_2["banners"][0]["banner_id"]

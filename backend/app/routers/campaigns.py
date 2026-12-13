@@ -182,7 +182,8 @@ def get_live_student_banners(
     branch_id: Optional[str] = Query(None),
     source: Optional[str] = Query(None),
     status_filter: Optional[str] = Query(None, alias="status"),
-    limit: int = Query(300, ge=1, le=500),
+    limit: int = Query(25, ge=1, le=500),
+    offset: int = Query(0, ge=0),
     current_user: Dict[str, Any] = Depends(require_root_admin),
     db: Session = Depends(get_db),
 ):
@@ -194,6 +195,7 @@ def get_live_student_banners(
         source=source,
         status_filter=status_filter,
         limit=limit,
+        offset=offset,
     )
 
 

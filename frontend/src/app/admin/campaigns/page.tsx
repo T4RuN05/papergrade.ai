@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import {
   Megaphone,
   Plus,
@@ -12,6 +13,7 @@ import {
   X,
   AlertTriangle,
   Clock,
+  ChevronLeft,
   ChevronRight,
   ChevronDown,
   Loader2,
@@ -829,8 +831,8 @@ export default function CampaignsPage() {
   const loadTaxonomy = useCallback(async () => {
     try {
       const [br, bt] = await Promise.all([
-        apiFetch<BranchRow[]>("/api/branches").catch(() => []),
-        apiFetch<BatchRow[]>("/api/batches").catch(() => []),
+        apiFetch<BranchRow[]>("/api/tenancy/branches").catch(() => []),
+        apiFetch<BatchRow[]>("/api/tenancy/batches").catch(() => []),
       ]);
       setBranches(Array.isArray(br) ? br : []);
       setBatches(Array.isArray(bt) ? bt : []);
@@ -1245,42 +1247,42 @@ function LiveStudentBannersSection({ branches }: { branches: BranchRow[] }) {
   const [branchFilter, setBranchFilter] = useState("");
   const [sourceFilter, setSourceFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [rows, setRows] = useState<LiveBannerAuditRow[]>([]);
-  const [byBranch, setByBranch] = useState<LiveBannerBranchSummary[]>([]);
-  const [counts, setCounts] = useState({ total: 0, active_count: 0, dismissed_count: 0 });
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
+  const { data, isLoading, isFetching, refetch } = useQuery<{
+    total: number;
+    active_count: number;
+    dismissed_count: number;
+    by_branch: LiveBannerBranchSummary[];
+    banners: LiveBannerAuditRow[];
+  }>({
+    queryKey: ["live-student-banners", branchFilter, sourceFilter, statusFilter, page, pageSize],
+    queryFn: async () => {
       const qs = new URLSearchParams();
       if (branchFilter) qs.set("branch_id", branchFilter);
       if (sourceFilter) qs.set("source", sourceFilter);
       if (statusFilter) qs.set("status", statusFilter);
-      const data = await apiFetch<{
-        total: number;
-        active_count: number;
-        dismissed_count: number;
-        by_branch: LiveBannerBranchSummary[];
-        banners: LiveBannerAuditRow[];
-      }>(`/api/campaigns/live-student-banners?${qs.toString()}`);
-      setRows(data.banners || []);
-      setByBranch(data.by_branch || []);
-      setCounts({
-        total: data.total || 0,
-        active_count: data.active_count || 0,
-        dismissed_count: data.dismissed_count || 0,
-      });
-    } catch {
-      setRows([]);
-    } finally {
-      setLoading(false);
-    }
-  }, [branchFilter, sourceFilter, statusFilter]);
+      qs.set("limit", String(pageSize));
+      qs.set("offset", String((page - 1) * pageSize));
+      return apiFetch(`/api/campaigns/live-student-banners?${qs.toString()}`);
+    },
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+  });
 
-  useEffect(() => {
-    load();
-  }, [load]);
+  const rows = data?.banners || [];
+  const byBranch = data?.by_branch || [];
+  const counts = {
+    total: data?.total || 0,
+    active_count: data?.active_count || 0,
+    dismissed_count: data?.dismissed_count || 0,
+  };
+  const loading = isLoading;
+
+  const totalPages = Math.max(1, Math.ceil(counts.total / pageSize));
+  const startIdx = counts.total === 0 ? 0 : (page - 1) * pageSize + 1;
+  const endIdx = Math.min(counts.total, page * pageSize);
 
   return (
     <section className="notion-card p-4 sm:p-5 space-y-4">
@@ -1296,7 +1298,10 @@ function LiveStudentBannersSection({ branches }: { branches: BranchRow[] }) {
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <select
             value={branchFilter}
-            onChange={(e) => setBranchFilter(e.target.value)}
+            onChange={(e) => {
+              setBranchFilter(e.target.value);
+              setPage(1);
+            }}
             className="h-8 rounded-md border border-hairline bg-surface px-2.5 text-xs text-ink"
           >
             <option value="">All Branches</option>
@@ -1308,7 +1313,10 @@ function LiveStudentBannersSection({ branches }: { branches: BranchRow[] }) {
           </select>
           <select
             value={sourceFilter}
-            onChange={(e) => setSourceFilter(e.target.value)}
+            onChange={(e) => {
+              setSourceFilter(e.target.value);
+              setPage(1);
+            }}
             className="h-8 rounded-md border border-hairline bg-surface px-2.5 text-xs text-ink"
           >
             <option value="">All Sources</option>
@@ -1317,7 +1325,10 @@ function LiveStudentBannersSection({ branches }: { branches: BranchRow[] }) {
           </select>
           <select
             value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
+            onChange={(e) => {
+              setStatusFilter(e.target.value);
+              setPage(1);
+            }}
             className="h-8 rounded-md border border-hairline bg-surface px-2.5 text-xs text-ink"
           >
             <option value="">All Statuses</option>
@@ -1326,10 +1337,11 @@ function LiveStudentBannersSection({ branches }: { branches: BranchRow[] }) {
           </select>
           <button
             type="button"
-            onClick={load}
+            onClick={() => refetch()}
+            disabled={isFetching}
             className="notion-btn-utility h-8 px-2.5 text-xs"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+            <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`} />
           </button>
         </div>
       </div>
@@ -1425,6 +1437,54 @@ function LiveStudentBannersSection({ branches }: { branches: BranchRow[] }) {
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {counts.total > 0 && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1 text-xs text-ink-muted">
+          <div className="flex items-center gap-2 tabular-nums">
+            <span>
+              Showing <strong className="text-ink">{startIdx}–{endIdx}</strong> of{" "}
+              <strong className="text-ink">{counts.total}</strong>
+            </span>
+            <select
+              value={pageSize}
+              onChange={(e) => {
+                setPageSize(Number(e.target.value));
+                setPage(1);
+              }}
+              aria-label="Rows per page"
+              className="h-7 rounded-md border border-hairline bg-surface px-2 text-xs text-ink"
+            >
+              <option value={10}>10 / page</option>
+              <option value={25}>25 / page</option>
+              <option value={50}>50 / page</option>
+              <option value={100}>100 / page</option>
+            </select>
+          </div>
+          <div className="flex items-center gap-1.5 tabular-nums">
+            <button
+              type="button"
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              disabled={page <= 1 || isFetching}
+              className="notion-btn-utility h-7 px-2 text-xs disabled:opacity-40 inline-flex items-center gap-1"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+              Prev
+            </button>
+            <span className="px-2 text-ink">
+              Page {page} of {totalPages}
+            </span>
+            <button
+              type="button"
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              disabled={page >= totalPages || isFetching}
+              className="notion-btn-utility h-7 px-2 text-xs disabled:opacity-40 inline-flex items-center gap-1"
+            >
+              Next
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
         </div>
       )}
     </section>

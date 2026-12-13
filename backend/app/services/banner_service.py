@@ -310,6 +310,19 @@ def dismiss_banner(db: Session, user_id: str, banner_id: str) -> Dict[str, Any]:
                 pass
             return {"status": "dismissed", "id": banner_id}
 
+    if banner_id.startswith("state:parent_phone_missing:"):
+        recipient = db.scalar(
+            select(CampaignRecipient).where(
+                CampaignRecipient.campaign_id == "cmp_parent_phone_missing",
+                CampaignRecipient.user_id == user_id,
+                CampaignRecipient.banner_dismissed_at.is_(None),
+            )
+        )
+        if recipient:
+            recipient.banner_dismissed_at = now
+            db.commit()
+        return {"status": "ignored", "id": banner_id}
+
     return {"status": "ignored", "id": banner_id}
 
 
@@ -320,6 +333,7 @@ def list_live_student_banners_audit(
     source: Optional[str] = None,
     status_filter: Optional[str] = None,
     limit: int = 300,
+    offset: int = 0,
 ) -> Dict[str, Any]:
     """Root-admin audit view of auto-surfaced (non-campaign) student banners across all branches."""
     from backend.app.db.models import Batch, Branch, Institute
@@ -460,12 +474,16 @@ def list_live_student_banners_audit(
     filtered.sort(key=lambda x: (not x["dismissed"], x["priority"], x.get("created_at") or ""), reverse=True)
     by_branch = sorted(branch_summary.values(), key=lambda b: (b["institute_name"], b["branch_name"]))
 
+    safe_offset = max(0, int(offset or 0))
+    safe_limit = max(1, int(limit or 25))
     return {
         "total": len(filtered),
         "active_count": sum(1 for x in filtered if not x["dismissed"]),
         "dismissed_count": sum(1 for x in filtered if x["dismissed"]),
+        "limit": safe_limit,
+        "offset": safe_offset,
         "by_branch": by_branch,
-        "banners": filtered[:limit],
+        "banners": filtered[safe_offset : safe_offset + safe_limit],
     }
 
 
