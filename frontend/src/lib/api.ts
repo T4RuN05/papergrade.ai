@@ -201,6 +201,36 @@ export function parseErrorDetail(err: any, fallback: string = "Request failed"):
   return fallback;
 }
 
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Primary read goes directly to API_BASE with an 8s timeout; only if the direct
+ * socket fails or times out (never on HTTP 4xx/5xx), retries via same-origin
+ * /api/... (proxied server-to-server by Next.js/Vercel rewrites).
+ */
+async function fetchApiReadWithFallback(
+  path: string,
+  init: RequestInit = {},
+  timeoutMs = 8000
+): Promise<Response> {
+  try {
+    return await fetchWithTimeout(`${API_BASE}${path}`, init, timeoutMs);
+  } catch (err) {
+    if (typeof window !== "undefined" && API_BASE && !API_BASE.startsWith("/")) {
+      return await fetchWithTimeout(path, init, 12000);
+    }
+    throw err;
+  }
+}
+
 export async function safeJson<T = any>(res: Response, fallbackDetail = "Request failed"): Promise<T> {
   let text = "";
   try {
@@ -457,7 +487,7 @@ export const api = {
     if (forceRefresh) clearApiCache("auth:me");
     return fetchWithCache("auth:me", async () => {
       try {
-        const res = await fetch(`${API_BASE}/api/auth/me`, {
+        const res = await fetchApiReadWithFallback("/api/auth/me", {
           headers: { ...getAuthHeaders() },
           cache: "no-store",
         });
@@ -1147,7 +1177,7 @@ export const api = {
       headers.set("If-None-Match", _cachedPortalEtag);
     }
 
-    const res = await fetch(`${API_BASE}/api/student/portal-state`, {
+    const res = await fetchApiReadWithFallback("/api/student/portal-state", {
       headers,
       cache: "no-store",
     });
@@ -1640,7 +1670,7 @@ export const api = {
   // In-App Notifications
   // -------------------------------------------------------------
   async listNotifications(): Promise<any[]> {
-    const res = await fetch(`${API_BASE}/api/notifications`, {
+    const res = await fetchApiReadWithFallback("/api/notifications", {
       headers: { ...getAuthHeaders() },
       cache: "no-store",
     });
@@ -1668,7 +1698,7 @@ export const api = {
   // App-open banners
   // -------------------------------------------------------------
   async getBanners(): Promise<any[]> {
-    const res = await fetch(`${API_BASE}/api/banners`, {
+    const res = await fetchApiReadWithFallback("/api/banners", {
       headers: { ...getAuthHeaders() },
       cache: "no-store",
     });
