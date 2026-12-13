@@ -157,7 +157,19 @@ export function ActiveExamSubmissionCard({
     windowStatus?.reopen_scope === "UNSUBMITTED_ONLY" &&
       ((windowStatus?.window_number ?? 1) > 1 || Boolean(windowStatus?.reopen_reason))
   );
-  const isLockedForSubmittedStudent = Boolean(activeExamSubmission && isUnsubmittedOnlyReopen);
+  const submittedBeforeCurrentWindow = (() => {
+    if (!activeExamSubmission) return false;
+    if (!windowStatus?.opened_at) return true;
+    const subIso = activeExamSubmission.submitted_at || activeExamSubmission.created_at;
+    if (!subIso) return true;
+    const subMs = new Date(subIso).getTime();
+    const winMs = new Date(windowStatus.opened_at).getTime();
+    if (Number.isNaN(subMs) || Number.isNaN(winMs)) return true;
+    return subMs < winMs;
+  })();
+  const isLockedForSubmittedStudent = Boolean(
+    activeExamSubmission && isUnsubmittedOnlyReopen && submittedBeforeCurrentWindow
+  );
   const showActiveWindowToStudent = Boolean(windowStatus?.is_active && !isLockedForSubmittedStudent);
 
   // Multi-page Scanning & Upload state
@@ -175,7 +187,6 @@ export function ActiveExamSubmissionCard({
   const [uploading, setUploading] = useState(false);
   const [assemblyProgress, setAssemblyProgress] = useState<AssemblyProgress | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
-  const [uploadSuccess, setUploadSuccess] = useState<string | null>(null);
 
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const draftHydratedKeyRef = useRef<string | null>(null);
@@ -364,7 +375,6 @@ export function ActiveExamSubmissionCard({
   const handleAddFiles = async (newFiles: FileList | File[]) => {
     if (uploading || processingCamera) return;
     setUploadError(null);
-    setUploadSuccess(null);
 
     const addedList = Array.from(newFiles);
     if (addedList.length === 0) return;
@@ -503,7 +513,6 @@ export function ActiveExamSubmissionCard({
     isSubmittingRef.current = true;
     setUploading(true);
     setUploadError(null);
-    setUploadSuccess(null);
     setAssemblyProgress(null);
 
     try {
@@ -673,7 +682,6 @@ export function ActiveExamSubmissionCard({
       const successMsg = result.is_replacement
         ? "Answer sheet replaced successfully!"
         : "Answer sheet uploaded successfully!";
-      setUploadSuccess(successMsg);
       toast.success(successMsg, { title: "Submission Received" });
       handleClearAllPages();
       setIsReplacingUpload(false);
@@ -848,10 +856,10 @@ export function ActiveExamSubmissionCard({
         ) : windowStatus?.is_active ? (
           <form onSubmit={handleUploadSubmit} className="space-y-4">
             {isReplacingUpload && (
-              <div className="flex items-center justify-between gap-3 p-3 rounded-lg bg-[#faf4ec] text-[#7a4e18] border border-[#e8dac5] dark:bg-[#241a10] dark:text-[#e5ad68] dark:border-[#422c17] text-xs">
-                <div className="flex items-center gap-2 min-w-0">
-                  <AlertCircle className="h-4 w-4 text-[#7a4e18] dark:text-[#e5ad68] shrink-0" />
-                  <span>Uploading a new file will replace your existing submitted answer sheet.</span>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 rounded-lg bg-[#faf4ec] text-[#7a4e18] border border-[#e8dac5] dark:bg-[#241a10] dark:text-[#e5ad68] dark:border-[#422c17] text-xs">
+                <div className="flex items-start sm:items-center gap-2 min-w-0">
+                  <AlertCircle className="h-4 w-4 text-[#7a4e18] dark:text-[#e5ad68] shrink-0 mt-0.5 sm:mt-0" />
+                  <span className="leading-relaxed">Uploading a new file will replace your existing submitted answer sheet.</span>
                 </div>
                 <button
                   type="button"
@@ -859,7 +867,7 @@ export function ActiveExamSubmissionCard({
                     setIsReplacingUpload(false);
                     handleClearAllPages();
                   }}
-                  className="text-xs font-semibold text-[#7a4e18] dark:text-[#e5ad68] underline hover:no-underline shrink-0 cursor-pointer"
+                  className="w-full sm:w-auto text-center px-3 py-2 sm:py-1.5 rounded-md border border-[#dec8aa] dark:border-[#5a3d20] bg-[#f3e7d7] dark:bg-[#332211] text-xs font-semibold text-[#7a4e18] dark:text-[#e5ad68] hover:opacity-90 shrink-0 cursor-pointer transition-opacity"
                 >
                   Keep Current
                 </button>
@@ -1022,16 +1030,16 @@ export function ActiveExamSubmissionCard({
                     </div>
 
                     {scannedPages.length < 15 && (
-                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <div className="pt-1">
                         <button
                           type="button"
                           disabled={uploading || processingCamera}
                           onClick={() => cameraInputRef.current?.click()}
-                          className={`notion-btn-utility px-3 py-1.5 text-xs ${
+                          className={`notion-btn-utility w-full justify-center px-4 py-2.5 text-xs font-medium ${
                             uploading || processingCamera ? "opacity-40 cursor-not-allowed pointer-events-none" : ""
                           }`}
                         >
-                          <Camera className="h-3.5 w-3.5 text-ink-secondary" />
+                          <Camera className="h-4 w-4 text-ink-secondary" />
                           <span>{processingCamera ? "Processing Photo..." : "Scan Next Page"}</span>
                         </button>
                       </div>
@@ -1064,11 +1072,6 @@ export function ActiveExamSubmissionCard({
             {uploadError && (
               <div className="rounded-xs bg-red-50 border border-red-200 p-2.5 text-xs text-red-600">
                 {uploadError}
-              </div>
-            )}
-            {uploadSuccess && (
-              <div className="rounded-xs bg-green-50 border border-green-200 p-2.5 text-xs text-green-700">
-                {uploadSuccess}
               </div>
             )}
 

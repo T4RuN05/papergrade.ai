@@ -59,46 +59,65 @@ def test_window_1_allows_replacement_even_with_legacy_unsubmitted_only_scope():
     )
 
 
-def test_reopened_unsubmitted_only_window_blocks_replacement():
+def test_reopened_unsubmitted_only_window_blocks_prior_and_allows_current():
     db = _make_db()
     db.add(
         Submission(
-            id="sub_1",
+            id="sub_prior",
             exam_id="exam_1",
             student_id="stu_1",
-            student_name="Akshara Padia",
-            roll_number="C25-KVIE-003",
+            student_name="Aarav Mehta",
+            roll_number="C25-KVIE-001",
             submission_status="SUBMITTED",
-            original_file_path="submissions/exam_1/sub_1.pdf",
-            canonical_pdf_path="submissions/exam_1/sub_1.pdf",
+            submitted_at="2026-12-13T13:00:00+00:00",
+            original_file_path="submissions/exam_1/sub_prior.pdf",
+            canonical_pdf_path="submissions/exam_1/sub_prior.pdf",
+        )
+    )
+    db.add(
+        Submission(
+            id="sub_current",
+            exam_id="exam_1",
+            student_id="stu_2",
+            student_name="Diya Sharma",
+            roll_number="C25-KVIE-002",
+            submission_status="SUBMITTED",
+            submitted_at="2026-12-13T13:35:00+00:00",
+            original_file_path="submissions/exam_1/sub_current.pdf",
+            canonical_pdf_path="submissions/exam_1/sub_current.pdf",
         )
     )
     db.commit()
 
     exam = SimpleNamespace(id="exam_1", batch_scope="ALL", batch_ids=None)
+    win_opened_at = "2026-12-13T13:30:00+00:00"
+
+    # Prior-window student is blocked
     with pytest.raises(HTTPException) as exc:
         _verify_student_exam_eligibility(
             exam=exam,
             window_reopen_scope="UNSUBMITTED_ONLY",
-            clean_roll="C25-KVIE-003",
+            clean_roll="C25-KVIE-001",
             student_id="stu_1",
             batch_id=None,
             current_user_id="usr_1",
             db=db,
             window_number=2,
             window_reopen_reason="Latecomers",
+            window_opened_at=win_opened_at,
         )
     assert exc.value.status_code == 403
 
-    # ALL_STUDENTS reopened window permits replacement
+    # Student who submitted DURING this reopened window can replace their sheet
     _verify_student_exam_eligibility(
         exam=exam,
-        window_reopen_scope="ALL_STUDENTS",
-        clean_roll="C25-KVIE-003",
-        student_id="stu_1",
+        window_reopen_scope="UNSUBMITTED_ONLY",
+        clean_roll="C25-KVIE-002",
+        student_id="stu_2",
         batch_id=None,
-        current_user_id="usr_1",
+        current_user_id="usr_2",
         db=db,
         window_number=2,
-        window_reopen_reason="Allow replacement",
+        window_reopen_reason="Latecomers",
+        window_opened_at=win_opened_at,
     )

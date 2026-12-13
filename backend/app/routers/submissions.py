@@ -178,20 +178,22 @@ def _verify_student_exam_eligibility(
     db: Session,
     window_number: int = 1,
     window_reopen_reason: Optional[str] = None,
+    window_opened_at: Optional[str] = None,
 ) -> None:
     """Shared eligibility validator across request-upload, confirm-upload, and direct multipart upload."""
     is_reopened_window = (window_number or 1) > 1 or bool(window_reopen_reason)
     if is_reopened_window and window_reopen_scope == "UNSUBMITTED_ONLY":
-        prior_sub = db.scalar(
-            select(Submission.id).where(
-                Submission.exam_id == exam.id,
-                or_(
-                    func.upper(Submission.roll_number) == clean_roll,
-                    Submission.student_id == (student_id or ""),
-                ),
-                Submission.submission_status == "SUBMITTED",
-            ).limit(1)
-        )
+        filters = [
+            Submission.exam_id == exam.id,
+            or_(
+                func.upper(Submission.roll_number) == clean_roll,
+                Submission.student_id == (student_id or ""),
+            ),
+            Submission.submission_status == "SUBMITTED",
+        ]
+        if window_opened_at:
+            filters.append(Submission.submitted_at < window_opened_at)
+        prior_sub = db.scalar(select(Submission.id).where(*filters).limit(1))
         if prior_sub:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -252,6 +254,7 @@ def get_exam_and_active_window(
             Exam.batch_ids,
             SubmissionWindow.window_number,
             SubmissionWindow.status,
+            SubmissionWindow.opened_at,
             SubmissionWindow.deadline_at,
             SubmissionWindow.grace_deadline_at,
             SubmissionWindow.reopen_scope,
@@ -278,6 +281,7 @@ def get_exam_and_active_window(
         SimpleNamespace(
             window_number=row.window_number,
             status=row.status,
+            opened_at=row.opened_at,
             deadline_at=row.deadline_at,
             grace_deadline_at=row.grace_deadline_at,
             reopen_scope=row.reopen_scope,
@@ -907,6 +911,7 @@ def request_presigned_upload(
         db=db,
         window_number=getattr(window, "window_number", 1) or 1,
         window_reopen_reason=getattr(window, "reopen_reason", None),
+        window_opened_at=getattr(window, "opened_at", None),
     )
 
     upload_session_id = f"upsess_{uuid.uuid4().hex}"
@@ -1050,6 +1055,7 @@ def _do_confirm_presigned_upload(
                 db=db,
                 window_number=getattr(window, "window_number", 1) or 1,
                 window_reopen_reason=getattr(window, "reopen_reason", None),
+                window_opened_at=getattr(window, "opened_at", None),
             )
     except Exception:
         try:
@@ -1265,6 +1271,7 @@ def _process_submission_sync(
             db=session,
             window_number=getattr(window, "window_number", 1) or 1,
             window_reopen_reason=getattr(window, "reopen_reason", None),
+            window_opened_at=getattr(window, "opened_at", None),
         )
 
     sub_id = f"sub_{uuid.uuid4().hex[:12]}"
