@@ -111,15 +111,9 @@ def _campaign(db, *, surface="BANNER", status="SENT", cmp_id="cmp_x"):
     return campaign
 
 
-def test_state_banner_when_number_linked_but_not_onboarded(db_session):
+def test_state_banner_suppressed_once_parent_phone_is_present(db_session):
     _seed(db_session)
-    banners = resolve_state_banners(db_session, "usr_x")
-    assert len(banners) == 1
-    banner = banners[0]
-    assert banner["kind"] == "PARENT_PHONE_PENDING"
-    assert banner["phone"] == "9876543210"
-    assert any(a["kind"] == "edit_parent_phone" for a in banner["actions"])
-    assert banner["actions"][0]["url"] == "/help/parent/parent-sign-in-and-linking"
+    assert resolve_state_banners(db_session, "usr_x") == []
 
 
 def test_state_banner_disappears_once_parent_is_linked(db_session):
@@ -225,11 +219,17 @@ def test_merged_queue_is_priority_ordered(db_session):
     )
     db_session.commit()
 
+    # Use missing parent_phone so STATE banner is also included in priority ordering
+    from backend.app.db.models import Student
+    stu = db_session.get(Student, "stu_x")
+    stu.parent_phone = None
+    db_session.commit()
+
     banners = list_banners(db_session, "usr_x")
     priorities = [b["priority"] for b in banners]
     assert priorities == sorted(priorities, reverse=True)
     kinds = [b["kind"] for b in banners]
-    assert "PARENT_PHONE_PENDING" in kinds
+    assert "PARENT_PHONE_MISSING" in kinds
     assert "PASSWORD_RESET_APPROVED" in kinds
     assert banners[-1]["id"] == "campaign:cmp_x"
 

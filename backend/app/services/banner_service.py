@@ -133,22 +133,7 @@ def resolve_state_banners(db: Session, user_id: str) -> List[Dict[str, Any]]:
 
     phone = (student.parent_phone or "").strip() or None
     if phone:
-        return [
-            _banner(
-                banner_id=f"state:parent_phone:{student.id}:{phone}",
-                source="STATE",
-                kind="PARENT_PHONE_PENDING",
-                priority=STATE_PARENT_PRIORITY,
-                title="Parent number linked",
-                message=(
-                    f"Your parent's mobile {phone} is on file, but they haven't "
-                    "signed in yet. Guide them to onboard so they can view your "
-                    "results."
-                ),
-                phone=phone,
-                actions=_parent_phone_actions(),
-            )
-        ]
+        return []
 
     return [
         _banner(
