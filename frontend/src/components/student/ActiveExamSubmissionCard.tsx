@@ -566,7 +566,7 @@ export function ActiveExamSubmissionCard({
           });
         };
 
-        if (ticket.is_direct_cloud && ticket.fields) {
+        if (ticket.is_direct_cloud && ticket.fields && Object.keys(ticket.fields).length > 0) {
           const cloudFormData = new FormData();
           Object.entries(ticket.fields).forEach(([k, v]) => {
             cloudFormData.append(k, String(v));
