@@ -1244,6 +1244,7 @@ type LiveBannerBranchSummary = {
 };
 
 function LiveStudentBannersSection({ branches }: { branches: BranchRow[] }) {
+  const sectionRef = useRef<HTMLElement | null>(null);
   const [branchFilter, setBranchFilter] = useState("");
   const [sourceFilter, setSourceFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
@@ -1284,8 +1285,13 @@ function LiveStudentBannersSection({ branches }: { branches: BranchRow[] }) {
   const startIdx = counts.total === 0 ? 0 : (page - 1) * pageSize + 1;
   const endIdx = Math.min(counts.total, page * pageSize);
 
+  const goToPage = (nextPage: number) => {
+    setPage(nextPage);
+    sectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
   return (
-    <section className="notion-card p-4 sm:p-5 space-y-4">
+    <section ref={sectionRef} className="notion-card p-4 sm:p-5 space-y-4 scroll-mt-20">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-sm font-semibold text-ink">
@@ -1465,7 +1471,7 @@ function LiveStudentBannersSection({ branches }: { branches: BranchRow[] }) {
           <div className="flex items-center gap-1.5 tabular-nums">
             <button
               type="button"
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              onClick={() => goToPage(Math.max(1, page - 1))}
               disabled={page <= 1 || isFetching}
               className="notion-btn-utility h-7 px-2 text-xs disabled:opacity-40 inline-flex items-center gap-1"
             >
@@ -1477,7 +1483,7 @@ function LiveStudentBannersSection({ branches }: { branches: BranchRow[] }) {
             </span>
             <button
               type="button"
-              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              onClick={() => goToPage(Math.min(totalPages, page + 1))}
               disabled={page >= totalPages || isFetching}
               className="notion-btn-utility h-7 px-2 text-xs disabled:opacity-40 inline-flex items-center gap-1"
             >

@@ -234,18 +234,20 @@ export function UpdateBannerHost() {
                       </ButtonPrimary>
                     );
                   })}
-                                  {current.actions.some((a) => a.kind === "dismiss") && (
-                    <button
-                      type="button"
-                      className="px-1 text-[11px] font-medium text-ink-muted hover:text-ink"
-                      onClick={() => dismiss(current)}
-                    >
-                      Not now
-                    </button>
+                  {current.actions.some((a) => a.kind === "dismiss") && (
+                    <>
+                      <button
+                        type="button"
+                        className="hidden sm:inline-flex px-1 text-[11px] font-medium text-ink-muted hover:text-ink"
+                        onClick={() => dismiss(current)}
+                      >
+                        Not now
+                      </button>
+                      <span className="inline sm:hidden text-[11px] text-ink-muted">
+                        Swipe to dismiss
+                      </span>
+                    </>
                   )}
-                  <span className="hidden text-[11px] text-ink-muted max-sm:inline">
-                    or swipe
-                  </span>
               </div>
             </div>
           </div>
