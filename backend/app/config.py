@@ -150,6 +150,7 @@ class Settings:
     R2_SECRET_ACCESS_KEY: str = os.getenv("R2_SECRET_ACCESS_KEY", "").strip()
     R2_BUCKET_NAME: str = os.getenv("R2_BUCKET_NAME", "papergrade-bucket").strip()
     R2_PUBLIC_URL: str = os.getenv("R2_PUBLIC_URL", "").strip() # Optional custom domain / r2.dev URL
+    R2_UPLOAD_PROXY_URL: str = os.getenv("R2_UPLOAD_PROXY_URL", "").strip().rstrip("/") # Optional Cloudflare Worker proxy for presigned PUTs
 
     # Cloudinary Storage Settings (Free tier zero-billing alternative)
     CLOUDINARY_CLOUD_NAME: str = os.getenv("CLOUDINARY_CLOUD_NAME", "").strip()

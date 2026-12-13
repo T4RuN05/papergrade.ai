@@ -256,6 +256,9 @@ class CloudflareR2StorageService(StorageService):
             },
             ExpiresIn=expires_in,
         )
+        proxy_base = getattr(settings, "R2_UPLOAD_PROXY_URL", "")
+        if proxy_base and url.startswith(self.endpoint_url):
+            url = proxy_base.rstrip("/") + url[len(self.endpoint_url):]
         return {
             "url": url,
             "method": "PUT",
