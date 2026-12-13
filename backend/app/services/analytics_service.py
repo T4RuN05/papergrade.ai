@@ -470,8 +470,12 @@ def compute_exam_snapshot(db: Session, exam_id: str) -> Optional[ExamAnalyticsSn
         # violating the NOT NULL scope columns on the snapshot table.
         return None
 
-    submissions = db.scalars(
-        select(Submission)
+    submissions = db.execute(
+        select(
+            Submission.id,
+            Submission.total_awarded_marks,
+            Submission.updated_at,
+        )
         .where(Submission.exam_id == exam_id)
         .where(Submission.status.in_(["COMPLETED", "GRADED_OK", "SUBMITTED"]))
     ).all()
@@ -573,8 +577,12 @@ def invalidate_exam_snapshot(db: Session, exam_id: str) -> None:
 
 def get_student_analytics(db: Session, student_id: str) -> Dict[str, Any]:
     """Layer 1 student analytics: own published data only, zero peer/rank data."""
-    subs = db.scalars(
-        select(Submission)
+    subs = db.execute(
+        select(
+            Submission.id,
+            Submission.exam_id,
+            Submission.total_awarded_marks,
+        )
         .where(Submission.student_id == student_id)
         .where(Submission.status.in_(["COMPLETED", "GRADED_OK"]))
         .order_by(Submission.created_at.asc())
