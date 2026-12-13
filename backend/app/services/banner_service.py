@@ -202,50 +202,15 @@ def resolve_campaign_banners(db: Session, user_id: str) -> List[Dict[str, Any]]:
 
 
 def resolve_notification_banners(db: Session, user_id: str) -> List[Dict[str, Any]]:
-    cutoff = _iso(_now() - timedelta(days=NOTIFICATION_BANNER_MAX_AGE_DAYS))
-    notifs = db.scalars(
-        select(Notification)
-        .where(
-            Notification.user_id == user_id,
-            Notification.is_read == 0,
-            Notification.campaign_id.is_(None),
-            Notification.type.in_(tuple(BANNER_NOTIFICATION_TYPES.keys())),
-            Notification.created_at >= cutoff,
-        )
-        .order_by(Notification.created_at.desc())
-        .limit(5)
-    ).all()
-
-    banners: List[Dict[str, Any]] = []
-    for notif in notifs:
-        actions: List[Dict[str, Any]] = []
-        if notif.link_url:
-            actions.append(
-                {"id": "open", "label": "View", "kind": "link", "url": notif.link_url}
-            )
-        actions.append({"id": "dismiss", "label": "Dismiss", "kind": "dismiss"})
-        banners.append(
-            _banner(
-                banner_id=f"notification:{notif.id}",
-                source="NOTIFICATION",
-                kind=notif.type,
-                priority=BANNER_NOTIFICATION_TYPES.get(notif.type, 50),
-                title=notif.title,
-                message=notif.message,
-                link_url=notif.link_url,
-                actions=actions,
-                created_at=notif.created_at,
-            )
-        )
-    return banners
+    """Notifications stay in the inbox/bell only and never auto-promote to app-open banners."""
+    return []
 
 
 def list_banners(db: Session, user_id: str, limit: int = 5) -> List[Dict[str, Any]]:
-    """Return the merged, ordered banner queue for one user."""
+    """Return the merged, ordered banner queue for one user (state reminders + campaigns only)."""
     merged = (
         resolve_state_banners(db, user_id)
         + resolve_campaign_banners(db, user_id)
-        + resolve_notification_banners(db, user_id)
     )
 
     seen_ids: set = set()
@@ -410,56 +375,6 @@ def list_live_student_banners_audit(
                     "dismissible": True,
                     "link_url": PARENT_MANUAL_PATH,
                     "created_at": st.claimed_at or st.created_at,
-                }
-            )
-
-    cutoff = _iso(_now() - timedelta(days=NOTIFICATION_BANNER_MAX_AGE_DAYS))
-    if stu_by_uid:
-        notif_rows = db.scalars(
-            select(Notification)
-            .where(
-                Notification.user_id.in_(list(stu_by_uid.keys())),
-                Notification.campaign_id.is_(None),
-                Notification.type.in_(tuple(BANNER_NOTIFICATION_TYPES.keys())),
-                Notification.created_at >= cutoff,
-            )
-            .order_by(Notification.created_at.desc())
-        ).all()
-
-        for notif in notif_rows:
-            st, ba, br, inst = stu_by_uid[notif.user_id]
-            b_stat = _ensure_branch(br, inst)
-            is_dismissed = bool(notif.is_read == 1)
-            if is_dismissed:
-                b_stat["notification_dismissed"] += 1
-            else:
-                b_stat["notification_active"] += 1
-                b_stat["total_active"] += 1
-            all_items.append(
-                {
-                    "banner_id": f"notification:{notif.id}",
-                    "source": "NOTIFICATION",
-                    "kind": notif.type,
-                    "priority": BANNER_NOTIFICATION_TYPES.get(notif.type, 50),
-                    "title": notif.title,
-                    "message": notif.message,
-                    "student_id": st.id,
-                    "student_name": st.full_name,
-                    "roll_number": st.roll_number,
-                    "user_id": st.user_id,
-                    "institute_id": inst.id,
-                    "institute_name": inst.name,
-                    "branch_id": br.id,
-                    "branch_name": br.name,
-                    "batch_id": ba.id,
-                    "batch_name": ba.name,
-                    "parent_phone": (st.parent_phone or "").strip() or None,
-                    "parent_linked": st.id in linked_stu_ids,
-                    "dismissed": is_dismissed,
-                    "dismiss_scope": "PERSISTED_DB",
-                    "dismissible": True,
-                    "link_url": notif.link_url,
-                    "created_at": notif.created_at,
                 }
             )
 

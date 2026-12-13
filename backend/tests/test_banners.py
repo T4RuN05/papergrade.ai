@@ -160,7 +160,7 @@ def test_campaign_banner_dismissal_persists(db_session):
     assert resolve_campaign_banners(db_session, "usr_x") == []
 
 
-def test_notification_banner_and_dismiss_marks_read(db_session):
+def test_notifications_do_not_become_banners(db_session):
     _seed(db_session)
     db_session.add(
         Notification(
@@ -176,14 +176,8 @@ def test_notification_banner_and_dismiss_marks_read(db_session):
     )
     db_session.commit()
 
-    banners = resolve_notification_banners(db_session, "usr_x")
-    assert len(banners) == 1
-    assert banners[0]["id"] == "notification:notif_x"
-
-    dismiss_banner(db_session, "usr_x", "notification:notif_x")
-    notif = db_session.scalar(select(Notification).where(Notification.id == "notif_x"))
-    assert notif.is_read == 1
     assert resolve_notification_banners(db_session, "usr_x") == []
+    assert list_banners(db_session, "usr_x") == []
 
 
 def test_old_notifications_do_not_become_banners(db_session):
@@ -231,7 +225,7 @@ def test_merged_queue_is_priority_ordered(db_session):
     assert priorities == sorted(priorities, reverse=True)
     kinds = [b["kind"] for b in banners]
     assert "PARENT_PHONE_MISSING" in kinds
-    assert "PASSWORD_RESET_APPROVED" in kinds
+    assert "PASSWORD_RESET_APPROVED" not in kinds
     assert banners[-1]["id"] == "campaign:cmp_x"
 
 
@@ -350,32 +344,28 @@ def test_live_student_banners_audit_surfaces_state_and_notifications(db_session)
     db_session.commit()
 
     audit = list_live_student_banners_audit(db_session)
-    assert audit["total"] == 3
-    assert audit["active_count"] == 2
-    assert audit["dismissed_count"] == 1
+    assert audit["total"] == 1
+    assert audit["active_count"] == 1
+    assert audit["dismissed_count"] == 0
 
     assert len(audit["by_branch"]) == 1
     br = audit["by_branch"][0]
     assert br["branch_id"] == "br_x"
     assert br["state_active"] == 1
-    assert br["notification_active"] == 1
-    assert br["notification_dismissed"] == 1
-    assert br["total_active"] == 2
+    assert br["notification_active"] == 0
+    assert br["notification_dismissed"] == 0
+    assert br["total_active"] == 1
 
     by_kind = {item["kind"]: item for item in audit["banners"]}
     assert by_kind["PARENT_PHONE_MISSING"]["source"] == "STATE"
     assert by_kind["PARENT_PHONE_MISSING"]["dismissed"] is False
     assert by_kind["PARENT_PHONE_MISSING"]["dismiss_scope"] == "CLIENT_24H"
-    assert by_kind["RESULT_PUBLISHED"]["source"] == "NOTIFICATION"
-    assert by_kind["RESULT_PUBLISHED"]["dismissed"] is False
-    assert by_kind["RESULT_PUBLISHED"]["dismiss_scope"] == "PERSISTED_DB"
-    assert by_kind["REVALUATION_DECIDED"]["source"] == "NOTIFICATION"
-    assert by_kind["REVALUATION_DECIDED"]["dismissed"] is True
+    assert "RESULT_PUBLISHED" not in by_kind
+    assert "REVALUATION_DECIDED" not in by_kind
 
-    page_1 = list_live_student_banners_audit(db_session, limit=2, offset=0)
-    page_2 = list_live_student_banners_audit(db_session, limit=2, offset=2)
-    assert page_1["total"] == 3
-    assert len(page_1["banners"]) == 2
-    assert page_2["total"] == 3
-    assert len(page_2["banners"]) == 1
-    assert page_1["banners"][0]["banner_id"] != page_2["banners"][0]["banner_id"]
+    page_1 = list_live_student_banners_audit(db_session, limit=1, offset=0)
+    page_2 = list_live_student_banners_audit(db_session, limit=1, offset=1)
+    assert page_1["total"] == 1
+    assert len(page_1["banners"]) == 1
+    assert page_2["total"] == 1
+    assert len(page_2["banners"]) == 0

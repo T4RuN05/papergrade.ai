@@ -1295,10 +1295,10 @@ function LiveStudentBannersSection({ branches }: { branches: BranchRow[] }) {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-sm font-semibold text-ink">
-            Auto-Surfaced Student Banners (State &amp; Notifications)
+            Auto-Surfaced Student Banners (State Reminders)
           </h2>
           <p className="text-xs text-ink-muted mt-0.5">
-            Live app-open banners generated automatically outside manual campaigns (missing parent number + allowlisted unread notifications from the last 7 days).
+            Live app-open parent-phone reminders generated automatically outside manual campaigns.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -1327,7 +1327,6 @@ function LiveStudentBannersSection({ branches }: { branches: BranchRow[] }) {
           >
             <option value="">All Sources</option>
             <option value="STATE">STATE</option>
-            <option value="NOTIFICATION">NOTIFICATION</option>
           </select>
           <select
             value={statusFilter}
