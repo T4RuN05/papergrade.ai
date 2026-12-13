@@ -1325,19 +1325,14 @@ class GradingService:
                 old_ans.is_missing = 0
             old_ans.updated_at = now
 
-            # Update criterion scores if supplied
-            if edit_req.criterion_scores:
-                for c in edit_req.criterion_scores:
-                    crit = session.scalar(
-                        select(CriterionScore).where(
-                            CriterionScore.answer_id == answer_id,
-                            CriterionScore.criterion_id == c.criterion_id
-                        )
-                    )
-                    if crit:
-                        crit.awarded_marks = c.awarded_marks
-                        crit.evidence = c.evidence
-                        crit.is_manual_override = 1
+            # Update criterion scores if supplied, or auto-sync on unambiguous 0 / max_marks overrides
+            GradingService.sync_criterion_scores_for_override(
+                session,
+                answer_id,
+                new_awarded,
+                float(old_ans.max_marks),
+                explicit_criteria=edit_req.criterion_scores,
+            )
 
             # Recalculate submission totals with Best-of-N and Section limits
             sub = session.scalar(select(Submission).where(Submission.id == submission_id))
@@ -1614,6 +1609,43 @@ class GradingService:
             "answer_id": ans_id,
             "deleted_region_id": region_id,
         }
+
+    @staticmethod
+    def sync_criterion_scores_for_override(
+        session: Session,
+        answer_id: str,
+        new_awarded: float,
+        max_marks: float,
+        explicit_criteria: Optional[List[Any]] = None,
+    ) -> None:
+        """Persist explicit criterion overrides or auto-sync criteria on unambiguous 0 / max_marks boundaries."""
+        crits = session.scalars(
+            select(CriterionScore).where(CriterionScore.answer_id == answer_id)
+        ).all()
+        if not crits:
+            return
+
+        if explicit_criteria:
+            by_id = {str(c.criterion_id): c for c in explicit_criteria}
+            for crit in crits:
+                upd = by_id.get(str(crit.criterion_id))
+                if upd is None:
+                    continue
+                crit_max = float(crit.max_marks or 0.0)
+                crit.awarded_marks = max(0.0, min(float(upd.awarded_marks), crit_max))
+                if getattr(upd, "evidence", None) is not None:
+                    crit.evidence = upd.evidence
+                crit.is_manual_override = 1
+            return
+
+        if new_awarded <= 0.0:
+            for crit in crits:
+                crit.awarded_marks = 0.0
+                crit.is_manual_override = 1
+        elif new_awarded >= float(max_marks):
+            for crit in crits:
+                crit.awarded_marks = float(crit.max_marks or 0.0)
+                crit.is_manual_override = 1
 
     @staticmethod
     def clear_all_review_flags(submission_id: str, reviewer: str = "teacher") -> Dict[str, Any]:

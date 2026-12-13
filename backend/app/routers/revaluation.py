@@ -54,6 +54,12 @@ class SubmitRevaluationRequest(BaseModel):
     student_reason: str
 
 
+class CriterionScoreOverride(BaseModel):
+    criterion_id: str
+    awarded_marks: float
+    evidence: Optional[str] = None
+
+
 class RevisedAnswerItem(BaseModel):
     question_id: str
     # Rubric identity is (question_id, subquestion_id): MCQ sub-questions repeat
@@ -61,6 +67,7 @@ class RevisedAnswerItem(BaseModel):
     subquestion_id: Optional[str] = None
     revised_marks: float
     comment: str
+    criterion_scores: Optional[List[CriterionScoreOverride]] = None
 
 
 class ResolveRevaluationRequest(BaseModel):
@@ -566,6 +573,14 @@ def resolve_revaluation_request(
             target_ans.is_missing = 0
             target_ans.override_reason = f"[Revaluation] {item.comment}"
             target_ans.updated_at = now
+            from backend.app.services.grading_service import GradingService
+            GradingService.sync_criterion_scores_for_override(
+                db,
+                target_ans.id,
+                new_marks,
+                float(target_ans.max_marks),
+                explicit_criteria=item.criterion_scores,
+            )
             revised_marks_value = new_marks
         db.flush()
 

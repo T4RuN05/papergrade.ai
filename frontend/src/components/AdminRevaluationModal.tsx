@@ -11,9 +11,10 @@ import {
   User,
   Edit3,
 } from "lucide-react";
-import { GradedAnswer } from "@/lib/types";
+import { GradedAnswer, CriterionScore } from "@/lib/types";
 import { api } from "@/lib/api";
-import { ModalCard } from "./ui";
+import { syncCriteriaOnTotalChange, distributeTotalAcrossCriteria } from "@/lib/criteriaSync";
+import { ModalCard, MathText } from "./ui";
 import { ClippedAnswerCrop } from "./ClippedAnswerCrop";
 import { useToast } from "@/lib/ToastContext";
 
@@ -82,6 +83,7 @@ export function AdminRevaluationModal({
 
   const [decision, setDecision] = useState<"MARKS_REVISED" | "MARKS_UPHELD">("MARKS_REVISED");
   const [revisedMarks, setRevisedMarks] = useState<number>(0);
+  const [criterionScores, setCriterionScores] = useState<CriterionScore[]>([]);
   const [reviewerNotes, setReviewerNotes] = useState<string>("");
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [selectedRegionIndex, setSelectedRegionIndex] = useState(0);
@@ -111,6 +113,11 @@ export function AdminRevaluationModal({
       setIsSubmitting(false);
       if (answer) {
         setRevisedMarks(Number(answer.awarded_marks || 0));
+        setCriterionScores(
+          Array.isArray(answer.criterion_scores)
+            ? answer.criterion_scores.map((c) => ({ ...c }))
+            : []
+        );
       }
       if (matchingDecision) {
         setDecision(matchingDecision.decision || "MARKS_REVISED");
@@ -170,6 +177,27 @@ export function AdminRevaluationModal({
       ? Math.round((Number(answer.awarded_marks || 0) / Number(answer.max_marks)) * 100)
       : 0;
 
+  const criteriaSum = criterionScores.reduce((sum, c) => sum + Number(c.awarded_marks || 0), 0);
+  const hasCriteriaMismatch =
+    criterionScores.length > 0 && Math.abs(criteriaSum - Number(revisedMarks || 0)) > 0.01;
+
+  const handleRevisedMarksChange = (rawVal: number) => {
+    const clamped = Math.max(0, Math.min(Number.isFinite(rawVal) ? rawVal : 0, Number(answer.max_marks || 0)));
+    setRevisedMarks(clamped);
+    setCriterionScores((prev) => syncCriteriaOnTotalChange(prev, clamped, Number(answer.max_marks || 0)));
+  };
+
+  const handleCriterionChange = (criterionId: string, rawMarks: number) => {
+    const updated = criterionScores.map((c) =>
+      c.criterion_id === criterionId
+        ? { ...c, awarded_marks: Math.max(0, Math.min(Number.isFinite(rawMarks) ? rawMarks : 0, Number(c.max_marks || 0))) }
+        : c
+    );
+    setCriterionScores(updated);
+    const totalCrit = updated.reduce((sum, c) => sum + Number(c.awarded_marks || 0), 0);
+    setRevisedMarks(Math.min(totalCrit, Number(answer.max_marks || 0)));
+  };
+
   const handleResolveSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!reval || !reval.id) {
@@ -195,6 +223,13 @@ export function AdminRevaluationModal({
               subquestion_id: answer.subquestion_id,
               revised_marks: Number(revisedMarks),
               comment: reviewerNotes.trim(),
+              criterion_scores:
+                criterionScores.length > 0
+                  ? criterionScores.map((c) => ({
+                      criterion_id: c.criterion_id,
+                      awarded_marks: Number(c.awarded_marks || 0),
+                    }))
+                  : undefined,
             },
           ]
           : undefined;
@@ -489,31 +524,92 @@ export function AdminRevaluationModal({
 
               {/* Revised Marks Input if MARKS_REVISED */}
               {decision === "MARKS_REVISED" && (
-                <div className="flex items-center justify-between gap-3 p-3 rounded-lg bg-canvas-soft border border-hairline">
-                  <div>
-                    <label className="font-semibold text-ink text-xs block">
-                      New Awarded Marks
-                    </label>
-                    <span className="text-[11px] text-ink-muted">
-                      Max marks for question: {answer.max_marks}
-                    </span>
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-3 p-3 rounded-lg bg-canvas-soft border border-hairline">
+                    <div>
+                      <label className="font-semibold text-ink text-xs block">
+                        New Awarded Marks
+                      </label>
+                      <span className="text-[11px] text-ink-muted">
+                        Max marks for question: {answer.max_marks}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <input
+                        type="number"
+                        step="0.5"
+                        min="0"
+                        max={answer.max_marks}
+                        required
+                        value={revisedMarks}
+                        onChange={(e) => handleRevisedMarksChange(parseFloat(e.target.value) || 0)}
+                        className="w-20 sm:w-24 rounded-xs border border-hairline bg-surface px-2.5 py-1.5 text-sm font-mono font-semibold text-ink focus:border-primary focus:outline-none text-center tabular-nums"
+                      />
+                      <span className="font-mono text-xs text-ink-muted font-medium">
+                        / {answer.max_marks}
+                      </span>
+                    </div>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
-                    <input
-                      type="number"
-                      step="0.5"
-                      min="0"
-                      max={answer.max_marks}
-                      required
-                      value={revisedMarks}
-                      onChange={(e) => setRevisedMarks(parseFloat(e.target.value) || 0)}
-                      className="w-20 sm:w-24 rounded-xs border border-hairline bg-surface px-2.5 py-1.5 text-sm font-mono font-semibold text-ink focus:border-primary focus:outline-none text-center tabular-nums"
-                    />
-                    <span className="font-mono text-xs text-ink-muted font-medium">
-                      / {answer.max_marks}
-                    </span>
-                  </div>
+                  {criterionScores.length > 0 && (
+                    <div className="space-y-2 p-3 rounded-lg bg-canvas-soft/60 border border-hairline">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-ink">
+                          Criteria-wise Breakdown
+                        </span>
+                        {hasCriteriaMismatch && (
+                          <div className="flex items-center gap-2">
+                            <span className="text-[11px] font-medium text-amber-700 dark:text-amber-300 tabular-nums">
+                              Criteria sum ({criteriaSum}) &ne; final ({revisedMarks})
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCriterionScores((prev) =>
+                                  distributeTotalAcrossCriteria(prev, Number(revisedMarks || 0))
+                                )
+                              }
+                              className="notion-btn-utility h-6 px-2 text-[10px] font-medium"
+                            >
+                              Auto-distribute
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                      <div className="space-y-1.5">
+                        {criterionScores.map((c) => (
+                          <div
+                            key={c.criterion_id}
+                            className="flex items-center justify-between gap-2 p-2 rounded-md bg-surface border border-hairline"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <span className="font-mono text-[11px] font-semibold text-primary mr-1.5">
+                                {c.criterion_id}
+                              </span>
+                              <span className="text-[11px] text-ink">
+                                <MathText text={c.description} />
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <input
+                                type="number"
+                                step="0.5"
+                                min="0"
+                                max={c.max_marks}
+                                value={c.awarded_marks}
+                                onChange={(e) =>
+                                  handleCriterionChange(c.criterion_id, parseFloat(e.target.value) || 0)
+                                }
+                                className="w-16 rounded-xs border border-hairline bg-canvas-soft px-2 py-1 text-center font-mono text-xs font-semibold text-ink focus:border-primary focus:outline-none tabular-nums"
+                              />
+                              <span className="font-mono text-[11px] text-ink-muted">/ {c.max_marks}</span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 

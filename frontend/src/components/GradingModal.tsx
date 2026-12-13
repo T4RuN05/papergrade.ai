@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { GradedAnswer, Submission, CriterionScore } from "@/lib/types";
 import { api } from "@/lib/api";
+import { syncCriteriaOnTotalChange, distributeTotalAcrossCriteria } from "@/lib/criteriaSync";
 import { BadgePill, MathText, hasLatexMath, StatusWell } from "./ui";
 import { ClippedAnswerCrop } from "./ClippedAnswerCrop";
 import { useToast } from "@/lib/ToastContext";
@@ -206,6 +207,16 @@ export function GradingModal({
     const totalCrit = updated.reduce((sum, c) => sum + (c.awarded_marks || 0), 0);
     setAwardedMarks(Math.min(totalCrit, answer.max_marks));
   };
+
+  const handleAwardedMarksChange = (rawVal: number) => {
+    const clamped = Math.max(0, Math.min(Number.isFinite(rawVal) ? rawVal : 0, answer.max_marks));
+    setAwardedMarks(clamped);
+    setCriterionScores((prev) => syncCriteriaOnTotalChange(prev, clamped, answer.max_marks));
+  };
+
+  const criteriaSum = criterionScores.reduce((sum, c) => sum + Number(c.awarded_marks || 0), 0);
+  const hasCriteriaMismatch =
+    criterionScores.length > 0 && Math.abs(criteriaSum - Number(awardedMarks || 0)) > 0.01;
 
   const handleSave = async () => {
     setIsSaving(true);
@@ -692,6 +703,22 @@ export function GradingModal({
                   </p>
                 ) : (
                   <div className="space-y-2.5">
+                    {hasCriteriaMismatch && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-md border border-amber-500/30 bg-amber-500/10 text-xs">
+                        <span className="text-amber-700 dark:text-amber-300 font-medium tabular-nums">
+                          Criteria sum ({criteriaSum}) &ne; final marks ({awardedMarks})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCriterionScores((prev) => distributeTotalAcrossCriteria(prev, Number(awardedMarks || 0)))
+                          }
+                          className="notion-btn-utility h-7 px-2.5 text-[11px] font-medium"
+                        >
+                          Auto-distribute
+                        </button>
+                      </div>
+                    )}
                     {criterionScores.map((c) => (
                       <div
                         key={c.criterion_id}
@@ -1114,7 +1141,7 @@ export function GradingModal({
                 min="0"
                 max={answer.max_marks}
                 value={awardedMarks}
-                onChange={(e) => setAwardedMarks(parseFloat(e.target.value) || 0)}
+                onChange={(e) => handleAwardedMarksChange(parseFloat(e.target.value) || 0)}
                 className="w-16 h-8 rounded-xs border border-hairline bg-surface px-2 text-center font-mono text-xs sm:text-sm font-semibold text-ink focus:border-primary focus:outline-none tabular-nums"
               />
               <span className="text-xs font-medium text-ink-muted whitespace-nowrap">
