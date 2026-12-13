@@ -1,3 +1,6 @@
+import os
+import sys
+from pathlib import Path
 from typing import Optional, Dict, Any, List
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Depends, HTTPException, Request, Response
@@ -41,9 +44,81 @@ from backend.app.routers import (
     banners,
 )
 
+def _declared_worker_count() -> Optional[int]:
+    """Worker count from an explicit flag or environment variable, if one was given."""
+    for key in ("WEB_CONCURRENCY", "UVICORN_WORKERS", "GUNICORN_WORKERS"):
+        raw = (os.environ.get(key) or "").strip()
+        if raw.isdigit() and int(raw) > 0:
+            return int(raw)
+    argv = sys.argv
+    for flag in ("--workers", "-w"):
+        if flag in argv:
+            idx = argv.index(flag)
+            if idx + 1 < len(argv) and argv[idx + 1].isdigit():
+                return int(argv[idx + 1])
+        for arg in argv:
+            name, _, value = arg.partition("=")
+            if name == flag and value.isdigit() and int(value) > 0:
+                return int(value)
+    return None
+
+
+def _running_worker_processes() -> Optional[int]:
+    """Count sibling uvicorn processes serving this app (Linux only).
+
+    Best effort: the master process also matches, so it is subtracted. Returns
+    None when the check cannot run (for example on Windows).
+    """
+    proc = Path("/proc")
+    if not proc.is_dir():
+        return None
+    matches = 0
+    for entry in proc.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            cmd = (entry / "cmdline").read_bytes().replace(b"\x00", b" ").decode("utf-8", "ignore")
+        except OSError:
+            continue
+        if "uvicorn" in cmd and "backend.app.main" in cmd:
+            matches += 1
+    return max(0, matches - 1) if matches else None
+
+
+def _enforce_portal_etag_worker_safety() -> None:
+    """Refuse a multi-worker start that would hand out stale portal ETags.
+
+    The portal validator now changes only when portal state changes. That is
+    correct for one process, because the epoch lives in RAM. Several workers do
+    not share that RAM, so a user could hit a worker with an older validator and
+    keep stale state. A coarse time bucket makes the workers converge again, so
+    it must be set before a second worker is added.
+    """
+    if settings.PORTAL_ETAG_SYNC_BUCKET_SECONDS > 0:
+        return
+    declared = _declared_worker_count()
+    if declared and declared > 1:
+        raise RuntimeError(
+            f"{declared} uvicorn workers are configured while "
+            "PORTAL_ETAG_SYNC_BUCKET_SECONDS=0. The student portal ETag now changes "
+            "only when portal state changes, so each worker would hand out its own "
+            "validator and a user could see stale state. Set "
+            "PORTAL_ETAG_SYNC_BUCKET_SECONDS=60 to keep the workers in step, or run "
+            "a single worker."
+        )
+    live = _running_worker_processes()
+    if live and live > 1:
+        print(
+            "[PortalETag] WARNING: more than one uvicorn worker looks active while "
+            "PORTAL_ETAG_SYNC_BUCKET_SECONDS=0. Portal responses may go stale across "
+            "workers. Set PORTAL_ETAG_SYNC_BUCKET_SECONDS=60."
+        )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Startup: ensure local directories exist, start worker/retention if needed (schema managed via Alembic)
+    _enforce_portal_etag_worker_safety()
     settings.ensure_directories()
     # On startup, only wake queue_worker if there are unfinished evaluation jobs left in DB
     if queue_worker.has_pending_jobs():
