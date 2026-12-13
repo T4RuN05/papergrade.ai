@@ -153,6 +153,12 @@ export function ActiveExamSubmissionCard({
   const { toast } = useToast();
   const [isReplacingUpload, setIsReplacingUpload] = useState(false);
   const countdown = useWindowCountdown(windowStatus as any);
+  const isUnsubmittedOnlyReopen = Boolean(
+    windowStatus?.reopen_scope === "UNSUBMITTED_ONLY" &&
+      ((windowStatus?.window_number ?? 1) > 1 || Boolean(windowStatus?.reopen_reason))
+  );
+  const isLockedForSubmittedStudent = Boolean(activeExamSubmission && isUnsubmittedOnlyReopen);
+  const showActiveWindowToStudent = Boolean(windowStatus?.is_active && !isLockedForSubmittedStudent);
 
   // Multi-page Scanning & Upload state
   const [scannedPages, setScannedPages] = useState<
@@ -692,18 +698,20 @@ export function ActiveExamSubmissionCard({
             <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-medium bg-canvas-soft border border-hairline text-ink-secondary">
               <span
                 className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                  windowStatus?.is_active
-                    ? windowStatus.is_in_grace
+                  showActiveWindowToStudent
+                    ? windowStatus?.is_in_grace
                       ? "bg-amber-500"
                       : "bg-emerald-500"
                     : "bg-ink-faint"
                 }`}
               />
-              {windowStatus?.is_active
-                ? windowStatus.is_in_grace
+              {showActiveWindowToStudent
+                ? windowStatus?.is_in_grace
                   ? "Grace Period (2m)"
                   : "Submission Window Open"
-                : "Window Closed"}
+                : isLockedForSubmittedStudent
+                  ? "Reopened for Unsubmitted Only"
+                  : "Window Closed"}
             </span>
             <span className="text-ink-faint">•</span>
             <span className="text-ink-muted font-medium">{activeExam.subject}</span>
@@ -732,7 +740,7 @@ export function ActiveExamSubmissionCard({
         </div>
 
         {/* Countdown Clock */}
-        {windowStatus?.is_active && (
+        {showActiveWindowToStudent && (
           <div className="flex items-center gap-2.5 bg-canvas-soft border border-hairline px-3 py-2 rounded-md shrink-0 self-start sm:self-auto">
             <Clock className={`h-4 w-4 shrink-0 ${countdown.isInGrace ? "text-amber-600" : "text-primary"}`} />
             <div>
@@ -824,11 +832,7 @@ export function ActiveExamSubmissionCard({
                 <span>View Submitted Sheet →</span>
               </Link>
 
-              {windowStatus?.is_active &&
-                !(
-                  windowStatus.reopen_scope === "UNSUBMITTED_ONLY" &&
-                  ((windowStatus.window_number ?? 1) > 1 || Boolean(windowStatus.reopen_reason))
-                ) && (
+              {showActiveWindowToStudent && (
                 <button
                   type="button"
                   onClick={() => {
