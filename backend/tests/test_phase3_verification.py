@@ -45,6 +45,7 @@ TEST_INSTITUTE_ID = "inst_test_institute"
 TEST_BRANCH_ID = "br_28c2a5dfe193"
 
 
+@pytest.mark.prod_fixture
 def test_01_prod_institute_read_only_baseline():
     """Verify that Production Institute CATCH 25 exists and remains 100% read-only."""
     with get_session() as session:
@@ -206,7 +207,7 @@ def test_04_d03_bulk_portal_state_hydration():
         stu = Student(
             id=test_stu_id,
             user_id=test_usr_id,
-            batch_id="batch_097bce23a72e",
+            batch_id="batch_test_bvi_seed",
             student_id_num=f"99{run_id[:4]}",
             roll_number=test_roll,
             full_name="D03 Student",
@@ -319,6 +320,7 @@ def test_05_d23_sql_usage_metrics_aggregation():
     assert "total_requests" in metrics["gcp_paid"]
 
 
+@pytest.mark.prod_fixture
 def test_06_prod_institute_zero_impact_post_check():
     """Guarantee that Production Institute CATCH 25 was completely untouched during Phase 3 tests."""
     with get_session() as session:

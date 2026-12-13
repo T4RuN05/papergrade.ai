@@ -1,6 +1,7 @@
 import uuid
 import io
 import fitz
+import pytest
 from fastapi.testclient import TestClient
 
 from backend.app.main import app
@@ -172,11 +173,17 @@ def test_role_scoped_notification_lifecycle():
         pdf_bytes = create_dummy_pdf()
         upload_res = client.post(
             f"/api/v1/submissions/{exam_id}/upload-single",
-            data={"roll_number": roll_a, "student_name": f"Aarav {run_id}", "batch_id": batch_north_id},
+            data={
+                "roll_number": roll_a,
+                "student_name": f"Aarav {run_id}",
+                "batch_id": batch_north_id,
+                # A student upload is camera-only; a bare PDF is refused with 400.
+                "capture_source": "IN_APP_CAMERA",
+            },
             files={"file": ("aarav_answers.pdf", io.BytesIO(pdf_bytes), "application/pdf")},
             headers=stu_a_headers
         )
-        assert upload_res.status_code == 200
+        assert upload_res.status_code == 200, upload_res.text
         sub_id = upload_res.json()["submission_id"]
     
         # Student A receives SUBMISSION_CONFIRMED

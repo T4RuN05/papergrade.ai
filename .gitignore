@@ -1,5 +1,7 @@
 # Environments & Secrets
 .env
+.env.test
+.env.test.local
 .env.local
 .env.*.local
 .env.bak.*

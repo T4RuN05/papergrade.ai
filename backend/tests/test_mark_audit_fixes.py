@@ -354,7 +354,7 @@ def test_outage_turn_is_recorded_as_failure_with_real_duration(
     monkeypatch.setattr(
         orchestrator,
         "build_role_context",
-        lambda db, cu, student_id=None, branch_id=None, query="": {"role": "STUDENT"},
+        lambda db, cu, student_id=None, branch_id=None, query="", prior_turns=None, **kwargs: {"role": "STUDENT"},
     )
     monkeypatch.setattr(orchestrator, "embed_query", lambda query: None)
     monkeypatch.setattr(orchestrator, "get_ordered_chat_keys", lambda: ["fake-key"])

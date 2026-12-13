@@ -612,7 +612,7 @@ def _install_degraded(monkeypatch, Session, role="STUDENT"):
     monkeypatch.setattr(
         orchestrator,
         "build_role_context",
-        lambda db, cu, student_id=None, branch_id=None, query="": ctx,
+        lambda db, cu, student_id=None, branch_id=None, query="", prior_turns=None, **kwargs: ctx,
     )
     monkeypatch.setattr(orchestrator, "embed_query", lambda query: None)
 
@@ -733,7 +733,7 @@ def test_ask_endpoint_uses_tool_calls_like_stream(monkeypatch, sqlite_factory):
     monkeypatch.setattr(
         orchestrator,
         "build_role_context",
-        lambda db, cu, student_id=None, branch_id=None, query="": _CTX["STUDENT"],
+        lambda db, cu, student_id=None, branch_id=None, query="", prior_turns=None, **kwargs: _CTX["STUDENT"],
     )
     monkeypatch.setattr(orchestrator, "embed_query", lambda query: None)
     monkeypatch.setattr(orchestrator, "get_ordered_chat_keys", lambda: ["fake-key"])
@@ -747,24 +747,23 @@ def test_ask_endpoint_uses_tool_calls_like_stream(monkeypatch, sqlite_factory):
     assert result["reply"] == _FOLLOWUP_PROSE
     assert "breakdown from your records" not in result["reply"].lower()
 
-    # The second pass must disable function calling and be a small turn: the question
-    # plus the card figures, with no system prompt, context payload or history replay.
+    # The second pass must disable function calling and keep the full role persona
+    # so the answer can be written from the context already in the turn.
     followup = _ToolCallOnlyClient.last.requests[1]
     assert followup["config"].tools is None
     assert followup["config"].tool_config.function_calling_config.mode == "NONE"
-    assert followup["config"].system_instruction == orchestrator._FOLLOWUP_SYSTEM
-    assert len(followup["contents"]) == 1
+    assert followup["config"].system_instruction == orchestrator._system_prompt("STUDENT")
+    # The follow-up continues on the full turn (prompt + tool call + response), not
+    # a stripped single-message turn, so cards and question context survive.
+    assert len(followup["contents"]) >= 3
+    assert followup["contents"][-2].role == "model"
     last_turn = followup["contents"][-1]
     assert last_turn.role == "user"
-    instruction = " ".join((p.text or "") for p in last_turn.parts)
-    assert "hello there" in instruction
-    assert "VERIFIED FIGURES" in instruction
-    assert len(instruction) < 1800
-    # Far smaller than replaying the first turn's full prompt.
-    first_prompt = " \n ".join(
-        (p.text or "") for p in _ToolCallOnlyClient.last.requests[0]["contents"][-1].parts
-    )
-    assert len(instruction) < len(first_prompt) / 2
+    function_response = last_turn.parts[0].function_response
+    assert function_response is not None
+    payload = function_response.response
+    assert payload["status"] == "attached"
+    assert "already provided above" in payload["instruction"]
 
 
 def test_followup_turn_carries_only_card_figures():
@@ -817,7 +816,7 @@ def test_navigation_question_gets_prose_not_a_brief_card(monkeypatch, sqlite_fac
     monkeypatch.setattr(
         orchestrator,
         "build_role_context",
-        lambda db, cu, student_id=None, branch_id=None, query="": _CTX["STUDENT"],
+        lambda db, cu, student_id=None, branch_id=None, query="", prior_turns=None, **kwargs: _CTX["STUDENT"],
     )
     monkeypatch.setattr(orchestrator, "embed_query", lambda query: None)
     monkeypatch.setattr(orchestrator, "get_ordered_chat_keys", lambda: ["fake-key"])
@@ -877,7 +876,7 @@ def test_healthy_turn_without_tool_call_adds_no_cards(monkeypatch, sqlite_factor
     monkeypatch.setattr(
         orchestrator,
         "build_role_context",
-        lambda db, cu, student_id=None, branch_id=None, query="": _CTX["STUDENT"],
+        lambda db, cu, student_id=None, branch_id=None, query="", prior_turns=None, **kwargs: _CTX["STUDENT"],
     )
     monkeypatch.setattr(orchestrator, "embed_query", lambda query: None)
     monkeypatch.setattr(orchestrator, "get_ordered_chat_keys", lambda: ["fake-key"])
@@ -907,7 +906,7 @@ def test_tool_call_only_turn_speaks_instead_of_apologising(monkeypatch, sqlite_f
     monkeypatch.setattr(
         orchestrator,
         "build_role_context",
-        lambda db, cu, student_id=None, branch_id=None, query="": _CTX["STUDENT"],
+        lambda db, cu, student_id=None, branch_id=None, query="", prior_turns=None, **kwargs: _CTX["STUDENT"],
     )
     monkeypatch.setattr(orchestrator, "embed_query", lambda query: None)
     monkeypatch.setattr(orchestrator, "get_ordered_chat_keys", lambda: ["fake-key"])

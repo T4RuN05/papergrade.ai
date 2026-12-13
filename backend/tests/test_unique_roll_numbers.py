@@ -6,25 +6,26 @@ from backend.app.routers.tenancy import allocate_next_roll_numbers
 
 def test_atomic_roll_allocation():
     with get_session() as session:
-        # Find Catch 25 Borivali branch
-        c25_branch = session.scalar(
-            select(Branch)
-            .join(Institute, Branch.institute_id == Institute.id)
-            .where(Institute.code == "C25")
+        # Use the isolated TEST INSTITUTE branch; never touch a production branch.
+        test_branch = session.scalar(
+            select(Branch).where(Branch.institute_id == "inst_test_institute").limit(1)
         )
-        assert c25_branch is not None
-        initial_seq = c25_branch.last_roll_sequence
+        assert test_branch is not None, "TEST INSTITUTE branch required"
+        institute = session.get(Institute, test_branch.institute_id)
+        assert institute is not None
+        initial_seq = test_branch.last_roll_sequence
+        prefix = f"{institute.code}-{test_branch.code}-"
 
         # Allocate 3 roll numbers
-        allocated = allocate_next_roll_numbers(session, c25_branch.id, count=3)
+        allocated = allocate_next_roll_numbers(session, test_branch.id, count=3)
         assert len(allocated) == 3
-        assert allocated[0] == f"C25-BVI-{initial_seq + 1:03d}"
-        assert allocated[1] == f"C25-BVI-{initial_seq + 2:03d}"
-        assert allocated[2] == f"C25-BVI-{initial_seq + 3:03d}"
-        assert c25_branch.last_roll_sequence == initial_seq + 3
+        assert allocated[0] == f"{prefix}{initial_seq + 1:03d}"
+        assert allocated[1] == f"{prefix}{initial_seq + 2:03d}"
+        assert allocated[2] == f"{prefix}{initial_seq + 3:03d}"
+        assert test_branch.last_roll_sequence == initial_seq + 3
 
-        # Restore sequence so we don't pollute the sequence for production
-        c25_branch.last_roll_sequence = initial_seq
+        # Restore the sequence so repeated runs stay deterministic.
+        test_branch.last_roll_sequence = initial_seq
         session.commit()
 
 def test_unique_roll_numbers_across_database():

@@ -52,6 +52,7 @@ TEST_INSTITUTE_ID = "inst_test_institute"
 TEST_BRANCH_ID = "br_28c2a5dfe193"
 
 
+@pytest.mark.prod_fixture
 def test_01_prod_institute_read_only_baseline():
     """Verify that Production Institute CATCH 25 exists and record its exact baseline state."""
     with get_session() as session:
@@ -348,6 +349,7 @@ def test_06_d14_webpush_parallel_dispatch_and_expired_cleanup():
         session.commit()
 
 
+@pytest.mark.prod_fixture
 def test_07_prod_institute_zero_impact_post_check():
     """Guarantee that Production Institute CATCH 25 was completely untouched during all Phase 2 tests."""
     with get_session() as session:

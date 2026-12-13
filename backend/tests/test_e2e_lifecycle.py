@@ -144,11 +144,19 @@ def test_full_academic_lifecycle():
         pdf_bytes = create_dummy_pdf_bytes(2)
         upload_res = client.post(
             f"/api/v1/submissions/{exam_id}/upload-single",
-            data={"roll_number": assigned_roll, "student_name": "Karan Mehra", "batch_id": batch_id},
+            data={
+                "roll_number": assigned_roll,
+                "student_name": "Karan Mehra",
+                "batch_id": batch_id,
+                # Students may only upload pages captured by a camera; a gallery or
+                # file picker is refused with 400. The fallback path accepts the
+                # assembled PDF once the client declares the in-app camera.
+                "capture_source": "IN_APP_CAMERA",
+            },
             files={"file": ("karan_answers.pdf", io.BytesIO(pdf_bytes), "application/pdf")},
             headers=student_headers
         )
-        assert upload_res.status_code == 200
+        assert upload_res.status_code == 200, upload_res.text
         sub_id = upload_res.json()["submission_id"]
         
         # 10. Student checks submission status before publication

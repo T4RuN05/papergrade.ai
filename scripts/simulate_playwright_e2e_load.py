@@ -319,8 +319,27 @@ def main():
     parser.add_argument("--render-service-id", default=None, help="Render service ID (e.g. srv-xxxx)")
     parser.add_argument("--save-traces", action="store_true", help="Save Playwright traces even for successful sessions")
     parser.add_argument("--dry-run", action="store_true", help="Validate setup, dispatch plan, and assets without launching browser")
+    parser.add_argument(
+        "--allow-production-writes",
+        action="store_true",
+        help="Permit targeting a production backend that writes to the production database",
+    )
 
     args = parser.parse_args()
+
+    # This harness uploads answer sheets and creates submissions through the
+    # target API, which bills the database it points at. Refuse known production
+    # backends unless the operator explicitly opts in.
+    from urllib.parse import urlparse
+
+    PRODUCTION_API_HOSTS = {"papergrade-ai-backend.onrender.com", "api.papergradeai.in"}
+    api_host = (urlparse(args.api_url).hostname or "").lower()
+    if api_host in PRODUCTION_API_HOSTS and not args.allow_production_writes:
+        parser.error(
+            f"--api-url {args.api_url} is a production backend and will write to the "
+            "production database. Run against a local/staging API, or pass "
+            "--allow-production-writes if the cost is intentional."
+        )
 
     asyncio.run(
         run_playwright_load_test(

@@ -44,6 +44,7 @@ TEST_INSTITUTE_ID = "inst_test_institute"
 TEST_BRANCH_ID = "br_28c2a5dfe193"
 
 
+@pytest.mark.prod_fixture
 def test_01_prod_institute_read_only_baseline():
     """Verify that Production Institute CATCH 25 exists and remains 100% read-only."""
     with get_session() as session:
@@ -249,6 +250,7 @@ def test_06_d25_best_of_n_zero_mark_attempt_classification():
     assert len(extra_3) == 1, "The 3rd attempt must be marked as extra attempt even though it scored 0"
 
 
+@pytest.mark.prod_fixture
 def test_07_prod_institute_zero_impact_post_check():
     """Guarantee that Production Institute CATCH 25 was completely untouched during Phase 4 tests."""
     with get_session() as session:

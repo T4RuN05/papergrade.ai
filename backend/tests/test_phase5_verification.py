@@ -35,6 +35,7 @@ TEST_INSTITUTE_ID = "inst_test_institute"
 TEST_BRANCH_ID = "br_28c2a5dfe193"
 
 
+@pytest.mark.prod_fixture
 def test_01_prod_institute_read_only_baseline():
     """Verify that Production Institute CATCH 25 exists and remains 100% read-only."""
     with get_session() as session:
@@ -200,6 +201,7 @@ def test_03_d19_archive_and_restore_endpoints():
         _delete_test_users(manager_id, root_id)
 
 
+@pytest.mark.prod_fixture
 def test_04_d26_reset_db_utility_safety():
     """Verify that reset_test_database runs cleanly via ORM and leaves CATCH 25 untouched."""
     # Run reset_test_database
@@ -216,6 +218,7 @@ def test_04_d26_reset_db_utility_safety():
         assert prod_branch.name == "Borivali"
 
 
+@pytest.mark.prod_fixture
 def test_05_prod_institute_zero_impact_post_check():
     """Guarantee that Production Institute CATCH 25 was completely untouched during Phase 5 tests."""
     with get_session() as session:
