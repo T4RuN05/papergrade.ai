@@ -22,6 +22,7 @@ from backend.app.db.models import (
 from backend.app.services.banner_service import (
     dismiss_banner,
     list_banners,
+    list_live_student_banners_audit,
     resolve_campaign_banners,
     resolve_notification_banners,
     resolve_state_banners,
@@ -319,3 +320,54 @@ def test_both_surface_campaign_writes_inbox_row_once(db_session, monkeypatch):
     assert len(rows) == 1
     assert rows[0].campaign_id == "cmp_both_send"
     assert resolve_campaign_banners(db_session, "usr_x")[0]["id"] == "campaign:cmp_both_send"
+
+
+def test_live_student_banners_audit_surfaces_state_and_notifications(db_session):
+    _seed(db_session, parent_phone=None)
+    now = datetime.now(timezone.utc)
+    db_session.add(
+        Notification(
+            id="n_unread",
+            user_id="usr_x",
+            type="RESULT_PUBLISHED",
+            title="Results out",
+            message="Your Physics test is graded.",
+            is_read=0,
+            created_at=now.isoformat(),
+        )
+    )
+    db_session.add(
+        Notification(
+            id="n_read",
+            user_id="usr_x",
+            type="REVALUATION_DECIDED",
+            title="Revaluation decided",
+            message="Reviewed.",
+            is_read=1,
+            created_at=(now - timedelta(hours=1)).isoformat(),
+        )
+    )
+    db_session.commit()
+
+    audit = list_live_student_banners_audit(db_session)
+    assert audit["total"] == 3
+    assert audit["active_count"] == 2
+    assert audit["dismissed_count"] == 1
+
+    assert len(audit["by_branch"]) == 1
+    br = audit["by_branch"][0]
+    assert br["branch_id"] == "br_x"
+    assert br["state_active"] == 1
+    assert br["notification_active"] == 1
+    assert br["notification_dismissed"] == 1
+    assert br["total_active"] == 2
+
+    by_kind = {item["kind"]: item for item in audit["banners"]}
+    assert by_kind["PARENT_PHONE_MISSING"]["source"] == "STATE"
+    assert by_kind["PARENT_PHONE_MISSING"]["dismissed"] is False
+    assert by_kind["PARENT_PHONE_MISSING"]["dismiss_scope"] == "CLIENT_24H"
+    assert by_kind["RESULT_PUBLISHED"]["source"] == "NOTIFICATION"
+    assert by_kind["RESULT_PUBLISHED"]["dismissed"] is False
+    assert by_kind["RESULT_PUBLISHED"]["dismiss_scope"] == "PERSISTED_DB"
+    assert by_kind["REVALUATION_DECIDED"]["source"] == "NOTIFICATION"
+    assert by_kind["REVALUATION_DECIDED"]["dismissed"] is True

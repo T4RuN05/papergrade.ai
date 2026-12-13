@@ -177,6 +177,26 @@ def list_campaigns(
     }
 
 
+@router.get("/live-student-banners")
+def get_live_student_banners(
+    branch_id: Optional[str] = Query(None),
+    source: Optional[str] = Query(None),
+    status_filter: Optional[str] = Query(None, alias="status"),
+    limit: int = Query(300, ge=1, le=500),
+    current_user: Dict[str, Any] = Depends(require_root_admin),
+    db: Session = Depends(get_db),
+):
+    from backend.app.services.banner_service import list_live_student_banners_audit
+
+    return list_live_student_banners_audit(
+        db,
+        branch_id=branch_id,
+        source=source,
+        status_filter=status_filter,
+        limit=limit,
+    )
+
+
 @router.post("", status_code=status.HTTP_201_CREATED)
 def create_campaign(
     payload: CampaignPayload,

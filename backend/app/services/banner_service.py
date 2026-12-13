@@ -313,6 +313,162 @@ def dismiss_banner(db: Session, user_id: str, banner_id: str) -> Dict[str, Any]:
     return {"status": "ignored", "id": banner_id}
 
 
+def list_live_student_banners_audit(
+    db: Session,
+    *,
+    branch_id: Optional[str] = None,
+    source: Optional[str] = None,
+    status_filter: Optional[str] = None,
+    limit: int = 300,
+) -> Dict[str, Any]:
+    """Root-admin audit view of auto-surfaced (non-campaign) student banners across all branches."""
+    from backend.app.db.models import Batch, Branch, Institute
+
+    stu_stmt = (
+        select(Student, Batch, Branch, Institute)
+        .join(Batch, Batch.id == Student.batch_id)
+        .join(Branch, Branch.id == Batch.branch_id)
+        .join(Institute, Institute.id == Branch.institute_id)
+        .where(Student.user_id.is_not(None))
+    )
+    if branch_id:
+        stu_stmt = stu_stmt.where(Branch.id == branch_id)
+    stu_rows = db.execute(stu_stmt).all()
+
+    stu_ids = [s.id for s, _, _, _ in stu_rows]
+    linked_stu_ids = set(
+        db.scalars(
+            select(ParentStudent.student_id).where(
+                ParentStudent.student_id.in_(stu_ids),
+                ParentStudent.is_active == 1,
+            )
+        ).all()
+    ) if stu_ids else set()
+
+    stu_by_uid: Dict[str, Any] = {}
+    branch_summary: Dict[str, Dict[str, Any]] = {}
+    all_items: List[Dict[str, Any]] = []
+
+    def _ensure_branch(br: Branch, inst: Institute) -> Dict[str, Any]:
+        if br.id not in branch_summary:
+            branch_summary[br.id] = {
+                "branch_id": br.id,
+                "branch_name": br.name,
+                "institute_id": inst.id,
+                "institute_name": inst.name,
+                "state_active": 0,
+                "notification_active": 0,
+                "notification_dismissed": 0,
+                "total_active": 0,
+            }
+        return branch_summary[br.id]
+
+    for st, ba, br, inst in stu_rows:
+        stu_by_uid[st.user_id] = (st, ba, br, inst)
+        b_stat = _ensure_branch(br, inst)
+        phone = (st.parent_phone or "").strip() or None
+        parent_linked = st.id in linked_stu_ids
+        if not parent_linked and not phone:
+            b_stat["state_active"] += 1
+            b_stat["total_active"] += 1
+            all_items.append(
+                {
+                    "banner_id": f"state:parent_phone_missing:{st.id}",
+                    "source": "STATE",
+                    "kind": "PARENT_PHONE_MISSING",
+                    "priority": STATE_PARENT_MISSING_PRIORITY,
+                    "title": "Add your parent's number",
+                    "message": "No parent mobile is on file yet. Add it so your parent can sign in to the read-only Parent Portal.",
+                    "student_id": st.id,
+                    "student_name": st.full_name,
+                    "roll_number": st.roll_number,
+                    "user_id": st.user_id,
+                    "institute_id": inst.id,
+                    "institute_name": inst.name,
+                    "branch_id": br.id,
+                    "branch_name": br.name,
+                    "batch_id": ba.id,
+                    "batch_name": ba.name,
+                    "parent_phone": None,
+                    "parent_linked": False,
+                    "dismissed": False,
+                    "dismiss_scope": "CLIENT_24H",
+                    "dismissible": True,
+                    "link_url": PARENT_MANUAL_PATH,
+                    "created_at": st.claimed_at or st.created_at,
+                }
+            )
+
+    cutoff = _iso(_now() - timedelta(days=NOTIFICATION_BANNER_MAX_AGE_DAYS))
+    if stu_by_uid:
+        notif_rows = db.scalars(
+            select(Notification)
+            .where(
+                Notification.user_id.in_(list(stu_by_uid.keys())),
+                Notification.campaign_id.is_(None),
+                Notification.type.in_(tuple(BANNER_NOTIFICATION_TYPES.keys())),
+                Notification.created_at >= cutoff,
+            )
+            .order_by(Notification.created_at.desc())
+        ).all()
+
+        for notif in notif_rows:
+            st, ba, br, inst = stu_by_uid[notif.user_id]
+            b_stat = _ensure_branch(br, inst)
+            is_dismissed = bool(notif.is_read == 1)
+            if is_dismissed:
+                b_stat["notification_dismissed"] += 1
+            else:
+                b_stat["notification_active"] += 1
+                b_stat["total_active"] += 1
+            all_items.append(
+                {
+                    "banner_id": f"notification:{notif.id}",
+                    "source": "NOTIFICATION",
+                    "kind": notif.type,
+                    "priority": BANNER_NOTIFICATION_TYPES.get(notif.type, 50),
+                    "title": notif.title,
+                    "message": notif.message,
+                    "student_id": st.id,
+                    "student_name": st.full_name,
+                    "roll_number": st.roll_number,
+                    "user_id": st.user_id,
+                    "institute_id": inst.id,
+                    "institute_name": inst.name,
+                    "branch_id": br.id,
+                    "branch_name": br.name,
+                    "batch_id": ba.id,
+                    "batch_name": ba.name,
+                    "parent_phone": (st.parent_phone or "").strip() or None,
+                    "parent_linked": st.id in linked_stu_ids,
+                    "dismissed": is_dismissed,
+                    "dismiss_scope": "PERSISTED_DB",
+                    "dismissible": True,
+                    "link_url": notif.link_url,
+                    "created_at": notif.created_at,
+                }
+            )
+
+    filtered = all_items
+    if source and source.upper() in ("STATE", "NOTIFICATION"):
+        filtered = [x for x in filtered if x["source"] == source.upper()]
+    if status_filter and status_filter.upper() == "ACTIVE":
+        filtered = [x for x in filtered if not x["dismissed"]]
+    elif status_filter and status_filter.upper() == "DISMISSED":
+        filtered = [x for x in filtered if x["dismissed"]]
+
+    filtered.sort(key=lambda x: (not x["dismissed"], x["priority"], x.get("created_at") or ""), reverse=True)
+    by_branch = sorted(branch_summary.values(), key=lambda b: (b["institute_name"], b["branch_name"]))
+
+    return {
+        "total": len(filtered),
+        "active_count": sum(1 for x in filtered if not x["dismissed"]),
+        "dismissed_count": sum(1 for x in filtered if x["dismissed"]),
+        "by_branch": by_branch,
+        "banners": filtered[:limit],
+    }
+
+
 def parse_actions(banner: Dict[str, Any]) -> str:
     """Serialize actions for debugging/telemetry (kept intentionally tiny)."""
     return json.dumps(banner.get("actions") or [], separators=(",", ":"))

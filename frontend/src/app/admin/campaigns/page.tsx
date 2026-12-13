@@ -1199,7 +1199,235 @@ export default function CampaignsPage() {
           onCreate={openNew}
         />
       )}
+
+      {!detail && !composerOpen && <LiveStudentBannersSection branches={branches} />}
     </div>
+  );
+}
+
+type LiveBannerAuditRow = {
+  banner_id: string;
+  source: "STATE" | "NOTIFICATION" | string;
+  kind: string;
+  priority: number;
+  title: string;
+  message: string;
+  student_id: string;
+  student_name: string;
+  roll_number: string;
+  user_id: string;
+  institute_id: string;
+  institute_name: string;
+  branch_id: string;
+  branch_name: string;
+  batch_id: string;
+  batch_name: string;
+  parent_phone: string | null;
+  parent_linked: boolean;
+  dismissed: boolean;
+  dismiss_scope: string;
+  dismissible: boolean;
+  link_url: string | null;
+  created_at: string | null;
+};
+
+type LiveBannerBranchSummary = {
+  branch_id: string;
+  branch_name: string;
+  institute_name: string;
+  state_active: number;
+  notification_active: number;
+  notification_dismissed: number;
+  total_active: number;
+};
+
+function LiveStudentBannersSection({ branches }: { branches: BranchRow[] }) {
+  const [branchFilter, setBranchFilter] = useState("");
+  const [sourceFilter, setSourceFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [rows, setRows] = useState<LiveBannerAuditRow[]>([]);
+  const [byBranch, setByBranch] = useState<LiveBannerBranchSummary[]>([]);
+  const [counts, setCounts] = useState({ total: 0, active_count: 0, dismissed_count: 0 });
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const qs = new URLSearchParams();
+      if (branchFilter) qs.set("branch_id", branchFilter);
+      if (sourceFilter) qs.set("source", sourceFilter);
+      if (statusFilter) qs.set("status", statusFilter);
+      const data = await apiFetch<{
+        total: number;
+        active_count: number;
+        dismissed_count: number;
+        by_branch: LiveBannerBranchSummary[];
+        banners: LiveBannerAuditRow[];
+      }>(`/api/campaigns/live-student-banners?${qs.toString()}`);
+      setRows(data.banners || []);
+      setByBranch(data.by_branch || []);
+      setCounts({
+        total: data.total || 0,
+        active_count: data.active_count || 0,
+        dismissed_count: data.dismissed_count || 0,
+      });
+    } catch {
+      setRows([]);
+    } finally {
+      setLoading(false);
+    }
+  }, [branchFilter, sourceFilter, statusFilter]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  return (
+    <section className="notion-card p-4 sm:p-5 space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h2 className="text-sm font-semibold text-ink">
+            Auto-Surfaced Student Banners (State &amp; Notifications)
+          </h2>
+          <p className="text-xs text-ink-muted mt-0.5">
+            Live app-open banners generated automatically outside manual campaigns (missing parent number + allowlisted unread notifications from the last 7 days).
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <select
+            value={branchFilter}
+            onChange={(e) => setBranchFilter(e.target.value)}
+            className="h-8 rounded-md border border-hairline bg-surface px-2.5 text-xs text-ink"
+          >
+            <option value="">All Branches</option>
+            {branches.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.name}
+              </option>
+            ))}
+          </select>
+          <select
+            value={sourceFilter}
+            onChange={(e) => setSourceFilter(e.target.value)}
+            className="h-8 rounded-md border border-hairline bg-surface px-2.5 text-xs text-ink"
+          >
+            <option value="">All Sources</option>
+            <option value="STATE">STATE</option>
+            <option value="NOTIFICATION">NOTIFICATION</option>
+          </select>
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="h-8 rounded-md border border-hairline bg-surface px-2.5 text-xs text-ink"
+          >
+            <option value="">All Statuses</option>
+            <option value="ACTIVE">Active ({counts.active_count})</option>
+            <option value="DISMISSED">Dismissed ({counts.dismissed_count})</option>
+          </select>
+          <button
+            type="button"
+            onClick={load}
+            className="notion-btn-utility h-8 px-2.5 text-xs"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+          </button>
+        </div>
+      </div>
+
+      {byBranch.length > 0 && (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          {byBranch.map((b) => (
+            <div key={b.branch_id} className="rounded-lg border border-hairline bg-canvas-soft/50 p-3 text-xs space-y-1">
+              <div className="font-semibold text-ink truncate">
+                {b.institute_name} · {b.branch_name}
+              </div>
+              <div className="flex flex-wrap gap-2 text-[11px] text-ink-muted tabular-nums">
+                <span>State Active: <strong className="text-ink">{b.state_active}</strong></span>
+                <span>Notif Active: <strong className="text-ink">{b.notification_active}</strong></span>
+                <span>Notif Dismissed: <strong className="text-ink">{b.notification_dismissed}</strong></span>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {loading ? (
+        <div className="space-y-2">
+          {[0, 1, 2].map((i) => (
+            <Skeleton key={i} className="h-14 w-full rounded-lg" />
+          ))}
+        </div>
+      ) : rows.length === 0 ? (
+        <div className="text-xs text-ink-muted py-6 text-center">
+          No auto-surfaced student banners match the selected filters.
+        </div>
+      ) : (
+        <div className="overflow-x-auto rounded-lg border border-hairline">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-canvas-soft text-[11px] text-ink-muted border-b border-hairline">
+              <tr>
+                <th className="py-2 px-3 font-medium">Student</th>
+                <th className="py-2 px-3 font-medium">Branch / Batch</th>
+                <th className="py-2 px-3 font-medium">Source &amp; Kind</th>
+                <th className="py-2 px-3 font-medium">Banner</th>
+                <th className="py-2 px-3 font-medium">Parent</th>
+                <th className="py-2 px-3 font-medium">Dismissed</th>
+                <th className="py-2 px-3 font-medium">Priority / Created</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-hairline">
+              {rows.map((r) => (
+                <tr key={`${r.banner_id}-${r.user_id}`} className="hover:bg-canvas-soft/40 align-top">
+                  <td className="py-2.5 px-3 whitespace-nowrap">
+                    <div className="font-medium text-ink">{r.student_name}</div>
+                    <div className="text-[11px] font-mono text-ink-muted">{r.roll_number}</div>
+                  </td>
+                  <td className="py-2.5 px-3 whitespace-nowrap">
+                    <div className="text-ink">{r.branch_name}</div>
+                    <div className="text-[11px] text-ink-muted">{r.batch_name} · {r.institute_name}</div>
+                  </td>
+                  <td className="py-2.5 px-3 whitespace-nowrap">
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border border-hairline bg-canvas-soft text-ink">
+                      {r.source}
+                    </span>
+                    <div className="text-[11px] font-mono text-ink-muted mt-1">{r.kind}</div>
+                  </td>
+                  <td className="py-2.5 px-3 max-w-xs">
+                    <div className="font-medium text-ink">{r.title}</div>
+                    <div className="text-[11px] text-ink-muted line-clamp-2">{r.message}</div>
+                    {r.link_url && (
+                      <div className="text-[10px] font-mono text-primary truncate mt-0.5">{r.link_url}</div>
+                    )}
+                  </td>
+                  <td className="py-2.5 px-3 whitespace-nowrap">
+                    <div className="font-mono text-[11px] text-ink">{r.parent_phone || "—"}</div>
+                    <div className="text-[10px] text-ink-muted">{r.parent_linked ? "Linked" : "Not linked"}</div>
+                  </td>
+                  <td className="py-2.5 px-3 whitespace-nowrap">
+                    <span
+                      className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium border ${
+                        r.dismissed
+                          ? "bg-emerald-500/10 text-emerald-600 border-emerald-500/25"
+                          : "bg-amber-500/10 text-amber-600 border-amber-500/25"
+                      }`}
+                    >
+                      {r.dismissed ? "Dismissed" : "Active"}
+                    </span>
+                    <div className="text-[10px] text-ink-muted mt-1">{r.dismiss_scope}</div>
+                  </td>
+                  <td className="py-2.5 px-3 whitespace-nowrap tabular-nums">
+                    <div className="text-ink">P{r.priority}</div>
+                    <div className="text-[10px] text-ink-muted">
+                      {r.created_at ? new Date(r.created_at).toLocaleString("en-IN", { dateStyle: "short", timeStyle: "short" }) : "—"}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
   );
 }
 
