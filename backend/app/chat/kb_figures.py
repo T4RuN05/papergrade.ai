@@ -75,7 +75,7 @@ def resolve_figure_image_url(fig: Dict[str, Any]) -> Optional[str]:
 
 def _fig_search_text(fig: Dict[str, Any]) -> str:
     kws = " ".join(fig.get("keywords") or [])
-    return f"{fig.get('caption') or ''} {fig.get('semantic_caption') or ''} {kws} {fig.get('chapter_title') or ''}"
+    return f"{fig.get('caption') or ''} {fig.get('semantic_caption') or ''} {kws}"
 
 
 def _display_caption(fig: Dict[str, Any]) -> str:
@@ -139,7 +139,8 @@ def match_kb_figures(
                 cap_toks = _tokens(_fig_search_text(f))
                 q_overlap = len(q_toks & cap_toks)
                 c_overlap = len(c_toks & cap_toks)
-                if q_overlap >= 1 or (len(page_figs) == 1 and c_overlap >= 4 and len(q_toks) >= 4):
+                min_q = 1 if len(q_toks) <= 2 else 2
+                if q_overlap >= min_q or (len(page_figs) == 1 and q_overlap >= 1 and c_overlap >= 4 and len(q_toks) >= 4):
                     scored.append((35 + rag_bonus + q_overlap * 18 + c_overlap * 2, f))
                     seen_ids.add(f["id"])
 

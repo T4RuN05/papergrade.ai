@@ -1439,7 +1439,7 @@ def build_artifacts(
         return []
 
     prefs = requested_types if requested_types is not None else _preferences(q)
-    if _HOWTO_RE.search(q):
+    if _HOWTO_RE.search(q) or not _academic_intent(q):
         prefs = [p for p in prefs if p not in _HOWTO_BLOCKED]
     return _select(available, prefs)
 

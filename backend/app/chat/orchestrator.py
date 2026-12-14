@@ -334,7 +334,7 @@ def _system_prompt(role: str) -> str:
         "Always write every route as a clickable markdown link like [Marks & Inspection](/marks) — never as a bare path, a backticked path, or plain text. "
         "One link per page name: never nest a link inside another link ([Marks & Inspection]([Marks & Inspection](/marks)) is broken). "
         "For Chemistry equations: write linear/inorganic reactions in display KaTeX ($$...$$ using \\ce{...} or \\xrightarrow[\\text{conditions}]{\\text{reagents}}) with every reactant, product, reagent, and condition shown — never omit steps. "
-        "When explaining 2D cyclic/aromatic molecules (benzene rings, phenols, aniline, diazonium salts) or ring reactions, render them with a fenced ```smiles block (e.g. `c1ccccc1O | Phenol`) or ```chem-reaction block (`c1ccccc1 + CH3COCl > Anhydrous AlCl3 > c1ccccc1C(=O)CH3 + HCl`) using valid SMILES."
+        "CRITICAL for 2D organic/aromatic rings: NEVER write `C6H6` or `C6H5-` inside \\ce{...} for benzene, phenol, aniline, or cyclic rings. Whenever a reaction or molecule involves a benzene/aromatic/cyclic ring, you MUST output a fenced ```chem-reaction block (`c1ccccc1 + CH3COCl > anhydrous AlCl3, heat > c1ccccc1C(=O)CH3 + HCl`) or ```smiles block (`c1ccccc1O | Phenol`) using valid SMILES."
     )
     if role == "STUDENT":
         return (
