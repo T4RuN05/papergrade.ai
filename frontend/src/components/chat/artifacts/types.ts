@@ -6,7 +6,8 @@ export type ArtifactType =
   | "structured_data_table"
   | "kpi_summary_strip"
   | "printable_brief_card"
-  | "action_link_card";
+  | "action_link_card"
+  | "textbook_figure_card";
 
 export type ArtifactTone = "neutral" | "positive" | "warning" | "alert";
 
@@ -101,6 +102,20 @@ export interface ActionData {
   actions: ActionItem[];
 }
 
+export interface TextbookFigureData {
+  figure_id: string;
+  fig_label: string;
+  caption: string;
+  book_title: string;
+  subject: string;
+  printed_page?: number | null;
+  pdf_page?: number | null;
+  chapter_title?: string | null;
+  image_url: string;
+  width?: number | null;
+  height?: number | null;
+}
+
 export interface ArtifactBase {
   id: string;
   title: string;
@@ -114,7 +129,8 @@ export type Artifact =
   | (ArtifactBase & { type: "structured_data_table"; data: TableData })
   | (ArtifactBase & { type: "kpi_summary_strip"; data: KpiData })
   | (ArtifactBase & { type: "printable_brief_card"; data: BriefData })
-  | (ArtifactBase & { type: "action_link_card"; data: ActionData });
+  | (ArtifactBase & { type: "action_link_card"; data: ActionData })
+  | (ArtifactBase & { type: "textbook_figure_card"; data: TextbookFigureData });
 
 export const ARTIFACT_TYPES: ArtifactType[] = [
   "trend_line_chart",
@@ -123,6 +139,7 @@ export const ARTIFACT_TYPES: ArtifactType[] = [
   "kpi_summary_strip",
   "printable_brief_card",
   "action_link_card",
+  "textbook_figure_card",
 ];
 
 /** Mirrors the backend allow-list. Never render an href that fails this. */

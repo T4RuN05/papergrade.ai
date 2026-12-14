@@ -18,6 +18,7 @@ from google import genai
 from google.genai import types
 
 from backend.app.chat.artifacts import build_artifacts, narrative_hint
+from backend.app.chat.kb_figures import match_kb_figures
 from backend.app.chat.root_admin_tools import (
     ROOT_ADMIN_FUNCTION_DECLARATIONS,
     ROOT_ADMIN_TOOL_NAMES,
@@ -961,7 +962,53 @@ _LLM_TIMEOUT_MS = int(os.getenv("CHAT_LLM_TIMEOUT_MS", "45000"))
 _STREAM_REVEAL_CHARS = 32
 
 
+_VERTEX_CHAT_CLIENT: Any = None
+_VERTEX_CHAT_INIT_DONE = False
+
+
+def _get_vertex_chat_client() -> Any:
+    global _VERTEX_CHAT_CLIENT, _VERTEX_CHAT_INIT_DONE
+    if _VERTEX_CHAT_INIT_DONE:
+        return _VERTEX_CHAT_CLIENT
+    _VERTEX_CHAT_INIT_DONE = True
+    try:
+        from google.oauth2 import service_account
+        from backend.app.config import settings
+
+        sa_data = None
+        if getattr(settings, "GCP_SERVICE_ACCOUNT_JSON", None):
+            sa_data = json.loads(settings.GCP_SERVICE_ACCOUNT_JSON)
+        elif getattr(settings, "GCP_SERVICE_ACCOUNT_PATH", None) and settings.GCP_SERVICE_ACCOUNT_PATH.exists():
+            sa_data = json.loads(settings.GCP_SERVICE_ACCOUNT_PATH.read_text(encoding="utf-8"))
+        if sa_data:
+            creds = service_account.Credentials.from_service_account_info(
+                sa_data,
+                scopes=["https://www.googleapis.com/auth/cloud-platform"],
+            )
+            _VERTEX_CHAT_CLIENT = genai.Client(
+                vertexai=True,
+                project=getattr(settings, "GCP_PROJECT_ID", None) or sa_data.get("project_id"),
+                location=getattr(settings, "GCP_LOCATION", None) or "global",
+                credentials=creds,
+                http_options=types.HttpOptions(timeout=_LLM_TIMEOUT_MS),
+            )
+    except Exception as exc:
+        logger.warning("Vertex chat client init skipped: %s", exc)
+    return _VERTEX_CHAT_CLIENT
+
+
+def _chat_keys_for_turn() -> List[str]:
+    keys = list(get_ordered_chat_keys())
+    if os.getenv("CHAT_USE_VERTEX", "0").strip() == "1" and _get_vertex_chat_client() is not None:
+        return ["__VERTEX__"] + keys
+    return keys
+
+
 def _chat_client(api_key: str):
+    if api_key == "__VERTEX__":
+        vc = _get_vertex_chat_client()
+        if vc is not None:
+            return vc
     try:
         return genai.Client(
             api_key=api_key,
@@ -1796,8 +1843,10 @@ class ChatOrchestrator:
                 )
                 db.commit()
 
+        kb_figure_cards: List[Dict[str, Any]] = match_kb_figures(query, kb_hits, max_figures=2) if kb_hits else []
+
         # 4. Network I/O: LLM generation (no DB session held)
-        keys = get_ordered_chat_keys()
+        keys = _chat_keys_for_turn()
         model_name = os.getenv("CHAT_MODEL", "gemini-3.5-flash-lite")
         reply_text = _OUTAGE_REPLY
         in_tokens = 0
@@ -1813,7 +1862,7 @@ class ChatOrchestrator:
         raw_artifact_parts: Optional[List[Any]] = None
         if keys:
             limits = get_role_limits(role)
-            prompt = _build_prompt_payload(role, ctx, kb_hits, query, artifacts)
+            prompt = _build_prompt_payload(role, ctx, kb_hits, query, artifacts + kb_figure_cards)
             contents = _build_gemini_contents(prior_turns, prompt)
             config = _generation_config(role, model_name, limits["max_output_tokens"])
             for api_key in keys:
@@ -1902,6 +1951,8 @@ class ChatOrchestrator:
             # Outage or no keys: verified SQL cards still return. A healthy turn that
             # chose not to request a card must stay card-free.
             artifacts = build_artifacts(role, query, ctx)
+        if kb_figure_cards and not wants_navigation and len(artifacts) < 3:
+            artifacts.extend(kb_figure_cards[: 3 - len(artifacts)])
 
         followup_routes = _navigation_routes(role, query, ctx) if wants_navigation else None
         if tool_calls and not has_text and llm_client is not None:
@@ -2144,7 +2195,9 @@ class ChatOrchestrator:
                 )
                 db.commit()
 
-        keys = get_ordered_chat_keys()
+        kb_figure_cards: List[Dict[str, Any]] = match_kb_figures(query, kb_hits, max_figures=2) if kb_hits else []
+
+        keys = _chat_keys_for_turn()
         model_name = os.getenv("CHAT_MODEL", "gemini-3.5-flash-lite")
         chunks: List[str] = []
         sent_chars = 0
@@ -2189,7 +2242,7 @@ class ChatOrchestrator:
         raw_artifact_parts_stream: Optional[List[Any]] = None
         if keys:
             limits = get_role_limits(role)
-            prompt = _build_prompt_payload(role, ctx, kb_hits, query, artifacts)
+            prompt = _build_prompt_payload(role, ctx, kb_hits, query, artifacts + kb_figure_cards)
             contents = _build_gemini_contents(prior_turns, prompt)
             config = _generation_config(role, model_name, limits["max_output_tokens"])
             for api_key in keys:
@@ -2307,6 +2360,8 @@ class ChatOrchestrator:
             # Outage or no keys: verified SQL cards still return. A healthy turn that
             # chose not to request a card must stay card-free.
             artifacts = build_artifacts(role, query, ctx)
+        if kb_figure_cards and not wants_navigation and len(artifacts) < 3:
+            artifacts.extend(kb_figure_cards[: 3 - len(artifacts)])
 
         followup_routes = _navigation_routes(role, query, ctx) if wants_navigation else None
         if tool_calls and not stream_had_text and llm_client is not None:

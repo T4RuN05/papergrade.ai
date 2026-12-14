@@ -16,6 +16,7 @@ const StructuredDataTable = dynamic(() => import("./StructuredDataTable"), { ssr
 const KpiSummaryStrip = dynamic(() => import("./KpiSummaryStrip"), { ssr: false });
 const PrintableBriefCard = dynamic(() => import("./PrintableBriefCard"), { ssr: false });
 const ActionLinkCard = dynamic(() => import("./ActionLinkCard"), { ssr: false });
+const TextbookFigureCard = dynamic(() => import("./TextbookFigureCard"), { ssr: false });
 
 function ChartSkeleton() {
   return <div className="h-[148px] w-full animate-pulse rounded-md bg-black/[0.04] dark:bg-white/[0.05]" />;
@@ -107,6 +108,12 @@ function ArtifactItem({
       return (
         <ArtifactCardShell title={artifact.title} subtitle={artifact.subtitle} meta={artifact.meta}>
           <ActionLinkCard data={artifact.data} onNavigate={onNavigate} />
+        </ArtifactCardShell>
+      );
+    case "textbook_figure_card":
+      return (
+        <ArtifactCardShell title={artifact.title} subtitle={artifact.subtitle} meta={artifact.meta}>
+          <TextbookFigureCard data={artifact.data} />
         </ArtifactCardShell>
       );
     default:

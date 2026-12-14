@@ -1449,7 +1449,9 @@ def narrative_hint(artifacts: List[Dict[str, Any]]) -> str:
     if not artifacts:
         return ""
     titles = ", ".join(str(a.get("title") or "card") for a in artifacts[:3])
+    has_fig = any(a.get("type") == "textbook_figure_card" for a in artifacts[:3])
+    fig_note = " Reference any attached textbook diagram by its Fig label (e.g. 'See Fig X.Y below')." if has_fig else ""
     return (
         f"Attached verified UI cards: [{titles}]. Do NOT repeat table rows or chart values in Markdown; "
-        "explain the key takeaway in 3–5 concise lines referencing the cards."
+        f"explain the key takeaway in 3–5 concise lines referencing the cards.{fig_note}"
     )
