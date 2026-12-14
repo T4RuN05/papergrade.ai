@@ -10,6 +10,8 @@ import {
   Sliders,
   User,
   Edit3,
+  FileText,
+  HelpCircle,
 } from "lucide-react";
 import { GradedAnswer, CriterionScore } from "@/lib/types";
 import { api } from "@/lib/api";
@@ -379,6 +381,19 @@ export function AdminRevaluationModal({
           </div>
         </div>
 
+        {/* Question Statement */}
+        {answer.question_text && (
+          <div className="space-y-1.5">
+            <div className="font-semibold text-ink flex items-center gap-1.5 text-xs">
+              <HelpCircle className="h-3.5 w-3.5 text-primary" />
+              <span>Question Statement</span>
+            </div>
+            <div className="rounded-md bg-canvas-soft border border-hairline p-3 text-xs text-ink leading-relaxed overflow-x-auto">
+              <MathText text={answer.question_text} />
+            </div>
+          </div>
+        )}
+
         {/* Student Handwriting Crop Preview (with Multi-Page/Part Support) */}
         <div className="space-y-2 rounded-lg border border-hairline bg-surface p-3">
           <div className="flex items-center justify-between text-ink-muted">
@@ -434,14 +449,31 @@ export function AdminRevaluationModal({
           )}
         </div>
 
+        {/* Extracted Student Text */}
+        <div className="space-y-1.5">
+          <div className="font-semibold text-ink flex items-center gap-1.5 text-xs">
+            <FileText className="h-3.5 w-3.5 text-primary" />
+            <span>Extracted Student Text</span>
+          </div>
+          <div className="rounded-md bg-canvas-soft border border-hairline p-3 text-ink-secondary text-xs leading-relaxed max-h-40 overflow-y-auto overflow-x-auto">
+            {answer.extracted_text ? (
+              <MathText text={answer.extracted_text} />
+            ) : (
+              <span className="italic text-ink-muted">No transcribed student text available.</span>
+            )}
+          </div>
+        </div>
+
         {/* Rubric Commentary & Grading Feedback */}
         <div className="space-y-1.5">
           <div className="font-semibold text-ink flex items-center gap-1.5 text-xs">
             <Award className="h-3.5 w-3.5 text-primary" />
             <span>Grading Rationale &amp; Remarks</span>
           </div>
-          <div className="rounded-md bg-canvas-soft border border-hairline p-3 text-ink-secondary text-xs leading-relaxed">
-            {answer.grading_rationale || answer.feedback || (
+          <div className="rounded-md bg-canvas-soft border border-hairline p-3 text-ink-secondary text-xs leading-relaxed overflow-x-auto">
+            {answer.grading_rationale || answer.feedback ? (
+              <MathText text={String(answer.grading_rationale || answer.feedback)} />
+            ) : (
               <span className="italic text-ink-muted">No specific rubric remarks recorded.</span>
             )}
           </div>
@@ -582,17 +614,27 @@ export function AdminRevaluationModal({
                         {criterionScores.map((c) => (
                           <div
                             key={c.criterion_id}
-                            className="flex items-center justify-between gap-2 p-2 rounded-md bg-surface border border-hairline"
+                            className="flex flex-col sm:flex-row sm:items-start justify-between gap-2 p-2.5 rounded-md bg-surface border border-hairline"
                           >
-                            <div className="min-w-0 flex-1">
-                              <span className="font-mono text-[11px] font-semibold text-primary mr-1.5">
-                                {c.criterion_id}
-                              </span>
-                              <span className="text-[11px] text-ink">
-                                <MathText text={c.description} />
-                              </span>
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div>
+                                <span className="font-mono text-[11px] font-semibold text-primary mr-1.5">
+                                  {c.criterion_id}
+                                </span>
+                                <span className="text-[11px] text-ink font-medium">
+                                  <MathText text={c.description} />
+                                </span>
+                              </div>
+                              {c.evidence && (
+                                <div className="text-[11px] text-ink-secondary leading-relaxed overflow-x-auto">
+                                  <span className="font-medium text-ink-muted">Evidence: </span>
+                                  <span className="italic">
+                                    <MathText text={c.evidence} />
+                                  </span>
+                                </div>
+                              )}
                             </div>
-                            <div className="flex items-center gap-1.5 shrink-0">
+                            <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-center">
                               <input
                                 type="number"
                                 step="0.5"
