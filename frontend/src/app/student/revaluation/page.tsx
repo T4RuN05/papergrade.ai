@@ -514,7 +514,7 @@ export default function StudentRevaluationPage() {
                     <div className="p-3 rounded-md bg-canvas-soft border border-hairline text-xs space-y-1">
                       <div className="font-medium text-ink-secondary">Your Appeal Reason</div>
                       <div className="text-ink-muted leading-relaxed overflow-x-auto">
-                        <MathText text={req.student_reason} />
+                        <MathText text={req.student_reason} rich />
                       </div>
                     </div>
                   )}
@@ -557,7 +557,7 @@ export default function StudentRevaluationPage() {
                             </div>
                             {d.reviewer_notes && (
                               <div className="text-ink-secondary leading-relaxed overflow-x-auto">
-                                <MathText text={d.reviewer_notes} />
+                                <MathText text={d.reviewer_notes} rich />
                               </div>
                             )}
                             {d.resolved_at && (
@@ -583,7 +583,7 @@ export default function StudentRevaluationPage() {
                           )}
                         </div>
                         <div className="text-ink-secondary leading-relaxed overflow-x-auto">
-                          <MathText text={req.reviewer_notes || req.resolution_notes || ""} />
+                          <MathText text={req.reviewer_notes || req.resolution_notes || ""} rich />
                         </div>
                       </div>
                     )

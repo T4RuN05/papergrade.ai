@@ -24,6 +24,7 @@ export interface MathTextProps {
   text?: string | null;
   className?: string;
   displayMode?: boolean;
+  rich?: boolean;
 }
 
 interface Token {
@@ -225,7 +226,105 @@ export function hasLatexMath(str?: string | null): boolean {
   );
 }
 
-export function MathText({ text, className = "", displayMode = false }: MathTextProps) {
+function renderInlineMarkdown(text: string, keyPrefix: string): React.ReactNode[] {
+  const parts: React.ReactNode[] = [];
+  const pattern = /(\*\*[^*\n]+?\*\*|`[^`\n]+?`|\*(?!\s)[^*\n]+?(?<!\s)\*)/g;
+  let lastIdx = 0;
+  let match: RegExpExecArray | null;
+  let i = 0;
+
+  while ((match = pattern.exec(text)) !== null) {
+    if (match.index > lastIdx) {
+      parts.push(text.slice(lastIdx, match.index));
+    }
+    const token = match[0];
+    if (token.startsWith("**") && token.endsWith("**")) {
+      parts.push(
+        <strong key={`${keyPrefix}-b-${i++}`} className="font-semibold text-ink not-italic">
+          {token.slice(2, -2)}
+        </strong>
+      );
+    } else if (token.startsWith("`") && token.endsWith("`")) {
+      parts.push(
+        <code
+          key={`${keyPrefix}-c-${i++}`}
+          className="font-mono text-[11px] px-1 py-0.5 rounded bg-canvas-soft border border-hairline not-italic"
+        >
+          {token.slice(1, -1)}
+        </code>
+      );
+    } else if (token.startsWith("*") && token.endsWith("*")) {
+      parts.push(
+        <em key={`${keyPrefix}-i-${i++}`} className="italic">
+          {token.slice(1, -1)}
+        </em>
+      );
+    }
+    lastIdx = match.index + token.length;
+  }
+
+  if (lastIdx < text.length) {
+    parts.push(text.slice(lastIdx));
+  }
+  return parts.length > 0 ? parts : [text];
+}
+
+function renderLineTokens(
+  line: string,
+  k: any,
+  displayMode: boolean,
+  rich: boolean,
+  keyPrefix: string
+): React.ReactNode {
+  if (!line) return null;
+  const isLatex = hasLatexMath(line);
+  if (!isLatex) {
+    return rich ? <>{renderInlineMarkdown(line, keyPrefix)}</> : <span>{line}</span>;
+  }
+
+  const tokens = parseLatexTokens(line);
+  return tokens.map((token, idx) => {
+    if (token.type === "text") {
+      return (
+        <React.Fragment key={`${keyPrefix}-t-${idx}`}>
+          {rich ? renderInlineMarkdown(token.value, `${keyPrefix}-t-${idx}`) : token.value}
+        </React.Fragment>
+      );
+    }
+
+    if (!k) {
+      return (
+        <span key={`${keyPrefix}-m-${idx}`} className="font-mono text-ink-muted">
+          {token.value}
+        </span>
+      );
+    }
+
+    try {
+      const html = k.renderToString(token.value, {
+        displayMode: token.display ?? displayMode,
+        throwOnError: false,
+        output: "htmlAndMathml",
+      });
+
+      return (
+        <span
+          key={`${keyPrefix}-m-${idx}`}
+          className="inline-math inline-block align-baseline font-normal px-0.5"
+          dangerouslySetInnerHTML={{ __html: html }}
+        />
+      );
+    } catch {
+      return (
+        <span key={`${keyPrefix}-m-${idx}`} className="font-mono text-ink-muted">
+          {token.value}
+        </span>
+      );
+    }
+  });
+}
+
+export function MathText({ text, className = "", displayMode = false, rich = false }: MathTextProps) {
   const content = text ?? "";
   const isLatex = useMemo(() => hasLatexMath(content), [content]);
   const [katexReady, setKatexReady] = useState<boolean>(() => Boolean(cachedKatex));
@@ -238,54 +337,72 @@ export function MathText({ text, className = "", displayMode = false }: MathText
 
   const renderedElements = useMemo(() => {
     if (!content) return null;
-    if (!isLatex) {
-      return <span>{content}</span>;
-    }
-
-    const tokens = parseLatexTokens(content);
     const k = cachedKatex;
 
-    return tokens.map((token, idx) => {
-      if (token.type === "text") {
-        return <span key={idx}>{token.value}</span>;
-      }
+    if (!rich) {
+      return renderLineTokens(content, k, displayMode, false, "inline");
+    }
 
-      if (!k) {
-        return (
-          <span key={idx} className="font-mono text-ink-muted">
-            {token.value}
-          </span>
-        );
-      }
+    const lines = content.replace(/\r\n/g, "\n").split("\n");
+    return (
+      <div className="space-y-1.5 whitespace-pre-wrap">
+        {lines.map((rawLine, lineIdx) => {
+          if (!rawLine.trim()) {
+            return <div key={`ln-${lineIdx}`} className="h-1.5" />;
+          }
 
-      try {
-        const html = k.renderToString(token.value, {
-          displayMode: token.display ?? displayMode,
-          throwOnError: false,
-          output: "htmlAndMathml",
-        });
+          const bulletMatch = rawLine.match(/^([\t ]*)(?:[-*•])\s+(.*)$/);
+          if (bulletMatch) {
+            const indentLevel = Math.min(3, Math.floor(bulletMatch[1].replace(/\t/g, "  ").length / 2));
+            return (
+              <div
+                key={`ln-${lineIdx}`}
+                className="flex items-start gap-2"
+                style={{ paddingLeft: `${indentLevel * 14 + 4}px` }}
+              >
+                <span className="mt-1.5 h-1.5 w-1.5 rounded-full bg-ink-muted shrink-0" />
+                <div className="min-w-0 flex-1">
+                  {renderLineTokens(bulletMatch[2], k, displayMode, true, `b-${lineIdx}`)}
+                </div>
+              </div>
+            );
+          }
 
-        return (
-          <span
-            key={idx}
-            className="inline-math inline-block align-baseline font-normal px-0.5"
-            dangerouslySetInnerHTML={{ __html: html }}
-          />
-        );
-      } catch {
-        // Fallback to text if rendering fails
-        return (
-          <span key={idx} className="font-mono text-ink-muted">
-            {token.value}
-          </span>
-        );
-      }
-    });
+          const numMatch = rawLine.match(/^([\t ]*)(\d+[.)])\s+(.*)$/);
+          if (numMatch) {
+            const indentLevel = Math.min(3, Math.floor(numMatch[1].replace(/\t/g, "  ").length / 2));
+            return (
+              <div
+                key={`ln-${lineIdx}`}
+                className="flex items-start gap-2"
+                style={{ paddingLeft: `${indentLevel * 14 + 4}px` }}
+              >
+                <span className="font-mono text-[11px] font-semibold text-ink-muted shrink-0 mt-0.5 tabular-nums">
+                  {numMatch[2]}
+                </span>
+                <div className="min-w-0 flex-1">
+                  {renderLineTokens(numMatch[3], k, displayMode, true, `n-${lineIdx}`)}
+                </div>
+              </div>
+            );
+          }
+
+          return (
+            <div key={`ln-${lineIdx}`}>
+              {renderLineTokens(rawLine, k, displayMode, true, `p-${lineIdx}`)}
+            </div>
+          );
+        })}
+      </div>
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [content, displayMode, isLatex, katexReady]);
+  }, [content, displayMode, isLatex, katexReady, rich]);
 
   if (!content) return null;
 
+  if (rich) {
+    return <div className={`math-text-container ${className}`}>{renderedElements}</div>;
+  }
   return <span className={`math-text-container ${className}`}>{renderedElements}</span>;
 }
 

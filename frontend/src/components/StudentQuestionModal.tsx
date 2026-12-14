@@ -207,7 +207,7 @@ export function StudentQuestionModal({
               </span>
             </div>
             <div className="text-xs text-ink-secondary leading-relaxed italic bg-canvas-soft p-2.5 rounded-xs border border-hairline overflow-x-auto">
-              <MathText text={reval.student_reason} />
+              <MathText text={reval.student_reason} rich />
             </div>
           </div>
         )}
@@ -233,9 +233,9 @@ export function StudentQuestionModal({
               </span>
             </div>
             {reval.reviewer_notes && (
-              <div className="text-xs text-ink-secondary leading-relaxed italic bg-canvas-soft p-2.5 rounded-xs border border-hairline overflow-x-auto">
-                <span className="font-semibold text-ink not-italic">Examiner Remarks: </span>
-                <MathText text={reval.reviewer_notes} />
+              <div className="text-xs text-ink-secondary leading-relaxed bg-canvas-soft p-2.5 rounded-xs border border-hairline overflow-x-auto space-y-1">
+                <span className="font-semibold text-ink block">Examiner Remarks</span>
+                <MathText text={reval.reviewer_notes} rich />
               </div>
             )}
           </div>

@@ -919,8 +919,8 @@ export default function RevaluationDeskPage() {
                           {/* Student Grievance Snippet specific to this question's request */}
                           {isFlagged &&
                             (matchedReq?.student_reason || selectedReq?.student_reason) && (
-                              <div className="text-xs text-ink-secondary italic bg-surface p-2 rounded-xs border border-hairline line-clamp-2 overflow-x-auto">
-                                <MathText text={matchedReq?.student_reason || selectedReq?.student_reason || ""} />
+                              <div className="text-xs text-ink-secondary bg-surface p-2 rounded-xs border border-hairline line-clamp-2 overflow-x-auto">
+                                <MathText text={matchedReq?.student_reason || selectedReq?.student_reason || ""} rich />
                               </div>
                             )}
 
@@ -944,8 +944,8 @@ export default function RevaluationDeskPage() {
                                   · {matchedDecision.question_id}
                                 </span>
                               </div>
-                              <div className="line-clamp-3 italic overflow-x-auto">
-                                <MathText text={matchedDecision.reviewer_notes} />
+                              <div className="line-clamp-3 overflow-x-auto">
+                                <MathText text={matchedDecision.reviewer_notes} rich />
                               </div>
                             </div>
                           )}

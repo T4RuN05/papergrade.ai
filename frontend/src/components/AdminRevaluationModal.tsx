@@ -344,8 +344,8 @@ export function AdminRevaluationModal({
                 Submitted by student
               </span>
             </div>
-            <div className="text-xs text-ink-secondary italic leading-relaxed bg-surface p-2.5 rounded-xs border border-hairline overflow-x-auto">
-              <MathText text={reval.student_reason} />
+            <div className="text-xs text-ink-secondary leading-relaxed bg-surface p-2.5 rounded-xs border border-hairline overflow-x-auto">
+              <MathText text={reval.student_reason} rich />
             </div>
           </div>
         )}
@@ -457,7 +457,7 @@ export function AdminRevaluationModal({
           </div>
           <div className="rounded-md bg-canvas-soft border border-hairline p-3 text-ink-secondary text-xs leading-relaxed max-h-40 overflow-y-auto overflow-x-auto">
             {answer.extracted_text ? (
-              <MathText text={answer.extracted_text} />
+              <MathText text={answer.extracted_text} rich />
             ) : (
               <span className="italic text-ink-muted">No transcribed student text available.</span>
             )}
@@ -472,7 +472,7 @@ export function AdminRevaluationModal({
           </div>
           <div className="rounded-md bg-canvas-soft border border-hairline p-3 text-ink-secondary text-xs leading-relaxed overflow-x-auto">
             {answer.grading_rationale || answer.feedback ? (
-              <MathText text={String(answer.grading_rationale || answer.feedback)} />
+              <MathText text={String(answer.grading_rationale || answer.feedback)} rich />
             ) : (
               <span className="italic text-ink-muted">No specific rubric remarks recorded.</span>
             )}
@@ -501,9 +501,9 @@ export function AdminRevaluationModal({
                 )}
               </p>
               {reval.reviewer_notes && (
-                <div className="text-xs italic bg-surface p-2.5 rounded-xs border border-hairline text-ink-secondary overflow-x-auto">
-                  <span className="not-italic font-medium text-ink">Notes: </span>
-                  <MathText text={reval.reviewer_notes} />
+                <div className="text-xs bg-surface p-2.5 rounded-xs border border-hairline text-ink-secondary overflow-x-auto space-y-1">
+                  <span className="font-medium text-ink block">Notes</span>
+                  <MathText text={reval.reviewer_notes} rich />
                 </div>
               )}
               {revaluationRequest && !revaluationRequest.fully_resolved && (
