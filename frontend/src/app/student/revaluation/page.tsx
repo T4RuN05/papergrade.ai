@@ -28,6 +28,7 @@ import {
   StatusWell,
   MetricValue,
   RefetchProgressLine,
+  MathText,
   PageBackBar,
 } from "@/components/ui";
 
@@ -512,7 +513,9 @@ export default function StudentRevaluationPage() {
                   {req.student_reason && (
                     <div className="p-3 rounded-md bg-canvas-soft border border-hairline text-xs space-y-1">
                       <div className="font-medium text-ink-secondary">Your Appeal Reason</div>
-                      <p className="text-ink-muted leading-relaxed">&ldquo;{req.student_reason}&rdquo;</p>
+                      <div className="text-ink-muted leading-relaxed overflow-x-auto">
+                        <MathText text={req.student_reason} />
+                      </div>
                     </div>
                   )}
 
@@ -553,9 +556,9 @@ export default function StudentRevaluationPage() {
                               )}
                             </div>
                             {d.reviewer_notes && (
-                              <p className="text-ink-secondary leading-relaxed">
-                                {d.reviewer_notes}
-                              </p>
+                              <div className="text-ink-secondary leading-relaxed overflow-x-auto">
+                                <MathText text={d.reviewer_notes} />
+                              </div>
                             )}
                             {d.resolved_at && (
                               <p className="text-[11px] text-ink-muted">{formatDate(d.resolved_at)}</p>
@@ -579,9 +582,9 @@ export default function StudentRevaluationPage() {
                             </span>
                           )}
                         </div>
-                        <p className="text-ink-secondary leading-relaxed">
-                          {req.reviewer_notes || req.resolution_notes}
-                        </p>
+                        <div className="text-ink-secondary leading-relaxed overflow-x-auto">
+                          <MathText text={req.reviewer_notes || req.resolution_notes || ""} />
+                        </div>
                       </div>
                     )
                   )}

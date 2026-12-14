@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { GradedAnswer } from "@/lib/types";
 import { api } from "@/lib/api";
-import { BadgePill, ModalCard, StickerColor, MathText } from "./ui";
+import { BadgePill, ModalCard, StickerColor, MathText, KatexTextarea } from "./ui";
 import { ClippedAnswerCrop } from "./ClippedAnswerCrop";
 import { useToast } from "@/lib/ToastContext";
 import { RevaluationWindowPill } from "./student/RevaluationWindowPill";
@@ -206,9 +206,9 @@ export function StudentQuestionModal({
                 Under Review
               </span>
             </div>
-            <p className="text-xs text-ink-secondary leading-relaxed italic bg-canvas-soft p-2.5 rounded-xs border border-hairline">
-              &ldquo;{reval.student_reason}&rdquo;
-            </p>
+            <div className="text-xs text-ink-secondary leading-relaxed italic bg-canvas-soft p-2.5 rounded-xs border border-hairline overflow-x-auto">
+              <MathText text={reval.student_reason} />
+            </div>
           </div>
         )}
 
@@ -233,9 +233,10 @@ export function StudentQuestionModal({
               </span>
             </div>
             {reval.reviewer_notes && (
-              <p className="text-xs text-ink-secondary leading-relaxed italic bg-canvas-soft p-2.5 rounded-xs border border-hairline">
-                <span className="font-semibold text-ink not-italic">Examiner Remarks: </span>&ldquo;{reval.reviewer_notes}&rdquo;
-              </p>
+              <div className="text-xs text-ink-secondary leading-relaxed italic bg-canvas-soft p-2.5 rounded-xs border border-hairline overflow-x-auto">
+                <span className="font-semibold text-ink not-italic">Examiner Remarks: </span>
+                <MathText text={reval.reviewer_notes} />
+              </div>
             )}
           </div>
         )}
@@ -476,17 +477,14 @@ export function StudentQuestionModal({
                   </div>
                 </div>
 
-                <div className="space-y-1">
-                  <label className="font-semibold text-ink text-xs">Academic Grievance</label>
-                  <textarea
-                    required
-                    rows={2}
-                    className="w-full rounded-xs border border-hairline bg-surface p-2.5 text-xs text-ink placeholder:text-ink-faint focus:border-primary focus:outline-none"
-                    placeholder="State reason (e.g. Step 2 calculation was marked incorrect despite matching formula)..."
-                    value={revalReason}
-                    onChange={(e) => setRevalReason(e.target.value)}
-                  />
-                </div>
+                <KatexTextarea
+                  label="Academic Grievance"
+                  required
+                  rows={2}
+                  placeholder="State reason (KaTeX supported, e.g. Step 2 $\\Delta H = -54.2$ kJ was marked incorrect)..."
+                  value={revalReason}
+                  onChange={setRevalReason}
+                />
 
                 <div className="grid grid-cols-2 sm:flex sm:items-center sm:justify-end gap-2 pt-1">
                   <button

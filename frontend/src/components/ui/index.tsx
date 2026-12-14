@@ -699,6 +699,9 @@ export function ConfirmModal({
 export { MathText, hasLatexMath, parseLatexTokens } from "./MathText";
 export type { MathTextProps } from "./MathText";
 
+export { KatexTextarea } from "./KatexTextarea";
+export type { KatexTextareaProps } from "./KatexTextarea";
+
 export { AppleNumberStepper } from "./AppleNumberStepper";
 export type { AppleNumberStepperProps } from "./AppleNumberStepper";
 

@@ -30,6 +30,7 @@ import {
   RefetchProgressLine,
   Skeleton,
   EvaluationViewerSkeleton,
+  MathText,
 } from "@/components/ui";
 import { GradedAnswer } from "@/lib/types";
 
@@ -788,7 +789,9 @@ export default function RevaluationDeskPage() {
                 {selectedReq?.student_reason && (
                   <div className="text-xs text-ink-secondary bg-canvas-soft border border-hairline px-2.5 py-1.5 rounded-xs flex items-center gap-1.5 max-w-full md:max-w-md truncate">
                     <span className="font-semibold text-ink shrink-0">Reason:</span>
-                    <span className="italic truncate">&ldquo;{selectedReq.student_reason}&rdquo;</span>
+                    <span className="italic truncate">
+                      <MathText text={selectedReq.student_reason} />
+                    </span>
                   </div>
                 )}
               </div>
@@ -916,8 +919,8 @@ export default function RevaluationDeskPage() {
                           {/* Student Grievance Snippet specific to this question's request */}
                           {isFlagged &&
                             (matchedReq?.student_reason || selectedReq?.student_reason) && (
-                              <div className="text-xs text-ink-secondary italic bg-surface p-2 rounded-xs border border-hairline line-clamp-2">
-                                &ldquo;{matchedReq?.student_reason || selectedReq?.student_reason}&rdquo;
+                              <div className="text-xs text-ink-secondary italic bg-surface p-2 rounded-xs border border-hairline line-clamp-2 overflow-x-auto">
+                                <MathText text={matchedReq?.student_reason || selectedReq?.student_reason || ""} />
                               </div>
                             )}
 
@@ -941,9 +944,9 @@ export default function RevaluationDeskPage() {
                                   · {matchedDecision.question_id}
                                 </span>
                               </div>
-                              <p className="line-clamp-3 italic">
-                                &ldquo;{matchedDecision.reviewer_notes}&rdquo;
-                              </p>
+                              <div className="line-clamp-3 italic overflow-x-auto">
+                                <MathText text={matchedDecision.reviewer_notes} />
+                              </div>
                             </div>
                           )}
 

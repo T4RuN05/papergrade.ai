@@ -14,7 +14,7 @@ import {
 import { GradedAnswer, CriterionScore } from "@/lib/types";
 import { api } from "@/lib/api";
 import { syncCriteriaOnTotalChange, distributeTotalAcrossCriteria } from "@/lib/criteriaSync";
-import { ModalCard, MathText } from "./ui";
+import { ModalCard, MathText, KatexTextarea } from "./ui";
 import { ClippedAnswerCrop } from "./ClippedAnswerCrop";
 import { useToast } from "@/lib/ToastContext";
 
@@ -342,9 +342,9 @@ export function AdminRevaluationModal({
                 Submitted by student
               </span>
             </div>
-            <p className="text-xs text-ink-secondary italic leading-relaxed bg-surface p-2.5 rounded-xs border border-hairline">
-              &ldquo;{reval.student_reason}&rdquo;
-            </p>
+            <div className="text-xs text-ink-secondary italic leading-relaxed bg-surface p-2.5 rounded-xs border border-hairline overflow-x-auto">
+              <MathText text={reval.student_reason} />
+            </div>
           </div>
         )}
 
@@ -469,9 +469,10 @@ export function AdminRevaluationModal({
                 )}
               </p>
               {reval.reviewer_notes && (
-                <p className="text-xs italic bg-surface p-2.5 rounded-xs border border-hairline text-ink-secondary">
-                  Notes: &ldquo;{reval.reviewer_notes}&rdquo;
-                </p>
+                <div className="text-xs italic bg-surface p-2.5 rounded-xs border border-hairline text-ink-secondary overflow-x-auto">
+                  <span className="not-italic font-medium text-ink">Notes: </span>
+                  <MathText text={reval.reviewer_notes} />
+                </div>
               )}
               {revaluationRequest && !revaluationRequest.fully_resolved && (
                 <p className="text-[11px] text-ink-muted">
@@ -613,20 +614,15 @@ export function AdminRevaluationModal({
                 </div>
               )}
 
-              {/* Evaluator Notes Textarea */}
-              <div className="space-y-1.5">
-                <label className="font-semibold text-ink text-xs block">
-                  Official Evaluator Audit Notes / Rationale
-                </label>
-                <textarea
-                  required
-                  rows={2}
-                  className="w-full rounded-xs border border-hairline bg-surface p-2.5 text-xs text-ink placeholder:text-ink-faint focus:border-primary focus:outline-none"
-                  placeholder="Explain justification for decision (e.g. Correct formula step identified, awarded +1.0 mark)..."
-                  value={reviewerNotes}
-                  onChange={(e) => setReviewerNotes(e.target.value)}
-                />
-              </div>
+              {/* Evaluator Notes Textarea with KaTeX Editor & Preview Canvas */}
+              <KatexTextarea
+                label="Official Evaluator Audit Notes / Rationale"
+                required
+                rows={2}
+                placeholder="Explain justification (KaTeX supported, e.g. Correct formula $E = h\\nu$ step identified, awarded +1.0 mark)..."
+                value={reviewerNotes}
+                onChange={setReviewerNotes}
+              />
 
               <div className="grid grid-cols-2 sm:flex sm:items-center sm:justify-between gap-2.5 pt-3 border-t border-hairline">
                 <button
