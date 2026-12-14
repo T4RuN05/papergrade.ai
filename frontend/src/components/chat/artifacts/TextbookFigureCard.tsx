@@ -17,7 +17,6 @@ export default function TextbookFigureCard({ data }: { data: TextbookFigureData 
           className="group relative block w-full overflow-hidden rounded border border-black/[0.08] bg-white p-2 text-left transition hover:border-black/20 dark:border-white/[0.1] dark:bg-white"
           title="Tap to enlarge diagram"
         >
-          {/* eslint-disable-next-line @next/next/img-element */}
           <img
             src={data.image_url}
             alt={data.caption || data.fig_label}
@@ -55,7 +54,6 @@ export default function TextbookFigureCard({ data }: { data: TextbookFigureData 
                 >
                   <X className="h-4 w-4" />
                 </button>
-                {/* eslint-disable-next-line @next/next/img-element */}
                 <img
                   src={data.image_url}
                   alt={data.caption || data.fig_label}
