@@ -1679,7 +1679,6 @@ export const api = {
   async listNotifications(): Promise<any[]> {
     const res = await fetchApiReadWithFallback("/api/notifications", {
       headers: { ...getAuthHeaders() },
-      cache: "no-store",
     });
     if (!res.ok) return [];
     return safeJson<any[]>(res, "Failed to list notifications").catch(() => []);
@@ -2342,6 +2341,31 @@ export const api = {
   }> {
     const res = await fetch(`${API_BASE}/api/chat/status`, { headers: getAuthHeaders() });
     return safeJson(res, "Failed to check chat status");
+  },
+
+  async getChatSuggestions(params?: {
+    route?: string;
+    exclude?: string[];
+    seed?: number;
+  }): Promise<{
+    chips: Array<{
+      id: string;
+      label: string;
+      prompt: string;
+      bucket: string;
+      mode: "send" | "prefill";
+      priority?: number;
+    }>;
+    pool_size: number;
+  }> {
+    const qs = new URLSearchParams();
+    if (params?.route) qs.set("route", params.route);
+    if (params?.exclude?.length) qs.set("exclude", params.exclude.join(","));
+    if (typeof params?.seed === "number") qs.set("seed", String(params.seed));
+    const res = await fetch(`${API_BASE}/api/chat/suggestions?${qs.toString()}`, {
+      headers: getAuthHeaders(),
+    });
+    return safeJson(res, "Failed to load chat suggestions");
   },
 
   async askChatAssistant(params: {

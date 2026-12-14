@@ -21,6 +21,7 @@ from backend.app.db.models import (
 )
 from backend.app.services.banner_service import (
     dismiss_banner,
+    invalidate_banner_cache,
     list_banners,
     list_live_student_banners_audit,
     resolve_campaign_banners,
@@ -31,6 +32,7 @@ from backend.app.services.banner_service import (
 
 @pytest.fixture()
 def db_session():
+    invalidate_banner_cache()
     engine = create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},

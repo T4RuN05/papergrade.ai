@@ -5,7 +5,7 @@ import os
 import uuid
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import asc, desc, select
@@ -91,6 +91,30 @@ def get_chat_status(current_user: Dict[str, Any] = Depends(get_current_user)):
         "unlocks_at": lock_info.get("unlocks_at") if lock_info else None,
         "lock_message": lock_info.get("message") if lock_info else None,
     }
+
+
+@router.get("/suggestions")
+def get_chat_suggestions(
+    route: Optional[str] = Query(None),
+    exclude: Optional[str] = Query(None),
+    seed: int = Query(0, ge=0),
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    enabled = os.getenv("CHAT_ENABLED", "1") == "1"
+    if not enabled or _get_exam_lock(current_user):
+        return {"chips": [], "pool_size": 0}
+    from backend.app.chat.suggestions import get_suggested_chips
+
+    exclude_ids = [x.strip() for x in (exclude or "").split(",") if x.strip()]
+    with get_chat_session() as db:
+        return get_suggested_chips(
+            db,
+            current_user=current_user,
+            route=route,
+            exclude_ids=exclude_ids,
+            seed=seed,
+            count=4,
+        )
 
 
 @router.get("/telemetry")

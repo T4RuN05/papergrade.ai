@@ -183,9 +183,9 @@ export function useStudentPortalState(options: { poll?: boolean } = {}) {
     gcTime: 5 * 60 * 1000,
     // Only the dashboard polls; analytics pages read the cached list instead of
     // hitting the API every ~17s for a snapshot they do not update live.
-    refetchInterval: poll ? () => Math.round(17000 + Math.random() * 6000) : false,
+    refetchInterval: poll ? () => Math.round(30000 + Math.random() * 10000) : false,
     refetchIntervalInBackground: false,
-    refetchOnWindowFocus: poll,
+    refetchOnWindowFocus: false,
   });
 }
 
@@ -219,7 +219,7 @@ export function usePasswordResets(statusFilter = "PENDING", targetType: "staff" 
     queryFn: () => api.listPasswordResets(statusFilter, targetType),
     placeholderData: keepPreviousData,
     staleTime: 15 * 1000,
-    refetchInterval: 45 * 1000,
+    refetchInterval: 120 * 1000,
   });
 }
 

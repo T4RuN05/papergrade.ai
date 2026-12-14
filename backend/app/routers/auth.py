@@ -30,6 +30,7 @@ from backend.app.services.auth import (
     require_institute_director,
     require_branch_manager,
     invalidate_user_auth_cache,
+    _user_profile_cache,
     BoundedTTLCache,
 )
 from backend.app.services.session_service import (
@@ -281,8 +282,13 @@ def get_profile(
     current_user: Dict[str, Any] = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    """Fetch profile of currently authenticated user."""
-    user = db.scalar(select(User).where(User.id == current_user["sub"]))
+    """Fetch profile of currently authenticated user (5-minute VPS RAM cache)."""
+    user_id = current_user["sub"]
+    cached = _user_profile_cache.get(user_id)
+    if cached is not None:
+        return dict(cached)
+
+    user = db.scalar(select(User).where(User.id == user_id))
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
@@ -316,6 +322,7 @@ def get_profile(
             profile["student_id"] = st.id
             profile["student_id_num"] = getattr(st, "student_id_num", None)
 
+    _user_profile_cache.set(user_id, dict(profile))
     return profile
 
 

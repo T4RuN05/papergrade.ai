@@ -16,7 +16,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 
 from backend.app.db.base import get_iso_now
 from backend.app.db.session import get_session
@@ -60,7 +60,7 @@ class CampaignWorker:
             )
             self._thread.start()
             self._running = True
-            print("[CampaignWorker] Started (poll %.1fs, chunk %d)." % (self.poll_interval_sec, CHUNK_SIZE))
+            print("[CampaignWorker] Started (event-driven dormant mode, chunk %d)." % CHUNK_SIZE)
 
     def stop(self) -> None:
         with self._lock:
@@ -82,13 +82,48 @@ class CampaignWorker:
 
     def _loop(self) -> None:
         while not self._stop_event.is_set():
+            timeout: Optional[float] = 60.0
             try:
                 self._tick()
+                timeout = self._next_wake_seconds()
             except Exception as exc:  # pragma: no cover - keep the daemon alive
                 print(f"[CampaignWorker] Tick error: {exc}")
-            # Sleep until woken or the poll interval elapses.
-            self._wake_event.wait(timeout=self.poll_interval_sec)
+                timeout = 60.0
+            if timeout is not None and timeout <= 0:
+                continue
+            # Sleep until woken by wake_up(), scheduled time, or stop(); timeout=None is 0-query dormant.
+            self._wake_event.wait(timeout=timeout)
             self._wake_event.clear()
+
+    def _next_wake_seconds(self) -> Optional[float]:
+        """Return seconds until next campaign check, or None to sleep dormant with zero DB queries."""
+        now = datetime.now(timezone.utc)
+        with get_session() as db:
+            has_sending = db.scalar(
+                select(NotificationCampaign.id)
+                .where(NotificationCampaign.status == "SENDING")
+                .limit(1)
+            )
+            if has_sending:
+                return min(float(LEASE_SECONDS), 60.0)
+            next_sched = db.scalar(
+                select(func.min(NotificationCampaign.schedule_at)).where(
+                    NotificationCampaign.status == "SCHEDULED",
+                    NotificationCampaign.schedule_at.isnot(None),
+                )
+            )
+        if not next_sched:
+            return None
+        try:
+            dt = datetime.fromisoformat(str(next_sched).replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            delta = (dt - now).total_seconds()
+            if delta <= 0:
+                return 0.0
+            return min(delta, 1800.0)
+        except Exception:
+            return 60.0
 
     def _tick(self) -> None:
         now = datetime.now(timezone.utc)

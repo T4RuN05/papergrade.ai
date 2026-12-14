@@ -141,7 +141,7 @@ def list_my_notifications(
             select(Notification)
             .where(Notification.user_id == user_id)
             .order_by(Notification.created_at.desc())
-            .limit(50)
+            .limit(25)
         ).all()
         items = [
             {

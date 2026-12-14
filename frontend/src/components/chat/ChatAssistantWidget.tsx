@@ -15,6 +15,7 @@ import { Skeleton } from "@/components/ui";
 import ArtifactRenderer from "@/components/chat/artifacts/ArtifactRenderer";
 import VoiceMicButton, { type VoiceMicHandle } from "@/components/chat/VoiceMicButton";
 import { RichMarkdown } from "@/components/chat/ChatMarkdown";
+import { SuggestedPromptChips, type SuggestedChip } from "@/components/chat/SuggestedPromptChips";
 import { isArtifact, type Artifact } from "@/components/chat/artifacts/types";
 import type { MarkReportPreset } from "@/components/ReportIssueModal";
 interface ChatSource {
@@ -364,6 +365,51 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
       text: "Hi, I'm Mark! Ask me about exam performance, lost marks, or PaperGrade policies.",
     },
   ]);
+  const [suggestedChips, setSuggestedChips] = useState<SuggestedChip[]>([]);
+  const [loadingChips, setLoadingChips] = useState(false);
+  const [chipSeed, setChipSeed] = useState(0);
+
+  const loadSuggestions = useCallback(
+    async (seedOverride?: number) => {
+      if (!getAuthToken() || !enabled || examLock) return;
+      setLoadingChips(true);
+      try {
+        let seen: string[] = [];
+        try {
+          const raw = sessionStorage.getItem("pg_mark_seen_chips");
+          if (raw) seen = JSON.parse(raw);
+        } catch {}
+        const s = typeof seedOverride === "number" ? seedOverride : chipSeed;
+        const res = await api.getChatSuggestions({
+          route: pathname || "/",
+          exclude: Array.isArray(seen) ? seen.slice(-12) : [],
+          seed: s,
+        });
+        const nextChips = res?.chips || [];
+        setSuggestedChips(nextChips);
+        try {
+          const merged = Array.from(
+            new Set([...(Array.isArray(seen) ? seen : []), ...nextChips.map((c) => c.id)])
+          ).slice(-12);
+          sessionStorage.setItem("pg_mark_seen_chips", JSON.stringify(merged));
+        } catch {}
+      } catch {
+        // Non-fatal: zero-state still works without chips
+      } finally {
+        setLoadingChips(false);
+      }
+    },
+    [enabled, examLock, pathname, chipSeed]
+  );
+
+  useEffect(() => {
+    if (open && enabled && !examLock && messages.length <= 1) {
+      const nextSeed = chipSeed + 1;
+      setChipSeed(nextSeed);
+      loadSuggestions(nextSeed);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, enabled, examLock]);
 
   const listRef = useRef<HTMLDivElement | null>(null);
   const peekDragYRef = useRef<number | null>(null);
@@ -606,11 +652,14 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
       },
     ]);
     setShowHistory(false);
+    const nextSeed = chipSeed + 1;
+    setChipSeed(nextSeed);
+    loadSuggestions(nextSeed);
   };
 
-  const handleSend = async (e?: React.FormEvent) => {
+  const handleSend = async (e?: React.FormEvent, promptOverride?: string) => {
     e?.preventDefault();
-    const q = input.trim();
+    const q = (promptOverride !== undefined ? promptOverride : input).trim();
     if (!q || sending) return;
     // Sending ends dictation: a live mic keeps appending its transcript to the
     // composer, which re-filled the box with stale text after the turn started.
@@ -983,6 +1032,25 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
                                   Thinking…
                                 </span>
                               </div>
+                            )}
+                            {messages.length <= 1 && !sending && !examLock && !sessionLocked && (
+                              <SuggestedPromptChips
+                                chips={suggestedChips}
+                                loading={loadingChips}
+                                onRefresh={() => {
+                                  const nextSeed = chipSeed + 1;
+                                  setChipSeed(nextSeed);
+                                  loadSuggestions(nextSeed);
+                                }}
+                                onSelect={(chip) => {
+                                  if (chip.mode === "prefill") {
+                                    setInput(chip.prompt);
+                                    requestAnimationFrame(() => textareaRef.current?.focus());
+                                  } else {
+                                    handleSend(undefined, chip.prompt);
+                                  }
+                                }}
+                              />
                             )}
                           </div>
                         </>

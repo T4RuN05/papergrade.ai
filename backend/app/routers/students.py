@@ -1043,6 +1043,12 @@ def update_my_parent_phone(
             )
 
         student.parent_phone = clean
+        try:
+            from backend.app.services.banner_service import invalidate_banner_cache
+
+            invalidate_banner_cache(user_id)
+        except Exception:
+            pass
         session.add(
             AuditLog(
                 id=f"audit_{uuid.uuid4().hex[:12]}",

@@ -20,8 +20,8 @@ from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import desc, func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy import case, desc, func, literal, or_, select
+from sqlalchemy.orm import Session, defer
 
 from backend.app.services.auth import BoundedTTLCache
 from backend.app.db.base import get_iso_now
@@ -186,19 +186,6 @@ def _compute_stats_from_submissions(
             bands["80_plus"] += 1
 
     sub_ids = [s.id for s in submissions]
-    answers = (
-        db.execute(select(*_ANSWER_STATS_COLS).where(Answer.submission_id.in_(sub_ids))).all()
-        if sub_ids
-        else []
-    )
-    ans_ids = [a.id for a in answers]
-    criteria = (
-        db.execute(
-            select(*_CRITERION_STATS_COLS).where(CriterionScore.answer_id.in_(ans_ids))
-        ).all()
-        if ans_ids
-        else []
-    )
 
     # Per-question stats: Difficulty p_q and Discrimination D_q
     # (Kelley 27% split only once the staff cohort reaches the n >= 15 floor).
@@ -208,60 +195,92 @@ def _compute_stats_from_submissions(
     upper_ids = {s.id for s in sorted_subs[:k]} if k else set()
     lower_ids = {s.id for s in sorted_subs[-k:]} if k else set()
 
-    q_groups: Dict[str, List[Answer]] = defaultdict(list)
-    for a in answers:
-        q_groups[a.question_id].append(a)
-
     question_stats: List[Dict[str, Any]] = []
-    for qid, q_ans in sorted(q_groups.items()):
-        max_m = max((float(a.max_marks or 0.0) for a in q_ans), default=0.0) or 1.0
-        sum_awarded = sum(float(a.awarded_marks or 0.0) for a in q_ans)
-        skip_cnt = sum(1 for a in q_ans if int(a.is_missing or 0) == 1)
-        p_q = round(min(1.0, max(0.0, sum_awarded / (max(1, n) * max_m))), 3)
-        skip_rate = round((skip_cnt / max(1, n)) * 100.0, 1)
-
-        d_q: Optional[float] = None
-        if n >= 15 and k > 0:
-            u_vals = [float(a.awarded_marks or 0.0) for a in q_ans if a.submission_id in upper_ids]
-            l_vals = [float(a.awarded_marks or 0.0) for a in q_ans if a.submission_id in lower_ids]
-            u_avg = (sum(u_vals) / k) if u_vals else 0.0
-            l_avg = (sum(l_vals) / k) if l_vals else 0.0
-            d_q = round(max(-1.0, min(1.0, (u_avg - l_avg) / max_m)), 3)
-
-        question_stats.append({
-            "question_id": qid,
-            "max_marks": max_m,
-            "difficulty_p": p_q,
-            "discrimination_d": d_q,
-            "skip_rate_pct": skip_rate,
-            "ambiguous_flag": bool(d_q is not None and d_q < 0.15),
-        })
-
-    # Per-criterion failure rate
-    c_groups: Dict[str, List[CriterionScore]] = defaultdict(list)
-    for c in criteria:
-        key = f"{c.criterion_id}:{c.description or c.criterion_id or ''}"
-        c_groups[key].append(c)
-
     criterion_stats: List[Dict[str, Any]] = []
-    for key, c_list in c_groups.items():
-        cid, _, cname = key.partition(":")
-        fail_cnt = sum(
-            1
-            for c in c_list
-            if float(c.awarded_marks or 0.0) < 0.5 * float(c.max_marks or 0.0)
+    needs_review_cnt = 0
+
+    if sub_ids:
+        upper_expr = (
+            func.sum(case((Answer.submission_id.in_(upper_ids), func.coalesce(Answer.awarded_marks, 0.0)), else_=0.0))
+            if (n >= 15 and k > 0 and upper_ids)
+            else literal(0.0)
         )
-        fail_rate = round((fail_cnt / max(1, n)) * 100.0, 1)
-        criterion_stats.append({
-            "criterion_id": cid,
-            "criterion_name": cname or cid,
-            "failure_rate_pct": fail_rate,
-            "attempts": len(c_list),
-        })
-    criterion_stats.sort(key=lambda x: x["failure_rate_pct"], reverse=True)
+        lower_expr = (
+            func.sum(case((Answer.submission_id.in_(lower_ids), func.coalesce(Answer.awarded_marks, 0.0)), else_=0.0))
+            if (n >= 15 and k > 0 and lower_ids)
+            else literal(0.0)
+        )
+        q_rows = db.execute(
+            select(
+                Answer.question_id,
+                func.max(func.coalesce(Answer.max_marks, 0.0)),
+                func.sum(func.coalesce(Answer.awarded_marks, 0.0)),
+                func.sum(case((func.coalesce(Answer.is_missing, 0) == 1, 1), else_=0)),
+                func.sum(case((func.coalesce(Answer.needs_review, 0) == 1, 1), else_=0)),
+                upper_expr,
+                lower_expr,
+            )
+            .where(Answer.submission_id.in_(sub_ids))
+            .group_by(Answer.question_id)
+            .order_by(Answer.question_id)
+        ).all()
+
+        for qid, max_raw, sum_raw, skip_raw, rev_raw, u_sum, l_sum in q_rows:
+            max_m = float(max_raw or 0.0) or 1.0
+            sum_awarded = float(sum_raw or 0.0)
+            skip_cnt = int(skip_raw or 0)
+            needs_review_cnt += int(rev_raw or 0)
+            p_q = round(min(1.0, max(0.0, sum_awarded / (max(1, n) * max_m))), 3)
+            skip_rate = round((skip_cnt / max(1, n)) * 100.0, 1)
+
+            d_q: Optional[float] = None
+            if n >= 15 and k > 0:
+                u_avg = float(u_sum or 0.0) / k
+                l_avg = float(l_sum or 0.0) / k
+                d_q = round(max(-1.0, min(1.0, (u_avg - l_avg) / max_m)), 3)
+
+            question_stats.append({
+                "question_id": qid,
+                "max_marks": max_m,
+                "difficulty_p": p_q,
+                "discrimination_d": d_q,
+                "skip_rate_pct": skip_rate,
+                "ambiguous_flag": bool(d_q is not None and d_q < 0.15),
+            })
+
+        crit_rows = db.execute(
+            select(
+                CriterionScore.criterion_id,
+                CriterionScore.description,
+                func.count(CriterionScore.id),
+                func.sum(
+                    case(
+                        (
+                            func.coalesce(CriterionScore.awarded_marks, 0.0)
+                            < 0.5 * func.coalesce(CriterionScore.max_marks, 0.0),
+                            1,
+                        ),
+                        else_=0,
+                    )
+                ),
+            )
+            .join(Answer, Answer.id == CriterionScore.answer_id)
+            .where(Answer.submission_id.in_(sub_ids))
+            .group_by(CriterionScore.criterion_id, CriterionScore.description)
+        ).all()
+
+        for cid, desc_val, attempts_raw, fail_raw in crit_rows:
+            fail_cnt = int(fail_raw or 0)
+            fail_rate = round((fail_cnt / max(1, n)) * 100.0, 1)
+            criterion_stats.append({
+                "criterion_id": cid,
+                "criterion_name": (desc_val or cid or ""),
+                "failure_rate_pct": fail_rate,
+                "attempts": int(attempts_raw or 0),
+            })
+        criterion_stats.sort(key=lambda x: x["failure_rate_pct"], reverse=True)
 
     # Integrity stats
-    needs_review_cnt = sum(1 for a in answers if int(a.needs_review or 0) == 1)
     revals = (
         db.scalars(select(RevaluationRequest).where(RevaluationRequest.submission_id.in_(sub_ids))).all()
         if sub_ids
@@ -794,6 +813,7 @@ def get_student_autopsy_items(
 
     subs = db.scalars(
         select(Submission)
+        .options(defer(Submission.stage1_extraction_json))
         .where(Submission.student_id == student_id)
         .where(Submission.status == "COMPLETED")
         .order_by(desc(Submission.submitted_at))
@@ -1701,6 +1721,7 @@ def get_student_topic_revision(
 
     subs = db.scalars(
         select(Submission)
+        .options(defer(Submission.stage1_extraction_json))
         .where(Submission.student_id == student_id)
         .where(Submission.status.in_(["COMPLETED", "GRADED_OK"]))
         .order_by(desc(Submission.submitted_at), desc(Submission.created_at))

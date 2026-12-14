@@ -15,6 +15,7 @@ only for state banners (so a required action returns on the next open).
 
 from __future__ import annotations
 
+import copy
 import json
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
@@ -23,6 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.app.db.base import get_iso_now
+from backend.app.services.auth import BoundedTTLCache
 from backend.app.db.models import (
     CampaignRecipient,
     Notification,
@@ -206,8 +208,22 @@ def resolve_notification_banners(db: Session, user_id: str) -> List[Dict[str, An
     return []
 
 
+_BANNER_CACHE = BoundedTTLCache(maxsize=1024, ttl=120.0)
+
+
+def invalidate_banner_cache(user_id: Optional[str] = None) -> None:
+    if user_id:
+        _BANNER_CACHE.invalidate(user_id)
+    else:
+        _BANNER_CACHE.clear()
+
+
 def list_banners(db: Session, user_id: str, limit: int = 5) -> List[Dict[str, Any]]:
-    """Return the merged, ordered banner queue for one user (state reminders + campaigns only)."""
+    """Return the merged, ordered banner queue for one user (2-min VPS RAM cache)."""
+    cached = _BANNER_CACHE.get(user_id)
+    if cached is not None:
+        return copy.deepcopy(cached[:limit])
+
     merged = (
         resolve_state_banners(db, user_id)
         + resolve_campaign_banners(db, user_id)
@@ -231,6 +247,7 @@ def list_banners(db: Session, user_id: str, limit: int = 5) -> List[Dict[str, An
         key=lambda b: (b["priority"], b.get("created_at") or ""),
         reverse=True,
     )
+    _BANNER_CACHE.set(user_id, copy.deepcopy(unique))
     return unique[:limit]
 
 
@@ -252,6 +269,7 @@ def dismiss_banner(db: Session, user_id: str, banner_id: str) -> Dict[str, Any]:
         if recipient:
             recipient.banner_dismissed_at = now
             db.commit()
+            invalidate_banner_cache(user_id)
             return {"status": "dismissed", "id": banner_id}
 
     if banner_id.startswith("notification:"):
@@ -273,6 +291,7 @@ def dismiss_banner(db: Session, user_id: str, banner_id: str) -> Dict[str, Any]:
                 invalidate_notification_cache(user_id)
             except Exception:  # pragma: no cover - cache invalidation is best-effort
                 pass
+            invalidate_banner_cache(user_id)
             return {"status": "dismissed", "id": banner_id}
 
     if banner_id.startswith("state:parent_phone_missing:"):
@@ -286,8 +305,10 @@ def dismiss_banner(db: Session, user_id: str, banner_id: str) -> Dict[str, Any]:
         if recipient:
             recipient.banner_dismissed_at = now
             db.commit()
+        invalidate_banner_cache(user_id)
         return {"status": "ignored", "id": banner_id}
 
+    invalidate_banner_cache(user_id)
     return {"status": "ignored", "id": banner_id}
 
 

@@ -38,7 +38,7 @@ _bm_cache_lock = threading.Lock()
 _bm_branch_cache: Dict[str, tuple[float, List[str]]] = {}
 _BM_CACHE_TTL_SECONDS = 30.0
 
-_NOTIF_LIST_CACHE = BoundedTTLCache(maxsize=1000, ttl=60.0)
+_NOTIF_LIST_CACHE = BoundedTTLCache(maxsize=1000, ttl=300.0)
 
 
 def invalidate_notification_cache(user_id: Optional[str] = None) -> None:
@@ -46,6 +46,12 @@ def invalidate_notification_cache(user_id: Optional[str] = None) -> None:
         _NOTIF_LIST_CACHE.invalidate(user_id)
     else:
         _NOTIF_LIST_CACHE.clear()
+    try:
+        from backend.app.services.banner_service import invalidate_banner_cache
+
+        invalidate_banner_cache(user_id)
+    except Exception:
+        pass
 
 
 def _is_test_runtime() -> bool:
