@@ -70,15 +70,15 @@ function SmilesSvg({ smiles, label, compact }: SmilesItemProps) {
           document.documentElement.classList.contains("dark");
         const themeName = isDark ? "dark" : "light";
         const drawer = new SmilesDrawer.SvgDrawer({
-          width: compact ? 96 : 180,
-          height: compact ? 76 : 135,
-          bondThickness: compact ? 1.3 : 1.4,
-          bondLength: compact ? 13 : 17,
+          width: compact ? 104 : 180,
+          height: compact ? 78 : 135,
+          bondThickness: compact ? 1.1 : 1.3,
+          bondLength: compact ? 14 : 18,
           shortBondLength: 0.82,
-          bondSpacing: compact ? 3.8 : 4.5,
-          fontSizeLarge: compact ? 9.5 : 11,
-          fontSizeSmall: compact ? 6.5 : 7.5,
-          padding: compact ? 6 : 10,
+          bondSpacing: compact ? 3.4 : 4.2,
+          fontSizeLarge: compact ? 6.5 : 8,
+          fontSizeSmall: compact ? 4.5 : 5.5,
+          padding: compact ? 8 : 10,
           themes: {
             light: {
               C: "#191919",
@@ -132,7 +132,7 @@ function SmilesSvg({ smiles, label, compact }: SmilesItemProps) {
     <div className="inline-flex shrink-0 flex-col items-center">
       <svg
         ref={svgRef}
-        className={compact ? "h-[74px] w-[92px]" : "h-[128px] w-[176px]"}
+        className={compact ? "h-[78px] w-[104px]" : "h-[128px] w-[176px]"}
         role="img"
         aria-label={label || smiles}
       />

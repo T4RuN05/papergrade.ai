@@ -2,12 +2,27 @@
 
 import dynamic from "next/dynamic";
 import "katex/dist/katex.min.css";
-import "katex/contrib/mhchem";
 
 const ChemStructureBlock = dynamic(() => import("./ChemStructureBlock"), { ssr: false });
 
+function normalizeChemMarkdown(raw: string): string {
+  // Normalize \[...\] and \(...\) to $$...$$ / $...$, and wrap bare \ce{...} outside math delimiters
+  const s = raw
+    .replace(/\\\[([\s\S]*?)\\\]/g, (_, inner) => `$$${inner}$$`)
+    .replace(/\\\((.*?)\\\)/g, (_, inner) => `$${inner}$`);
+  return s
+    .split(/(\$\$[\s\S]*?\$\$|\$[^$\n]+?\$)/g)
+    .map((part, idx) => {
+      if (idx % 2 === 1) return part; // already inside $...$ or $$...$$
+      return part.replace(/\\ce\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}/g, (m) => `$${m}$`);
+    })
+    .join("");
+}
+
 export const RichMarkdown = dynamic(
   async () => {
+    await import("katex");
+    await import("katex/contrib/mhchem");
     const [{ default: ReactMarkdown }, { default: remarkGfm }, { default: remarkMath }, { default: rehypeKatex }] =
       await Promise.all([
         import("react-markdown"),
@@ -22,6 +37,7 @@ export const RichMarkdown = dynamic(
       text: string;
       onNavigate?: (href: string) => void;
     }) {
+      const normalized = normalizeChemMarkdown(text);
       return (
         <div className="max-w-none text-ink-secondary [&_p]:my-1 [&_ul]:my-1 [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:my-1 [&_ol]:list-decimal [&_ol]:pl-4 [&_li]:my-0.5 [&_li]:pl-0.5 [&_li]:marker:text-ink-faint [&_code]:text-[11px]">
           <ReactMarkdown
@@ -65,7 +81,7 @@ export const RichMarkdown = dynamic(
               },
             }}
           >
-            {text}
+            {normalized}
           </ReactMarkdown>
         </div>
       );
