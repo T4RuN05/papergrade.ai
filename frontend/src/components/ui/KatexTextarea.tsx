@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { MathText, hasLatexMath } from "./MathText";
 
 export interface KatexTextareaProps {
@@ -9,6 +9,7 @@ export interface KatexTextareaProps {
   onChange: (next: string) => void;
   placeholder?: string;
   rows?: number;
+  maxHeight?: number;
   required?: boolean;
   className?: string;
 }
@@ -19,13 +20,24 @@ export function KatexTextarea({
   onChange,
   placeholder,
   rows = 3,
+  maxHeight = 220,
   required = false,
   className = "",
 }: KatexTextareaProps) {
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [forcePreview, setForcePreview] = useState(false);
   const showMath = hasLatexMath(value);
   const hasRichFormatting = /\*\*[^*\n]+\*\*|`[^`\n]+`|\n|^[\t ]*(?:[-*•]|\d+[.)])\s/m.test(value);
   const showCanvas = showMath || hasRichFormatting || (forcePreview && value.trim().length > 0);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    const nextHeight = Math.min(el.scrollHeight, maxHeight);
+    el.style.height = `${Math.max(nextHeight, rows * 24)}px`;
+    el.style.overflowY = el.scrollHeight > maxHeight ? "auto" : "hidden";
+  }, [value, maxHeight, rows]);
 
   return (
     <div className={`space-y-1.5 ${className}`}>
@@ -49,12 +61,14 @@ export function KatexTextarea({
       </div>
 
       <textarea
+        ref={textareaRef}
         required={required}
         rows={rows}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
-        className="w-full rounded-xs border border-hairline bg-surface p-2.5 text-xs text-ink placeholder:text-ink-faint focus:border-primary focus:outline-none"
+        style={{ maxHeight: `${maxHeight}px` }}
+        className="w-full resize-none rounded-xs border border-hairline bg-surface p-2.5 text-xs leading-relaxed text-ink placeholder:text-ink-faint focus:border-primary focus:outline-none"
       />
 
       {showCanvas && (

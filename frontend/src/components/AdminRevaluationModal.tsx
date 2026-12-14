@@ -279,6 +279,7 @@ export function AdminRevaluationModal({
       isOpen={isOpen}
       onClose={onClose}
       title={`Revaluation Desk • ${activeQuestionToken || answer.question_id}`}
+      maxWidth="max-w-lg lg:max-w-5xl"
     >
       <div className="space-y-4 text-xs">
         {/* Header Metadata Banner */}
@@ -330,6 +331,10 @@ export function AdminRevaluationModal({
             )}
           </div>
         </div>
+
+        {/* Desktop 2-column layout (mobile remains single-column vertical stack) */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-5 items-start">
+        <div className="lg:col-span-6 space-y-4">
 
         {/* Student Grievance Reason Callout */}
         {reval && reval.student_reason && (
@@ -463,6 +468,10 @@ export function AdminRevaluationModal({
             )}
           </div>
         </div>
+
+        </div>
+
+        <div className="lg:col-span-6 space-y-4">
 
         {/* Rubric Commentary & Grading Feedback */}
         <div className="space-y-1.5">
@@ -660,7 +669,8 @@ export function AdminRevaluationModal({
               <KatexTextarea
                 label="Official Evaluator Audit Notes / Rationale"
                 required
-                rows={2}
+                rows={3}
+                maxHeight={220}
                 placeholder="Explain justification (KaTeX supported, e.g. Correct formula $E = h\\nu$ step identified, awarded +1.0 mark)..."
                 value={reviewerNotes}
                 onChange={setReviewerNotes}
@@ -685,6 +695,8 @@ export function AdminRevaluationModal({
               </div>
             </form>
           )}
+        </div>
+        </div>
         </div>
       </div>
     </ModalCard>
