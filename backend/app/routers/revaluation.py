@@ -695,6 +695,14 @@ def resolve_revaluation_request(
         exam_branch = e_obj.branch_id
         roll_num = s_obj.roll_number or "Student"
         outcome_text = req.decision.replace("_", " ").title()
+        if req.decision == "MARKS_REVISED":
+            delta_str = f"{delta_total:+g}"
+            student_outcome = (
+                f"Marks Revised ({delta_str} marks)" if delta_total != 0 else "Marks Revised"
+            )
+        else:
+            student_outcome = "Marks Upheld (no change)"
+
         if student_user_id:
             send_notification(
                 cursor=db,
@@ -703,7 +711,7 @@ def resolve_revaluation_request(
                 title=f"Revaluation Update: {canonical_token}",
                 message=(
                     f"Your revaluation request for '{exam_title}', question {canonical_token}, "
-                    f"was reviewed: {outcome_text}. {notes}"
+                    f"was reviewed: {student_outcome}. Tap to view details."
                 ),
                 link_url="/student/revaluation"
             )
