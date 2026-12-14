@@ -2,6 +2,9 @@
 
 import dynamic from "next/dynamic";
 import "katex/dist/katex.min.css";
+import "katex/contrib/mhchem";
+
+const ChemStructureBlock = dynamic(() => import("./ChemStructureBlock"), { ssr: false });
 
 export const RichMarkdown = dynamic(
   async () => {
@@ -25,6 +28,22 @@ export const RichMarkdown = dynamic(
             remarkPlugins={[remarkGfm, remarkMath]}
             rehypePlugins={[rehypeKatex]}
             components={{
+              code: ({ className, children, ...props }) => {
+                const match = /language-(smiles|chem-reaction)/.exec(className || "");
+                if (match) {
+                  return (
+                    <ChemStructureBlock
+                      code={String(children)}
+                      mode={match[1] as "smiles" | "chem-reaction"}
+                    />
+                  );
+                }
+                return (
+                  <code className={className} {...props}>
+                    {children}
+                  </code>
+                );
+              },
               a: ({ href, children }) => {
                 const isInternal = Boolean(href && href.startsWith("/"));
                 if (isInternal && href && onNavigate) {
