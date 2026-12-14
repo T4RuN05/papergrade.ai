@@ -244,7 +244,7 @@ def _get_student_extras(
             "submission_status": sub.submission_status,
             "publication_status": sub.publication_status,
             "submitted_at": sub.created_at,
-            "route": f"{sub_prefix}/{sub.id}",
+            "route": "/parent/portal?tab=exams" if role == "PARENT" else "/student/portal?tab=exams",
         }
         for sub, title, subj in pending_rows
     ]
@@ -1221,8 +1221,18 @@ def _get_student_full_profile(
             entry["batch_name"] = batch.name if batch else None
         question_details.append(entry)
 
+    batch_name_str = batch.name if batch else None
+    grade_level: Optional[str] = None
+    if batch_name_str:
+        b_low = batch_name_str.lower()
+        if re.search(r"\b(?:11|11th|xi)\b", b_low):
+            grade_level = "Std XI (Class 11)"
+        elif re.search(r"\b(?:12|12th|xii)\b", b_low):
+            grade_level = "Std XII (Class 12)"
+
     profile: Dict[str, Any] = {
-        "batch_name": batch.name if batch else None,
+        "batch_name": batch_name_str,
+        "grade_level": grade_level,
         "academic_year": batch.academic_year if batch else None,
         "branch_name": branch.name if branch else None,
         "branch_code": branch.code if branch else None,

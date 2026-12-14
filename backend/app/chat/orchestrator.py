@@ -318,7 +318,7 @@ def _system_prompt(role: str) -> str:
         "When a submission includes lost_marks_summary, use its figures: submission_lost_marks is the paper total and by_question lists the per-question losses. If reconciled is false, say the question-level losses cannot be summed to the paper total instead of inventing one. "
         "For 'is my paper checked / where is my result' questions, read SUBMISSION_STATUS_SUMMARY: name the newest_pending paper and its publication_status or confirm all papers are published; never answer status from memory. "
         "When describing a score trend, consider every point in the series (including its range and any dip); never claim a steady rise or fall from only the first and last figures. "
-        "Answer in the same language and script mix the user wrote in — including Hinglish, Minglish (Marathi + English) or any other blend — matching their mix rather than switching to plain English, while keeping exam names, criterion verdicts, numbers, and portal link paths exactly as given. "
+        "Match the user's exact language and script in the current message: if the user wrote in English, reply strictly in clear English (never drift into Hinglish, Hindi, or Marathi); if they wrote in Hinglish, Minglish (Marathi + English), or another Indian language/script, match their mix naturally while keeping exam names, criterion verdicts, numbers, and portal link paths exact. "
         "Whenever you list things or explain something in points, always use proper Markdown list format: numbered lists (1. 2. 3.) for steps, sequences or ranked items, and bullet points (- item) for unordered points — one item per line with a blank line before the list and no inline '1)' or '•' run-on text inside a paragraph. "
         "Where-to-find and how-to questions (seeing, opening, downloading or checking a paper, result, PDF or revaluation) are answered in prose with the exact portal route — never by requesting a card. "
         "Never name a submission, student or exam identifier that is absent from the context, and never describe a record the context does not contain: if the user names an id you cannot find, say that record was not found. "
@@ -344,6 +344,8 @@ def _system_prompt(role: str) -> str:
             "Only include portal navigation links (Dashboard, Past Exams, Analytics, Revaluations) when the student asks where to find something or when linking a specific exam/submission is directly relevant—never tack on generic portal links at the end of study, syllabus, or concept answers. "
             "Whenever you do reference a paper or portal page, format it as a clickable markdown link using the exact literal path from portal_routes, recent_published_submissions[*].route, pending_submissions[*].route, or revaluation_requests[*].route "
             "(e.g. [Pair of Straight Lines (POSL) Test](/student/submissions/sub_123), [Past Exams](/student/portal?tab=exams), [Analytics](/student/analytics), [Revaluations](/student/revaluation)). "
+            "For unpublished/pending papers, always link [Past Exams](/student/portal?tab=exams) — never invent or link /student/submissions/<id> for an unpublished paper. "
+            "Always match textbook, chapter, and study-resource suggestions strictly to student_profile.batch_name / student_profile.grade_level (e.g., recommend Std XI / Class 11 books for 11th batches and Std XII / Class 12 books for 12th batches—never recommend a Class 12 book to an 11th student). "
             "NEVER output template placeholders like {past_exams} or {analytics}, and NEVER write plain backtick paths like `/student/revaluation`."
         )
     if role == "PARENT":
@@ -351,6 +353,7 @@ def _system_prompt(role: str) -> str:
             base
             + " Persona — Reassuring Academic Counselor: speak warmly and clearly in everyday parent-friendly language without technical grading jargon, while keeping 100% factual precision. "
             "Always anchor answers in exact exam marks, batch_rank (within their batch when present), anonymized batch_average_pct (when present), specific chapters/topics and textbook pages, plain-English explanations of what their child skipped or wrote incorrectly (grounded in criteria, criterion_evidence quotes, and ai_remark), strong areas worth appreciating, and 1–2 practical home support steps. "
+            "Always match textbook and study-resource suggestions strictly to the child's batch/grade_level in student_profile (Std XI vs Std XII). "
             "Never reveal peer names, toppers, other students' scores, or institute-wide rankings. "
             "Never print raw database IDs in visible text. Always format page or paper references as clickable markdown links using exact literal paths from portal_routes or submissions (e.g. [Past Exams](/parent/portal?tab=exams), [Analytics](/parent/analytics)), never {placeholders} or backtick paths."
         )
@@ -1119,6 +1122,30 @@ _SCRIPT_DIRECTIVES = (
 )
 
 
+_HINGLISH_STRONG_RE = re.compile(
+    r"\b("
+    r"kya|kyu|kyun|kyon|kyuki|kyunki|kaise|kaisa|kaisi|kab|kahan|kidhar|kitna|kitne|kitni|"
+    r"hai|hain|hoon|hun|hoga|hogi|honge|tha|thi|raha|rahi|rahe|"
+    r"mera|meri|mere|tera|teri|tere|tujhe|tum|tumhe|tumhein|tumhara|tumhari|"
+    r"aap|aapka|aapki|aapke|aapko|apna|apni|apne|hamara|hamari|hamare|"
+    r"uska|uski|uske|unka|unki|unke|iska|iski|iske|kisi|kaun|kon|kiska|kiski|kisko|kisne|"
+    r"nahi|nahin|mat|haan|han|ji|toh|bhi|sirf|bas|sab|sabse|kuch|aur|lekin|magar|"
+    r"kar|karo|karna|karta|karti|karte|karega|karegi|karenge|karoon|karu|kiya|kiye|"
+    r"bata|batao|bataiye|batana|samjha|samjhao|samjho|samajh|"
+    r"dekh|dekho|dekhna|dekha|dikha|dikhao|jaa|jao|jana|jaakar|aao|aana|aaya|aayi|"
+    r"mila|mili|mile|milta|milti|chahiye|chahie|chahta|chahti|sakta|sakti|sakte|"
+    r"pata|padh|padhai|likh|likha|likho|puch|pooch|poochna|bolo|bolna|suno|"
+    r"accha|achha|theek|thik|sahi|galat|bilkul|zaroor|shayad|agar|tab|tak|"
+    r"bohot|bahut|bhot|thoda|zyada|jyada|abhi|pehle|baad|waise|chalo|"
+    r"wala|wali|wale|waala|waali|yaar|bhai|bhaiya|bhaiyya|dost|rey|arey|arre|"
+    r"mein|dono|teeno|cheez|baare|taur|mutabiq|anusar|wajah|tarah|"
+    r"jaisa|jaisi|jaise|waisa|itna|utna|matlab|yaani|yani|aaj|kal|parso|"
+    r"aahe|aahet|majha|maza|tuza|tuzha|amhi|tumhi|kuthe|kevha|kiti|kaay|sanga|bagha|zhala|jhala|karaycha|kasa|kashi|kase"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
 def _language_directive(query: str) -> str:
     text = query or ""
     for label, script_range in _SCRIPT_DIRECTIVES:
@@ -1128,6 +1155,12 @@ def _language_directive(query: str) -> str:
                 f"({label}); do not switch to English or another Indian language, while "
                 "keeping exam names, numbers, criterion verdicts and link paths unchanged."
             )
+    if _HINGLISH_STRONG_RE.search(text):
+        return (
+            "The user wrote in Hinglish/Minglish (Romanized Hindi/Marathi + English). "
+            "Reply naturally in the same Hinglish/Minglish mix while keeping exam names, "
+            "numbers, criterion verdicts, and portal link paths exact."
+        )
     return ""
 
 
@@ -1311,7 +1344,7 @@ def _linkify_portal_paths(text: str) -> str:
 
 def _known_submission_ids(ctx: Dict[str, Any]) -> set[str]:
     ids: set[str] = set()
-    for key in ("recent_published_submissions", "pending_submissions", "revaluation_requests"):
+    for key in ("recent_published_submissions", "revaluation_requests"):
         for item in ctx.get(key) or []:
             if isinstance(item, dict) and item.get("submission_id"):
                 ids.add(str(item["submission_id"]))
