@@ -53,6 +53,8 @@ def reeval_client(monkeypatch):
     monkeypatch.setattr(exams_router, "get_session", fake_get_session, raising=False)
     monkeypatch.setattr(grading_service_module, "get_session", fake_get_session)
     monkeypatch.setattr(notification_service_module, "get_session", fake_get_session)
+    from backend.app.services import exam_service as exam_service_module
+    monkeypatch.setattr(exam_service_module, "get_session", fake_get_session)
     monkeypatch.setattr(queue_worker_module.queue_worker, "wake_up", lambda: None)
     monkeypatch.setattr(
         grading_service_module.GradingService,
@@ -194,6 +196,12 @@ def test_reevaluate_selected_and_stale_rubric_with_qwen(reeval_client, monkeypat
     with sessions() as s:
         _seed_exam_with_submissions(s, is_published=False)
 
+    from backend.app.services.exam_service import exam_service
+    detail = exam_service.get_exam("exam-reeval-1")
+    assert detail is not None
+    assert detail["stale_rubric_count"] == 1
+    assert detail["current_rubric_version_num"] == 2
+
     res = client.post(
         "/api/exams/exam-reeval-1/reevaluate",
         json={
@@ -314,6 +322,12 @@ def test_unlock_rubric_preserves_evaluated_lifecycle(reeval_client):
     client, sessions = reeval_client
     with sessions() as s:
         _seed_exam_with_submissions(s, is_published=False)
+
+    from backend.app.services.exam_service import exam_service
+    detail = exam_service.get_exam("exam-reeval-1")
+    assert detail is not None
+    assert detail["stale_rubric_count"] == 1
+    assert detail["current_rubric_version_num"] == 2
 
     res = client.post("/api/exams/exam-reeval-1/rubric/unlock")
     assert res.status_code == 200, res.text
