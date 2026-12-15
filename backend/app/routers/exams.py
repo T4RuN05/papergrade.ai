@@ -1254,10 +1254,8 @@ def reevaluate_submissions(
         stmt = stmt.where(Submission.id.in_(clean_ids))
     elif req.scope == "stale_rubric":
         stmt = stmt.where(
-            or_(
-                Submission.graded_rubric_version_id.is_(None),
-                Submission.graded_rubric_version_id != rubric.id,
-            )
+            Submission.graded_rubric_version_id.isnot(None),
+            Submission.graded_rubric_version_id != rubric.id,
         )
 
     subs_to_grade = db.scalars(stmt).all()

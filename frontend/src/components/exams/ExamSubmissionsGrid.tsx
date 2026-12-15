@@ -15,6 +15,7 @@ import {
   ArrowRight,
   AlertTriangle,
   RotateCcw,
+  CheckSquare,
 } from "lucide-react";
 import { AppleSelect, TableSkeletonRows, RefetchProgressLine, Skeleton } from "@/components/ui";
 
@@ -122,6 +123,7 @@ export function ExamSubmissionsGrid({
   onReevaluateSingle,
 }: ExamSubmissionsGridProps) {
   const [submissionViewMode, setSubmissionViewMode] = useState<SubmissionViewMode>("roster");
+  const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const viewModeStorageKey = `${VIEW_MODE_STORAGE_KEY}:${examId}`;
   const scrollPosStorageKey = `${SCROLL_POS_STORAGE_KEY}:${examId}`;
@@ -444,6 +446,27 @@ export function ExamSubmissionsGrid({
               <span>{isRefreshing ? "Updating..." : "Refresh"}</span>
             </button>
 
+            {isRootAdmin && submissionViewMode === "roster" && onReevaluateSelected && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (selectionMode) {
+                    setSelectionMode(false);
+                    setSelectedIds(new Set());
+                  } else {
+                    setSelectionMode(true);
+                  }
+                }}
+                className={`notion-btn-utility justify-center text-xs shrink-0 ${
+                  selectionMode ? "border-primary text-primary bg-primary/5" : ""
+                }`}
+                title="Select papers to re-evaluate"
+              >
+                <CheckSquare className="h-3.5 w-3.5 shrink-0" />
+                <span>{selectionMode ? "Done" : "Select"}</span>
+              </button>
+            )}
+
             {needsReviewCount > 0 && onClearAllReviews && (
               <button
                 type="button"
@@ -465,7 +488,7 @@ export function ExamSubmissionsGrid({
       </div>
 
       {/* Content */}
-      {isRootAdmin && submissionViewMode === "roster" && selectedIds.size > 0 && onReevaluateSelected && (
+      {isRootAdmin && submissionViewMode === "roster" && selectionMode && onReevaluateSelected && (
         <div className="px-4 py-2.5 bg-primary/5 border-b border-hairline flex flex-wrap items-center justify-between gap-2">
           <div className="text-xs font-medium text-ink">
             <span className="font-mono font-semibold">{selectedIds.size}</span>{" "}
@@ -474,18 +497,23 @@ export function ExamSubmissionsGrid({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => setSelectedIds(new Set())}
+              onClick={() => {
+                setSelectedIds(new Set());
+                setSelectionMode(false);
+              }}
               className="notion-btn-utility min-h-0 h-7 px-2.5 text-xs"
             >
-              Clear
+              Cancel
             </button>
             <button
               type="button"
+              disabled={selectedIds.size === 0}
               onClick={() => {
                 onReevaluateSelected(Array.from(selectedIds));
                 setSelectedIds(new Set());
+                setSelectionMode(false);
               }}
-              className="notion-btn-primary min-h-0 h-7 px-3 text-xs"
+              className="notion-btn-primary min-h-0 h-7 px-3 text-xs disabled:opacity-50"
             >
               <RotateCcw className="h-3 w-3 shrink-0" />
               <span>Re-evaluate Selected</span>
@@ -543,6 +571,7 @@ export function ExamSubmissionsGrid({
                 const isSelected = selectedIds.has(sub.id);
                 const isStaleRubric =
                   Boolean(currentRubricVersionNum) &&
+                  Boolean(sub.graded_rubric_version_num) &&
                   isGraded &&
                   sub.graded_rubric_version_num !== currentRubricVersionNum;
                 const pct = sub.percentage || 0;
@@ -555,7 +584,7 @@ export function ExamSubmissionsGrid({
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex items-start gap-2.5 min-w-0">
-                        {isRootAdmin && (
+                        {isRootAdmin && selectionMode && (
                           <input
                             type="checkbox"
                             disabled={!canReeval}
@@ -636,7 +665,7 @@ export function ExamSubmissionsGrid({
             <table className="w-full text-left text-xs border-collapse">
               <thead>
                 <tr className="bg-canvas-soft border-b border-hairline text-ink-muted font-medium text-xs">
-                  {isRootAdmin && (
+                  {isRootAdmin && selectionMode && (
                     <th className="py-3 pl-4 pr-2 w-8">
                       <input
                         type="checkbox"
@@ -687,7 +716,7 @@ export function ExamSubmissionsGrid({
                   />
                 ) : filteredSubmissions.length === 0 ? (
                   <tr>
-                    <td colSpan={isRootAdmin ? 8 : 7} className="py-12 text-center space-y-2">
+                    <td colSpan={isRootAdmin && selectionMode ? 8 : 7} className="py-12 text-center space-y-2">
                       <p className="text-xs font-semibold text-ink">No submissions match the search criteria.</p>
                       <p className="text-xs text-ink-muted">Clear filters or try searching for another student name or roll number.</p>
                       <div className="pt-2">
@@ -712,6 +741,7 @@ export function ExamSubmissionsGrid({
                     const isSelected = selectedIds.has(sub.id);
                     const isStaleRubric =
                       Boolean(currentRubricVersionNum) &&
+                      Boolean(sub.graded_rubric_version_num) &&
                       isGraded &&
                       sub.graded_rubric_version_num !== currentRubricVersionNum;
 
@@ -722,7 +752,7 @@ export function ExamSubmissionsGrid({
                           isRefreshing ? "opacity-60" : ""
                         } ${isSelected ? "bg-primary/5" : ""}`}
                       >
-                        {isRootAdmin && (
+                        {isRootAdmin && selectionMode && (
                           <td className="py-3 pl-4 pr-2 w-8">
                             <input
                               type="checkbox"

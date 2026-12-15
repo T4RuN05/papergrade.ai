@@ -122,10 +122,8 @@ class ExamService:
                             Submission.exam_id == exam_id,
                             Submission.submission_status == "SUBMITTED",
                             Submission.status.in_(["COMPLETED", "GRADED", "REVIEWED", "NEEDS_REVIEW"]),
-                            or_(
-                                Submission.graded_rubric_version_id.is_(None),
-                                Submission.graded_rubric_version_id != rubric.id,
-                            ),
+                            Submission.graded_rubric_version_id.isnot(None),
+                            Submission.graded_rubric_version_id != rubric.id,
                         )
                     ) or 0
                     exam_dict["stale_rubric_count"] = int(stale_count)
