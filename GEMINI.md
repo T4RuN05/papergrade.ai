@@ -1,17 +1,15 @@
 # PaperGrade AI — Operational & Architecture Directives
 
-## 1. Strict Two-Phase Time-Decoupled Evaluation Window Rule (Permanent Core Invariant)
+## 1. Two-Phase Time-Decoupled Evaluation Window (Operational Practice)
 * **First Half of the Day (< 8:00 PM IST) — Exam & Ingestion Window**:
-  * All classes, exam sessions, student uploads, and portal browsing operate exclusively in this period.
-  * **Evaluation / AI grading is strictly forbidden during this window.**
-  * The server's CPU, memory, and database connections are 100% dedicated to servicing student submissions, Cloud CDN signed upload signatures, authentication, and portal queries.
-  * Under no circumstances may AI grading workers run concurrently with live exam submissions.
+  * All classes, exam sessions, student uploads, and portal browsing normally operate in this period.
+  * By operational practice, heavy batch AI grading is scheduled after 8:00 PM IST so server CPU, memory, and database connections stay dedicated to servicing student submissions, Cloud CDN signed upload signatures, authentication, and portal queries.
+  * This is an **operational practice**, not a hard system lock in code — Root Admin can explicitly trigger evaluation or re-evaluation at any time when the submission window is closed.
 
 * **Second Half of the Day (>= 8:00 PM IST) — Batch Processing & Evaluation Window**:
-  * All student exams and classes are finished for the day.
-  * The background grading queue (`PersistentQueueWorker`) processes all queued answer scripts overnight.
+  * Once student exams and classes are finished for the day, the background grading queue (`PersistentQueueWorker`) processes queued answer scripts overnight.
   * Client Commitment SLA: Results are published **next day or next-to-next day** (never instant same-day results).
-  * 100% of the server's CPU, memory, and Gemini API quotas are dedicated exclusively to batch grading without any competition from student HTTP traffic.
+  * 100% of the server's CPU, memory, and Gemini API quotas are dedicated to batch grading without competition from live student HTTP traffic.
 
 ## 2. Dedicated Paid VPS Infrastructure Specs (Permanent Core Invariant)
 * **Dedicated High-Performance VPS (GigaNodes)**:

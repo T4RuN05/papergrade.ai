@@ -57,6 +57,11 @@ class Submission(Base, UpdatedTimestampMixin):
     capture_source: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     page_hashes_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     integrity_flags_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    graded_rubric_version_id: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    graded_rubric_version_num: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    previous_published_marks: Mapped[Optional[float]] = mapped_column(REAL, nullable=True)
+    previous_published_max_marks: Mapped[Optional[float]] = mapped_column(REAL, nullable=True)
+    needs_republish_notification: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
     # Relationships
     exam: Mapped["Exam"] = relationship("Exam", back_populates="submissions")
@@ -155,6 +160,10 @@ class EvaluationQueue(Base, UpdatedTimestampMixin):
     claimed_by_worker: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     claimed_at: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     last_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    evaluation_mode: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    realtime_engine: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    preserve_manual_overrides: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    force_needs_review: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
 
 class VertexBatchRun(Base, UpdatedTimestampMixin):
@@ -177,6 +186,8 @@ class VertexBatchRun(Base, UpdatedTimestampMixin):
     output_uri: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     request_keys_json: Mapped[str] = mapped_column(Text, nullable=False)
     rubric_json: Mapped[str] = mapped_column(Text, nullable=False)
+    rubric_version_id: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    rubric_version_num: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     batch_ids_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
     last_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     submitted_at: Mapped[Optional[str]] = mapped_column(Text, nullable=True)

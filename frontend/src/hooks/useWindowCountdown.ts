@@ -22,10 +22,21 @@ export function useWindowCountdown(windowStatus: WindowStatus | null | undefined
       : windowStatus.deadline_at;
   }, [windowStatus?.is_active, windowStatus?.is_in_grace, windowStatus?.deadline_at, windowStatus?.grace_deadline_at]);
 
+  const serverSeconds = useMemo(() => {
+    if (!windowStatus?.is_active) return 0;
+    return windowStatus.is_in_grace
+      ? windowStatus.grace_seconds_remaining ?? windowStatus.seconds_remaining ?? 0
+      : windowStatus.seconds_remaining ?? 0;
+  }, [
+    windowStatus?.is_active,
+    windowStatus?.is_in_grace,
+    windowStatus?.seconds_remaining,
+    windowStatus?.grace_seconds_remaining,
+  ]);
+
   const [remainingSeconds, setRemainingSeconds] = useState<number>(() => {
     if (!targetIso) return 0;
-    const diff = Math.floor((new Date(targetIso).getTime() - Date.now()) / 1000);
-    return Math.max(0, diff);
+    return Math.max(0, serverSeconds);
   });
 
   useEffect(() => {
@@ -34,9 +45,13 @@ export function useWindowCountdown(windowStatus: WindowStatus | null | undefined
       return;
     }
 
+    const deadlineMs = new Date(targetIso).getTime();
+    // Compensate for client device clock skew using authoritative server seconds_remaining
+    const expectedServerNowMs = deadlineMs - serverSeconds * 1000;
+    const serverOffsetMs = expectedServerNowMs - Date.now();
+
     const calculateRemaining = () => {
-      const deadline = new Date(targetIso).getTime();
-      return Math.max(0, Math.floor((deadline - Date.now()) / 1000));
+      return Math.max(0, Math.floor((deadlineMs - (Date.now() + serverOffsetMs)) / 1000));
     };
 
     setRemainingSeconds(calculateRemaining());
@@ -48,7 +63,7 @@ export function useWindowCountdown(windowStatus: WindowStatus | null | undefined
     }, 1000);
 
     return () => clearInterval(timer);
-  }, [targetIso]);
+  }, [targetIso, serverSeconds]);
 
   const formatted = useMemo(() => {
     const m = Math.floor(remainingSeconds / 60);

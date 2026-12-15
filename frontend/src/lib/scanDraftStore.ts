@@ -8,7 +8,14 @@ export interface PersistedScanPage {
   name: string;
   size: number;
   dhash: string;
-  blob: Blob;
+  mimeType?: string;
+  bytes?: ArrayBuffer;
+  blob?: Blob;
+  originalMimeType?: string;
+  originalBytes?: ArrayBuffer;
+  originalBlob?: Blob;
+  cropRotation?: number;
+  cropRect?: { x: number; y: number; w: number; h: number };
 }
 
 const DB_NAME = "papergrade_scan_drafts_v1";

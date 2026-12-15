@@ -115,9 +115,10 @@ class VertexBatchWorker:
                     select(func.count(Submission.id))
                     .join(Exam, Submission.exam_id == Exam.id)
                     .outerjoin(Branch, Exam.branch_id == Branch.id)
+                    .outerjoin(EvaluationQueue, EvaluationQueue.submission_id == Submission.id)
                     .where(
                         Submission.status == "QUEUED",
-                        Exam.evaluation_mode == "VERTEX_BATCH",
+                        func.coalesce(EvaluationQueue.evaluation_mode, Exam.evaluation_mode) == "VERTEX_BATCH",
                         _batch_institute_scope_filter(),
                     )
                 )
@@ -206,9 +207,10 @@ class VertexBatchWorker:
                 select(Submission)
                 .join(Exam, Submission.exam_id == Exam.id)
                 .outerjoin(Branch, Exam.branch_id == Branch.id)
+                .outerjoin(EvaluationQueue, EvaluationQueue.submission_id == Submission.id)
                 .where(
                     Submission.status == "QUEUED",
-                    Exam.evaluation_mode == "VERTEX_BATCH",
+                    func.coalesce(EvaluationQueue.evaluation_mode, Exam.evaluation_mode) == "VERTEX_BATCH",
                     institute_scope,
                 )
                 .order_by(Submission.roll_number.asc(), Submission.created_at.asc())
@@ -223,10 +225,11 @@ class VertexBatchWorker:
                 select(Submission)
                 .join(Exam, Submission.exam_id == Exam.id)
                 .outerjoin(Branch, Exam.branch_id == Branch.id)
+                .outerjoin(EvaluationQueue, EvaluationQueue.submission_id == Submission.id)
                 .where(
                     Submission.exam_id == exam_id,
                     Submission.status == "QUEUED",
-                    Exam.evaluation_mode == "VERTEX_BATCH",
+                    func.coalesce(EvaluationQueue.evaluation_mode, Exam.evaluation_mode) == "VERTEX_BATCH",
                     institute_scope,
                 )
                 .order_by(Submission.roll_number.asc(), Submission.created_at.asc())
@@ -262,6 +265,8 @@ class VertexBatchWorker:
                 compact_output=int(settings.GEMINI_COMPACT_GRADING_OUTPUT),
                 request_keys_json=json.dumps(mapping),
                 rubric_json=json.dumps(rubric_json, ensure_ascii=False),
+                rubric_version_id=rubric_row.id,
+                rubric_version_num=rubric_row.version_num,
                 batch_ids_json=json.dumps(batch_ids),
                 created_at=now,
                 updated_at=now,
@@ -535,11 +540,28 @@ class VertexBatchWorker:
                 )
                 if parsed_key != submission_id:
                     raise ValueError("Vertex output key did not match the persisted submission mapping.")
+                preserve_overrides = True
+                force_review = False
+                with get_session() as session:
+                    q_row = session.scalar(
+                        select(EvaluationQueue)
+                        .where(EvaluationQueue.submission_id == submission_id)
+                        .order_by(EvaluationQueue.updated_at.desc())
+                        .limit(1)
+                    )
+                    if q_row is not None:
+                        preserve_overrides = bool(q_row.preserve_manual_overrides)
+                        force_review = bool(q_row.force_needs_review)
+
                 grading_service.enforce_invariants_and_save(
                     submission_id=submission_id,
                     exam_id=run.exam_id,
                     grading_result=grading_result,
                     rubric_data=rubric_json,
+                    rubric_version_id=run.rubric_version_id,
+                    rubric_version_num=run.rubric_version_num,
+                    preserve_manual_overrides=preserve_overrides,
+                    force_needs_review=force_review,
                 )
                 now = get_iso_now()
                 with get_session() as session:

@@ -14,6 +14,7 @@ import {
   CheckCircle2,
   ArrowRight,
   AlertTriangle,
+  RotateCcw,
 } from "lucide-react";
 import { AppleSelect, TableSkeletonRows, RefetchProgressLine, Skeleton } from "@/components/ui";
 
@@ -76,6 +77,8 @@ interface SubmissionRow {
   submitted_at?: string;
   error_details?: string;
   capture_source?: string;
+  graded_rubric_version_id?: string | null;
+  graded_rubric_version_num?: number | null;
   integrity_flags?: IntegrityFlag[];
 }
 
@@ -86,6 +89,8 @@ interface ExamSubmissionsGridProps {
   submissions: SubmissionRow[];
   isRefreshing?: boolean;
   isLoading?: boolean;
+  isRootAdmin?: boolean;
+  currentRubricVersionNum?: number;
   onRefresh: () => void;
   onExportRosterCsv: () => void;
   onExportRankedCsv: () => void;
@@ -93,6 +98,8 @@ interface ExamSubmissionsGridProps {
   needsReviewCount: number;
   onClearAllReviews?: () => void;
   isBulkClearing?: boolean;
+  onReevaluateSelected?: (submissionIds: string[]) => void;
+  onReevaluateSingle?: (submission: SubmissionRow) => void;
 }
 
 export function ExamSubmissionsGrid({
@@ -102,6 +109,8 @@ export function ExamSubmissionsGrid({
   submissions,
   isRefreshing = false,
   isLoading = false,
+  isRootAdmin = false,
+  currentRubricVersionNum,
   onRefresh,
   onExportRosterCsv,
   onExportRankedCsv,
@@ -109,8 +118,11 @@ export function ExamSubmissionsGrid({
   needsReviewCount,
   onClearAllReviews,
   isBulkClearing = false,
+  onReevaluateSelected,
+  onReevaluateSingle,
 }: ExamSubmissionsGridProps) {
   const [submissionViewMode, setSubmissionViewMode] = useState<SubmissionViewMode>("roster");
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const viewModeStorageKey = `${VIEW_MODE_STORAGE_KEY}:${examId}`;
   const scrollPosStorageKey = `${SCROLL_POS_STORAGE_KEY}:${examId}`;
   const restoredScrollRef = useRef(false);
@@ -377,7 +389,7 @@ export function ExamSubmissionsGrid({
                 onChange={(val: any) => setRankedBracket(val)}
                 className="w-full sm:w-auto"
                 options={[
-                  { value: "ALL", label: `All Ranked (${submissions.filter((s) => s.status === "COMPLETED" || s.status === "GRADED").length})` },
+                  { value: "ALL", label: `All Ranked (${submissions.filter((s) => ["COMPLETED", "GRADED", "REVIEWED", "NEEDS_REVIEW"].includes((s.status || "").toUpperCase())).length})` },
                   { value: "TOP10", label: "Top 10" },
                   { value: "DISTINCTION", label: "Distinction (≥75%)" },
                   { value: "PASS", label: "Passing (40% - 74%)" },
@@ -453,6 +465,34 @@ export function ExamSubmissionsGrid({
       </div>
 
       {/* Content */}
+      {isRootAdmin && submissionViewMode === "roster" && selectedIds.size > 0 && onReevaluateSelected && (
+        <div className="px-4 py-2.5 bg-primary/5 border-b border-hairline flex flex-wrap items-center justify-between gap-2">
+          <div className="text-xs font-medium text-ink">
+            <span className="font-mono font-semibold">{selectedIds.size}</span>{" "}
+            {selectedIds.size === 1 ? "paper" : "papers"} selected
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSelectedIds(new Set())}
+              className="notion-btn-utility min-h-0 h-7 px-2.5 text-xs"
+            >
+              Clear
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onReevaluateSelected(Array.from(selectedIds));
+                setSelectedIds(new Set());
+              }}
+              className="notion-btn-primary min-h-0 h-7 px-3 text-xs"
+            >
+              <RotateCcw className="h-3 w-3 shrink-0" />
+              <span>Re-evaluate Selected</span>
+            </button>
+          </div>
+        </div>
+      )}
       {submissionViewMode === "ranked" ? (
         <ExamRankedTable
           examId={examId}
@@ -498,24 +538,56 @@ export function ExamSubmissionsGrid({
               </div>
             ) : (
               filteredSubmissions.map((sub) => {
-                const isGraded = sub.status === "COMPLETED" || sub.status === "GRADED";
+                const isGraded = sub.status === "COMPLETED" || sub.status === "GRADED" || sub.status === "NEEDS_REVIEW";
+                const canReeval = isRootAdmin && sub.status !== "QUEUED" && sub.status !== "PROCESSING";
+                const isSelected = selectedIds.has(sub.id);
+                const isStaleRubric =
+                  Boolean(currentRubricVersionNum) &&
+                  isGraded &&
+                  sub.graded_rubric_version_num !== currentRubricVersionNum;
                 const pct = sub.percentage || 0;
                 return (
                   <div
                     key={sub.id}
-                    className={`p-3.5 space-y-2.5 ${isRefreshing ? "opacity-60" : ""}`}
+                    className={`p-3.5 space-y-2.5 ${isRefreshing ? "opacity-60" : ""} ${
+                      isSelected ? "bg-primary/5" : ""
+                    }`}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="text-xs font-semibold text-ink truncate">
-                          {sub.student_name}
-                        </div>
-                        <div className="text-[11px] font-mono text-ink-muted mt-0.5">
-                          {sub.roll_number} • {sub.page_count || 1} {sub.page_count === 1 ? "pg" : "pgs"}
-                        </div>
-                        {sub.integrity_flags && sub.integrity_flags.length > 0 && (
-                          <div className="mt-1">{renderIntegrityBadge(sub.integrity_flags)}</div>
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        {isRootAdmin && (
+                          <input
+                            type="checkbox"
+                            disabled={!canReeval}
+                            checked={isSelected}
+                            onChange={(e) => {
+                              setSelectedIds((prev) => {
+                                const next = new Set(prev);
+                                if (e.target.checked) next.add(sub.id);
+                                else next.delete(sub.id);
+                                return next;
+                              });
+                            }}
+                            aria-label={`Select ${sub.student_name}`}
+                            className="mt-0.5 h-3.5 w-3.5 rounded border-hairline accent-primary shrink-0 disabled:opacity-40"
+                          />
                         )}
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-ink truncate">
+                            {sub.student_name}
+                          </div>
+                          <div className="text-[11px] font-mono text-ink-muted mt-0.5">
+                            {sub.roll_number} • {sub.page_count || 1} {sub.page_count === 1 ? "pg" : "pgs"}
+                            {isStaleRubric && (
+                              <span className="ml-1.5 px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60 text-[10px]">
+                                {sub.graded_rubric_version_num ? `v${sub.graded_rubric_version_num} stale` : "Stale rubric"}
+                              </span>
+                            )}
+                          </div>
+                          {sub.integrity_flags && sub.integrity_flags.length > 0 && (
+                            <div className="mt-1">{renderIntegrityBadge(sub.integrity_flags)}</div>
+                          )}
+                        </div>
                       </div>
                       {renderStatusBadge(sub.status, sub.error_details)}
                     </div>
@@ -532,14 +604,26 @@ export function ExamSubmissionsGrid({
                         )}
                       </div>
 
-                      <Link
-                        href={`/grading/${sub.id}`}
-                        onClick={saveScrollPosition}
-                        className="notion-btn-utility min-h-0 h-7 px-2.5 text-primary"
-                      >
-                        <span>Inspect Sheet</span>
-                        <ArrowRight className="h-3 w-3 shrink-0" />
-                      </Link>
+                      <div className="flex items-center gap-1.5">
+                        {canReeval && onReevaluateSingle && (
+                          <button
+                            type="button"
+                            onClick={() => onReevaluateSingle(sub)}
+                            className="notion-btn-utility min-h-0 h-7 px-2 text-ink-secondary"
+                            title="Re-evaluate this paper"
+                          >
+                            <RotateCcw className="h-3 w-3 shrink-0" />
+                          </button>
+                        )}
+                        <Link
+                          href={`/grading/${sub.id}`}
+                          onClick={saveScrollPosition}
+                          className="notion-btn-utility min-h-0 h-7 px-2.5 text-primary"
+                        >
+                          <span>Inspect Sheet</span>
+                          <ArrowRight className="h-3 w-3 shrink-0" />
+                        </Link>
+                      </div>
                     </div>
                   </div>
                 );
@@ -552,6 +636,32 @@ export function ExamSubmissionsGrid({
             <table className="w-full text-left text-xs border-collapse">
               <thead>
                 <tr className="bg-canvas-soft border-b border-hairline text-ink-muted font-medium text-xs">
+                  {isRootAdmin && (
+                    <th className="py-3 pl-4 pr-2 w-8">
+                      <input
+                        type="checkbox"
+                        aria-label="Select all submissions"
+                        checked={
+                          filteredSubmissions.filter((s) => s.status !== "QUEUED" && s.status !== "PROCESSING").length > 0 &&
+                          filteredSubmissions
+                            .filter((s) => s.status !== "QUEUED" && s.status !== "PROCESSING")
+                            .every((s) => selectedIds.has(s.id))
+                        }
+                        onChange={(e) => {
+                          const selectable = filteredSubmissions
+                            .filter((s) => s.status !== "QUEUED" && s.status !== "PROCESSING")
+                            .map((s) => s.id);
+                          setSelectedIds((prev) => {
+                            const next = new Set(prev);
+                            if (e.target.checked) selectable.forEach((id) => next.add(id));
+                            else selectable.forEach((id) => next.delete(id));
+                            return next;
+                          });
+                        }}
+                        className="h-3.5 w-3.5 rounded border-hairline accent-primary"
+                      />
+                    </th>
+                  )}
                   <th className="py-3 px-4">Roll Number</th>
                   <th className="py-3 px-4">Student Name</th>
                   <th className="py-3 px-4 text-center">Pages</th>
@@ -577,7 +687,7 @@ export function ExamSubmissionsGrid({
                   />
                 ) : filteredSubmissions.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="py-12 text-center space-y-2">
+                    <td colSpan={isRootAdmin ? 8 : 7} className="py-12 text-center space-y-2">
                       <p className="text-xs font-semibold text-ink">No submissions match the search criteria.</p>
                       <p className="text-xs text-ink-muted">Clear filters or try searching for another student name or roll number.</p>
                       <div className="pt-2">
@@ -597,15 +707,40 @@ export function ExamSubmissionsGrid({
                 ) : (
                   filteredSubmissions.map((sub) => {
                     const pct = sub.percentage || 0;
-                    const isGraded = sub.status === "COMPLETED" || sub.status === "GRADED";
+                    const isGraded = sub.status === "COMPLETED" || sub.status === "GRADED" || sub.status === "NEEDS_REVIEW";
+                    const canReeval = isRootAdmin && sub.status !== "QUEUED" && sub.status !== "PROCESSING";
+                    const isSelected = selectedIds.has(sub.id);
+                    const isStaleRubric =
+                      Boolean(currentRubricVersionNum) &&
+                      isGraded &&
+                      sub.graded_rubric_version_num !== currentRubricVersionNum;
 
                     return (
                       <tr
                         key={sub.id}
                         className={`hover:bg-canvas-soft/60 transition-colors group ${
                           isRefreshing ? "opacity-60" : ""
-                        }`}
+                        } ${isSelected ? "bg-primary/5" : ""}`}
                       >
+                        {isRootAdmin && (
+                          <td className="py-3 pl-4 pr-2 w-8">
+                            <input
+                              type="checkbox"
+                              disabled={!canReeval}
+                              checked={isSelected}
+                              onChange={(e) => {
+                                setSelectedIds((prev) => {
+                                  const next = new Set(prev);
+                                  if (e.target.checked) next.add(sub.id);
+                                  else next.delete(sub.id);
+                                  return next;
+                                });
+                              }}
+                              aria-label={`Select ${sub.student_name}`}
+                              className="h-3.5 w-3.5 rounded border-hairline accent-primary disabled:opacity-40"
+                            />
+                          </td>
+                        )}
                         <td className="py-3 px-4 font-mono font-semibold text-ink">
                           {sub.roll_number}
                         </td>
@@ -613,6 +748,11 @@ export function ExamSubmissionsGrid({
                           <span className="font-medium text-ink block">{sub.student_name}</span>
                           <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
                             <span className="text-[10px] text-ink-faint font-mono">{sub.id.slice(0, 8)}...</span>
+                            {isStaleRubric && (
+                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60 font-mono">
+                                {sub.graded_rubric_version_num ? `v${sub.graded_rubric_version_num} stale` : "Stale rubric"}
+                              </span>
+                            )}
                             {renderIntegrityBadge(sub.integrity_flags)}
                           </div>
                         </td>
@@ -635,14 +775,26 @@ export function ExamSubmissionsGrid({
                           {renderStatusBadge(sub.status, sub.error_details)}
                         </td>
                         <td className="py-3 px-4 text-right">
-                          <Link
-                            href={`/grading/${sub.id}`}
-                            onClick={saveScrollPosition}
-                            className="notion-btn-utility min-h-0 h-7 px-2.5 text-primary"
-                          >
-                            <span>Inspect Sheet</span>
-                            <ArrowRight className="h-3 w-3 shrink-0" />
-                          </Link>
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            {canReeval && onReevaluateSingle && (
+                              <button
+                                type="button"
+                                onClick={() => onReevaluateSingle(sub)}
+                                className="notion-btn-utility min-h-0 h-7 px-2 text-ink-secondary"
+                                title="Re-evaluate this paper"
+                              >
+                                <RotateCcw className="h-3 w-3 shrink-0" />
+                              </button>
+                            )}
+                            <Link
+                              href={`/grading/${sub.id}`}
+                              onClick={saveScrollPosition}
+                              className="notion-btn-utility min-h-0 h-7 px-2.5 text-primary"
+                            >
+                              <span>Inspect Sheet</span>
+                              <ArrowRight className="h-3 w-3 shrink-0" />
+                            </Link>
+                          </div>
                         </td>
                       </tr>
                     );

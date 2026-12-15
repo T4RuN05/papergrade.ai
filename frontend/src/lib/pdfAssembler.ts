@@ -528,3 +528,98 @@ export async function assembleFilesToCanonicalPdf(
 
   return assembled;
 }
+
+export async function getPdfPageCount(file: File): Promise<number> {
+  const buf = await file.arrayBuffer();
+  const doc = await PDFDocument.load(buf, { ignoreEncryption: true });
+  return doc.getPageCount();
+}
+
+export interface MixedAssembleResult {
+  file: File;
+  pageCount: number;
+  pageHashes: string[];
+}
+
+/**
+ * Assembles an ordered list of image and/or PDF files into a single canonical PDF.
+ */
+export async function assembleMixedItemsToPdf(
+  files: File[],
+  options?: AssembleOptions
+): Promise<MixedAssembleResult> {
+  if (files.length === 0) {
+    throw new Error("No files provided for PDF assembly.");
+  }
+
+  const mergedPdf = await PDFDocument.create();
+  const pageHashes: string[] = [];
+  const totalItems = files.length;
+
+  for (let idx = 0; idx < totalItems; idx++) {
+    const file = files[idx];
+    const isPdf =
+      file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+
+    options?.onProgress?.({
+      currentPage: idx + 1,
+      totalPages: totalItems,
+      percent: Math.round(((idx + 0.5) / totalItems) * 85),
+      stage: isPdf ? "embedding" : "optimizing",
+      statusMessage: isPdf
+        ? `Merging PDF ${idx + 1} of ${totalItems}...`
+        : `Optimizing image ${idx + 1} of ${totalItems}...`,
+    });
+
+    if (isPdf) {
+      const buf = await file.arrayBuffer();
+      const srcDoc = await PDFDocument.load(buf, { ignoreEncryption: true });
+      const copied = await mergedPdf.copyPages(srcDoc, srcDoc.getPageIndices());
+      copied.forEach((p) => mergedPdf.addPage(p));
+    } else {
+      const downscaled = await downscaleImageFile(file, {
+        maxDimension: options?.maxPageDimension ?? 1800,
+        quality: options?.jpegQuality ?? 0.78,
+      });
+      if (downscaled.dhash) {
+        pageHashes.push(downscaled.dhash);
+      }
+      const bytes = await downscaled.file.arrayBuffer();
+      const isPng = downscaled.file.type === "image/png";
+      const embedded = isPng
+        ? await mergedPdf.embedPng(bytes)
+        : await mergedPdf.embedJpg(bytes);
+      const { width, height } = embedded.scale(1);
+      const page = mergedPdf.addPage([width, height]);
+      page.drawImage(embedded, { x: 0, y: 0, width, height });
+    }
+  }
+
+  options?.onProgress?.({
+    currentPage: totalItems,
+    totalPages: totalItems,
+    percent: 94,
+    stage: "finalizing",
+    statusMessage: "Finalizing canonical PDF...",
+  });
+
+  const pdfBytes = await mergedPdf.save();
+  const outName = options?.outputFilename || `submission_${Date.now()}.pdf`;
+  const pdfFile = new File([new Uint8Array(pdfBytes)], outName, {
+    type: "application/pdf",
+  });
+
+  options?.onProgress?.({
+    currentPage: totalItems,
+    totalPages: totalItems,
+    percent: 100,
+    stage: "ready",
+    statusMessage: "Document ready for upload!",
+  });
+
+  return {
+    file: pdfFile,
+    pageCount: mergedPdf.getPageCount(),
+    pageHashes,
+  };
+}

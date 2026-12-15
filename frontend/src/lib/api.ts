@@ -1561,6 +1561,94 @@ export const api = {
     return data;
   },
 
+  async reevaluateSubmissions(
+    examId: string,
+    payload: {
+      scope: "selected" | "all" | "stale_rubric";
+      submission_ids?: string[];
+      evaluation_mode: "REALTIME" | "VERTEX_BATCH";
+      realtime_engine?: "GEMINI_POOL" | "AI_GATEWAY_QWEN";
+      preserve_manual_overrides?: boolean;
+    }
+  ): Promise<any> {
+    const res = await fetch(`${API_BASE}/api/exams/${examId}/reevaluate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...getAuthHeaders() },
+      body: JSON.stringify(payload),
+    });
+    const data = await safeJson(res, "Failed to start re-evaluation");
+    clearApiCache(`exams:detail:${examId}`);
+    clearApiCache(`submissions:list:${examId}`);
+    clearApiCache(`submissions:list:all`);
+    clearApiCache(`exams:list:`);
+    return data;
+  },
+
+  async getAdminSeedCandidates(examId: string): Promise<{
+    exam_id: string;
+    candidates: Array<{
+      student_id: string;
+      roll_number: string;
+      full_name: string;
+      batch_id: string;
+      batch_name: string;
+      has_submission: boolean;
+      existing_submission_id?: string | null;
+      existing_status?: string | null;
+    }>;
+  }> {
+    const res = await fetch(`${API_BASE}/api/submissions/${examId}/admin-seed/candidates`, {
+      headers: { ...getAuthHeaders() },
+    });
+    return safeJson(res, "Failed to load student candidates");
+  },
+
+  async requestAdminSeedUpload(
+    examId: string,
+    payload: {
+      student_id: string;
+      roll_number: string;
+      batch_id?: string;
+      replace_existing?: boolean;
+    }
+  ): Promise<any> {
+    const res = await fetch(`${API_BASE}/api/submissions/${examId}/admin-seed/request-upload`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...getAuthHeaders() },
+      body: JSON.stringify(payload),
+    });
+    return safeJson(res, "Failed to authorize R2 upload");
+  },
+
+  async confirmAdminSeedUpload(
+    examId: string,
+    payload: {
+      student_id: string;
+      roll_number: string;
+      student_name: string;
+      batch_id?: string;
+      storage_key: string;
+      upload_session_id?: string;
+      file_size_bytes?: number;
+      page_count?: number;
+      sha256_hash?: string;
+      page_hashes?: string[];
+      replace_existing?: boolean;
+    }
+  ): Promise<any> {
+    const res = await fetch(`${API_BASE}/api/submissions/${examId}/admin-seed/confirm-upload`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...getAuthHeaders() },
+      body: JSON.stringify(payload),
+    });
+    const data = await safeJson(res, "Failed to confirm seeded submission");
+    clearApiCache(`exams:detail:${examId}`);
+    clearApiCache(`submissions:list:${examId}`);
+    clearApiCache(`submissions:list:all`);
+    clearApiCache(`exams:list:`);
+    return data;
+  },
+
   async updateEvaluationMode(
     examId: string,
     evaluationMode: "REALTIME" | "VERTEX_BATCH"

@@ -45,6 +45,8 @@ import { ExamUploadQpModal } from "@/components/exams/modals/ExamUploadQpModal";
 import { ExamUploadAkModal } from "@/components/exams/modals/ExamUploadAkModal";
 import { ExamSubmissionWindowModal } from "@/components/exams/modals/ExamSubmissionWindowModal";
 import { ExamDeleteConfirmModal } from "@/components/exams/modals/ExamDeleteConfirmModal";
+import { ReevaluateModal, type ReevalTarget } from "@/components/exams/modals/ReevaluateModal";
+import { AdminSeedPaperModal } from "@/components/exams/modals/AdminSeedPaperModal";
 
 const ArtifactViewerModal = dynamic(
   () => import("@/components/ArtifactViewerModal").then((m) => m.ArtifactViewerModal),
@@ -79,6 +81,9 @@ export default function ExamDetailPage() {
   const [isExtendingWindow, setIsExtendingWindow] = useState(false);
   const [isDeletingExam, setIsDeletingExam] = useState(false);
   const [isBulkClearing, setIsBulkClearing] = useState(false);
+  const [reevalTarget, setReevalTarget] = useState<ReevalTarget | null>(null);
+  const [isReevaluating, setIsReevaluating] = useState(false);
+  const [seedModalOpen, setSeedModalOpen] = useState(false);
 
   // Artifact Viewer Modal State
   const [viewerModalOpen, setViewerModalOpen] = useState(false);
@@ -319,6 +324,44 @@ export default function ExamDetailPage() {
       await Promise.all([refetchExam(), refetchSubmissions()]);
     } finally {
       setIsStartingEval(false);
+    }
+  };
+
+  const handleReevaluateConfirm = async (options: {
+    evaluation_mode: "REALTIME" | "VERTEX_BATCH";
+    realtime_engine: "GEMINI_POOL" | "AI_GATEWAY_QWEN";
+    preserve_manual_overrides: boolean;
+  }) => {
+    if (!exam || !reevalTarget) return;
+    setIsReevaluating(true);
+    try {
+      clearApiCache(`submissions:list:all`);
+      clearApiCache(`exams:list:`);
+      const res = await api.reevaluateSubmissions(examId, {
+        scope: reevalTarget.scope,
+        submission_ids: reevalTarget.submissionIds,
+        evaluation_mode: options.evaluation_mode,
+        realtime_engine: options.realtime_engine,
+        preserve_manual_overrides: options.preserve_manual_overrides,
+      });
+      queryClient.invalidateQueries({ queryKey: queryKeys.exams.detail(examId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.submissions.list(examId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.exams.all() });
+
+      const count = res?.enqueued_papers ?? 0;
+      toast.success(
+        options.evaluation_mode === "VERTEX_BATCH"
+          ? `Vertex Batch re-evaluation queued for ${count} ${count === 1 ? "paper" : "papers"}.`
+          : `Re-evaluation started for ${count} ${count === 1 ? "paper" : "papers"}.`,
+        { title: "Re-evaluation Queued" }
+      );
+      setReevalTarget(null);
+      await Promise.all([refetchExam(), refetchSubmissions()]);
+    } catch (err: any) {
+      toast.error(err.message || "Failed to start re-evaluation", { title: "Re-evaluation Blocked" });
+      await Promise.all([refetchExam(), refetchSubmissions()]);
+    } finally {
+      setIsReevaluating(false);
     }
   };
 
@@ -673,6 +716,26 @@ export default function ExamDetailPage() {
         isEvaluationModeLocked={isEvalActive || isPublished}
         isUpdatingEvaluationMode={isUpdatingEvaluationMode}
         onStartEvaluation={handleStartEvaluation}
+        staleRubricCount={Number(exam?.stale_rubric_count || 0)}
+        onSeedPaper={isRootAdmin ? () => setSeedModalOpen(true) : undefined}
+        onReevaluateAll={() =>
+          setReevalTarget({
+            scope: "all",
+            label: `All ${submissions.length} submitted papers`,
+            hasPublishedPapers: submissions.some((s: any) => s.publication_status === "PUBLISHED"),
+          })
+        }
+        onReevaluateStale={() =>
+          setReevalTarget({
+            scope: "stale_rubric",
+            label: `${exam?.stale_rubric_count || 0} paper(s) graded on an older rubric`,
+            hasPublishedPapers: submissions.some(
+              (s: any) =>
+                s.publication_status === "PUBLISHED" &&
+                s.graded_rubric_version_id !== exam?.current_rubric_version_id
+            ),
+          })
+        }
         onChangeEvaluationMode={handleEvaluationModeChange}
         onChangeRealtimeEngine={handleRealtimeEngineChange}
         onTogglePublish={handlePublishResults}
@@ -934,6 +997,8 @@ export default function ExamDetailPage() {
           submissions={submissions as any}
           isRefreshing={isSubsRefetching}
           isLoading={isSubsLoading}
+          isRootAdmin={isRootAdmin}
+          currentRubricVersionNum={exam?.current_rubric_version_num ?? exam?.rubric_version?.version_num}
           onRefresh={() => {
             queryClient.invalidateQueries({ queryKey: queryKeys.submissions.list(examId) });
             refetchSubmissions();
@@ -944,6 +1009,23 @@ export default function ExamDetailPage() {
           needsReviewCount={stats.needsReview}
           onClearAllReviews={handleClearAllExamReviews}
           isBulkClearing={isBulkClearing}
+          onReevaluateSelected={(ids) => {
+            const selectedSubs = submissions.filter((s: any) => ids.includes(s.id));
+            setReevalTarget({
+              scope: "selected",
+              submissionIds: ids,
+              label: `${ids.length} selected ${ids.length === 1 ? "paper" : "papers"}`,
+              hasPublishedPapers: selectedSubs.some((s: any) => s.publication_status === "PUBLISHED"),
+            });
+          }}
+          onReevaluateSingle={(sub) =>
+            setReevalTarget({
+              scope: "selected",
+              submissionIds: [sub.id],
+              label: `${sub.student_name} (${sub.roll_number})`,
+              hasPublishedPapers: sub.publication_status === "PUBLISHED",
+            })
+          }
         />
       </section>
 
@@ -961,6 +1043,35 @@ export default function ExamDetailPage() {
         onSubmit={handleUploadAk}
         uploadStage={akUploadStage}
       />
+
+      <ReevaluateModal
+        isOpen={Boolean(reevalTarget)}
+        onClose={() => !isReevaluating && setReevalTarget(null)}
+        target={reevalTarget}
+        defaultEvaluationMode={(exam?.evaluation_mode as "REALTIME" | "VERTEX_BATCH") || "REALTIME"}
+        defaultRealtimeEngine={(exam?.realtime_engine as "GEMINI_POOL" | "AI_GATEWAY_QWEN") || "GEMINI_POOL"}
+        aiGatewayAvailable={Boolean(exam?.ai_gateway_available)}
+        aiGatewayModel={exam?.ai_gateway_model}
+        vertexBatchAvailable={Boolean(exam?.vertex_batch_available)}
+        isSubmitting={isReevaluating}
+        onConfirm={handleReevaluateConfirm}
+      />
+
+      {isRootAdmin && (
+        <AdminSeedPaperModal
+          isOpen={seedModalOpen}
+          onClose={() => setSeedModalOpen(false)}
+          examId={examId}
+          examTitle={exam?.title || "Examination"}
+          onSuccess={() => {
+            queryClient.invalidateQueries({ queryKey: queryKeys.exams.detail(examId) });
+            queryClient.invalidateQueries({ queryKey: queryKeys.submissions.list(examId) });
+            queryClient.invalidateQueries({ queryKey: queryKeys.exams.all() });
+            refetchExam();
+            refetchSubmissions();
+          }}
+        />
+      )}
 
       <ExamSubmissionWindowModal
         isOpen={openWindowModalOpen}

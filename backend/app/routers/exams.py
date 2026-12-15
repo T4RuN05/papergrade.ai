@@ -48,6 +48,7 @@ from backend.app.db.models import (
 from backend.app.schemas import (
     EvaluationModeUpdateRequest,
     RealtimeEngineUpdateRequest,
+    ReevaluateSubmissionsRequest,
     RubricApproveRequest,
 )
 from backend.app.services.exam_service import exam_service
@@ -1180,6 +1181,235 @@ def start_evaluation(
     }
 
 
+@router.post("/{exam_id}/reevaluate")
+def reevaluate_submissions(
+    exam_id: str,
+    req: ReevaluateSubmissionsRequest,
+    current_user: Dict[str, Any] = Depends(require_root_admin),
+    db: Session = Depends(get_db),
+):
+    """
+    Root Admin triggers re-evaluation of single, selected, stale-rubric, or all papers
+    using any supported evaluation mode (Gemini Free Pool, Qwen AI Gateway, or Vertex Batch).
+    Previously published papers are unpublished and forced into NEEDS_REVIEW until manually
+    verified and republished, and students receive a before/after marks notification on republish.
+    """
+    exam = db.scalar(select(Exam).where(Exam.id == exam_id))
+    if not exam:
+        raise HTTPException(status_code=404, detail="Exam not found")
+
+    evaluation_mode = req.evaluation_mode
+    realtime_engine = req.realtime_engine or REALTIME_ENGINE_GEMINI_POOL
+    if evaluation_mode == "VERTEX_BATCH":
+        _assert_vertex_batch_allowed(db, exam)
+    elif realtime_engine == REALTIME_ENGINE_AI_GATEWAY and not settings.is_ai_gateway_configured:
+        raise HTTPException(
+            status_code=503,
+            detail="The AI Gateway engine is not configured on this server.",
+        )
+
+    # 1. Submission window closed check
+    window = db.scalar(
+        select(SubmissionWindow)
+        .where(SubmissionWindow.exam_id == exam_id)
+        .order_by(SubmissionWindow.created_at.desc())
+        .limit(1)
+    )
+    now = datetime.now(timezone.utc)
+    if window and window.status == "OPEN":
+        grace_deadline = datetime.fromisoformat(window.grace_deadline_at.replace("Z", "+00:00"))
+        if now <= grace_deadline:
+            raise HTTPException(
+                status_code=400,
+                detail="Cannot start re-evaluation: submission window is still active.",
+            )
+
+    # 2. Answer key check
+    if not exam.answer_key_path:
+        raise HTTPException(status_code=400, detail="Cannot start re-evaluation: answer key has not been uploaded.")
+
+    # 3. Approved rubric check
+    rubric = None
+    if exam.current_rubric_version_id:
+        rubric = db.scalar(
+            select(RubricVersion)
+            .where(RubricVersion.id == exam.current_rubric_version_id, RubricVersion.is_approved == 1)
+        )
+    if not rubric:
+        raise HTTPException(status_code=400, detail="Cannot start re-evaluation: no approved rubric exists for this exam.")
+
+    # 4. Resolve targeted submissions
+    stmt = (
+        select(Submission)
+        .where(
+            Submission.exam_id == exam_id,
+            Submission.submission_status == "SUBMITTED",
+        )
+        .order_by(Submission.roll_number.asc(), Submission.created_at.asc())
+    )
+    if req.scope == "selected":
+        clean_ids = [sid for sid in (req.submission_ids or []) if sid]
+        if not clean_ids:
+            raise HTTPException(status_code=400, detail="Select at least one submission to re-evaluate.")
+        stmt = stmt.where(Submission.id.in_(clean_ids))
+    elif req.scope == "stale_rubric":
+        stmt = stmt.where(
+            or_(
+                Submission.graded_rubric_version_id.is_(None),
+                Submission.graded_rubric_version_id != rubric.id,
+            )
+        )
+
+    subs_to_grade = db.scalars(stmt).all()
+    if not subs_to_grade:
+        return {
+            "status": "no_matching_submissions",
+            "exam_id": exam_id,
+            "enqueued_papers": 0,
+            "evaluation_mode": evaluation_mode,
+            "realtime_engine": realtime_engine if evaluation_mode == "REALTIME" else None,
+        }
+
+    in_flight = [s for s in subs_to_grade if s.status in ("QUEUED", "PROCESSING")]
+    if in_flight:
+        raise HTTPException(
+            status_code=409,
+            detail=f"{len(in_flight)} selected submission(s) are already queued or processing.",
+        )
+
+    _release_expired_unknown_batch_runs(db, exam_id)
+    unknown_batch_submission_ids = set()
+    for batch_run in db.scalars(
+        select(VertexBatchRun).where(
+            VertexBatchRun.exam_id == exam_id,
+            VertexBatchRun.status == "SUBMISSION_UNKNOWN",
+        )
+    ).all():
+        try:
+            unknown_batch_submission_ids.update(
+                json.loads(batch_run.request_keys_json).values()
+            )
+        except (json.JSONDecodeError, AttributeError, TypeError):
+            raise HTTPException(
+                status_code=409,
+                detail="A Vertex Batch submission has an unreadable persisted mapping. Resolve it before retrying.",
+            )
+    blocked_unknown_ids = {s.id for s in subs_to_grade if s.id in unknown_batch_submission_ids}
+    if blocked_unknown_ids:
+        raise HTTPException(
+            status_code=409,
+            detail=f"{len(blocked_unknown_ids)} submission(s) have an unknown Vertex Batch outcome. Reconcile before retrying.",
+        )
+
+    existing_queues = {
+        q.submission_id: q
+        for q in db.scalars(
+            select(EvaluationQueue).where(
+                EvaluationQueue.submission_id.in_([s.id for s in subs_to_grade])
+            )
+        ).all()
+    }
+
+    now_iso = get_iso_now()
+    enqueued_count = 0
+    had_published = False
+    preserve_int = 1 if req.preserve_manual_overrides else 0
+
+    for sub in subs_to_grade:
+        was_published = sub.publication_status == "PUBLISHED"
+        if was_published:
+            had_published = True
+            # Snapshot previously published marks only if not already snapshotted from an un-republished run
+            if not sub.needs_republish_notification:
+                sub.previous_published_marks = sub.total_awarded_marks
+                sub.previous_published_max_marks = sub.max_marks
+                sub.needs_republish_notification = 1
+            sub.publication_status = "UNPUBLISHED"
+
+        force_review_int = 1 if (was_published or bool(sub.needs_republish_notification)) else 0
+        q_row = existing_queues.get(sub.id)
+        if q_row:
+            q_row.status = "QUEUED"
+            q_row.attempt_count = 0
+            q_row.claimed_by_worker = None
+            q_row.claimed_at = None
+            q_row.last_error = None
+            q_row.evaluation_mode = evaluation_mode
+            q_row.realtime_engine = realtime_engine if evaluation_mode == "REALTIME" else None
+            q_row.preserve_manual_overrides = preserve_int
+            q_row.force_needs_review = force_review_int
+            q_row.updated_at = now_iso
+        else:
+            db.add(EvaluationQueue(
+                id=f"q_{uuid.uuid4().hex[:12]}",
+                submission_id=sub.id,
+                exam_id=exam_id,
+                priority=100,
+                status="QUEUED",
+                evaluation_mode=evaluation_mode,
+                realtime_engine=realtime_engine if evaluation_mode == "REALTIME" else None,
+                preserve_manual_overrides=preserve_int,
+                force_needs_review=force_review_int,
+                created_at=now_iso,
+                updated_at=now_iso,
+            ))
+
+        sub.status = "QUEUED"
+        sub.error_message = None
+        sub.retry_count = 0
+        sub.updated_at = now_iso
+        enqueued_count += 1
+
+    if enqueued_count > 0:
+        if had_published:
+            exam.is_published = 0
+        exam.lifecycle_status = "EVALUATING"
+        exam.status = "EVALUATING"
+        exam.evaluation_mode = evaluation_mode
+        if evaluation_mode == "REALTIME":
+            exam.realtime_engine = realtime_engine
+        exam.updated_at = now_iso
+
+    db.add(AuditLog(
+        id=f"aud_{uuid.uuid4().hex[:12]}",
+        user_id=current_user["sub"],
+        action="REEVALUATE_SUBMISSIONS",
+        resource_type="EXAM",
+        resource_id=exam_id,
+        details_json=json.dumps({
+            "scope": req.scope,
+            "enqueued_papers": enqueued_count,
+            "evaluation_mode": evaluation_mode,
+            "realtime_engine": realtime_engine if evaluation_mode == "REALTIME" else None,
+            "preserve_manual_overrides": req.preserve_manual_overrides,
+            "had_published_papers": had_published,
+        }),
+        created_at=now_iso,
+    ))
+    from backend.app.services import analytics_service
+    analytics_service.invalidate_exam_snapshot(db, exam_id)
+    db.commit()
+
+    PortalStateEpochManager.bump_branch(exam.branch_id)
+
+    if enqueued_count > 0:
+        if evaluation_mode == "VERTEX_BATCH":
+            from backend.app.worker.vertex_batch_worker import vertex_batch_worker
+            vertex_batch_worker.wake_up()
+        else:
+            from backend.app.worker.queue_worker import queue_worker
+            queue_worker.wake_up()
+
+    return {
+        "status": "reevaluation_started",
+        "exam_id": exam_id,
+        "enqueued_papers": enqueued_count,
+        "evaluation_mode": evaluation_mode,
+        "realtime_engine": realtime_engine if evaluation_mode == "REALTIME" else None,
+        "had_published_papers": had_published,
+    }
+
+
 @router.patch("/{exam_id}/evaluation-mode")
 def update_evaluation_mode(
     exam_id: str,
@@ -1506,6 +1736,7 @@ def publish_results(
         )
     ).all()
 
+    newly_published_sub_ids = [s.id for s in subs if s.publication_status != "PUBLISHED"]
     for s in subs:
         s.publication_status = "PUBLISHED"
         s.graded_at = s.graded_at or now
@@ -1547,6 +1778,7 @@ def publish_results(
         published_subs_count=published_subs_count,
         publisher_role=current_user.get("role", "ROOT_ADMIN"),
         publisher_id=current_user["sub"],
+        target_submission_ids=newly_published_sub_ids,
     )
 
     return {
@@ -1573,8 +1805,18 @@ def unlock_rubric(
         db.execute(
             update(RubricVersion).where(RubricVersion.exam_id == exam_id).values(is_approved=0)
         )
+        has_graded = db.scalar(
+            select(Submission.id)
+            .where(
+                Submission.exam_id == exam_id,
+                Submission.submission_status == "SUBMITTED",
+                Submission.status.in_(["COMPLETED", "GRADED", "REVIEWED", "NEEDS_REVIEW"]),
+            )
+            .limit(1)
+        )
         exam.status = "RUBRIC_DRAFT"
-        exam.lifecycle_status = "SETUP"
+        if not has_graded and not exam.is_published:
+            exam.lifecycle_status = "SETUP"
         exam.updated_at = now
         exam_branch = exam.branch_id
 

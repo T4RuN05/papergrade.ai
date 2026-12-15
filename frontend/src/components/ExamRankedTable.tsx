@@ -1021,20 +1021,26 @@ export function ExamRankedTable({
               const isEvaluating = ["QUEUED", "PROCESSING", "EVALUATING"].includes(sUpper);
               const dotClass =
                 sUpper === "NEEDS_REVIEW"
-                  ? "bg-[#8b5cf6]"
+                  ? "bg-amber-500"
                   : isEvaluating
-                  ? "bg-[#dd5b00]"
-                  : sUpper === "UPLOADED" || sUpper === "PENDING"
                   ? "bg-primary"
-                  : "bg-[#1aae39]";
+                  : sUpper === "FAILED"
+                  ? "bg-rose-500"
+                  : sUpper === "UPLOADED" || sUpper === "PENDING"
+                  ? "bg-ink-faint"
+                  : "bg-emerald-500";
               const statusLabel =
                 sUpper === "NEEDS_REVIEW"
                   ? "Needs Review"
-                  : isEvaluating
-                  ? "Evaluating"
+                  : sUpper === "PROCESSING" || sUpper === "EVALUATING"
+                  ? "Processing"
+                  : sUpper === "QUEUED"
+                  ? "Queued"
+                  : sUpper === "FAILED"
+                  ? "Failed"
                   : sUpper === "UPLOADED" || sUpper === "PENDING"
                   ? "Uploaded"
-                  : "Finalized";
+                  : "Completed";
 
               return (
                 <div
@@ -1188,32 +1194,48 @@ export function ExamRankedTable({
                         const sUpper = (item.status || "").toUpperCase();
                         if (sUpper === "NEEDS_REVIEW") {
                           return (
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-xs text-[11px] font-medium bg-canvas-soft text-ink-secondary border border-hairline">
-                              <span className="h-1.5 w-1.5 rounded-full bg-[#8b5cf6]" />
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-canvas-soft text-ink-secondary border border-hairline">
+                              <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
                               Needs Review
                             </span>
                           );
                         }
-                        if (["QUEUED", "PROCESSING", "EVALUATING"].includes(sUpper)) {
+                        if (sUpper === "PROCESSING" || sUpper === "EVALUATING") {
                           return (
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-xs text-[11px] font-medium bg-canvas-soft text-ink-secondary border border-hairline">
-                              <span className="h-1.5 w-1.5 rounded-full bg-[#dd5b00]" />
-                              Evaluating
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-canvas-soft text-ink-secondary border border-hairline">
+                              <span className="h-1.5 w-1.5 rounded-full bg-primary" />
+                              Processing
+                            </span>
+                          );
+                        }
+                        if (sUpper === "QUEUED") {
+                          return (
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-canvas-soft text-ink-secondary border border-hairline">
+                              <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+                              Queued
+                            </span>
+                          );
+                        }
+                        if (sUpper === "FAILED") {
+                          return (
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-canvas-soft text-ink-secondary border border-hairline">
+                              <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
+                              Failed
                             </span>
                           );
                         }
                         if (sUpper === "UPLOADED" || sUpper === "PENDING") {
                           return (
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-xs text-[11px] font-medium bg-canvas-soft text-ink-secondary border border-hairline">
-                              <span className="h-1.5 w-1.5 rounded-full bg-primary" />
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-canvas-soft text-ink-secondary border border-hairline">
+                              <span className="h-1.5 w-1.5 rounded-full bg-ink-faint" />
                               Uploaded
                             </span>
                           );
                         }
                         return (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-xs text-[11px] font-medium bg-canvas-soft text-ink-secondary border border-hairline">
-                            <span className="h-1.5 w-1.5 rounded-full bg-[#1aae39]" />
-                            Finalized
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-canvas-soft text-ink-secondary border border-hairline">
+                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                            Completed
                           </span>
                         );
                       })()}

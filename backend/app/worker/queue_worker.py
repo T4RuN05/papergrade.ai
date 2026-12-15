@@ -71,8 +71,9 @@ class PersistentQueueWorker:
                 count = session.scalar(
                     select(func.count(Submission.id))
                     .join(Exam, Submission.exam_id == Exam.id)
+                    .outerjoin(EvaluationQueue, EvaluationQueue.submission_id == Submission.id)
                     .where(Submission.status.in_(('QUEUED', 'PROCESSING')))
-                    .where(or_(Exam.evaluation_mode.is_(None), Exam.evaluation_mode == "REALTIME"))
+                    .where(func.coalesce(EvaluationQueue.evaluation_mode, Exam.evaluation_mode, "REALTIME") == "REALTIME")
                 )
                 return bool(count and count > 0)
         except Exception as e:
@@ -339,8 +340,9 @@ class PersistentQueueWorker:
                     select(Submission)
                     .join(Exam, Submission.exam_id == Exam.id)
                     .outerjoin(Branch, Exam.branch_id == Branch.id)
+                    .outerjoin(EvaluationQueue, EvaluationQueue.submission_id == Submission.id)
                     .where(Submission.status == 'QUEUED')
-                    .where(or_(Exam.evaluation_mode.is_(None), Exam.evaluation_mode == "REALTIME"))
+                    .where(func.coalesce(EvaluationQueue.evaluation_mode, Exam.evaluation_mode, "REALTIME") == "REALTIME")
                 )
                 sub = session.scalar(
                     stmt.order_by(Submission.roll_number.asc(), Submission.created_at.asc())
@@ -395,9 +397,13 @@ class PersistentQueueWorker:
         batch_id = job["batch_id"]
         now = get_iso_now()
 
-        # 1. Fetch approved rubric and the exam's realtime engine before any follow-up DB write
+        # 1. Fetch approved rubric and the job/exam realtime engine + override flags before any follow-up DB write
         rubric_data = None
+        rubric_version_id = None
+        rubric_version_num = None
         realtime_engine = "GEMINI_POOL"
+        preserve_manual_overrides = True
+        force_needs_review = False
         with get_session() as session:
             r_row = session.scalar(
                 select(RubricVersion)
@@ -407,9 +413,22 @@ class PersistentQueueWorker:
             )
             if r_row and r_row.rubric_data:
                 rubric_data = json.loads(r_row.rubric_data)
+                rubric_version_id = r_row.id
+                rubric_version_num = r_row.version_num
             exam_row = session.get(Exam, exam_id)
             if exam_row is not None:
                 realtime_engine = exam_row.realtime_engine or "GEMINI_POOL"
+            q_row = session.scalar(
+                select(EvaluationQueue)
+                .where(EvaluationQueue.submission_id == submission_id)
+                .order_by(EvaluationQueue.updated_at.desc())
+                .limit(1)
+            )
+            if q_row is not None:
+                if q_row.realtime_engine:
+                    realtime_engine = q_row.realtime_engine
+                preserve_manual_overrides = bool(q_row.preserve_manual_overrides)
+                force_needs_review = bool(q_row.force_needs_review)
 
         if rubric_data is None:
             err_msg = f"No approved rubric found for exam {exam_id}. Cannot grade."
@@ -468,6 +487,10 @@ class PersistentQueueWorker:
                 exam_id=exam_id,
                 grading_result=grading_result,
                 rubric_data=rubric_data,
+                rubric_version_id=rubric_version_id,
+                rubric_version_num=rubric_version_num,
+                preserve_manual_overrides=preserve_manual_overrides,
+                force_needs_review=force_needs_review,
             )
 
             now_str = get_iso_now()
@@ -588,6 +611,8 @@ class PersistentQueueWorker:
                     ex_institute = ex.institute_id
 
                     # Commit exam completion status FIRST so notification errors can never leave the exam stuck in EVALUATING.
+                    from backend.app.services import analytics_service
+                    analytics_service.invalidate_exam_snapshot(session, exam_id)
                     session.commit()
 
                     try:

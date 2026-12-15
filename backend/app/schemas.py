@@ -10,6 +10,14 @@ class RealtimeEngineUpdateRequest(BaseModel):
     realtime_engine: Literal["GEMINI_POOL", "AI_GATEWAY_QWEN"]
 
 
+class ReevaluateSubmissionsRequest(BaseModel):
+    scope: Literal["selected", "all", "stale_rubric"] = "selected"
+    submission_ids: Optional[List[str]] = None
+    evaluation_mode: Literal["REALTIME", "VERTEX_BATCH"]
+    realtime_engine: Optional[Literal["GEMINI_POOL", "AI_GATEWAY_QWEN"]] = "GEMINI_POOL"
+    preserve_manual_overrides: bool = False
+
+
 # ====================================================================
 # Rubric Extraction Schemas (Gemini Structured Output)
 # ====================================================================

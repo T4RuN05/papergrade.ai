@@ -493,15 +493,33 @@ class GradingService:
         submission_id: str,
         exam_id: str,
         grading_result: StudentGradingExtractionResult,
-        rubric_data: Dict[str, Any]
+        rubric_data: Dict[str, Any],
+        *,
+        rubric_version_id: Optional[str] = None,
+        rubric_version_num: Optional[int] = None,
+        preserve_manual_overrides: bool = True,
+        force_needs_review: bool = False,
     ) -> Dict[str, Any]:
-        return GradingService.process_submission(submission_id, grading_result, rubric_data)
+        return GradingService.process_submission(
+            submission_id,
+            grading_result,
+            rubric_data,
+            rubric_version_id=rubric_version_id,
+            rubric_version_num=rubric_version_num,
+            preserve_manual_overrides=preserve_manual_overrides,
+            force_needs_review=force_needs_review,
+        )
 
     @staticmethod
     def process_submission(
         submission_id: str,
         grading_result: StudentGradingExtractionResult,
-        rubric_data: Dict[str, Any]
+        rubric_data: Dict[str, Any],
+        *,
+        rubric_version_id: Optional[str] = None,
+        rubric_version_num: Optional[int] = None,
+        preserve_manual_overrides: bool = True,
+        force_needs_review: bool = False,
     ) -> Dict[str, Any]:
         """
         Enforces all grading invariants, validates bounding boxes,
@@ -511,16 +529,20 @@ class GradingService:
         questions_dict = _build_rubric_question_map(rubric_data.get("questions", []))
 
         with get_session() as session:
-            # Check existing manual overrides so we do not overwrite them
-            existing_overrides = {
-                _rubric_question_key(row[0], row[1])
-                for row in session.execute(
-                    select(Answer.question_id, Answer.subquestion_id).where(
-                        Answer.submission_id == submission_id,
-                        Answer.is_manual_override == 1
-                    )
-                ).all()
-            }
+            # Check existing manual overrides so we do not overwrite them unless requested
+            existing_overrides = (
+                {
+                    _rubric_question_key(row[0], row[1])
+                    for row in session.execute(
+                        select(Answer.question_id, Answer.subquestion_id).where(
+                            Answer.submission_id == submission_id,
+                            Answer.is_manual_override == 1
+                        )
+                    ).all()
+                }
+                if preserve_manual_overrides
+                else set()
+            )
 
             answers_to_insert: List[Answer] = []
             regions_to_insert: List[AnswerRegion] = []
@@ -721,7 +743,7 @@ class GradingService:
             tot_award, tot_max, percentage, overall_needs_review = GradingService.apply_best_of_n_and_compute_totals(
                 session, submission_id, rubric_data, now
             )
-            final_status = "NEEDS_REVIEW" if overall_needs_review else "COMPLETED"
+            final_status = "NEEDS_REVIEW" if (overall_needs_review or force_needs_review) else "COMPLETED"
 
             # Calculate 15-day storage retention expiration date
             retention_expiry = RetentionService.calculate_retention_expiry(now, settings.SUBMISSION_RETENTION_DAYS)
@@ -732,8 +754,13 @@ class GradingService:
                 sub.max_marks = tot_max
                 sub.percentage = percentage
                 sub.status = final_status
-                if not sub.graded_at:
-                    sub.graded_at = now
+                sub.graded_at = now
+                if not preserve_manual_overrides:
+                    sub.is_manual_override = 0
+                if rubric_version_id is not None:
+                    sub.graded_rubric_version_id = rubric_version_id
+                if rubric_version_num is not None:
+                    sub.graded_rubric_version_num = rubric_version_num
                 sub.ttl_days = settings.SUBMISSION_RETENTION_DAYS
                 if not sub.retention_expires_at:
                     sub.retention_expires_at = retention_expiry

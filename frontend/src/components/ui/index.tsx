@@ -382,6 +382,7 @@ export interface ModalCardProps {
   className?: string;
   preventBackdropClose?: boolean;
   disableClose?: boolean;
+  disableDrag?: boolean;
 }
 
 export function ModalCard({
@@ -393,6 +394,7 @@ export function ModalCard({
   className = "",
   preventBackdropClose = false,
   disableClose = false,
+  disableDrag = false,
 }: ModalCardProps) {
   const [mounted, setMounted] = useState(false);
   const [isRendered, setIsRendered] = useState(isOpen);
@@ -424,7 +426,7 @@ export function ModalCard({
 
   const { sheetRef, backdropRef, handleProps, resetStyles } = useDrawerDrag({
     onClose: handleRequestClose,
-    disabled: disableClose,
+    disabled: disableClose || disableDrag,
   });
 
   resetStylesRef.current = resetStyles;

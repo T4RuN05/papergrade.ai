@@ -114,6 +114,22 @@ class ExamService:
                     "created_at": rubric.created_at,
                     "approved_at": rubric.approved_at,
                 }
+                exam_dict["current_rubric_version_num"] = rubric.version_num
+                if rubric.is_approved:
+                    stale_count = session.scalar(
+                        select(func.count(Submission.id)).where(
+                            Submission.exam_id == exam_id,
+                            Submission.submission_status == "SUBMITTED",
+                            Submission.status.in_(["COMPLETED", "GRADED", "REVIEWED", "NEEDS_REVIEW"]),
+                            or_(
+                                Submission.graded_rubric_version_id.is_(None),
+                                Submission.graded_rubric_version_id != rubric.id,
+                            ),
+                        )
+                    ) or 0
+                    exam_dict["stale_rubric_count"] = int(stale_count)
+                else:
+                    exam_dict["stale_rubric_count"] = 0
                 exam_dict["is_rubric_approved"] = bool(rubric.is_approved)
                 exam_dict["has_approved_rubric"] = bool(rubric.is_approved)
             else:

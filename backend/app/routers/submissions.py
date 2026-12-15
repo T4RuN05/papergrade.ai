@@ -793,6 +793,9 @@ def get_submissions_for_exam(
             "updated_at": s.updated_at,
             "submitted_at": s.submitted_at,
             "capture_source": getattr(s, "capture_source", None),
+            "graded_rubric_version_id": getattr(s, "graded_rubric_version_id", None),
+            "graded_rubric_version_num": getattr(s, "graded_rubric_version_num", None),
+            "needs_republish_notification": bool(getattr(s, "needs_republish_notification", 0)),
             "integrity_flags": _parse_json_list(getattr(s, "integrity_flags_json", None)),
             "answers": answers_by_sub.get(s.id, []),
             "is_absent": False,
@@ -1667,3 +1670,344 @@ def purge_expired_documents(current_user: Dict[str, Any] = Depends(require_root_
     """
     res = RetentionService.check_and_purge_expired_submissions()
     return res
+
+
+# ====================================================================
+# Root Admin Manual Paper Seeding (Strict ROOT_ADMIN-only)
+# ====================================================================
+
+class AdminSeedRequestUploadBody(BaseModel):
+    student_id: str
+    roll_number: str
+    batch_id: Optional[str] = None
+    replace_existing: bool = False
+
+
+class AdminSeedConfirmUploadBody(BaseModel):
+    student_id: str
+    roll_number: str
+    student_name: str
+    batch_id: Optional[str] = None
+    storage_key: str
+    upload_session_id: Optional[str] = None
+    file_size_bytes: Optional[int] = None
+    page_count: Optional[int] = None
+    sha256_hash: Optional[str] = None
+    page_hashes: Optional[List[str]] = None
+    replace_existing: bool = False
+
+
+def _resolve_exam_scoped_batch_ids(db: Session, exam: Exam) -> set[str]:
+    batch_ids: set[str] = set()
+    if exam.batch_ids:
+        try:
+            parsed = json.loads(exam.batch_ids)
+            if isinstance(parsed, list):
+                batch_ids.update(str(b).strip() for b in parsed if str(b).strip())
+        except Exception:
+            batch_ids.update(b.strip() for b in exam.batch_ids.split(",") if b.strip())
+    ex_batches = db.scalars(select(ExamBatch.batch_id).where(ExamBatch.exam_id == exam.id)).all()
+    batch_ids.update(b for b in ex_batches if b)
+    if not batch_ids and exam.branch_id:
+        branch_batches = db.scalars(select(Batch.id).where(Batch.branch_id == exam.branch_id)).all()
+        batch_ids.update(branch_batches)
+    return batch_ids
+
+
+@router.get("/{exam_id}/admin-seed/candidates")
+def get_admin_seed_candidates(
+    exam_id: str,
+    current_user: Dict[str, Any] = Depends(require_root_admin),
+    db: Session = Depends(get_db),
+):
+    """Root Admin only: lists enrolled students for manual paper seeding (unsubmitted first)."""
+    exam = db.scalar(select(Exam).where(Exam.id == exam_id))
+    if not exam:
+        raise HTTPException(status_code=404, detail="Exam not found")
+
+    batch_ids = _resolve_exam_scoped_batch_ids(db, exam)
+    if not batch_ids:
+        return {"exam_id": exam_id, "candidates": []}
+
+    batches_map = {
+        b.id: b.name
+        for b in db.scalars(select(Batch).where(Batch.id.in_(list(batch_ids)))).all()
+    }
+    enrolled = db.scalars(
+        select(Student)
+        .where(Student.batch_id.in_(list(batch_ids)))
+        .order_by(Student.roll_number.asc(), Student.full_name.asc())
+    ).all()
+
+    existing_subs = db.scalars(
+        select(Submission).where(
+            Submission.exam_id == exam_id,
+            Submission.submission_status == "SUBMITTED",
+        )
+    ).all()
+    by_student_id = {s.student_id: s for s in existing_subs if s.student_id}
+    by_roll = {s.roll_number.strip().upper(): s for s in existing_subs if s.roll_number}
+
+    candidates = []
+    for stu in enrolled:
+        clean_roll = (stu.roll_number or "").strip().upper()
+        matched_sub = by_student_id.get(stu.id) or (by_roll.get(clean_roll) if clean_roll else None)
+        candidates.append({
+            "student_id": stu.id,
+            "roll_number": stu.roll_number,
+            "full_name": stu.full_name,
+            "batch_id": stu.batch_id,
+            "batch_name": batches_map.get(stu.batch_id, ""),
+            "has_submission": matched_sub is not None,
+            "existing_submission_id": matched_sub.id if matched_sub else None,
+            "existing_status": matched_sub.status if matched_sub else None,
+        })
+
+    candidates.sort(key=lambda c: (1 if c["has_submission"] else 0, (c["roll_number"] or "").upper()))
+    return {"exam_id": exam_id, "candidates": candidates}
+
+
+@router.post("/{exam_id}/admin-seed/request-upload")
+def request_admin_seed_upload(
+    exam_id: str,
+    req: AdminSeedRequestUploadBody,
+    current_user: Dict[str, Any] = Depends(require_root_admin),
+    db: Session = Depends(get_db),
+):
+    """Root Admin only: issues HMAC-signed direct-to-R2 PUT URL bypassing student window checks."""
+    exam = db.scalar(select(Exam).where(Exam.id == exam_id))
+    if not exam:
+        raise HTTPException(status_code=404, detail="Exam not found")
+
+    clean_roll = req.roll_number.strip().upper()
+    stu = db.scalar(select(Student).where(Student.id == req.student_id))
+    if not stu:
+        raise HTTPException(status_code=404, detail="Selected student not found")
+
+    existing = db.scalar(
+        select(Submission).where(
+            Submission.exam_id == exam_id,
+            Submission.submission_status == "SUBMITTED",
+            or_(
+                Submission.student_id == stu.id,
+                func.upper(Submission.roll_number) == clean_roll,
+            ),
+        ).limit(1)
+    )
+    if existing and not req.replace_existing:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"{stu.full_name} ({clean_roll}) already has a submission. Enable replace confirmation to overwrite it.",
+        )
+
+    upload_session_id = f"upsess_{uuid.uuid4().hex}"
+    destination_key = f"submissions/{exam_id}/{stu.id}/original_{upload_session_id}.pdf"
+    storage = get_storage_service()
+    presigned = storage.generate_presigned_upload_url(
+        key=destination_key,
+        content_type="application/pdf",
+        expires_in=300,
+    )
+
+    return {
+        "status": "authorized",
+        "upload_session_id": upload_session_id,
+        "destination_key": destination_key,
+        "upload_url": presigned["url"],
+        "method": presigned["method"],
+        "fields": presigned.get("fields", {}),
+        "headers": presigned.get("headers", {}),
+        "is_direct_cloud": presigned.get("is_direct_cloud", False),
+    }
+
+
+@router.post("/{exam_id}/admin-seed/confirm-upload")
+def confirm_admin_seed_upload(
+    exam_id: str,
+    req: AdminSeedConfirmUploadBody,
+    background_tasks: BackgroundTasks,
+    current_user: Dict[str, Any] = Depends(require_root_admin),
+):
+    """Root Admin only: verifies uploaded PDF in R2 and persists Submission silently (no notifications)."""
+    clean_roll = req.roll_number.strip().upper()
+    in_flight_key = f"{exam_id}:{clean_roll}"
+    with _submission_lock:
+        if in_flight_key in _submission_in_flight:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="A submission confirmation for this student is currently in progress. Please wait a moment.",
+            )
+        _submission_in_flight.add(in_flight_key)
+
+    try:
+        return _do_confirm_admin_seed_upload(
+            exam_id=exam_id,
+            req=req,
+            background_tasks=background_tasks,
+            current_user=current_user,
+            clean_roll=clean_roll,
+        )
+    finally:
+        with _submission_lock:
+            _submission_in_flight.discard(in_flight_key)
+
+
+def _do_confirm_admin_seed_upload(
+    exam_id: str,
+    req: AdminSeedConfirmUploadBody,
+    background_tasks: BackgroundTasks,
+    current_user: Dict[str, Any],
+    clean_roll: str,
+) -> Dict[str, Any]:
+    if not req.storage_key.startswith(f"submissions/{exam_id}/"):
+        raise HTTPException(status_code=400, detail="Invalid storage key for this examination.")
+
+    if req.page_count and req.page_count > settings.MAX_PAGE_COUNT:
+        raise HTTPException(
+            status_code=400,
+            detail=f"PDF exceeds maximum page limit of {settings.MAX_PAGE_COUNT} pages (claimed {req.page_count}).",
+        )
+    if req.file_size_bytes and req.file_size_bytes > settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024:
+        raise HTTPException(
+            status_code=400,
+            detail=f"File exceeds maximum upload limit of {settings.MAX_UPLOAD_SIZE_MB} MB.",
+        )
+
+    storage = get_storage_service()
+    if not storage.file_exists(req.storage_key):
+        raise HTTPException(status_code=400, detail="Uploaded PDF was not found in storage. Please retry upload.")
+
+    file_size = req.file_size_bytes or 0
+    page_count = req.page_count or 1
+    if hasattr(storage, "_resolve_path"):
+        try:
+            candidate_path = storage._resolve_path(req.storage_key)
+            if candidate_path.exists():
+                file_size = candidate_path.stat().st_size
+                doc = fitz.open(str(candidate_path))
+                try:
+                    page_count = len(doc)
+                finally:
+                    doc.close()
+        except Exception:
+            pass
+
+    now = get_iso_now()
+    sub_id = f"sub_{uuid.uuid4().hex[:12]}"
+    deferred_delete_keys: List[str] = []
+    replaced_count = 0
+    exam_branch = None
+
+    with get_session() as db:
+        exam = db.scalar(select(Exam).where(Exam.id == exam_id))
+        if not exam:
+            raise HTTPException(status_code=404, detail="Exam not found")
+        exam_total = exam.total_marks or 0.0
+        exam_branch = exam.branch_id
+
+        stu = db.scalar(select(Student).where(Student.id == req.student_id))
+        if not stu:
+            raise HTTPException(status_code=404, detail="Selected student not found")
+
+        existing = db.scalar(
+            select(Submission).where(
+                Submission.exam_id == exam_id,
+                Submission.submission_status == "SUBMITTED",
+                or_(
+                    Submission.student_id == stu.id,
+                    func.upper(Submission.roll_number) == clean_roll,
+                ),
+            ).limit(1)
+        )
+        if existing and not req.replace_existing:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"{stu.full_name} ({clean_roll}) already has a submission.",
+            )
+
+        if existing:
+            replaced_count = _purge_and_replace_previous_submissions(
+                cursor=db,
+                exam_id=exam_id,
+                clean_roll=clean_roll,
+                student_id=stu.id,
+                new_sub_id=sub_id,
+                current_user_id=current_user["sub"],
+                deferred_delete_keys=deferred_delete_keys,
+            )
+
+        clean_page_hashes = [
+            str(h).strip().lower()
+            for h in (req.page_hashes or [])[: settings.MAX_PAGE_COUNT]
+            if str(h).strip()
+        ]
+        integrity_flags = _detect_submission_integrity_flags(
+            db,
+            exam_id=exam_id,
+            current_roll=clean_roll,
+            sha256_hash=req.sha256_hash,
+            page_hashes=clean_page_hashes,
+        )
+
+        new_sub = Submission(
+            id=sub_id,
+            batch_id=req.batch_id or stu.batch_id,
+            exam_id=exam_id,
+            student_id=stu.id,
+            student_name=req.student_name or stu.full_name,
+            roll_number=clean_roll,
+            original_file_path=req.storage_key,
+            canonical_pdf_path=req.storage_key,
+            page_count=page_count,
+            file_size_bytes=file_size,
+            sha256_hash=req.sha256_hash,
+            upload_session_id=req.upload_session_id,
+            capture_source="ROOT_ADMIN_SEED",
+            page_hashes_json=json.dumps(clean_page_hashes) if clean_page_hashes else None,
+            integrity_flags_json=json.dumps(integrity_flags) if integrity_flags else None,
+            submission_status="SUBMITTED",
+            status="UPLOADED",
+            publication_status="UNPUBLISHED",
+            max_marks=exam_total,
+            submitted_at=now,
+            created_at=now,
+            updated_at=now,
+        )
+        db.add(new_sub)
+
+        db.add(AuditLog(
+            id=f"aud_{uuid.uuid4().hex[:12]}",
+            user_id=current_user["sub"],
+            action="ADMIN_SEED_SUBMISSION",
+            resource_type="SUBMISSION",
+            resource_id=sub_id,
+            details_json=json.dumps({
+                "exam_id": exam_id,
+                "student_id": stu.id,
+                "roll_number": clean_roll,
+                "page_count": page_count,
+                "is_replacement": bool(replaced_count > 0),
+                "capture_source": "ROOT_ADMIN_SEED",
+            }),
+            created_at=now,
+        ))
+        from backend.app.services import analytics_service
+        analytics_service.invalidate_exam_snapshot(db, exam_id)
+        db.commit()
+
+    if deferred_delete_keys:
+        background_tasks.add_task(_delete_storage_keys_bg, deferred_delete_keys)
+
+    if exam_branch:
+        PortalStateEpochManager.bump_branch(exam_branch)
+
+    return {
+        "status": "success",
+        "submission_id": sub_id,
+        "student_name": req.student_name or stu.full_name,
+        "roll_number": clean_roll,
+        "page_count": page_count,
+        "file_size_bytes": file_size,
+        "is_replacement": bool(replaced_count > 0),
+        "submitted_at": now,
+    }

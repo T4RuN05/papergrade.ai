@@ -1131,22 +1131,40 @@ def _notify_parents_of_missed_exam(session, exam_id: str, exam_title: str, branc
             )
 
 
+def _format_score_num(val: Optional[float]) -> str:
+    if val is None:
+        return "0"
+    rounded = round(float(val), 2)
+    return str(int(rounded)) if rounded == int(rounded) else f"{rounded:g}"
+
+
 def background_dispatch_results_published(
     exam_id: str,
     exam_title: str,
     branch_id: Optional[str],
     published_subs_count: int,
     publisher_role: str,
-    publisher_id: str
+    publisher_id: str,
+    target_submission_ids: Optional[List[str]] = None,
 ):
-    """FastAPI BackgroundTask: Dispatches RESULT_PUBLISHED notifications using ORM."""
+    """FastAPI BackgroundTask: Dispatches RESULT_PUBLISHED & re-evaluation notifications using ORM."""
     try:
         with get_session() as session:
             if _is_prod_c25_scope_in_test(session, branch_id=branch_id, exam_id=exam_id):
                 logger.warning("Blocked test-mode results_published dispatch targeting production CATCH 25.")
                 return
+            if target_submission_ids is not None and len(target_submission_ids) == 0:
+                return
             stmt = (
-                select(Submission.id.label("submission_id"), Student.user_id)
+                select(
+                    Submission.id.label("submission_id"),
+                    Student.user_id,
+                    Submission.needs_republish_notification,
+                    Submission.previous_published_marks,
+                    Submission.previous_published_max_marks,
+                    Submission.total_awarded_marks,
+                    Submission.max_marks,
+                )
                 .join(
                     Student,
                     or_(
@@ -1161,41 +1179,71 @@ def background_dispatch_results_published(
                 )
                 .distinct()
             )
-            students_to_notify = session.execute(stmt).all()
+            if target_submission_ids is not None:
+                stmt = stmt.where(Submission.id.in_(target_submission_ids))
+            raw_rows = session.execute(stmt).all()
             allowed_uids = set(
-                _filter_non_c25_users_in_test(session, [u for _, u in students_to_notify if u])
+                _filter_non_c25_users_in_test(session, [r.user_id for r in raw_rows if r.user_id])
             )
-            students_to_notify = [(sid, uid) for sid, uid in students_to_notify if uid in allowed_uids]
+            students_to_notify = [r for r in raw_rows if r.user_id in allowed_uids]
 
             if students_to_notify:
                 now = get_iso_now()
-                notif_msg = f"Results for '{exam_title}' have been officially published. Tap to view your score breakdown."
-                link_by_uid: Dict[str, str] = {}
-                for sub_id, u_id in students_to_notify:
+                default_msg = f"Results for '{exam_title}' have been officially published. Tap to view your score breakdown."
+                push_payload_by_uid: Dict[str, Dict[str, str]] = {}
+                republished_sub_ids: List[str] = []
+
+                for row in students_to_notify:
+                    u_id = row.user_id
+                    sub_id = row.submission_id
                     if not u_id:
                         continue
                     link = f"/student/submissions/{sub_id}"
+                    is_reeval = bool(row.needs_republish_notification) and row.previous_published_marks is not None
+                    if is_reeval:
+                        prev_max = row.previous_published_max_marks if row.previous_published_max_marks is not None else row.max_marks
+                        before_str = f"{_format_score_num(row.previous_published_marks)}/{_format_score_num(prev_max)}"
+                        after_str = f"{_format_score_num(row.total_awarded_marks)}/{_format_score_num(row.max_marks)}"
+                        n_title = "Paper Re-evaluated"
+                        n_msg = f"Your paper for '{exam_title}' has been re-evaluated. Revised marks: {before_str} -> {after_str}."
+                        republished_sub_ids.append(sub_id)
+                    else:
+                        n_title = "Results Published"
+                        n_msg = default_msg
+
                     session.add(Notification(
                         id=f"notif_{uuid.uuid4().hex[:12]}",
                         user_id=u_id,
                         type="RESULT_PUBLISHED",
-                        title="Results Published",
-                        message=notif_msg,
+                        title=n_title,
+                        message=n_msg,
                         link_url=link,
                         is_read=0,
                         created_at=now,
                     ))
-                    link_by_uid[u_id] = link
+                    push_payload_by_uid[u_id] = {
+                        "title": n_title,
+                        "body": n_msg,
+                        "url": link,
+                    }
+
+                if republished_sub_ids:
+                    from sqlalchemy import update as sql_update
+                    session.execute(
+                        sql_update(Submission)
+                        .where(Submission.id.in_(republished_sub_ids))
+                        .values(needs_republish_notification=0)
+                    )
 
                 # Commit notifications to database first
                 session.commit()
-                for _, u_id in students_to_notify:
-                    invalidate_notification_cache(u_id)
+                for row in students_to_notify:
+                    invalidate_notification_cache(row.user_id)
 
                 # Dispatch WebPush using 1 single subscription query + bounded 8-worker pool (no per-user thread storm)
-                if settings.VAPID_PRIVATE_KEY and link_by_uid:
+                if settings.VAPID_PRIVATE_KEY and push_payload_by_uid:
                     subs = session.scalars(
-                        select(PushSubscription).where(PushSubscription.user_id.in_(list(link_by_uid.keys())))
+                        select(PushSubscription).where(PushSubscription.user_id.in_(list(push_payload_by_uid.keys())))
                     ).all()
                     if subs:
                         from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -1206,11 +1254,12 @@ def background_dispatch_results_published(
                                 s.endpoint,
                                 s.p256dh,
                                 s.auth,
-                                json.dumps({
-                                    "title": "Results Published",
-                                    "body": notif_msg,
-                                    "url": link_by_uid.get(s.user_id, "/overview"),
-                                }),
+                                json.dumps(
+                                    push_payload_by_uid.get(
+                                        s.user_id,
+                                        {"title": "Results Published", "body": default_msg, "url": "/overview"},
+                                    )
+                                ),
                             )
                             for s in subs
                         ]

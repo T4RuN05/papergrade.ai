@@ -12,6 +12,8 @@ import {
   Play,
   RefreshCw,
   Calendar,
+  RotateCcw,
+  Upload,
 } from "lucide-react";
 import { Skeleton } from "@/components/ui";
 import { formatExamDate } from "@/lib/dateFormat";
@@ -46,6 +48,10 @@ interface ExamActionHeaderProps {
   isEvaluationModeLocked?: boolean;
   isUpdatingEvaluationMode?: boolean;
   onStartEvaluation?: () => void;
+  onReevaluateAll?: () => void;
+  onReevaluateStale?: () => void;
+  onSeedPaper?: () => void;
+  staleRubricCount?: number;
   onChangeEvaluationMode?: (mode: EvaluationMode) => void;
   onChangeRealtimeEngine?: (engine: RealtimeEngine) => void;
   onTogglePublish?: () => void;
@@ -83,6 +89,10 @@ export function ExamActionHeader({
   isEvaluationModeLocked = false,
   isUpdatingEvaluationMode = false,
   onStartEvaluation,
+  onReevaluateAll,
+  onReevaluateStale,
+  onSeedPaper,
+  staleRubricCount = 0,
   onChangeEvaluationMode,
   onChangeRealtimeEngine,
   onTogglePublish,
@@ -117,7 +127,11 @@ export function ExamActionHeader({
     : { label: "No Rubric", dot: "bg-ink-faint" };
 
   return (
-    <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-4 border-b border-hairline">
+    <header
+      className={`relative flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-4 border-b border-hairline ${
+        moreMenuOpen ? "z-40" : "z-20"
+      }`}
+    >
       <div className="space-y-1.5 min-w-0">
         <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
           {isLoading && !title ? (
@@ -390,6 +404,48 @@ export function ExamActionHeader({
                     >
                       <ImageIcon className="h-3.5 w-3.5 text-[#c2410c] shrink-0" />
                       <span>Export Standings JPEG</span>
+                    </button>
+                  )}
+
+                  {isRootAdmin && onSeedPaper && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        onSeedPaper();
+                      }}
+                      className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-canvas-soft transition-colors cursor-pointer"
+                    >
+                      <Upload className="h-3.5 w-3.5 text-primary shrink-0" />
+                      <span>Seed Paper Manually...</span>
+                    </button>
+                  )}
+
+                  {isRootAdmin && !isEvaluating && (totalSubmissions || 0) > 0 && onReevaluateAll && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        onReevaluateAll();
+                      }}
+                      className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-canvas-soft transition-colors cursor-pointer"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5 text-primary shrink-0" />
+                      <span>Re-evaluate All Papers...</span>
+                    </button>
+                  )}
+
+                  {isRootAdmin && !isEvaluating && staleRubricCount > 0 && onReevaluateStale && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        onReevaluateStale();
+                      }}
+                      className="w-full flex items-center gap-2 px-3 py-2 text-left text-amber-700 dark:text-amber-300 hover:bg-canvas-soft transition-colors cursor-pointer"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+                      <span>Re-evaluate Outdated ({staleRubricCount})</span>
                     </button>
                   )}
 

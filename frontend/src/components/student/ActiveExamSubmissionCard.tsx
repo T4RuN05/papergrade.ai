@@ -19,8 +19,10 @@ import {
   Info,
   GripVertical,
   Calendar,
+  Crop,
 } from "lucide-react";
-import { FeatureCard, BadgePill, ButtonPrimary } from "@/components/ui";
+import { FeatureCard, BadgePill, ButtonPrimary, useConfirm } from "@/components/ui";
+import { ImageCropRotateModal, type CropRect } from "@/components/ui/ImageCropRotateModal";
 import { API_BASE, api, getAuthToken } from "@/lib/api";
 import { formatExamDate, resolveExamDate } from "@/lib/dateFormat";
 import { useToast } from "@/lib/ToastContext";
@@ -151,6 +153,7 @@ export function ActiveExamSubmissionCard({
   onUploadSuccess,
 }: ActiveExamSubmissionCardProps) {
   const { toast } = useToast();
+  const { confirm } = useConfirm();
   const [isReplacingUpload, setIsReplacingUpload] = useState(false);
   const countdown = useWindowCountdown(windowStatus as any);
   const isUnsubmittedOnlyReopen = Boolean(
@@ -177,6 +180,9 @@ export function ActiveExamSubmissionCard({
     Array<{
       id: string;
       file: File;
+      originalFile?: File;
+      cropRotation?: number;
+      cropRect?: CropRect;
       name: string;
       size: number;
       previewUrl?: string;
@@ -187,6 +193,7 @@ export function ActiveExamSubmissionCard({
   const [uploading, setUploading] = useState(false);
   const [assemblyProgress, setAssemblyProgress] = useState<AssemblyProgress | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [editingPageId, setEditingPageId] = useState<string | null>(null);
 
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const draftHydratedKeyRef = useRef<string | null>(null);
@@ -215,9 +222,9 @@ export function ActiveExamSubmissionCard({
   }, []);
 
   // Restore persisted IndexedDB camera scan draft if the OS evicted the tab between snaps
+  // (including mid-way during "Replace Answer Sheet")
   useEffect(() => {
     if (!activeExam?.id || !windowStatus?.is_active) return;
-    if (activeExamSubmission && !isReplacingUpload) return;
     if (draftHydratedKeyRef.current === draftKey) return;
 
     let cancelled = false;
@@ -227,19 +234,36 @@ export function ActiveExamSubmissionCard({
         draftHydratedKeyRef.current = draftKey;
         if (!saved || saved.length === 0) return;
 
-        const restored = saved.slice(0, 15).map((item) => {
-          const file = new File([item.blob], item.name || "scan.jpg", {
-            type: item.blob.type || "image/jpeg",
+        const restored = saved
+          .slice(0, 15)
+          .filter((item) => (item?.bytes && item.bytes.byteLength > 0) || (item?.blob && item.blob.size > 0))
+          .map((item) => {
+            const mime = item.mimeType || item.blob?.type || "image/jpeg";
+            const file = item.bytes
+              ? new File([item.bytes], item.name || "scan.jpg", { type: mime })
+              : new File([item.blob!], item.name || "scan.jpg", { type: mime });
+            const origMime = item.originalMimeType || item.originalBlob?.type || "image/jpeg";
+            const originalFile = item.originalBytes
+              ? new File([item.originalBytes], item.name || "scan_orig.jpg", { type: origMime })
+              : item.originalBlob && item.originalBlob.size > 0
+              ? new File([item.originalBlob], item.name || "scan_orig.jpg", { type: origMime })
+              : undefined;
+            return {
+              id: item.id,
+              file,
+              originalFile,
+              cropRotation: item.cropRotation,
+              cropRect: item.cropRect,
+              name: file.name,
+              size: file.size,
+              previewUrl: URL.createObjectURL(file),
+              dhash: item.dhash || "",
+            };
           });
-          return {
-            id: item.id,
-            file,
-            name: file.name,
-            size: file.size,
-            previewUrl: URL.createObjectURL(file),
-            dhash: item.dhash || "",
-          };
-        });
+        if (restored.length === 0) return;
+        if (activeExamSubmission) {
+          setIsReplacingUpload(true);
+        }
         setScannedPages((prev) => {
           if (prev.length > 0) {
             restored.forEach((r) => {
@@ -267,16 +291,32 @@ export function ActiveExamSubmissionCard({
       clearDraftPages(draftKey).catch(() => {});
       return;
     }
-    saveDraftPages(
-      draftKey,
-      scannedPages.map((p) => ({
-        id: p.id,
-        name: p.name,
-        size: p.size,
-        blob: p.file,
-        dhash: p.dhash,
-      }))
-    ).catch(() => {});
+    let cancelled = false;
+    Promise.all(
+      scannedPages.map(async (p) => {
+        const bytes = await p.file.arrayBuffer();
+        const originalBytes = p.originalFile ? await p.originalFile.arrayBuffer() : undefined;
+        return {
+          id: p.id,
+          name: p.name,
+          size: p.size,
+          mimeType: p.file.type || "image/jpeg",
+          bytes,
+          originalMimeType: p.originalFile ? p.originalFile.type || "image/jpeg" : undefined,
+          originalBytes,
+          cropRotation: p.cropRotation,
+          cropRect: p.cropRect,
+          dhash: p.dhash,
+        };
+      })
+    )
+      .then((serialized) => {
+        if (!cancelled) return saveDraftPages(draftKey, serialized);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [scannedPages, draftKey]);
 
   // Localized post-close notice countdown ticker (only ticks when window is closed)
@@ -447,8 +487,15 @@ export function ActiveExamSubmissionCard({
     }
   };
 
-  const handleRemovePage = (index: number) => {
+  const handleRemovePage = async (index: number) => {
     if (uploading || processingCamera) return;
+    const ok = await confirm({
+      title: `Remove Page ${index + 1}?`,
+      message: "This captured page will be removed from your draft answer sheet.",
+      confirmText: "Remove Page",
+      variant: "danger",
+    });
+    if (!ok) return;
     setScannedPages((prev) => {
       const target = prev[index];
       if (target?.previewUrl) {
@@ -471,12 +518,25 @@ export function ActiveExamSubmissionCard({
     });
   };
 
-  const handleClearAllPages = () => {
-    if (uploading || processingCamera) return;
+  const clearAllPagesSilent = () => {
     cleanupPreviews(scannedPages);
     setScannedPages([]);
     setUploadError(null);
     clearDraftPages(draftKey).catch(() => {});
+  };
+
+  const handleClearAllPages = async () => {
+    if (uploading || processingCamera || scannedPages.length === 0) return;
+    const ok = await confirm({
+      title: "Reset All Captured Pages?",
+      message: `This will permanently clear all ${scannedPages.length} captured ${
+        scannedPages.length === 1 ? "page" : "pages"
+      } from your draft. You will need to re-capture them.`,
+      confirmText: "Reset All",
+      variant: "danger",
+    });
+    if (!ok) return;
+    clearAllPagesSilent();
   };
 
   const formatCountdown = (totalSec: number) => {
@@ -550,6 +610,7 @@ export function ActiveExamSubmissionCard({
       });
 
       let result: any = null;
+      let r2PutCompleted = false;
       try {
         const ticket = await retryWithBackoff(
           () =>
@@ -592,7 +653,7 @@ export function ActiveExamSubmissionCard({
             "POST",
             cloudFormData,
             {},
-            30000,
+            60000,
             reportByteProgress
           );
         } else {
@@ -601,10 +662,11 @@ export function ActiveExamSubmissionCard({
             ticket.method || "PUT",
             finalPdfFile,
             ticket.headers || { "Content-Type": "application/pdf" },
-            30000,
+            60000,
             reportByteProgress
           );
         }
+        r2PutCompleted = true;
 
         setAssemblyProgress({
           currentPage: scannedPages.length,
@@ -631,7 +693,7 @@ export function ActiveExamSubmissionCard({
               capture_source: "NATIVE_CAMERA",
               page_hashes: pageHashes,
             }),
-          3
+          5
         );
       } catch (directErr: any) {
         const isClientRejection =
@@ -641,7 +703,12 @@ export function ActiveExamSubmissionCard({
             directErr.status < 500 &&
             directErr.status !== 408 &&
             directErr.status !== 429);
-        if (isClientRejection) {
+        if (isClientRejection || r2PutCompleted) {
+          if (r2PutCompleted && !isClientRejection) {
+            throw new Error(
+              "Your PDF reached cloud storage, but network dropped while confirming. Please tap Submit again to finish."
+            );
+          }
           throw directErr;
         }
         console.warn("Direct cloud upload failed or timed out, falling back to server multipart:", directErr);
@@ -683,7 +750,7 @@ export function ActiveExamSubmissionCard({
         ? "Answer sheet replaced successfully!"
         : "Answer sheet uploaded successfully!";
       toast.success(successMsg, { title: "Submission Received" });
-      handleClearAllPages();
+      clearAllPagesSilent();
       setIsReplacingUpload(false);
 
       await onUploadSuccess();
@@ -773,10 +840,6 @@ export function ActiveExamSubmissionCard({
                 <div>
                   <div className="flex items-center gap-2">
                     <h4 className="text-sm font-semibold text-ink">Answer Sheet Submitted</h4>
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-canvas-soft text-ink-secondary border border-hairline">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                      Recorded
-                    </span>
                   </div>
                   <p className="text-xs text-ink-muted mt-0.5">
                     Submitted{" "}
@@ -793,20 +856,24 @@ export function ActiveExamSubmissionCard({
                 </div>
               </div>
 
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-canvas-soft text-ink-secondary border border-hairline self-start sm:self-auto">
-                <span
-                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                    activeExamSubmission.status === "EVALUATED" ||
-                    activeExamSubmission.publication_status === "PUBLISHED"
-                      ? "bg-emerald-500"
-                      : "bg-amber-500"
-                  }`}
-                />
-                {activeExamSubmission.status === "EVALUATED" ||
-                activeExamSubmission.publication_status === "PUBLISHED"
-                  ? "Evaluation Complete"
-                  : "Grading in Progress"}
-              </span>
+              {(!windowStatus?.is_active ||
+                activeExamSubmission.status === "EVALUATED" ||
+                activeExamSubmission.publication_status === "PUBLISHED") && (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-canvas-soft text-ink-secondary border border-hairline self-start sm:self-auto">
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                      activeExamSubmission.status === "EVALUATED" ||
+                      activeExamSubmission.publication_status === "PUBLISHED"
+                        ? "bg-emerald-500"
+                        : "bg-amber-500"
+                    }`}
+                  />
+                  {activeExamSubmission.status === "EVALUATED" ||
+                  activeExamSubmission.publication_status === "PUBLISHED"
+                    ? "Evaluation Complete"
+                    : "Grading in Progress"}
+                </span>
+              )}
             </div>
 
             <div className="p-3 rounded-md bg-canvas-soft border border-hairline flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
@@ -843,7 +910,7 @@ export function ActiveExamSubmissionCard({
                   type="button"
                   onClick={() => {
                     setIsReplacingUpload(true);
-                    handleClearAllPages();
+                    clearAllPagesSilent();
                   }}
                   className="notion-btn-utility justify-center px-3.5 py-2 text-xs"
                 >
@@ -865,7 +932,7 @@ export function ActiveExamSubmissionCard({
                   type="button"
                   onClick={() => {
                     setIsReplacingUpload(false);
-                    handleClearAllPages();
+                    clearAllPagesSilent();
                   }}
                   className="w-full sm:w-auto text-center px-3 py-2 sm:py-1.5 rounded-md border border-[#dec8aa] dark:border-[#5a3d20] bg-[#f3e7d7] dark:bg-[#332211] text-xs font-semibold text-[#7a4e18] dark:text-[#e5ad68] hover:opacity-90 shrink-0 cursor-pointer transition-opacity"
                 >
@@ -991,7 +1058,16 @@ export function ActiveExamSubmissionCard({
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-1 shrink-0">
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              disabled={uploading}
+                              onClick={() => setEditingPageId(page.id)}
+                              title="Crop & Rotate page"
+                              className="p-1.5 rounded text-ink-muted hover:text-primary hover:bg-surface disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+                            >
+                              <Crop className="h-3.5 w-3.5" />
+                            </button>
                             {/* Arrow controls: hidden on mobile, visible on desktop */}
                             <button
                               type="button"
@@ -1011,12 +1087,13 @@ export function ActiveExamSubmissionCard({
                             >
                               <ArrowDown className="h-3.5 w-3.5" />
                             </button>
+                            <span className="h-4 w-px bg-hairline mx-0.5" aria-hidden="true" />
                             <button
                               type="button"
                               disabled={uploading}
                               onClick={() => handleRemovePage(idx)}
                               title="Delete page"
-                              className={`p-1 rounded transition-colors ${
+                              className={`p-1.5 rounded transition-colors ${
                                 uploading
                                   ? "text-ink-muted/30 opacity-30 cursor-not-allowed pointer-events-none"
                                   : "text-red-500 hover:text-red-700 hover:bg-red-50 cursor-pointer"
@@ -1102,6 +1179,48 @@ export function ActiveExamSubmissionCard({
           </div>
         )}
       </div>
+
+      <ImageCropRotateModal
+        isOpen={Boolean(editingPageId)}
+        file={
+          (() => {
+            const pg = scannedPages.find((p) => p.id === editingPageId);
+            return pg ? pg.originalFile || pg.file : null;
+          })()
+        }
+        initialRotation={scannedPages.find((p) => p.id === editingPageId)?.cropRotation}
+        initialCrop={scannedPages.find((p) => p.id === editingPageId)?.cropRect}
+        title="Crop & Rotate Page"
+        onClose={() => setEditingPageId(null)}
+        onSave={async (editedFile, state) => {
+          const targetId = editingPageId;
+          setEditingPageId(null);
+          if (!targetId) return;
+          try {
+            const res = await downscaleImageFile(editedFile, { maxDimension: 1920, quality: 0.78 });
+            const nextPreview = URL.createObjectURL(res.file);
+            setScannedPages((prev) =>
+              prev.map((p) => {
+                if (p.id !== targetId) return p;
+                if (p.previewUrl) URL.revokeObjectURL(p.previewUrl);
+                return {
+                  ...p,
+                  originalFile: p.originalFile || p.file,
+                  file: res.file,
+                  name: res.file.name,
+                  size: res.file.size,
+                  previewUrl: nextPreview,
+                  dhash: res.dhash || p.dhash,
+                  cropRotation: state.rotation,
+                  cropRect: state.crop,
+                };
+              })
+            );
+          } catch {
+            toast.error("Failed to apply crop/rotation to page.");
+          }
+        }}
+      />
     </FeatureCard>
   );
 }

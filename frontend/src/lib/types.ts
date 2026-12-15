@@ -64,6 +64,8 @@ export interface Exam {
   branch_code?: string;
   branch_city?: string;
   current_rubric_version_id?: string;
+  current_rubric_version_num?: number;
+  stale_rubric_count?: number;
   created_at: string;
   updated_at: string;
   has_approved_rubric?: boolean;
