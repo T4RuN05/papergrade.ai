@@ -161,10 +161,49 @@ export function AdminSeedPaperModal({
         sortableInstanceRef.current = null;
       }
       sortableInstanceRef.current = new Sortable(sortableRef.current, {
-        animation: 180,
-        handle: ".seed-drag-handle",
+        animation: 200,
+        easing: "cubic-bezier(0.2, 0, 0, 1)",
+        delay: 150,
+        delayOnTouchOnly: true,
+        touchStartThreshold: 5,
+        filter: "button, a, input",
+        preventOnFilter: false,
+        draggable: ".sortable-page-card",
+        ghostClass: "sortable-page-ghost",
+        chosenClass: "sortable-page-chosen",
+        dragClass: "sortable-page-drag",
+        forceFallback: true,
+        fallbackClass: "sortable-page-fallback",
+        fallbackOnBody: true,
+        swapThreshold: 1,
+        invertSwap: false,
+        onChoose: () => {
+          if (typeof window !== "undefined" && "vibrate" in navigator) {
+            try {
+              navigator.vibrate?.(35);
+            } catch {
+              // Ignore vibrate failures
+            }
+          }
+        },
         onEnd: (evt: any) => {
-          if (evt.oldIndex == null || evt.newIndex == null || evt.oldIndex === evt.newIndex) return;
+          if (
+            evt.oldIndex === undefined ||
+            evt.newIndex === undefined ||
+            evt.oldIndex === evt.newIndex
+          ) {
+            return;
+          }
+
+          const parent = evt.from;
+          const item = evt.item;
+          item.remove();
+          if (evt.oldIndex < parent.children.length) {
+            parent.insertBefore(item, parent.children[evt.oldIndex]);
+          } else {
+            parent.appendChild(item);
+          }
+
           setItems((prev) => {
             const next = [...prev];
             const [moved] = next.splice(evt.oldIndex, 1);
@@ -489,19 +528,25 @@ export function AdminSeedPaperModal({
                 className="max-h-56 overflow-y-auto rounded-md border border-hairline divide-y divide-hairline bg-surface"
               >
                 {items.map((item, idx) => (
-                  <div key={item.id} className="flex items-center justify-between gap-2 p-2 text-xs">
+                  <div
+                    key={item.id}
+                    data-id={item.id}
+                    className={`sortable-page-card flex items-center justify-between gap-2 p-2 text-xs select-none cursor-grab active:cursor-grabbing transition-colors duration-150 ${
+                      isSubmitting ? "opacity-60 pointer-events-none" : "hover:bg-canvas-soft/60"
+                    }`}
+                  >
                     <div className="flex items-center gap-2 min-w-0">
-                      <span className="seed-drag-handle cursor-grab text-ink-muted hover:text-ink p-0.5">
+                      <span className="flex sm:hidden items-center justify-center text-ink-muted/50 touch-none py-1 -ml-0.5 shrink-0">
                         <GripVertical className="h-4 w-4" />
                       </span>
                       {item.kind === "image" && item.previewUrl ? (
                         <img
                           src={item.previewUrl}
                           alt={item.file.name}
-                          className="h-9 w-9 rounded object-cover border border-hairline shrink-0"
+                          className="h-9 w-9 rounded object-cover border border-hairline shrink-0 pointer-events-none"
                         />
                       ) : (
-                        <div className="h-9 w-9 rounded bg-canvas-soft border border-hairline flex items-center justify-center shrink-0">
+                        <div className="h-9 w-9 rounded bg-canvas-soft border border-hairline flex items-center justify-center shrink-0 pointer-events-none">
                           {item.kind === "pdf" ? (
                             <FileText className="h-4 w-4 text-primary" />
                           ) : (
@@ -509,7 +554,7 @@ export function AdminSeedPaperModal({
                           )}
                         </div>
                       )}
-                      <div className="min-w-0">
+                      <div className="min-w-0 pointer-events-none">
                         <p className="font-medium text-ink truncate">
                           #{idx + 1} · {item.file.name}
                         </p>
@@ -537,7 +582,7 @@ export function AdminSeedPaperModal({
                         type="button"
                         onClick={() => moveItem(idx, -1)}
                         disabled={isSubmitting || idx === 0}
-                        className="notion-btn-utility min-h-0 h-7 px-1.5 disabled:opacity-40"
+                        className="hidden sm:inline-flex notion-btn-utility min-h-0 h-7 px-1.5 disabled:opacity-40"
                         title="Move up"
                       >
                         <ArrowUp className="h-3 w-3" />
@@ -546,7 +591,7 @@ export function AdminSeedPaperModal({
                         type="button"
                         onClick={() => moveItem(idx, 1)}
                         disabled={isSubmitting || idx === items.length - 1}
-                        className="notion-btn-utility min-h-0 h-7 px-1.5 disabled:opacity-40"
+                        className="hidden sm:inline-flex notion-btn-utility min-h-0 h-7 px-1.5 disabled:opacity-40"
                         title="Move down"
                       >
                         <ArrowDown className="h-3 w-3" />
