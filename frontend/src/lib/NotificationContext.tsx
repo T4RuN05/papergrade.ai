@@ -74,6 +74,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
 
   const isInitialMount = useRef(true);
   const knownIdsRef = useRef<Set<string>>(new Set());
+  const recentWebPushRef = useRef<Map<string, number>>(new Map());
   const isRealtimeActiveRef = useRef(false);
 
   useEffect(() => {
@@ -84,6 +85,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
   useEffect(() => {
     if (!activeUserId) {
       knownIdsRef.current = new Set();
+      recentWebPushRef.current.clear();
       isInitialMount.current = true;
       setNotifications([]);
       setIsOpen(false);
@@ -94,6 +96,30 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
       knownIdsRef.current = new Set();
     }
   }, [activeUserId, queryClient]);
+
+  // Listen for Service Worker WebPush events so OS-delivered notifications are never re-toasted in-app
+  useEffect(() => {
+    if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
+    const handleSwMessage = (event: MessageEvent) => {
+      const payload = event.data;
+      if (!payload || (payload.type !== "WEBPUSH_RECEIVED" && payload.type !== "WEBPUSH_CLICKED")) {
+        return;
+      }
+      if (payload.id) {
+        knownIdsRef.current.add(String(payload.id));
+      }
+      if (payload.shownInOs !== false) {
+        const sig = `${(payload.title || "").trim()}::${(payload.body || "").trim()}`;
+        if (sig !== "::") {
+          recentWebPushRef.current.set(sig, Date.now());
+        }
+      }
+    };
+    navigator.serviceWorker.addEventListener("message", handleSwMessage);
+    return () => {
+      navigator.serviceWorker.removeEventListener("message", handleSwMessage);
+    };
+  }, []);
 
   // Synchronize device Web Push subscription token with backend (enables closed-app delivery)
   const syncWebPushSubscription = useCallback(async () => {
@@ -307,16 +333,22 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
       const data = await api.listNotifications();
       if (Array.isArray(data)) {
         if (!isInitialMount.current) {
+          const nowMs = Date.now();
+          const isTabFocused = typeof document !== "undefined" && !document.hidden;
           const newUnread = data.filter(
             (n) => !knownIdsRef.current.has(n.id) && (!n.is_read || n.is_read === 0)
           );
-          newUnread.forEach((n) => {
-            toast.info(n.message, { title: n.title });
-            sendSystemNotification(n.title, {
-              body: n.message,
-              data: { url: n.link_url || "/student/portal" },
+          if (isTabFocused) {
+            newUnread.forEach((n) => {
+              const sig = `${(n.title || "").trim()}::${(n.message || "").trim()}`;
+              const pushAt = recentWebPushRef.current.get(sig);
+              if (pushAt && nowMs - pushAt < 90000) {
+                recentWebPushRef.current.delete(sig);
+                return;
+              }
+              toast.info(n.message, { title: n.title });
             });
-          });
+          }
         } else {
           isInitialMount.current = false;
         }
@@ -379,12 +411,14 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
             return next;
           });
 
-          toast.info(newNotif.message, { title: newNotif.title });
-
-          sendSystemNotification(newNotif.title, {
-            body: newNotif.message,
-            data: { url: newNotif.link_url || "/student/portal" },
-          });
+          const sig = `${(newNotif.title || "").trim()}::${(newNotif.message || "").trim()}`;
+          const pushAt = recentWebPushRef.current.get(sig);
+          const alreadyShownInOs = Boolean(pushAt && Date.now() - pushAt < 90000);
+          if (alreadyShownInOs) {
+            recentWebPushRef.current.delete(sig);
+          } else if (typeof document !== "undefined" && !document.hidden) {
+            toast.info(newNotif.message, { title: newNotif.title });
+          }
         }
       )
       .subscribe((status) => {

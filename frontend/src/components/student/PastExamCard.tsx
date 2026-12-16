@@ -534,6 +534,7 @@ export const PastExamCard = React.memo(function PastExamCard({
                     closesAt={revalClosesAt}
                     secondsRemaining={revalSecondsRemaining}
                     isOpen={revalWindowOpen}
+                    variant="button"
                     className="w-full sm:w-auto justify-center"
                   />
                 )}

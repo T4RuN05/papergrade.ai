@@ -70,6 +70,8 @@ self.addEventListener("fetch", (event) => {
 // Push notification incoming event from Google/Apple WebPush cloud
 self.addEventListener("push", (event) => {
   let data = {
+    id: null,
+    tag: null,
     title: "PaperGrade AI",
     body: "You have a new academic update.",
     url: "/overview"
@@ -84,15 +86,22 @@ self.addEventListener("push", (event) => {
   }
 
   const origin = self.location.origin;
+  const dedupeTag = String(
+    data.tag || data.id || `papergrade-push-${data.title || ""}-${data.url || "/overview"}`
+  ).slice(0, 120);
+
   const options = {
     body: data.body,
     icon: new URL("/icon-192.png", origin).href,
     badge: new URL("/badge.png", origin).href,
     ...(data.image ? { image: new URL(data.image, origin).href } : {}),
     vibrate: [200, 100, 200],
-    tag: `papergrade-push-${Date.now()}`,
-    renotify: true,
+    tag: dedupeTag,
+    renotify: false,
     data: {
+      id: data.id || null,
+      title: data.title,
+      body: data.body,
       url: data.url || "/overview",
     },
     actions: [
@@ -100,7 +109,31 @@ self.addEventListener("push", (event) => {
     ]
   };
 
-  event.waitUntil(self.registration.showNotification(data.title, options));
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clientList) => {
+      const hasFocusedClient = clientList.some((c) => c.focused === true);
+      // Tell open tabs (foreground or backgrounded) so NotificationContext deduplicates toasts
+      for (const client of clientList) {
+        try {
+          client.postMessage({
+            type: "WEBPUSH_RECEIVED",
+            id: data.id || null,
+            title: data.title,
+            body: data.body,
+            url: data.url || "/overview",
+            shownInOs: !hasFocusedClient,
+          });
+        } catch {
+          // Ignore postMessage failures
+        }
+      }
+      // Only show an OS notification when no app window is currently focused
+      if (hasFocusedClient) {
+        return undefined;
+      }
+      return self.registration.showNotification(data.title, options);
+    })
+  );
 });
 
 // Client message event for foreground notification dispatch
@@ -114,11 +147,25 @@ self.addEventListener("message", (event) => {
 // User clicked on system notification
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const rawUrl = (event.notification.data && event.notification.data.url) || "/overview";
+  const nData = event.notification.data || {};
+  const rawUrl = nData.url || "/overview";
   const targetUrl = rawUrl.startsWith("http") ? rawUrl : new URL(rawUrl, self.location.origin).href;
 
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clientList) => {
+      for (const client of clientList) {
+        try {
+          client.postMessage({
+            type: "WEBPUSH_CLICKED",
+            id: nData.id || null,
+            title: nData.title || event.notification.title,
+            body: nData.body || event.notification.body,
+            url: rawUrl,
+          });
+        } catch {
+          // Ignore postMessage failures
+        }
+      }
       // Focus existing open window if possible
       for (const client of clientList) {
         if ("focus" in client) {

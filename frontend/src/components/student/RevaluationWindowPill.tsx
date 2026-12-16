@@ -7,6 +7,7 @@ interface RevaluationWindowPillProps {
   closesAt?: string | null;
   secondsRemaining?: number | null;
   isOpen?: boolean | null;
+  variant?: "pill" | "button";
   className?: string;
 }
 
@@ -40,6 +41,7 @@ export function RevaluationWindowPill({
   closesAt,
   secondsRemaining,
   isOpen,
+  variant = "pill",
   className = "",
 }: RevaluationWindowPillProps) {
   const [left, setLeft] = useState<number | null>(() => secondsLeft(closesAt, secondsRemaining));
@@ -56,6 +58,17 @@ export function RevaluationWindowPill({
   const closed = isOpen === false || (left !== null && left <= 0);
 
   if (closed) {
+    if (variant === "button") {
+      return (
+        <span
+          className={`notion-btn-utility pointer-events-none select-none text-ink-muted whitespace-nowrap ${className}`}
+          title="The revaluation window for this exam has closed."
+        >
+          <Lock className="h-3.5 w-3.5 shrink-0" />
+          <span>Revaluation closed</span>
+        </span>
+      );
+    }
     return (
       <span
         className={`inline-flex items-center gap-1.5 rounded-full border border-hairline bg-canvas-soft px-3 py-1 text-[11.5px] font-medium text-ink-muted whitespace-nowrap ${className}`}
@@ -68,6 +81,26 @@ export function RevaluationWindowPill({
   }
 
   const urgent = left !== null && left <= 86400;
+
+  if (variant === "button") {
+    return (
+      <span
+        className={`notion-btn-utility pointer-events-none select-none whitespace-nowrap ${
+          urgent
+            ? "!border-amber-300/70 !bg-amber-50 !text-amber-800 dark:!border-amber-900/50 dark:!bg-amber-950/40 dark:!text-amber-200"
+            : "text-ink-secondary"
+        } ${className}`}
+        title={
+          closesAt && !Number.isNaN(Date.parse(closesAt))
+            ? `Revaluation window closes ${new Date(closesAt).toLocaleString()}`
+            : "Revaluation window is open"
+        }
+      >
+        <Clock className="h-3.5 w-3.5 shrink-0" />
+        <span>{left !== null ? `Revaluation closes in ${formatRevaluationRemaining(left)}` : "Revaluation window open"}</span>
+      </span>
+    );
+  }
 
   return (
     <span
