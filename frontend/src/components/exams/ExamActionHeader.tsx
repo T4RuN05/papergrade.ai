@@ -188,7 +188,7 @@ export function ExamActionHeader({
               <div
                 role="radiogroup"
                 aria-label="Evaluation mode"
-                className="inline-flex rounded-md border border-hairline bg-canvas-soft p-0.5"
+                className="inline-flex flex-wrap max-w-full rounded-md border border-hairline bg-canvas-soft p-0.5"
               >
                 <button
                   type="button"
@@ -196,7 +196,7 @@ export function ExamActionHeader({
                   aria-checked={evaluationMode === "REALTIME"}
                   disabled={isEvaluationModeLocked || isUpdatingEvaluationMode}
                   onClick={() => onChangeEvaluationMode("REALTIME")}
-                  className={`rounded px-2.5 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                  className={`rounded px-2.5 py-1 text-left text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
                     evaluationMode === "REALTIME"
                       ? "bg-surface text-ink shadow-sm"
                       : "text-ink-muted hover:text-ink"
@@ -219,7 +219,7 @@ export function ExamActionHeader({
                       : undefined
                   }
                   onClick={() => onChangeEvaluationMode("VERTEX_BATCH")}
-                  className={`rounded px-2.5 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                  className={`rounded px-2.5 py-1 text-left text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
                     isBatchMode
                       ? "bg-surface text-ink shadow-sm"
                       : "text-ink-muted hover:text-ink"
@@ -238,7 +238,7 @@ export function ExamActionHeader({
                 <div
                   role="radiogroup"
                   aria-label="Realtime engine"
-                  className="inline-flex rounded-md border border-hairline bg-canvas-soft p-0.5"
+                  className="inline-flex flex-wrap max-w-full rounded-md border border-hairline bg-canvas-soft p-0.5"
                 >
                   <button
                     type="button"
@@ -246,7 +246,7 @@ export function ExamActionHeader({
                     aria-checked={realtimeEngine === "GEMINI_POOL"}
                     disabled={isEvaluationModeLocked || isUpdatingRealtimeEngine}
                     onClick={() => onChangeRealtimeEngine("GEMINI_POOL")}
-                    className={`rounded px-2.5 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                    className={`rounded px-2.5 py-1 text-left text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
                       realtimeEngine === "GEMINI_POOL"
                         ? "bg-surface text-ink shadow-sm"
                         : "text-ink-muted hover:text-ink"
@@ -269,7 +269,7 @@ export function ExamActionHeader({
                         : undefined
                     }
                     onClick={() => onChangeRealtimeEngine("AI_GATEWAY_QWEN")}
-                    className={`rounded px-2.5 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                    className={`rounded px-2.5 py-1 text-left text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
                       realtimeEngine === "AI_GATEWAY_QWEN"
                         ? "bg-surface text-ink shadow-sm"
                         : "text-ink-muted hover:text-ink"

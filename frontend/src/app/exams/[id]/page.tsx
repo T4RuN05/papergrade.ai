@@ -682,7 +682,7 @@ export default function ExamDetailPage() {
     : 0;
 
   return (
-    <div className="space-y-6 max-w-6xl mx-auto pb-16 cascade-group">
+    <div className="space-y-6 max-w-6xl mx-auto pb-16 cascade-group min-w-0 overflow-x-clip">
       {/* Fixed Backing Navigation */}
       <PageBackBar backHref="/exams" backLabel="Back to Examinations" />
 
@@ -810,23 +810,23 @@ export default function ExamDetailPage() {
       {/* AI Evaluation In-Progress Banner */}
       {isEvalActive && (
         <div className="notion-card rounded-lg border-primary/30 p-4 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             <div className="h-8 w-8 rounded-md bg-canvas-soft border border-hairline flex items-center justify-center shrink-0">
               <RefreshCw className="h-4 w-4 text-primary animate-spin" />
             </div>
-            <div>
+            <div className="min-w-0">
               <p className="font-semibold text-ink">AI Grading in Progress</p>
-              <p className="text-xs text-ink-muted mt-0.5">
+              <p className="text-xs text-ink-muted mt-0.5 break-words">
                 {exam?.evaluation_mode === "VERTEX_BATCH"
                   ? "Vertex AI Batch is grading these scripts in the cloud. Results update automatically as each paper finishes."
                   : "Processing queued student answer scripts via Gemini Vision AI. Results update automatically."}
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2 shrink-0 self-start sm:self-auto">
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0">
             {activeBatchStatus && (
               <span
-                className="text-[11px] text-ink-muted whitespace-nowrap"
+                className="text-[11px] text-ink-muted break-words"
                 title="Vertex Batch provider state"
               >
                 Batch: {activeBatchStatus.replace(/_/g, " ")}
