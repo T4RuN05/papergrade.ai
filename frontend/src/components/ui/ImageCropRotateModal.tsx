@@ -16,7 +16,7 @@ export interface CropRotateState {
   crop: CropRect;
 }
 
-type DragMode = "move" | "nw" | "ne" | "sw" | "se" | null;
+type DragMode = "move" | "nw" | "ne" | "sw" | "se" | "n" | "s" | "w" | "e" | null;
 
 interface ImageCropRotateModalProps {
   isOpen: boolean;
@@ -49,12 +49,74 @@ export function ImageCropRotateModal({
 
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const overlayRef = useRef<HTMLDivElement | null>(null);
+  const cropBoxRef = useRef<HTMLDivElement | null>(null);
+  const scrimTopRef = useRef<HTMLDivElement | null>(null);
+  const scrimBottomRef = useRef<HTMLDivElement | null>(null);
+  const scrimLeftRef = useRef<HTMLDivElement | null>(null);
+  const scrimRightRef = useRef<HTMLDivElement | null>(null);
+  const gridLinesRef = useRef<HTMLDivElement | null>(null);
+  const cropRef = useRef<CropRect>({ x: 0, y: 0, w: 1, h: 1 });
+  const rafIdRef = useRef<number | null>(null);
   const dragRef = useRef<{
     mode: DragMode;
     startX: number;
     startY: number;
+    rectWidth: number;
+    rectHeight: number;
     startCrop: CropRect;
   } | null>(null);
+
+  const applyCropToDom = useCallback((c: CropRect) => {
+    const leftPct = `${c.x * 100}%`;
+    const topPct = `${c.y * 100}%`;
+    const widthPct = `${c.w * 100}%`;
+    const heightPct = `${c.h * 100}%`;
+    const bottomPct = `${(c.y + c.h) * 100}%`;
+    const rightPct = `${(c.x + c.w) * 100}%`;
+
+    if (cropBoxRef.current) {
+      const s = cropBoxRef.current.style;
+      s.left = leftPct;
+      s.top = topPct;
+      s.width = widthPct;
+      s.height = heightPct;
+    }
+    if (scrimTopRef.current) {
+      scrimTopRef.current.style.height = topPct;
+    }
+    if (scrimBottomRef.current) {
+      scrimBottomRef.current.style.top = bottomPct;
+    }
+    if (scrimLeftRef.current) {
+      const s = scrimLeftRef.current.style;
+      s.top = topPct;
+      s.height = heightPct;
+      s.width = leftPct;
+    }
+    if (scrimRightRef.current) {
+      const s = scrimRightRef.current.style;
+      s.top = topPct;
+      s.height = heightPct;
+      s.left = rightPct;
+    }
+  }, []);
+
+  const commitCrop = useCallback(
+    (next: CropRect) => {
+      cropRef.current = next;
+      setCrop(next);
+      applyCropToDom(next);
+    },
+    [applyCropToDom]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!isOpen || !file) {
@@ -64,7 +126,10 @@ export function ImageCropRotateModal({
     }
     setLoadError(null);
     setRotation(initialRotation || 0);
-    setCrop(initialCrop ? { ...initialCrop } : { x: 0, y: 0, w: 1, h: 1 });
+    const nextCrop = initialCrop ? { ...initialCrop } : { x: 0, y: 0, w: 1, h: 1 };
+    cropRef.current = nextCrop;
+    setCrop(nextCrop);
+    requestAnimationFrame(() => applyCropToDom(cropRef.current));
 
     let cancelled = false;
     const url = URL.createObjectURL(file);
@@ -132,17 +197,20 @@ export function ImageCropRotateModal({
 
   useEffect(() => {
     if (isOpen && imgEl) {
-      // Schedule after ModalCard mounts its canvas element
-      const raf = requestAnimationFrame(() => drawPreview());
+      // Schedule after ModalCard mounts its canvas and overlay elements
+      const raf = requestAnimationFrame(() => {
+        drawPreview();
+        applyCropToDom(cropRef.current);
+      });
       return () => cancelAnimationFrame(raf);
     }
-  }, [drawPreview, isOpen, imgEl]);
+  }, [drawPreview, applyCropToDom, isOpen, imgEl]);
 
   const handleRotate = (delta: number) => {
     setIsAnimatingSpin(false);
     setSpinOffset(-delta);
     setRotation((prev) => (prev + delta + 360) % 360);
-    setCrop({ x: 0, y: 0, w: 1, h: 1 });
+    commitCrop({ x: 0, y: 0, w: 1, h: 1 });
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
         setIsAnimatingSpin(true);
@@ -154,57 +222,90 @@ export function ImageCropRotateModal({
   const startDrag = (mode: DragMode, e: React.PointerEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    const box = overlayRef.current;
+    if (!box) return;
+    const rect = box.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+
     (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+    if (gridLinesRef.current) {
+      gridLinesRef.current.style.opacity = "1";
+    }
     dragRef.current = {
       mode,
       startX: e.clientX,
       startY: e.clientY,
-      startCrop: { ...crop },
+      rectWidth: rect.width,
+      rectHeight: rect.height,
+      startCrop: { ...cropRef.current },
     };
   };
 
   const handlePointerMove = (e: React.PointerEvent) => {
     const drag = dragRef.current;
-    const box = overlayRef.current;
-    if (!drag || !box) return;
-    const rect = box.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
+    if (!drag) return;
 
-    const dx = (e.clientX - drag.startX) / rect.width;
-    const dy = (e.clientY - drag.startY) / rect.height;
+    const dx = (e.clientX - drag.startX) / drag.rectWidth;
+    const dy = (e.clientY - drag.startY) / drag.rectHeight;
     const s = drag.startCrop;
+    let next: CropRect;
 
     if (drag.mode === "move") {
       const nx = Math.max(0, Math.min(1 - s.w, s.x + dx));
       const ny = Math.max(0, Math.min(1 - s.h, s.y + dy));
-      setCrop({ x: nx, y: ny, w: s.w, h: s.h });
-      return;
+      next = { x: nx, y: ny, w: s.w, h: s.h };
+    } else {
+      let x1 = s.x;
+      let y1 = s.y;
+      let x2 = s.x + s.w;
+      let y2 = s.y + s.h;
+
+      if (drag.mode === "nw") {
+        x1 = Math.max(0, Math.min(x2 - MIN_CROP, s.x + dx));
+        y1 = Math.max(0, Math.min(y2 - MIN_CROP, s.y + dy));
+      } else if (drag.mode === "ne") {
+        x2 = Math.min(1, Math.max(x1 + MIN_CROP, s.x + s.w + dx));
+        y1 = Math.max(0, Math.min(y2 - MIN_CROP, s.y + dy));
+      } else if (drag.mode === "sw") {
+        x1 = Math.max(0, Math.min(x2 - MIN_CROP, s.x + dx));
+        y2 = Math.min(1, Math.max(y1 + MIN_CROP, s.y + s.h + dy));
+      } else if (drag.mode === "se") {
+        x2 = Math.min(1, Math.max(x1 + MIN_CROP, s.x + s.w + dx));
+        y2 = Math.min(1, Math.max(y1 + MIN_CROP, s.y + s.h + dy));
+      } else if (drag.mode === "n") {
+        y1 = Math.max(0, Math.min(y2 - MIN_CROP, s.y + dy));
+      } else if (drag.mode === "s") {
+        y2 = Math.min(1, Math.max(y1 + MIN_CROP, s.y + s.h + dy));
+      } else if (drag.mode === "w") {
+        x1 = Math.max(0, Math.min(x2 - MIN_CROP, s.x + dx));
+      } else if (drag.mode === "e") {
+        x2 = Math.min(1, Math.max(x1 + MIN_CROP, s.x + s.w + dx));
+      }
+
+      next = { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
     }
 
-    let x1 = s.x;
-    let y1 = s.y;
-    let x2 = s.x + s.w;
-    let y2 = s.y + s.h;
-
-    if (drag.mode === "nw") {
-      x1 = Math.max(0, Math.min(x2 - MIN_CROP, s.x + dx));
-      y1 = Math.max(0, Math.min(y2 - MIN_CROP, s.y + dy));
-    } else if (drag.mode === "ne") {
-      x2 = Math.min(1, Math.max(x1 + MIN_CROP, s.x + s.w + dx));
-      y1 = Math.max(0, Math.min(y2 - MIN_CROP, s.y + dy));
-    } else if (drag.mode === "sw") {
-      x1 = Math.max(0, Math.min(x2 - MIN_CROP, s.x + dx));
-      y2 = Math.min(1, Math.max(y1 + MIN_CROP, s.y + s.h + dy));
-    } else if (drag.mode === "se") {
-      x2 = Math.min(1, Math.max(x1 + MIN_CROP, s.x + s.w + dx));
-      y2 = Math.min(1, Math.max(y1 + MIN_CROP, s.y + s.h + dy));
+    cropRef.current = next;
+    if (rafIdRef.current === null) {
+      rafIdRef.current = requestAnimationFrame(() => {
+        rafIdRef.current = null;
+        applyCropToDom(cropRef.current);
+      });
     }
-
-    setCrop({ x: x1, y: y1, w: x2 - x1, h: y2 - y1 });
   };
 
   const endDrag = () => {
+    if (!dragRef.current) return;
     dragRef.current = null;
+    if (rafIdRef.current !== null) {
+      cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
+    }
+    applyCropToDom(cropRef.current);
+    if (gridLinesRef.current) {
+      gridLinesRef.current.style.opacity = "0.55";
+    }
+    setCrop({ ...cropRef.current });
   };
 
   const handleApply = async () => {
@@ -243,10 +344,11 @@ export function ImageCropRotateModal({
       );
       rctx.restore();
 
-      const sx = Math.max(0, Math.round(crop.x * fullW));
-      const sy = Math.max(0, Math.round(crop.y * fullH));
-      const sw = Math.max(1, Math.min(fullW - sx, Math.round(crop.w * fullW)));
-      const sh = Math.max(1, Math.min(fullH - sy, Math.round(crop.h * fullH)));
+      const activeCrop = cropRef.current;
+      const sx = Math.max(0, Math.round(activeCrop.x * fullW));
+      const sy = Math.max(0, Math.round(activeCrop.y * fullH));
+      const sw = Math.max(1, Math.min(fullW - sx, Math.round(activeCrop.w * fullW)));
+      const sh = Math.max(1, Math.min(fullH - sy, Math.round(activeCrop.h * fullH)));
 
       const outCanvas = document.createElement("canvas");
       outCanvas.width = sw;
@@ -270,7 +372,7 @@ export function ImageCropRotateModal({
 
       const baseName = file.name.replace(/\.[^/.]+$/, "");
       const editedFile = new File([blob], `${baseName}.jpg`, { type: "image/jpeg" });
-      onSave(editedFile, { rotation, crop });
+      onSave(editedFile, { rotation, crop: activeCrop });
     } finally {
       setIsSaving(false);
     }
@@ -309,7 +411,7 @@ export function ImageCropRotateModal({
             </button>
             <button
               type="button"
-              onClick={() => setCrop({ x: 0, y: 0, w: 1, h: 1 })}
+              onClick={() => commitCrop({ x: 0, y: 0, w: 1, h: 1 })}
               className="notion-btn-utility min-h-0 h-8 px-2.5 text-xs"
               title="Reset crop to full page"
             >
@@ -317,14 +419,14 @@ export function ImageCropRotateModal({
               <span>Full</span>
             </button>
           </div>
-          <span className="text-[11px] text-ink-muted">Drag corners to crop</span>
+          <span className="text-[11px] text-ink-muted">Drag corners or edges to crop</span>
         </div>
 
         <div
           onTouchStart={(e) => e.stopPropagation()}
           onTouchMove={(e) => e.stopPropagation()}
           onTouchEnd={(e) => e.stopPropagation()}
-          className="relative w-full flex items-center justify-center bg-black/85 rounded-lg overflow-hidden p-2 min-h-[260px] max-h-[60vh] touch-none overscroll-none"
+          className="relative w-full flex items-center justify-center bg-black/90 rounded-lg overflow-hidden p-4 min-h-[260px] max-h-[60vh] touch-none overscroll-none"
         >
           <div
             ref={overlayRef}
@@ -334,12 +436,12 @@ export function ImageCropRotateModal({
             onTouchStart={(e) => e.stopPropagation()}
             onTouchMove={(e) => e.stopPropagation()}
             onTouchEnd={(e) => e.stopPropagation()}
-            className="relative inline-block max-w-full max-h-[56vh] touch-none select-none"
+            className="relative inline-block max-w-full max-h-[54vh] touch-none select-none"
           >
             <canvas
               ref={previewCanvasRef}
               style={{ transform: `rotate(${spinOffset}deg)` }}
-              className={`block max-w-full max-h-[56vh] w-auto h-auto rounded-xs ${
+              className={`block max-w-full max-h-[54vh] w-auto h-auto rounded-xs ${
                 isAnimatingSpin ? "transition-transform duration-200 ease-out" : ""
               }`}
             />
@@ -348,36 +450,121 @@ export function ImageCropRotateModal({
                 {loadError}
               </div>
             )}
-            {/* Crop Selection Overlay */}
+            {/* Lightweight 4-panel dark scrim (replaces expensive 9999px box-shadow blur/repaints) */}
+            <div className="absolute inset-0 overflow-hidden pointer-events-none">
+              <div
+                ref={scrimTopRef}
+                style={{ height: `${crop.y * 100}%` }}
+                className="absolute top-0 left-0 right-0 bg-black/60 will-change-[height]"
+              />
+              <div
+                ref={scrimBottomRef}
+                style={{ top: `${(crop.y + crop.h) * 100}%` }}
+                className="absolute bottom-0 left-0 right-0 bg-black/60 will-change-[top]"
+              />
+              <div
+                ref={scrimLeftRef}
+                style={{
+                  top: `${crop.y * 100}%`,
+                  height: `${crop.h * 100}%`,
+                  width: `${crop.x * 100}%`,
+                }}
+                className="absolute left-0 bg-black/60 will-change-[top,height,width]"
+              />
+              <div
+                ref={scrimRightRef}
+                style={{
+                  top: `${crop.y * 100}%`,
+                  height: `${crop.h * 100}%`,
+                  left: `${(crop.x + crop.w) * 100}%`,
+                }}
+                className="absolute right-0 bg-black/60 will-change-[top,height,left]"
+              />
+            </div>
+
+            {/* WhatsApp-style Crop Selection Overlay */}
             <div
+              ref={cropBoxRef}
               onPointerDown={(e) => startDrag("move", e)}
               style={{
                 left: `${crop.x * 100}%`,
                 top: `${crop.y * 100}%`,
                 width: `${crop.w * 100}%`,
                 height: `${crop.h * 100}%`,
-                boxShadow: "0 0 0 9999px rgba(0, 0, 0, 0.55)",
               }}
-              className="absolute border-2 border-primary cursor-move touch-none"
+              className="absolute border-[1.5px] border-white/95 cursor-move touch-none will-change-[left,top,width,height]"
             >
-              {/* Corner handles */}
-              {(["nw", "ne", "sw", "se"] as const).map((corner) => {
-                const posClass =
-                  corner === "nw"
-                    ? "-top-2 -left-2 cursor-nwse-resize"
-                    : corner === "ne"
-                    ? "-top-2 -right-2 cursor-nesw-resize"
-                    : corner === "sw"
-                    ? "-bottom-2 -left-2 cursor-nesw-resize"
-                    : "-bottom-2 -right-2 cursor-nwse-resize";
-                return (
-                  <div
-                    key={corner}
-                    onPointerDown={(e) => startDrag(corner, e)}
-                    className={`absolute ${posClass} w-5 h-5 rounded-full bg-primary border-2 border-white shadow touch-none`}
-                  />
-                );
-              })}
+              {/* 3x3 Rule-of-Thirds Grid */}
+              <div
+                ref={gridLinesRef}
+                style={{ opacity: 0.55 }}
+                className="absolute inset-0 pointer-events-none transition-opacity duration-150"
+              >
+                <div className="absolute top-0 bottom-0 left-1/3 w-px bg-white/60" />
+                <div className="absolute top-0 bottom-0 left-2/3 w-px bg-white/60" />
+                <div className="absolute left-0 right-0 top-1/3 h-px bg-white/60" />
+                <div className="absolute left-0 right-0 top-2/3 h-px bg-white/60" />
+              </div>
+
+              {/* 4 Edge Midpoint Pill Handles */}
+              <div
+                onPointerDown={(e) => startDrag("n", e)}
+                className="absolute -top-3.5 left-1/2 -translate-x-1/2 w-12 h-7 flex items-center justify-center cursor-ns-resize touch-none"
+                aria-label="Resize top edge"
+              >
+                <span className="w-6 h-[3.5px] rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,0.65)] pointer-events-none" />
+              </div>
+              <div
+                onPointerDown={(e) => startDrag("s", e)}
+                className="absolute -bottom-3.5 left-1/2 -translate-x-1/2 w-12 h-7 flex items-center justify-center cursor-ns-resize touch-none"
+                aria-label="Resize bottom edge"
+              >
+                <span className="w-6 h-[3.5px] rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,0.65)] pointer-events-none" />
+              </div>
+              <div
+                onPointerDown={(e) => startDrag("w", e)}
+                className="absolute top-1/2 -left-3.5 -translate-y-1/2 w-7 h-12 flex items-center justify-center cursor-ew-resize touch-none"
+                aria-label="Resize left edge"
+              >
+                <span className="w-[3.5px] h-6 rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,0.65)] pointer-events-none" />
+              </div>
+              <div
+                onPointerDown={(e) => startDrag("e", e)}
+                className="absolute top-1/2 -right-3.5 -translate-y-1/2 w-7 h-12 flex items-center justify-center cursor-ew-resize touch-none"
+                aria-label="Resize right edge"
+              >
+                <span className="w-[3.5px] h-6 rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,0.65)] pointer-events-none" />
+              </div>
+
+              {/* 4 L-Shaped Corner Bracket Handles */}
+              <div
+                onPointerDown={(e) => startDrag("nw", e)}
+                className="absolute -top-4 -left-4 w-10 h-10 flex items-center justify-center cursor-nwse-resize touch-none"
+                aria-label="Resize top-left corner"
+              >
+                <span className="w-5 h-5 translate-x-[5px] translate-y-[5px] border-t-[3.5px] border-l-[3.5px] border-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)] pointer-events-none" />
+              </div>
+              <div
+                onPointerDown={(e) => startDrag("ne", e)}
+                className="absolute -top-4 -right-4 w-10 h-10 flex items-center justify-center cursor-nesw-resize touch-none"
+                aria-label="Resize top-right corner"
+              >
+                <span className="w-5 h-5 -translate-x-[5px] translate-y-[5px] border-t-[3.5px] border-r-[3.5px] border-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)] pointer-events-none" />
+              </div>
+              <div
+                onPointerDown={(e) => startDrag("sw", e)}
+                className="absolute -bottom-4 -left-4 w-10 h-10 flex items-center justify-center cursor-nesw-resize touch-none"
+                aria-label="Resize bottom-left corner"
+              >
+                <span className="w-5 h-5 translate-x-[5px] -translate-y-[5px] border-b-[3.5px] border-l-[3.5px] border-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)] pointer-events-none" />
+              </div>
+              <div
+                onPointerDown={(e) => startDrag("se", e)}
+                className="absolute -bottom-4 -right-4 w-10 h-10 flex items-center justify-center cursor-nwse-resize touch-none"
+                aria-label="Resize bottom-right corner"
+              >
+                <span className="w-5 h-5 -translate-x-[5px] -translate-y-[5px] border-b-[3.5px] border-r-[3.5px] border-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)] pointer-events-none" />
+              </div>
             </div>
           </div>
         </div>

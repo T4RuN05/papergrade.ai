@@ -114,6 +114,7 @@ export function AdminSeedPaperModal({
   const [stageText, setStageText] = useState<string>("");
   const [progressPct, setProgressPct] = useState<number>(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [seededCount, setSeededCount] = useState(0);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const sortableRef = useRef<HTMLDivElement | null>(null);
@@ -127,6 +128,7 @@ export function AdminSeedPaperModal({
     setReplaceConfirmed(false);
     setStageText("");
     setProgressPct(0);
+    setSeededCount(0);
 
     api
       .getAdminSeedCandidates(examId)
@@ -375,12 +377,36 @@ export function AdminSeedPaperModal({
       });
 
       setProgressPct(100);
+      const seededStudentId = selectedCandidate.student_id;
       toast.success(
         `Seeded ${assembled.pageCount} page(s) for ${selectedCandidate.full_name} (${selectedCandidate.roll_number}).`,
         { title: "Paper Seeded" }
       );
       onSuccess();
-      onClose();
+
+      // Keep modal open until manually closed; reset per-student draft for fast sequential seeding
+      setCandidates((prev) =>
+        prev.map((c) =>
+          c.student_id === seededStudentId ? { ...c, has_submission: true } : c
+        )
+      );
+      api
+        .getAdminSeedCandidates(examId)
+        .then((res) => setCandidates(res.candidates || []))
+        .catch(() => {});
+
+      setItems((prev) => {
+        prev.forEach((it) => {
+          if (it.previewUrl) URL.revokeObjectURL(it.previewUrl);
+        });
+        return [];
+      });
+      setSelectedStudentId("");
+      setReplaceConfirmed(false);
+      setStageText("");
+      setProgressPct(0);
+      setSeededCount((c) => c + 1);
+      if (fileInputRef.current) fileInputRef.current.value = "";
     } catch (err: any) {
       toast.error(err.message || "Failed to seed answer sheet.", {
         title: "Seeding Failed",
@@ -628,29 +654,38 @@ export function AdminSeedPaperModal({
             </div>
           )}
 
-          <div className="flex items-center justify-end gap-2 pt-2 border-t border-hairline">
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={isSubmitting}
-              className="notion-btn-utility"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={
-                isSubmitting ||
-                !selectedCandidate ||
-                items.length === 0 ||
-                totalEstimatedPages > 15 ||
-                (selectedCandidate.has_submission && !replaceConfirmed)
-              }
-              className="notion-btn-primary disabled:opacity-50"
-            >
-              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-              <span>{isSubmitting ? "Seeding..." : "Assemble & Seed to R2"}</span>
-            </button>
+          <div className="flex items-center justify-between gap-2 pt-2 border-t border-hairline">
+            <div className="text-[11px] text-ink-muted">
+              {seededCount > 0 ? (
+                <span className="text-emerald-600 dark:text-emerald-400 font-medium">
+                  Seeded {seededCount} paper{seededCount === 1 ? "" : "s"} this session
+                </span>
+              ) : null}
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                disabled={isSubmitting}
+                className="notion-btn-utility"
+              >
+                {seededCount > 0 ? "Done" : "Close"}
+              </button>
+              <button
+                type="submit"
+                disabled={
+                  isSubmitting ||
+                  !selectedCandidate ||
+                  items.length === 0 ||
+                  totalEstimatedPages > 15 ||
+                  (selectedCandidate.has_submission && !replaceConfirmed)
+                }
+                className="notion-btn-primary disabled:opacity-50"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                <span>{isSubmitting ? "Seeding..." : "Assemble & Seed to R2"}</span>
+              </button>
+            </div>
           </div>
         </form>
       </ModalCard>
