@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useRef } from "react";
+import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import {
   Upload,
   FileText,
@@ -115,10 +115,12 @@ export function AdminSeedPaperModal({
   const [progressPct, setProgressPct] = useState<number>(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [seededCount, setSeededCount] = useState(0);
+  const [isDragOver, setIsDragOver] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const sortableRef = useRef<HTMLDivElement | null>(null);
   const sortableInstanceRef = useRef<any>(null);
+  const dragDepthRef = useRef(0);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -129,6 +131,8 @@ export function AdminSeedPaperModal({
     setStageText("");
     setProgressPct(0);
     setSeededCount(0);
+    setIsDragOver(false);
+    dragDepthRef.current = 0;
 
     api
       .getAdminSeedCandidates(examId)
@@ -245,39 +249,137 @@ export function AdminSeedPaperModal({
     [items, editingItemId]
   );
 
-  const handleFilesSelected = async (fileList: FileList | null) => {
-    if (!fileList || fileList.length === 0) return;
-    const incoming = Array.from(fileList);
-    const added: SeedFileItem[] = [];
+  const handleFilesSelected = useCallback(
+    async (fileList: FileList | File[] | null) => {
+      if (!fileList || fileList.length === 0) return;
+      const incoming = Array.from(fileList);
+      const added: SeedFileItem[] = [];
 
-    for (const file of incoming) {
-      const isPdf =
-        file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
-      const isImg = file.type.startsWith("image/");
-      if (!isPdf && !isImg) continue;
+      for (const file of incoming) {
+        const isPdf =
+          file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+        const isImg = file.type.startsWith("image/");
+        if (!isPdf && !isImg) continue;
 
-      let pageCount = 1;
-      if (isPdf) {
-        try {
-          pageCount = await getPdfPageCount(file);
-        } catch {
-          toast.error(`Skipped "${file.name}": encrypted or unreadable PDF.`);
-          continue;
+        let pageCount = 1;
+        if (isPdf) {
+          try {
+            pageCount = await getPdfPageCount(file);
+          } catch {
+            toast.error(`Skipped "${file.name}": encrypted or unreadable PDF.`);
+            continue;
+          }
+        }
+        added.push({
+          id: `seed_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+          file,
+          kind: isPdf ? "pdf" : "image",
+          previewUrl: isImg ? URL.createObjectURL(file) : undefined,
+          pageCount,
+        });
+      }
+
+      if (added.length > 0) {
+        setItems((prev) => [...prev, ...added]);
+      }
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    },
+    [toast]
+  );
+
+  // Desktop Ctrl+V / Cmd+V clipboard paste for copied screenshots, images, or PDFs
+  useEffect(() => {
+    if (!isOpen || editingItemId || isSubmitting) return;
+
+    const onPaste = (e: ClipboardEvent) => {
+      const data = e.clipboardData;
+      if (!data) return;
+
+      const rawFiles: File[] = [];
+      if (data.items && data.items.length > 0) {
+        for (let i = 0; i < data.items.length; i++) {
+          const item = data.items[i];
+          if (item.kind === "file") {
+            const f = item.getAsFile();
+            if (
+              f &&
+              (f.type.startsWith("image/") ||
+                f.type === "application/pdf" ||
+                f.name.toLowerCase().endsWith(".pdf"))
+            ) {
+              rawFiles.push(f);
+            }
+          }
         }
       }
-      added.push({
-        id: `seed_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-        file,
-        kind: isPdf ? "pdf" : "image",
-        previewUrl: isImg ? URL.createObjectURL(file) : undefined,
-        pageCount,
-      });
-    }
 
-    if (added.length > 0) {
-      setItems((prev) => [...prev, ...added]);
-    }
-    if (fileInputRef.current) fileInputRef.current.value = "";
+      if (rawFiles.length === 0 && data.files && data.files.length > 0) {
+        for (let i = 0; i < data.files.length; i++) {
+          const f = data.files[i];
+          if (
+            f.type.startsWith("image/") ||
+            f.type === "application/pdf" ||
+            f.name.toLowerCase().endsWith(".pdf")
+          ) {
+            rawFiles.push(f);
+          }
+        }
+      }
+
+      if (rawFiles.length === 0) return;
+
+      e.preventDefault();
+      const stamp = Date.now().toString().slice(-4);
+      const namedFiles = rawFiles.map((f, idx) => {
+        const isGeneric = !f.name || /^image\.(png|jpe?g|webp|gif|bmp)$/i.test(f.name);
+        if (!isGeneric) return f;
+        const ext = f.type === "application/pdf" ? "pdf" : f.type.split("/")[1] || "png";
+        return new File([f], `pasted_${stamp}_${idx + 1}.${ext}`, {
+          type: f.type || "image/png",
+        });
+      });
+      void handleFilesSelected(namedFiles);
+    };
+
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [isOpen, editingItemId, isSubmitting, handleFilesSelected]);
+
+  const hasDraggedFiles = (e: React.DragEvent) =>
+    Array.from(e.dataTransfer?.types || []).includes("Files");
+
+  const handleDropzoneDragEnter = (e: React.DragEvent) => {
+    if (isSubmitting || !hasDraggedFiles(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current += 1;
+    setIsDragOver(true);
+  };
+
+  const handleDropzoneDragOver = (e: React.DragEvent) => {
+    if (isSubmitting || !hasDraggedFiles(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+    if (!isDragOver) setIsDragOver(true);
+  };
+
+  const handleDropzoneDragLeave = (e: React.DragEvent) => {
+    if (isSubmitting || !hasDraggedFiles(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) setIsDragOver(false);
+  };
+
+  const handleDropzoneDrop = (e: React.DragEvent) => {
+    if (!hasDraggedFiles(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current = 0;
+    setIsDragOver(false);
+    if (isSubmitting) return;
+    void handleFilesSelected(e.dataTransfer?.files || null);
   };
 
   const moveItem = (index: number, dir: -1 | 1) => {
@@ -509,8 +611,16 @@ export function AdminSeedPaperModal({
           </div>
 
           {/* 2. Import Images & PDFs */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
+          <div
+            onDragEnter={handleDropzoneDragEnter}
+            onDragOver={handleDropzoneDragOver}
+            onDragLeave={handleDropzoneDragLeave}
+            onDrop={handleDropzoneDrop}
+            className={`space-y-2 rounded-lg transition-all ${
+              isDragOver ? "ring-2 ring-primary/30 bg-primary/5 p-2 -m-2" : ""
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
               <label className="text-xs font-semibold text-ink">
                 2. Import &amp; Order Pages ({items.length} file{items.length === 1 ? "" : "s"} ·{" "}
                 {totalEstimatedPages} page{totalEstimatedPages === 1 ? "" : "s"})
@@ -538,20 +648,32 @@ export function AdminSeedPaperModal({
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="w-full rounded-lg border border-dashed border-hairline bg-canvas-soft/40 hover:bg-canvas-soft/80 p-6 text-center transition-colors cursor-pointer"
+                className={`w-full rounded-lg border border-dashed p-6 text-center transition-colors cursor-pointer ${
+                  isDragOver
+                    ? "border-primary bg-primary/10"
+                    : "border-hairline bg-canvas-soft/40 hover:bg-canvas-soft/80"
+                }`}
               >
-                <Upload className="h-5 w-5 text-ink-muted mx-auto mb-1.5" />
+                <Upload
+                  className={`h-5 w-5 mx-auto mb-1.5 ${
+                    isDragOver ? "text-primary" : "text-ink-muted"
+                  }`}
+                />
                 <p className="text-xs font-medium text-ink">
-                  Click to select images (JPG/PNG/WEBP) or single/multiple PDFs
+                  {isDragOver
+                    ? "Drop images or PDFs to add them"
+                    : "Click, drag & drop, or paste (Ctrl+V) images or PDFs"}
                 </p>
                 <p className="text-[11px] text-ink-muted mt-0.5">
-                  You can drag to reorder, crop/rotate images, and merge everything into one PDF.
+                  Drag rows to reorder, crop/rotate images, and merge everything into one PDF.
                 </p>
               </button>
             ) : (
               <div
                 ref={sortableRef}
-                className="max-h-56 overflow-y-auto rounded-md border border-hairline divide-y divide-hairline bg-surface"
+                className={`max-h-56 overflow-y-auto rounded-md border divide-y divide-hairline bg-surface transition-colors ${
+                  isDragOver ? "border-primary" : "border-hairline"
+                }`}
               >
                 {items.map((item, idx) => (
                   <div
