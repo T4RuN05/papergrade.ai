@@ -12,6 +12,7 @@ export interface AssembleOptions {
   outputFilename?: string;
   maxPageDimension?: number;
   jpegQuality?: number;
+  precomputedHashes?: Array<string | undefined>;
   onProgress?: (progress: AssemblyProgress) => void;
 }
 
@@ -29,7 +30,7 @@ export interface DownscaledImageResult {
 }
 
 const MAX_TARGET_PDF_BYTES = 6.5 * 1024 * 1024;
-const PRECOMPRESSED_JPEG_BYTES = 520 * 1024;
+const PRECOMPRESSED_JPEG_BYTES = 650 * 1024;
 
 function isIOSDevice(): boolean {
   if (typeof navigator === "undefined") return false;
@@ -44,7 +45,7 @@ function isIOSDevice(): boolean {
  * Computes a 64-bit difference hash (dHash) returned as 16-char lowercase hex.
  * Runs in <1 ms on a tiny 9x8 off-screen canvas with zero dependencies.
  */
-function computeDHashFromSource(
+export function computeDHashFromSource(
   source: CanvasImageSource,
   srcW: number,
   srcH: number
@@ -91,6 +92,29 @@ async function decodeImageBitmapWithExif(file: File): Promise<ImageBitmap> {
     return await createImageBitmap(file, { imageOrientation: "from-image" });
   } catch {
     return await createImageBitmap(file);
+  }
+}
+
+export async function computeFileDHash(file: File): Promise<string> {
+  if (typeof window === "undefined" || !("createImageBitmap" in window)) return "";
+  let bitmap: ImageBitmap | null = null;
+  try {
+    try {
+      bitmap = await createImageBitmap(file, {
+        resizeWidth: 9,
+        resizeHeight: 8,
+        imageOrientation: "from-image",
+      } as ImageBitmapOptions);
+    } catch {
+      bitmap = await decodeImageBitmapWithExif(file);
+    }
+    return computeDHashFromSource(bitmap, bitmap.width, bitmap.height);
+  } catch {
+    return "";
+  } finally {
+    try {
+      bitmap?.close();
+    } catch {}
   }
 }
 
@@ -576,10 +600,25 @@ export async function assembleMixedItemsToPdf(
       const srcDoc = await PDFDocument.load(buf, { ignoreEncryption: true });
       const copied = await mergedPdf.copyPages(srcDoc, srcDoc.getPageIndices());
       copied.forEach((p) => mergedPdf.addPage(p));
+    } else if (
+      file.type === "image/jpeg" &&
+      file.size > 0 &&
+      file.size <= PRECOMPRESSED_JPEG_BYTES
+    ) {
+      // Zero-reencode fast path for already cropped/downscaled JPEGs
+      const dhash = options?.precomputedHashes?.[idx] || (await computeFileDHash(file));
+      if (dhash) {
+        pageHashes.push(dhash);
+      }
+      const bytes = await file.arrayBuffer();
+      const embedded = await mergedPdf.embedJpg(bytes);
+      const { width, height } = embedded.scale(1);
+      const page = mergedPdf.addPage([width, height]);
+      page.drawImage(embedded, { x: 0, y: 0, width, height });
     } else {
       const downscaled = await downscaleImageFile(file, {
         maxDimension: options?.maxPageDimension ?? 1800,
-        quality: options?.jpegQuality ?? 0.78,
+        quality: options?.jpegQuality ?? 0.80,
       });
       if (downscaled.dhash) {
         pageHashes.push(downscaled.dhash);
@@ -593,6 +632,9 @@ export async function assembleMixedItemsToPdf(
       const page = mergedPdf.addPage([width, height]);
       page.drawImage(embedded, { x: 0, y: 0, width, height });
     }
+
+    // Yield a macrotask between pages so mobile UI/progress paints cleanly
+    await new Promise((r) => setTimeout(r, 0));
   }
 
   options?.onProgress?.({
@@ -605,7 +647,7 @@ export async function assembleMixedItemsToPdf(
 
   const pdfBytes = await mergedPdf.save();
   const outName = options?.outputFilename || `submission_${Date.now()}.pdf`;
-  const pdfFile = new File([new Uint8Array(pdfBytes)], outName, {
+  const pdfFile = new File([pdfBytes as unknown as BlobPart], outName, {
     type: "application/pdf",
   });
 

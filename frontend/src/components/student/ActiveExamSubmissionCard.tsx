@@ -1192,33 +1192,28 @@ export function ActiveExamSubmissionCard({
         initialCrop={scannedPages.find((p) => p.id === editingPageId)?.cropRect}
         title="Crop & Rotate Page"
         onClose={() => setEditingPageId(null)}
-        onSave={async (editedFile, state) => {
+        onSave={(editedFile, state) => {
           const targetId = editingPageId;
           setEditingPageId(null);
           if (!targetId) return;
-          try {
-            const res = await downscaleImageFile(editedFile, { maxDimension: 1920, quality: 0.78 });
-            const nextPreview = URL.createObjectURL(res.file);
-            setScannedPages((prev) =>
-              prev.map((p) => {
-                if (p.id !== targetId) return p;
-                if (p.previewUrl) URL.revokeObjectURL(p.previewUrl);
-                return {
-                  ...p,
-                  originalFile: p.originalFile || p.file,
-                  file: res.file,
-                  name: res.file.name,
-                  size: res.file.size,
-                  previewUrl: nextPreview,
-                  dhash: res.dhash || p.dhash,
-                  cropRotation: state.rotation,
-                  cropRect: state.crop,
-                };
-              })
-            );
-          } catch {
-            toast.error("Failed to apply crop/rotation to page.");
-          }
+          const nextPreview = URL.createObjectURL(editedFile);
+          setScannedPages((prev) =>
+            prev.map((p) => {
+              if (p.id !== targetId) return p;
+              if (p.previewUrl) URL.revokeObjectURL(p.previewUrl);
+              return {
+                ...p,
+                originalFile: p.originalFile || p.file,
+                file: editedFile,
+                name: editedFile.name,
+                size: editedFile.size,
+                previewUrl: nextPreview,
+                dhash: state.dhash || p.dhash,
+                cropRotation: state.rotation,
+                cropRect: state.crop,
+              };
+            })
+          );
         }}
       />
     </FeatureCard>

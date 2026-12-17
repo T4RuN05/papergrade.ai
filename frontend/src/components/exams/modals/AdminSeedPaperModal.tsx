@@ -20,6 +20,7 @@ import { ImageCropRotateModal, type CropRect } from "@/components/ui/ImageCropRo
 import { api } from "@/lib/api";
 import {
   assembleMixedItemsToPdf,
+  downscaleImageFile,
   getPdfPageCount,
   type AssemblyProgress,
 } from "@/lib/pdfAssembler";
@@ -42,6 +43,7 @@ interface SeedFileItem {
   originalFile?: File;
   cropRotation?: number;
   cropRect?: CropRect;
+  dhash?: string;
   kind: "image" | "pdf";
   previewUrl?: string;
   pageCount?: number;
@@ -262,6 +264,8 @@ export function AdminSeedPaperModal({
         if (!isPdf && !isImg) continue;
 
         let pageCount = 1;
+        let preparedFile = file;
+        let dhash: string | undefined;
         if (isPdf) {
           try {
             pageCount = await getPdfPageCount(file);
@@ -269,12 +273,24 @@ export function AdminSeedPaperModal({
             toast.error(`Skipped "${file.name}": encrypted or unreadable PDF.`);
             continue;
           }
+        } else {
+          try {
+            const downscaled = await downscaleImageFile(file, {
+              maxDimension: 1800,
+              quality: 0.8,
+            });
+            preparedFile = downscaled.file;
+            dhash = downscaled.dhash || undefined;
+          } catch {
+            // Fall back to raw file if pre-downscale fails
+          }
         }
         added.push({
           id: `seed_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-          file,
+          file: preparedFile,
+          dhash,
           kind: isPdf ? "pdf" : "image",
-          previewUrl: isImg ? URL.createObjectURL(file) : undefined,
+          previewUrl: isImg ? URL.createObjectURL(preparedFile) : undefined,
           pageCount,
         });
       }
@@ -433,6 +449,7 @@ export function AdminSeedPaperModal({
         items.map((it) => it.file),
         {
           outputFilename: `${selectedCandidate.roll_number}_seeded.pdf`,
+          precomputedHashes: items.map((it) => it.dhash),
           onProgress: (p: AssemblyProgress) => {
             setStageText(p.statusMessage);
             setProgressPct(Math.round(p.percent * 0.45));
@@ -831,6 +848,7 @@ export function AdminSeedPaperModal({
                 originalFile: it.originalFile || it.file,
                 file: editedFile,
                 previewUrl: nextPreview,
+                dhash: state.dhash || it.dhash,
                 cropRotation: state.rotation,
                 cropRect: state.crop,
               };

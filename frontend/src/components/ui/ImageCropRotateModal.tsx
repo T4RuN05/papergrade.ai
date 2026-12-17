@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState, useCallback } from "react";
 import { RotateCcw, RotateCw, Check, X, Maximize2 } from "lucide-react";
 import { ModalCard } from "@/components/ui";
+import { computeDHashFromSource } from "@/lib/pdfAssembler";
 
 export interface CropRect {
   x: number; // 0..1
@@ -14,6 +15,7 @@ export interface CropRect {
 export interface CropRotateState {
   rotation: number;
   crop: CropRect;
+  dhash?: string;
 }
 
 type DragMode = "move" | "nw" | "ne" | "sw" | "se" | "n" | "s" | "w" | "e" | null;
@@ -115,6 +117,10 @@ export function ImageCropRotateModal({
       if (rafIdRef.current !== null) {
         cancelAnimationFrame(rafIdRef.current);
       }
+      if (previewCanvasRef.current) {
+        previewCanvasRef.current.width = 0;
+        previewCanvasRef.current.height = 0;
+      }
     };
   }, []);
 
@@ -122,6 +128,10 @@ export function ImageCropRotateModal({
     if (!isOpen || !file) {
       setImgEl(null);
       setLoadError(null);
+      if (previewCanvasRef.current) {
+        previewCanvasRef.current.width = 0;
+        previewCanvasRef.current.height = 0;
+      }
       return;
     }
     setLoadError(null);
@@ -318,31 +328,11 @@ export function ImageCropRotateModal({
       const rotW = swapped ? naturalH : naturalW;
       const rotH = swapped ? naturalW : naturalH;
 
-      // Render full rotated image at bounded resolution (max 2200px) to keep iOS memory safe
-      const maxOut = 2200;
+      // Render rotated + cropped image onto a single canvas at 1800px / q=0.80 so callers embed directly without re-encoding
+      const maxOut = 1800;
       const scale = Math.min(1, maxOut / Math.max(rotW, rotH));
       const fullW = Math.max(1, Math.round(rotW * scale));
       const fullH = Math.max(1, Math.round(rotH * scale));
-
-      const rotCanvas = document.createElement("canvas");
-      rotCanvas.width = fullW;
-      rotCanvas.height = fullH;
-      const rctx = rotCanvas.getContext("2d");
-      if (!rctx) throw new Error("Canvas context unavailable");
-
-      rctx.fillStyle = "#ffffff";
-      rctx.fillRect(0, 0, fullW, fullH);
-      rctx.save();
-      rctx.translate(fullW / 2, fullH / 2);
-      rctx.rotate((rotation * Math.PI) / 180);
-      rctx.drawImage(
-        imgEl,
-        (-naturalW * scale) / 2,
-        (-naturalH * scale) / 2,
-        naturalW * scale,
-        naturalH * scale
-      );
-      rctx.restore();
 
       const activeCrop = cropRef.current;
       const sx = Math.max(0, Math.round(activeCrop.x * fullW));
@@ -355,16 +345,28 @@ export function ImageCropRotateModal({
       outCanvas.height = sh;
       const octx = outCanvas.getContext("2d");
       if (!octx) throw new Error("Output canvas context unavailable");
-      octx.drawImage(rotCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
 
-      rotCanvas.width = 0;
-      rotCanvas.height = 0;
+      octx.fillStyle = "#ffffff";
+      octx.fillRect(0, 0, sw, sh);
+      octx.save();
+      octx.translate(fullW / 2 - sx, fullH / 2 - sy);
+      octx.rotate((rotation * Math.PI) / 180);
+      octx.drawImage(
+        imgEl,
+        (-naturalW * scale) / 2,
+        (-naturalH * scale) / 2,
+        naturalW * scale,
+        naturalH * scale
+      );
+      octx.restore();
+
+      const dhash = computeDHashFromSource(outCanvas, sw, sh);
 
       const blob = await new Promise<Blob>((resolve, reject) => {
         outCanvas.toBlob(
           (b) => (b ? resolve(b) : reject(new Error("Failed to encode cropped image"))),
           "image/jpeg",
-          0.9
+          0.8
         );
       });
       outCanvas.width = 0;
@@ -372,7 +374,7 @@ export function ImageCropRotateModal({
 
       const baseName = file.name.replace(/\.[^/.]+$/, "");
       const editedFile = new File([blob], `${baseName}.jpg`, { type: "image/jpeg" });
-      onSave(editedFile, { rotation, crop: activeCrop });
+      onSave(editedFile, { rotation, crop: activeCrop, dhash });
     } finally {
       setIsSaving(false);
     }
