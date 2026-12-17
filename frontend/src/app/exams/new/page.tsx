@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
@@ -19,14 +19,48 @@ import {
   Clock,
   Users,
   Check,
+  GripVertical,
+  ArrowUp,
+  ArrowDown,
+  Crop,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { AppleSelect, PageBackBar } from "@/components/ui";
+import { ImageCropRotateModal, type CropRect } from "@/components/ui/ImageCropRotateModal";
 import { useToast, queueToast } from "@/lib/ToastContext";
 import LogoLoader from "@/components/LogoLoader/LogoLoader";
 import { useTenant } from "@/lib/TenantContext";
 import { useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "@/lib/queryKeys";
+
+interface UploadPageItem {
+  id: string;
+  file: File;
+  originalFile?: File;
+  cropRotation?: number;
+  cropRect?: CropRect;
+  previewUrl?: string;
+  isPdf: boolean;
+}
+
+function toUploadItems(files: File[]): UploadPageItem[] {
+  return files.map((file) => {
+    const isPdf =
+      file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+    return {
+      id: `up_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      file,
+      previewUrl: isPdf ? undefined : URL.createObjectURL(file),
+      isPdf,
+    };
+  });
+}
+
+function revokeItemPreviews(items: UploadPageItem[]) {
+  items.forEach((it) => {
+    if (it.previewUrl && !it.isPdf) URL.revokeObjectURL(it.previewUrl);
+  });
+}
 
 function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -61,8 +95,9 @@ export default function NewExamPage() {
   const [title, setTitle] = useState("");
   const [subject, setSubject] = useState("");
   const [extraNotes, setExtraNotes] = useState("");
-  const [qpFiles, setQpFiles] = useState<File[]>([]);
-  const [akFiles, setAkFiles] = useState<File[]>([]);
+  const [qpItems, setQpItems] = useState<UploadPageItem[]>([]);
+  const [akItems, setAkItems] = useState<UploadPageItem[]>([]);
+  const [editingTarget, setEditingTarget] = useState<{ kind: "qp" | "ak"; id: string } | null>(null);
   const [isQpDragging, setIsQpDragging] = useState(false);
   const [isAkDragging, setIsAkDragging] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -72,6 +107,27 @@ export default function NewExamPage() {
 
   const qpInputRef = useRef<HTMLInputElement>(null);
   const akInputRef = useRef<HTMLInputElement>(null);
+  const qpSortableRef = useRef<HTMLDivElement | null>(null);
+  const akSortableRef = useRef<HTMLDivElement | null>(null);
+  const qpSortableInstRef = useRef<any>(null);
+  const akSortableInstRef = useRef<any>(null);
+  const qpItemsRef = useRef(qpItems);
+  const akItemsRef = useRef(akItems);
+
+  useEffect(() => {
+    qpItemsRef.current = qpItems;
+  }, [qpItems]);
+
+  useEffect(() => {
+    akItemsRef.current = akItems;
+  }, [akItems]);
+
+  useEffect(() => {
+    return () => {
+      revokeItemPreviews(qpItemsRef.current);
+      revokeItemPreviews(akItemsRef.current);
+    };
+  }, []);
 
   // Batch Scoping: "ALL" (Whole branch) or "SPECIFIC" (Selected batches)
   const [batchScopeMode, setBatchScopeMode] = useState<"ALL" | "SPECIFIC">("ALL");
@@ -157,14 +213,123 @@ export default function NewExamPage() {
   };
 
   // Rubric synthesis is strictly active only when Root Admin provides both Question Paper and Answer Key
-  const isSynthesizingRubric = isRootAdmin && qpFiles.length > 0 && akFiles.length > 0;
+  const isSynthesizingRubric = isRootAdmin && qpItems.length > 0 && akItems.length > 0;
 
   // Ensure answer key files are purged if the user is not Root Admin
   useEffect(() => {
-    if (!isRootAdmin && akFiles.length > 0) {
-      setAkFiles([]);
+    if (!isRootAdmin && akItems.length > 0) {
+      revokeItemPreviews(akItems);
+      setAkItems([]);
     }
-  }, [isRootAdmin, akFiles]);
+  }, [isRootAdmin, akItems]);
+
+  // SortableJS drag-to-arrange for Question Paper & Answer Key items
+  useEffect(() => {
+    if (!qpSortableRef.current || qpItems.length <= 1) return;
+    let cancelled = false;
+    import("sortablejs").then(({ default: Sortable }) => {
+      if (cancelled || !qpSortableRef.current) return;
+      if (qpSortableInstRef.current) {
+        qpSortableInstRef.current.destroy();
+        qpSortableInstRef.current = null;
+      }
+      qpSortableInstRef.current = new Sortable(qpSortableRef.current, {
+        animation: 200,
+        easing: "cubic-bezier(0.2, 0, 0, 1)",
+        delay: 150,
+        delayOnTouchOnly: true,
+        touchStartThreshold: 5,
+        filter: "button, a, input",
+        preventOnFilter: false,
+        draggable: ".sortable-page-card",
+        ghostClass: "sortable-page-ghost",
+        chosenClass: "sortable-page-chosen",
+        dragClass: "sortable-page-drag",
+        forceFallback: true,
+        fallbackClass: "sortable-page-fallback",
+        fallbackOnBody: true,
+        swapThreshold: 1,
+        invertSwap: false,
+        onEnd: (evt: any) => {
+          if (evt.oldIndex === undefined || evt.newIndex === undefined || evt.oldIndex === evt.newIndex) return;
+          const parent = evt.from;
+          const item = evt.item;
+          item.remove();
+          if (evt.oldIndex < parent.children.length) parent.insertBefore(item, parent.children[evt.oldIndex]);
+          else parent.appendChild(item);
+          setQpItems((prev) => {
+            const copy = [...prev];
+            const [moved] = copy.splice(evt.oldIndex, 1);
+            copy.splice(evt.newIndex, 0, moved);
+            return copy;
+          });
+        },
+      });
+    });
+    return () => {
+      cancelled = true;
+      if (qpSortableInstRef.current) {
+        qpSortableInstRef.current.destroy();
+        qpSortableInstRef.current = null;
+      }
+    };
+  }, [qpItems.length]);
+
+  useEffect(() => {
+    if (!akSortableRef.current || akItems.length <= 1) return;
+    let cancelled = false;
+    import("sortablejs").then(({ default: Sortable }) => {
+      if (cancelled || !akSortableRef.current) return;
+      if (akSortableInstRef.current) {
+        akSortableInstRef.current.destroy();
+        akSortableInstRef.current = null;
+      }
+      akSortableInstRef.current = new Sortable(akSortableRef.current, {
+        animation: 200,
+        easing: "cubic-bezier(0.2, 0, 0, 1)",
+        delay: 150,
+        delayOnTouchOnly: true,
+        touchStartThreshold: 5,
+        filter: "button, a, input",
+        preventOnFilter: false,
+        draggable: ".sortable-page-card",
+        ghostClass: "sortable-page-ghost",
+        chosenClass: "sortable-page-chosen",
+        dragClass: "sortable-page-drag",
+        forceFallback: true,
+        fallbackClass: "sortable-page-fallback",
+        fallbackOnBody: true,
+        swapThreshold: 1,
+        invertSwap: false,
+        onEnd: (evt: any) => {
+          if (evt.oldIndex === undefined || evt.newIndex === undefined || evt.oldIndex === evt.newIndex) return;
+          const parent = evt.from;
+          const item = evt.item;
+          item.remove();
+          if (evt.oldIndex < parent.children.length) parent.insertBefore(item, parent.children[evt.oldIndex]);
+          else parent.appendChild(item);
+          setAkItems((prev) => {
+            const copy = [...prev];
+            const [moved] = copy.splice(evt.oldIndex, 1);
+            copy.splice(evt.newIndex, 0, moved);
+            return copy;
+          });
+        },
+      });
+    });
+    return () => {
+      cancelled = true;
+      if (akSortableInstRef.current) {
+        akSortableInstRef.current.destroy();
+        akSortableInstRef.current = null;
+      }
+    };
+  }, [akItems.length]);
+
+  useEffect(() => {
+    qpSortableInstRef.current?.option("disabled", isSubmitting);
+    akSortableInstRef.current?.option("disabled", isSubmitting);
+  }, [isSubmitting]);
 
   useEffect(() => {
     let interval: NodeJS.Timeout | null = null;
@@ -191,53 +356,85 @@ export default function NewExamPage() {
     };
   }, [isSubmitting, isSynthesizingRubric]);
 
+  const hasDraggedFiles = (e: React.DragEvent) =>
+    Array.from(e.dataTransfer?.types || []).includes("Files");
+
   const handleQpChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (isSubmitting) return;
     if (e.target.files && e.target.files.length > 0) {
-      const added = Array.from(e.target.files);
-      setQpFiles((prev) => [...prev, ...added]);
+      const added = toUploadItems(Array.from(e.target.files));
+      setQpItems((prev) => [...prev, ...added]);
     }
     e.target.value = "";
   };
 
   const handleQpDrop = (e: React.DragEvent) => {
+    if (!hasDraggedFiles(e)) return;
     e.preventDefault();
     if (isSubmitting) return;
     setIsQpDragging(false);
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      const added = Array.from(e.dataTransfer.files);
-      setQpFiles((prev) => [...prev, ...added]);
+      const added = toUploadItems(Array.from(e.dataTransfer.files));
+      setQpItems((prev) => [...prev, ...added]);
     }
   };
 
   const handleRemoveQpFile = (index: number) => {
     if (isSubmitting) return;
-    setQpFiles((prev) => prev.filter((_, i) => i !== index));
+    setQpItems((prev) => {
+      const target = prev[index];
+      if (target?.previewUrl && !target.isPdf) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((_, i) => i !== index);
+    });
   };
 
   const handleAkChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (isSubmitting) return;
     if (e.target.files && e.target.files.length > 0) {
-      const added = Array.from(e.target.files);
-      setAkFiles((prev) => [...prev, ...added]);
+      const added = toUploadItems(Array.from(e.target.files));
+      setAkItems((prev) => [...prev, ...added]);
     }
     e.target.value = "";
   };
 
   const handleAkDrop = (e: React.DragEvent) => {
+    if (!hasDraggedFiles(e)) return;
     e.preventDefault();
     if (isSubmitting) return;
     setIsAkDragging(false);
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      const added = Array.from(e.dataTransfer.files);
-      setAkFiles((prev) => [...prev, ...added]);
+      const added = toUploadItems(Array.from(e.dataTransfer.files));
+      setAkItems((prev) => [...prev, ...added]);
     }
   };
 
   const handleRemoveAkFile = (index: number) => {
     if (isSubmitting) return;
-    setAkFiles((prev) => prev.filter((_, i) => i !== index));
+    setAkItems((prev) => {
+      const target = prev[index];
+      if (target?.previewUrl && !target.isPdf) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((_, i) => i !== index);
+    });
   };
+
+  const moveItem = (kind: "qp" | "ak", index: number, dir: -1 | 1) => {
+    if (isSubmitting) return;
+    const setter = kind === "qp" ? setQpItems : setAkItems;
+    setter((prev) => {
+      const target = index + dir;
+      if (target < 0 || target >= prev.length) return prev;
+      const copy = [...prev];
+      const [moved] = copy.splice(index, 1);
+      copy.splice(target, 0, moved);
+      return copy;
+    });
+  };
+
+  const editingItem = useMemo(() => {
+    if (!editingTarget) return null;
+    const list = editingTarget.kind === "qp" ? qpItems : akItems;
+    return list.find((it) => it.id === editingTarget.id) || null;
+  }, [editingTarget, qpItems, akItems]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -255,8 +452,8 @@ export default function NewExamPage() {
       return;
     }
 
-    const shouldGenerateRubric = isRootAdmin && qpFiles.length > 0 && akFiles.length > 0;
-    const hasAnswerKey = isRootAdmin && akFiles.length > 0;
+    const shouldGenerateRubric = isRootAdmin && qpItems.length > 0 && akItems.length > 0;
+    const hasAnswerKey = isRootAdmin && akItems.length > 0;
     setIsSubmitting(true);
 
     let activeLoadingToastId: string | null = null;
@@ -273,8 +470,8 @@ export default function NewExamPage() {
       }
       if (extraNotes.trim()) formData.append("extra_notes", extraNotes.trim());
 
-      for (const file of qpFiles) {
-        formData.append("question_paper", file);
+      for (const item of qpItems) {
+        formData.append("question_paper", item.file);
       }
 
       if (hasAnswerKey) {
@@ -288,8 +485,8 @@ export default function NewExamPage() {
 
       if (hasAnswerKey) {
         const akFormData = new FormData();
-        for (const file of akFiles) {
-          akFormData.append("answer_key", file);
+        for (const item of akItems) {
+          akFormData.append("answer_key", item.file);
         }
         akFormData.append("auto_generate_rubric", "false");
         await api.uploadAnswerKey(createdExam.id, akFormData);
@@ -397,13 +594,13 @@ export default function NewExamPage() {
                   <div className="rounded-md bg-canvas-soft border border-hairline px-3 py-1.5 text-ink flex items-center gap-1.5">
                     <FileText className="h-3.5 w-3.5 text-primary shrink-0" />
                     <span>
-                      Question Paper: <strong>{qpFiles.length} {qpFiles.length === 1 ? "file" : "files"}</strong>
+                      Question Paper: <strong>{qpItems.length} {qpItems.length === 1 ? "file" : "files"}</strong>
                     </span>
                   </div>
                   <div className="rounded-md bg-canvas-soft border border-hairline px-3 py-1.5 text-ink flex items-center gap-1.5">
                     <FileCheck2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
                     <span>
-                      Answer Key: <strong>{akFiles.length} {akFiles.length === 1 ? "file" : "files"}</strong>
+                      Answer Key: <strong>{akItems.length} {akItems.length === 1 ? "file" : "files"}</strong>
                     </span>
                   </div>
                   <div className="rounded-md bg-canvas-soft border border-hairline px-3 py-1.5 text-ink-secondary font-mono tabular-nums font-medium flex items-center gap-1.5">
@@ -862,6 +1059,7 @@ export default function NewExamPage() {
               {/* 1. Question Paper Upload Box */}
               <div
                 onDragOver={(e) => {
+                  if (!hasDraggedFiles(e)) return;
                   e.preventDefault();
                   if (!isSubmitting) setIsQpDragging(true);
                 }}
@@ -872,7 +1070,7 @@ export default function NewExamPage() {
                     ? "border-hairline bg-canvas-soft opacity-60 cursor-not-allowed pointer-events-none"
                     : isQpDragging
                     ? "border-primary bg-primary/5"
-                    : qpFiles.length > 0
+                    : qpItems.length > 0
                     ? "border-hairline bg-surface"
                     : "border-hairline bg-canvas-soft hover:border-primary"
                 }`}
@@ -885,10 +1083,10 @@ export default function NewExamPage() {
                         Question Paper <span className="font-normal text-ink-muted">(Optional)</span>
                       </span>
                     </div>
-                    {qpFiles.length > 0 && (
+                    {qpItems.length > 0 && (
                       <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-surface border border-hairline text-ink-secondary shrink-0">
                         <span className="w-1.5 h-1.5 rounded-full bg-primary" />
-                        {qpFiles.length} {qpFiles.length === 1 ? "file" : "files"}
+                        {qpItems.length} {qpItems.length === 1 ? "file" : "files"}
                       </span>
                     )}
                   </div>
@@ -896,43 +1094,84 @@ export default function NewExamPage() {
                     Upload PDF or photos now, or attach later before AI rubric extraction.
                   </p>
 
-                  {qpFiles.length > 0 ? (
-                    <div className="space-y-1.5 max-h-48 overflow-y-auto mb-3 pr-1">
-                      {qpFiles.map((f, idx) => {
-                        const isPdf = f.name.toLowerCase().endsWith(".pdf");
-                        return (
-                          <div
-                            key={`${f.name}-${idx}`}
-                            className="flex items-center justify-between gap-2 bg-canvas-soft border border-hairline rounded-md px-2.5 py-1.5 text-xs"
-                          >
-                            <div className="flex items-center gap-2 truncate">
-                              <span className="h-4 w-4 rounded-full bg-surface border border-hairline text-ink-muted flex items-center justify-center text-[10px] font-mono shrink-0">
-                                {idx + 1}
-                              </span>
-                              {isPdf ? (
-                                <FileCheck2 className="h-3.5 w-3.5 text-primary shrink-0" />
-                              ) : (
-                                <ImageIcon className="h-3.5 w-3.5 text-ink-secondary shrink-0" />
-                              )}
-                              <span className="truncate text-ink font-medium">
-                                {f.name}
-                              </span>
-                              <span className="text-[11px] text-ink-muted shrink-0">
-                                ({formatFileSize(f.size)})
-                              </span>
+                  {qpItems.length > 0 ? (
+                    <div ref={qpSortableRef} className="space-y-1.5 max-h-56 overflow-y-auto mb-3 pr-1">
+                      {qpItems.map((item, idx) => (
+                        <div
+                          key={item.id}
+                          data-id={item.id}
+                          className="sortable-page-card flex items-center justify-between gap-2 bg-canvas-soft border border-hairline rounded-md px-2.5 py-1.5 text-xs select-none cursor-grab active:cursor-grabbing"
+                        >
+                          <div className="flex items-center gap-2 min-w-0 flex-1">
+                            <span className="flex sm:hidden items-center justify-center text-ink-muted/50 touch-none py-1 -ml-0.5 shrink-0">
+                              <GripVertical className="h-3.5 w-3.5" />
+                            </span>
+                            {item.previewUrl ? (
+                              <img
+                                src={item.previewUrl}
+                                alt={item.file.name}
+                                className="h-8 w-8 rounded object-cover border border-hairline shrink-0 pointer-events-none"
+                              />
+                            ) : (
+                              <div className="h-8 w-8 rounded bg-surface border border-hairline flex items-center justify-center shrink-0 pointer-events-none">
+                                {item.isPdf ? (
+                                  <FileCheck2 className="h-3.5 w-3.5 text-primary" />
+                                ) : (
+                                  <ImageIcon className="h-3.5 w-3.5 text-ink-secondary" />
+                                )}
+                              </div>
+                            )}
+                            <div className="min-w-0 pointer-events-none">
+                              <p className="truncate text-ink font-medium">
+                                #{idx + 1} · {item.file.name}
+                              </p>
+                              <p className="text-[10px] text-ink-muted font-mono">
+                                {formatFileSize(item.file.size)}
+                              </p>
                             </div>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            {!item.isPdf && (
+                              <button
+                                type="button"
+                                disabled={isSubmitting}
+                                onClick={() => setEditingTarget({ kind: "qp", id: item.id })}
+                                className="text-ink-muted hover:text-ink p-1 rounded hover:bg-surface transition-colors cursor-pointer"
+                                title="Crop & Rotate image"
+                              >
+                                <Crop className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={isSubmitting || idx === 0}
+                              onClick={() => moveItem("qp", idx, -1)}
+                              className="hidden sm:inline-flex p-1 rounded text-ink-muted hover:text-ink hover:bg-surface disabled:opacity-30 cursor-pointer"
+                              title="Move up"
+                            >
+                              <ArrowUp className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isSubmitting || idx === qpItems.length - 1}
+                              onClick={() => moveItem("qp", idx, 1)}
+                              className="hidden sm:inline-flex p-1 rounded text-ink-muted hover:text-ink hover:bg-surface disabled:opacity-30 cursor-pointer"
+                              title="Move down"
+                            >
+                              <ArrowDown className="h-3.5 w-3.5" />
+                            </button>
                             <button
                               type="button"
                               disabled={isSubmitting}
                               onClick={() => handleRemoveQpFile(idx)}
-                              className="text-ink-muted hover:text-red-600 p-0.5 shrink-0 transition-colors cursor-pointer"
+                              className="text-ink-muted hover:text-red-600 p-1 rounded shrink-0 transition-colors cursor-pointer"
                               title="Remove file"
                             >
                               <X className="h-3.5 w-3.5" />
                             </button>
                           </div>
-                        );
-                      })}
+                        </div>
+                      ))}
                     </div>
                   ) : (
                     <div
@@ -962,14 +1201,17 @@ export default function NewExamPage() {
                     className="notion-btn-utility flex-1 justify-center text-xs"
                   >
                     <Plus className="h-3.5 w-3.5 text-primary shrink-0" />
-                    <span>{qpFiles.length === 0 ? "Select File(s)" : "Add More"}</span>
+                    <span>{qpItems.length === 0 ? "Select File(s)" : "Add More"}</span>
                   </button>
-                  {qpFiles.length > 0 && (
+                  {qpItems.length > 0 && (
                     <button
                       type="button"
                       disabled={isSubmitting}
                       onClick={() => {
-                        if (!isSubmitting) setQpFiles([]);
+                        if (!isSubmitting) {
+                          revokeItemPreviews(qpItems);
+                          setQpItems([]);
+                        }
                       }}
                       className="notion-btn-danger justify-center text-xs"
                       title="Clear all question paper files"
@@ -985,6 +1227,7 @@ export default function NewExamPage() {
               {isRootAdmin && (
                 <div
                   onDragOver={(e) => {
+                    if (!hasDraggedFiles(e)) return;
                     e.preventDefault();
                     if (!isSubmitting) setIsAkDragging(true);
                   }}
@@ -995,7 +1238,7 @@ export default function NewExamPage() {
                       ? "border-hairline bg-canvas-soft opacity-60 cursor-not-allowed pointer-events-none"
                       : isAkDragging
                       ? "border-primary bg-primary/5"
-                      : akFiles.length > 0
+                      : akItems.length > 0
                       ? "border-hairline bg-surface"
                       : "border-hairline bg-canvas-soft hover:border-primary"
                   }`}
@@ -1008,10 +1251,10 @@ export default function NewExamPage() {
                           Official Answer Key <span className="font-normal text-ink-muted">(Optional)</span>
                         </span>
                       </div>
-                      {akFiles.length > 0 && (
+                      {akItems.length > 0 && (
                         <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-surface border border-hairline text-ink-secondary shrink-0">
                           <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                          {akFiles.length} {akFiles.length === 1 ? "file" : "files"}
+                          {akItems.length} {akItems.length === 1 ? "file" : "files"}
                         </span>
                       )}
                     </div>
@@ -1019,43 +1262,84 @@ export default function NewExamPage() {
                       Root Admin can upload now to generate rubric draft, or attach later prior to evaluation.
                     </p>
 
-                    {akFiles.length > 0 ? (
-                      <div className="space-y-1.5 max-h-48 overflow-y-auto mb-3 pr-1">
-                        {akFiles.map((f, idx) => {
-                          const isPdf = f.name.toLowerCase().endsWith(".pdf");
-                          return (
-                            <div
-                              key={`${f.name}-${idx}`}
-                              className="flex items-center justify-between gap-2 bg-canvas-soft border border-hairline rounded-md px-2.5 py-1.5 text-xs"
-                            >
-                              <div className="flex items-center gap-2 truncate">
-                                <span className="h-4 w-4 rounded-full bg-surface border border-hairline text-ink-muted flex items-center justify-center text-[10px] font-mono shrink-0">
-                                  {idx + 1}
-                                </span>
-                                {isPdf ? (
-                                  <FileCheck2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                                ) : (
-                                  <ImageIcon className="h-3.5 w-3.5 text-ink-secondary shrink-0" />
-                                )}
-                                <span className="truncate text-ink font-medium">
-                                  {f.name}
-                                </span>
-                                <span className="text-[11px] text-ink-muted shrink-0">
-                                  ({formatFileSize(f.size)})
-                                </span>
+                    {akItems.length > 0 ? (
+                      <div ref={akSortableRef} className="space-y-1.5 max-h-56 overflow-y-auto mb-3 pr-1">
+                        {akItems.map((item, idx) => (
+                          <div
+                            key={item.id}
+                            data-id={item.id}
+                            className="sortable-page-card flex items-center justify-between gap-2 bg-canvas-soft border border-hairline rounded-md px-2.5 py-1.5 text-xs select-none cursor-grab active:cursor-grabbing"
+                          >
+                            <div className="flex items-center gap-2 min-w-0 flex-1">
+                              <span className="flex sm:hidden items-center justify-center text-ink-muted/50 touch-none py-1 -ml-0.5 shrink-0">
+                                <GripVertical className="h-3.5 w-3.5" />
+                              </span>
+                              {item.previewUrl ? (
+                                <img
+                                  src={item.previewUrl}
+                                  alt={item.file.name}
+                                  className="h-8 w-8 rounded object-cover border border-hairline shrink-0 pointer-events-none"
+                                />
+                              ) : (
+                                <div className="h-8 w-8 rounded bg-surface border border-hairline flex items-center justify-center shrink-0 pointer-events-none">
+                                  {item.isPdf ? (
+                                    <FileCheck2 className="h-3.5 w-3.5 text-emerald-600" />
+                                  ) : (
+                                    <ImageIcon className="h-3.5 w-3.5 text-ink-secondary" />
+                                  )}
+                                </div>
+                              )}
+                              <div className="min-w-0 pointer-events-none">
+                                <p className="truncate text-ink font-medium">
+                                  #{idx + 1} · {item.file.name}
+                                </p>
+                                <p className="text-[10px] text-ink-muted font-mono">
+                                  {formatFileSize(item.file.size)}
+                                </p>
                               </div>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              {!item.isPdf && (
+                                <button
+                                  type="button"
+                                  disabled={isSubmitting}
+                                  onClick={() => setEditingTarget({ kind: "ak", id: item.id })}
+                                  className="text-ink-muted hover:text-ink p-1 rounded hover:bg-surface transition-colors cursor-pointer"
+                                  title="Crop & Rotate image"
+                                >
+                                  <Crop className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={isSubmitting || idx === 0}
+                                onClick={() => moveItem("ak", idx, -1)}
+                                className="hidden sm:inline-flex p-1 rounded text-ink-muted hover:text-ink hover:bg-surface disabled:opacity-30 cursor-pointer"
+                                title="Move up"
+                              >
+                                <ArrowUp className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isSubmitting || idx === akItems.length - 1}
+                                onClick={() => moveItem("ak", idx, 1)}
+                                className="hidden sm:inline-flex p-1 rounded text-ink-muted hover:text-ink hover:bg-surface disabled:opacity-30 cursor-pointer"
+                                title="Move down"
+                              >
+                                <ArrowDown className="h-3.5 w-3.5" />
+                              </button>
                               <button
                                 type="button"
                                 disabled={isSubmitting}
                                 onClick={() => handleRemoveAkFile(idx)}
-                                className="text-ink-muted hover:text-red-600 p-0.5 shrink-0 transition-colors cursor-pointer"
+                                className="text-ink-muted hover:text-red-600 p-1 rounded shrink-0 transition-colors cursor-pointer"
                                 title="Remove file"
                               >
                                 <X className="h-3.5 w-3.5" />
                               </button>
                             </div>
-                          );
-                        })}
+                          </div>
+                        ))}
                       </div>
                     ) : (
                       <div
@@ -1085,14 +1369,17 @@ export default function NewExamPage() {
                       className="notion-btn-utility flex-1 justify-center text-xs"
                     >
                       <Plus className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                      <span>{akFiles.length === 0 ? "Select File(s)" : "Add More"}</span>
+                      <span>{akItems.length === 0 ? "Select File(s)" : "Add More"}</span>
                     </button>
-                    {akFiles.length > 0 && (
+                    {akItems.length > 0 && (
                       <button
                         type="button"
                         disabled={isSubmitting}
                         onClick={() => {
-                          if (!isSubmitting) setAkFiles([]);
+                          if (!isSubmitting) {
+                            revokeItemPreviews(akItems);
+                            setAkItems([]);
+                          }
                         }}
                         className="notion-btn-danger justify-center text-xs"
                         title="Clear all answer key files"
@@ -1164,6 +1451,35 @@ export default function NewExamPage() {
           </form>
         </div>
       </div>
+
+      <ImageCropRotateModal
+        isOpen={Boolean(editingTarget && editingItem)}
+        file={editingItem ? editingItem.originalFile || editingItem.file : null}
+        initialRotation={editingItem?.cropRotation}
+        initialCrop={editingItem?.cropRect}
+        title={editingItem ? `Crop & Rotate: ${editingItem.file.name}` : "Crop & Rotate"}
+        onClose={() => setEditingTarget(null)}
+        onSave={(editedFile, state) => {
+          if (!editingTarget || !editingItem) return;
+          const nextPreview = URL.createObjectURL(editedFile);
+          const setter = editingTarget.kind === "qp" ? setQpItems : setAkItems;
+          setter((prev) =>
+            prev.map((it) => {
+              if (it.id !== editingTarget.id) return it;
+              if (it.previewUrl && !it.isPdf) URL.revokeObjectURL(it.previewUrl);
+              return {
+                ...it,
+                originalFile: it.originalFile || it.file,
+                file: editedFile,
+                previewUrl: nextPreview,
+                cropRotation: state.rotation,
+                cropRect: state.crop,
+              };
+            })
+          );
+          setEditingTarget(null);
+        }}
+      />
     </div>
   );
 }

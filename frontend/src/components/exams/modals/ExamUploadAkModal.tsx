@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Upload,
   CheckCircle2,
@@ -12,8 +12,10 @@ import {
   ArrowDown,
   Trash2,
   ImageIcon,
+  Crop,
 } from "lucide-react";
 import { ModalCard } from "@/components/ui";
+import { ImageCropRotateModal, type CropRect } from "@/components/ui/ImageCropRotateModal";
 
 export type AnswerKeyUploadStage = "idle" | "uploading" | "generating";
 
@@ -28,6 +30,9 @@ interface ExamUploadAkModalProps {
 interface PageItem {
   id: string;
   file: File;
+  originalFile?: File;
+  cropRotation?: number;
+  cropRect?: CropRect;
   name: string;
   size: number;
   previewUrl?: string;
@@ -55,6 +60,7 @@ export function ExamUploadAkModal({
   isUploading = false,
 }: ExamUploadAkModalProps) {
   const [pages, setPages] = useState<PageItem[]>([]);
+  const [editingPageId, setEditingPageId] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
@@ -169,24 +175,77 @@ export function ExamUploadAkModal({
     });
   };
 
-  const addFiles = (incoming: FileList | File[] | null) => {
-    if (!incoming || isBusy) return;
-    const accepted = Array.from(incoming).filter(isAcceptedFile);
-    if (accepted.length === 0) return;
-    const newItems: PageItem[] = accepted.map((file) => {
-      const isPdf =
-        file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
-      return {
-        id: `page_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-        file,
-        name: file.name,
-        size: file.size,
-        previewUrl: isPdf ? undefined : URL.createObjectURL(file),
-        isPdf,
-      };
-    });
-    setPages((prev) => [...prev, ...newItems]);
-  };
+  const editingPage = useMemo(
+    () => pages.find((p) => p.id === editingPageId) || null,
+    [pages, editingPageId]
+  );
+
+  const addFiles = useCallback(
+    (incoming: FileList | File[] | null) => {
+      if (!incoming || isBusy) return;
+      const accepted = Array.from(incoming).filter(isAcceptedFile);
+      if (accepted.length === 0) return;
+      const newItems: PageItem[] = accepted.map((file) => {
+        const isPdf =
+          file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+        return {
+          id: `page_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+          file,
+          name: file.name,
+          size: file.size,
+          previewUrl: isPdf ? undefined : URL.createObjectURL(file),
+          isPdf,
+        };
+      });
+      setPages((prev) => [...prev, ...newItems]);
+    },
+    [isBusy]
+  );
+
+  // Desktop Ctrl+V / Cmd+V clipboard paste support
+  useEffect(() => {
+    if (!isOpen || editingPageId || isBusy) return;
+
+    const onPaste = (e: ClipboardEvent) => {
+      const data = e.clipboardData;
+      if (!data) return;
+
+      const rawFiles: File[] = [];
+      if (data.items && data.items.length > 0) {
+        for (let i = 0; i < data.items.length; i++) {
+          const item = data.items[i];
+          if (item.kind === "file") {
+            const f = item.getAsFile();
+            if (f && isAcceptedFile(f)) rawFiles.push(f);
+          }
+        }
+      }
+      if (rawFiles.length === 0 && data.files && data.files.length > 0) {
+        for (let i = 0; i < data.files.length; i++) {
+          if (isAcceptedFile(data.files[i])) rawFiles.push(data.files[i]);
+        }
+      }
+      if (rawFiles.length === 0) return;
+
+      e.preventDefault();
+      const stamp = Date.now().toString().slice(-4);
+      const named = rawFiles.map((f, idx) => {
+        const isGeneric = !f.name || /^image\.(png|jpe?g|webp|gif|bmp)$/i.test(f.name);
+        if (!isGeneric) return f;
+        const ext = f.type === "application/pdf" ? "pdf" : f.type.split("/")[1] || "png";
+        return new File([f], `pasted_${stamp}_${idx + 1}.${ext}`, {
+          type: f.type || "image/png",
+        });
+      });
+      addFiles(named);
+    };
+
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [isOpen, editingPageId, isBusy, addFiles]);
+
+  const hasDraggedFiles = (e: React.DragEvent) =>
+    Array.from(e.dataTransfer?.types || []).includes("Files");
 
   const removePage = (index: number) => {
     if (isBusy) return;
@@ -233,6 +292,7 @@ export function ExamUploadAkModal({
   };
 
   const handleDrop = (e: React.DragEvent) => {
+    if (!hasDraggedFiles(e)) return;
     e.preventDefault();
     setIsDragging(false);
     if (isBusy) return;
@@ -247,28 +307,31 @@ export function ExamUploadAkModal({
       : "Upload Answer Key";
 
   return (
-    <ModalCard
-      isOpen={isOpen}
-      onClose={handleClose}
-      title="Upload Official Answer Key"
-      disableClose={isBusy}
-      preventBackdropClose={isBusy}
-    >
-      <form onSubmit={handleSubmit} className="space-y-4">
-        <p className="text-xs text-ink-muted leading-relaxed">
-          Upload the official solutions or scoring key. The AI vision agent uses this document to extract grading criteria and verify student steps.
-        </p>
+    <>
+      <ModalCard
+        isOpen={isOpen}
+        onClose={handleClose}
+        title="Upload Official Answer Key"
+        disableClose={isBusy}
+        preventBackdropClose={isBusy}
+      >
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <p className="text-xs text-ink-muted leading-relaxed">
+            Upload the official solutions or scoring key. The AI vision agent uses this document to extract grading criteria and verify student steps.
+          </p>
 
-        <div
-          onDragOver={(e) => {
-            e.preventDefault();
-            if (!isBusy) setIsDragging(true);
-          }}
-          onDragLeave={(e) => {
-            e.preventDefault();
-            setIsDragging(false);
-          }}
-          onDrop={handleDrop}
+          <div
+            onDragOver={(e) => {
+              if (!hasDraggedFiles(e)) return;
+              e.preventDefault();
+              if (!isBusy) setIsDragging(true);
+            }}
+            onDragLeave={(e) => {
+              if (!hasDraggedFiles(e)) return;
+              e.preventDefault();
+              setIsDragging(false);
+            }}
+            onDrop={handleDrop}
           className={`border border-dashed rounded-lg p-6 text-center transition-colors bg-canvas-soft ${
             isDragging ? "border-primary bg-primary/5" : "border-hairline"
           } ${isBusy ? "opacity-40 pointer-events-none cursor-not-allowed select-none" : ""}`}
@@ -302,7 +365,7 @@ export function ExamUploadAkModal({
           <div className="text-xs font-semibold text-ink mt-2">
             {pages.length > 0
               ? `${pages.length} page${pages.length > 1 ? "s" : ""} selected`
-              : "Drag & drop the answer key here"}
+              : "Drag & drop or paste (Ctrl+V) the answer key"}
           </div>
           <div className="text-[11px] text-ink-muted mb-3">
             PDF or high-res images supported · add one page at a time from your camera
@@ -385,6 +448,17 @@ export function ExamUploadAkModal({
                   </div>
 
                   <div className="flex items-center gap-1 shrink-0">
+                    {!page.isPdf && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => setEditingPageId(page.id)}
+                        title="Crop & Rotate image"
+                        className="p-1 rounded text-ink-muted hover:text-ink hover:bg-surface disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+                      >
+                        <Crop className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={isBusy || idx === 0}
@@ -447,5 +521,36 @@ export function ExamUploadAkModal({
         </div>
       </form>
     </ModalCard>
+
+      <ImageCropRotateModal
+        isOpen={Boolean(editingPage)}
+        file={editingPage ? editingPage.originalFile || editingPage.file : null}
+        initialRotation={editingPage?.cropRotation}
+        initialCrop={editingPage?.cropRect}
+        title={editingPage ? `Crop & Rotate: ${editingPage.name}` : "Crop & Rotate"}
+        onClose={() => setEditingPageId(null)}
+        onSave={(editedFile, state) => {
+          if (!editingPage) return;
+          const nextPreview = URL.createObjectURL(editedFile);
+          setPages((prev) =>
+            prev.map((item) => {
+              if (item.id !== editingPage.id) return item;
+              if (item.previewUrl && !item.isPdf) URL.revokeObjectURL(item.previewUrl);
+              return {
+                ...item,
+                originalFile: item.originalFile || item.file,
+                file: editedFile,
+                name: editedFile.name,
+                size: editedFile.size,
+                previewUrl: nextPreview,
+                cropRotation: state.rotation,
+                cropRect: state.crop,
+              };
+            })
+          );
+          setEditingPageId(null);
+        }}
+      />
+    </>
   );
 }
