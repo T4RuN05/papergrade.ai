@@ -41,27 +41,29 @@ export default function StaffAnalyticsPage() {
       window.history.replaceState({}, "", url.toString());
     }
   };
+  const activeTab: "branch" | "executive" = canViewExecutive ? tab : "branch";
+
   // Each tab only runs the query it needs; both stay cached for instant tab flips.
-  const branchQuery = useBranchAnalytics(selectedBranch?.id, undefined, tab === "branch");
-  const execQuery = useExecutiveAnalytics(tab === "executive" && canViewExecutive);
+  const branchQuery = useBranchAnalytics(selectedBranch?.id, undefined, activeTab === "branch");
+  const execQuery = useExecutiveAnalytics(activeTab === "executive" && canViewExecutive);
 
   const branchData = branchQuery.data ?? null;
   const execData = execQuery.data ?? null;
   const latestExamId = branchData?.latest_exam?.exam_id as string | undefined;
 
-  const itemAnalysisQuery = useExamItemAnalysis(latestExamId, tab === "branch" && Boolean(latestExamId));
+  const itemAnalysisQuery = useExamItemAnalysis(latestExamId, activeTab === "branch" && Boolean(latestExamId));
   const itemAnalysis = itemAnalysisQuery.data ?? null;
 
-  const branchScopeId = branchData?.branch_id as string | undefined;
+  const branchScopeId = (branchData?.branch_id || selectedBranch?.id) as string | undefined;
   const executiveScopeId = (execData?.institute_id || selectedBranch?.institute_id || "all") as string;
   const overviewQuery = useAiOverview({
-    scope_type: tab === "branch" ? "BRANCH_WEEKLY" : "INSTITUTE_WEEKLY",
-    scope_id: tab === "branch" ? branchScopeId : executiveScopeId,
-    enabled: tab === "branch" ? Boolean(branchScopeId) : canViewExecutive,
+    scope_type: activeTab === "branch" ? "BRANCH_WEEKLY" : "INSTITUTE_WEEKLY",
+    scope_id: activeTab === "branch" ? branchScopeId : executiveScopeId,
+    enabled: activeTab === "branch" ? Boolean(branchScopeId) : canViewExecutive,
   });
   const overview = overviewQuery.data ?? null;
 
-  const loading = tab === "branch" ? branchQuery.isPending : execQuery.isPending;
+  const loading = activeTab === "branch" ? branchQuery.isPending : execQuery.isPending;
 
   return (
     <div className="max-w-6xl mx-auto space-y-6 pb-16">
@@ -116,7 +118,7 @@ export default function StaffAnalyticsPage() {
             <Skeleton className="h-72 rounded-lg" />
           </div>
         </div>
-      ) : tab === "branch" ? (
+      ) : activeTab === "branch" ? (
         <div className="cascade-group space-y-6">
           <AiBriefingCard
             title="Branch Briefing"

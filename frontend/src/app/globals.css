@@ -77,9 +77,9 @@
   --scrollbar-thumb-hover: rgba(255, 255, 255, 0.3);
   --scrollbar-thumb-active: rgba(255, 255, 255, 0.45);
   --grid-line: rgba(255, 255, 255, 0.035);
-  --shimmer-base: #202020;
-  --shimmer-mid: #2c2c2c;
-  --shimmer-highlight: #3b3b3b;
+  --shimmer-base: #2c2c2c;
+  --shimmer-mid: #363636;
+  --shimmer-highlight: #444444;
 }
 
 *, ::before, ::after {

@@ -189,8 +189,17 @@ export default function ExamsPage() {
         if (selectedStatus !== "ALL") {
           const win = windowsMap[exam.id];
           const isRubricApproved = checkIsRubricApproved(exam);
+          const isPublished = Boolean(
+            exam.is_published || exam.status === "PUBLISHED" || exam.lifecycle_status === "PUBLISHED"
+          );
+          const isEvaluated =
+            !isPublished && (exam.status === "EVALUATED" || exam.lifecycle_status === "EVALUATED");
+          const isEvaluating =
+            !isPublished && (exam.status === "EVALUATING" || exam.lifecycle_status === "EVALUATING");
 
-          if (selectedStatus === "PUBLISHED" && !exam.is_published) return false;
+          if (selectedStatus === "PUBLISHED" && !isPublished) return false;
+          if (selectedStatus === "EVALUATED" && !isEvaluated) return false;
+          if (selectedStatus === "EVALUATING" && !isEvaluating) return false;
           if (selectedStatus === "APPROVED_RUBRIC" && !isRubricApproved) return false;
           if (selectedStatus === "DRAFT_RUBRIC" && (isRubricApproved || !exam.current_rubric_version_id)) return false;
           if (selectedStatus === "NO_RUBRIC" && (isRubricApproved || exam.current_rubric_version_id)) return false;
@@ -321,11 +330,19 @@ export default function ExamsPage() {
     }
   };
 
-  const handleArchiveExam = async (exam: Exam) => {
+  const executeArchiveExam = async (
+    exam: Exam,
+    opts: {
+      title: string;
+      message: string;
+      confirmText: string;
+      successMessage: string;
+    }
+  ) => {
     const ok = await confirm({
-      title: "Archive Examination",
-      message: `Are you sure you want to archive "${exam.title}"? The examination will be hidden from active lists, but all student grades, rankings, answer scripts, and revaluation histories will remain permanently preserved.`,
-      confirmText: "Archive Exam",
+      title: opts.title,
+      message: opts.message,
+      confirmText: opts.confirmText,
       variant: "warning",
     });
     if (!ok) return;
@@ -333,7 +350,7 @@ export default function ExamsPage() {
     setArchivingExamId(exam.id);
     try {
       await api.archiveExam(exam.id);
-      toast.success(`Exam "${exam.title}" archived successfully.`, { title: "Exam Archived" });
+      toast.success(opts.successMessage, { title: "Exam Archived" });
       queryClient.invalidateQueries({ queryKey: queryKeys.exams.all() });
     } catch (err: any) {
       toast.error(err.message || "Failed to archive exam", { title: "Archive Failed" });
@@ -341,6 +358,22 @@ export default function ExamsPage() {
       setArchivingExamId(null);
     }
   };
+
+  const handleArchiveExam = (exam: Exam) =>
+    executeArchiveExam(exam, {
+      title: "Archive Examination",
+      message: `Are you sure you want to archive "${exam.title}"? The examination will be hidden from active lists, but all student grades, rankings, answer scripts, and revaluation histories will remain permanently preserved.`,
+      confirmText: "Archive Exam",
+      successMessage: `Exam "${exam.title}" archived successfully.`,
+    });
+
+  const handleBranchManagerDeleteExam = (exam: Exam) =>
+    executeArchiveExam(exam, {
+      title: "Delete Examination",
+      message: `Are you sure you want to delete "${exam.title}"? This exam will be archived and hidden from active lists immediately, and will only be deleted permanently after Root Admin approval.`,
+      confirmText: "Delete Exam",
+      successMessage: `Exam "${exam.title}" has been archived and is pending Root Admin approval for permanent deletion.`,
+    });
 
   const handleRestoreExam = async (exam: Exam) => {
     setRestoringExamId(exam.id);
@@ -356,12 +389,8 @@ export default function ExamsPage() {
   };
 
   const promptDeleteExam = (exam: Exam) => {
-    const isPublished = Boolean(exam.is_published || ["PUBLISHED", "EVALUATED"].includes(exam.lifecycle_status || ""));
-    if (isPublished && !isRootAdmin) {
-      toast.error(
-        "Published academic records are protected by academic integrity policies. Only Root Administrators can permanently delete published exams. You can Archive this exam instead.",
-        { title: "Deletion Blocked" }
-      );
+    if (!isRootAdmin) {
+      void handleBranchManagerDeleteExam(exam);
       return;
     }
     setTargetExamForDelete(exam);
@@ -528,6 +557,8 @@ export default function ExamsPage() {
               options={[
                 { value: "ALL", label: "All Statuses" },
                 { value: "PUBLISHED", label: "Published" },
+                { value: "EVALUATED", label: "Evaluated" },
+                { value: "EVALUATING", label: "Evaluating" },
                 { value: "APPROVED_RUBRIC", label: "Rubric Approved" },
                 { value: "DRAFT_RUBRIC", label: "Draft Rubric" },
                 { value: "NO_RUBRIC", label: "No Rubric" },
@@ -637,6 +668,7 @@ export default function ExamsPage() {
             const isWindowActive = win?.is_active;
             const isInGrace = win?.is_in_grace;
 
+            const isArchived = exam.status === "ARCHIVED" || exam.lifecycle_status === "ARCHIVED";
             const isRubricApproved = checkIsRubricApproved(exam);
             const isExamPublished = Boolean(
               exam.is_published ||
@@ -799,7 +831,7 @@ export default function ExamsPage() {
                     </div>
 
                     <div className="flex items-center gap-1.5">
-                      {exam.status === "ARCHIVED" || exam.lifecycle_status === "ARCHIVED" ? (
+                      {isArchived ? (
                         <button
                           type="button"
                           onClick={() => handleRestoreExam(exam)}
@@ -815,6 +847,7 @@ export default function ExamsPage() {
                           <span>{restoringExamId === exam.id ? "Restoring..." : "Restore"}</span>
                         </button>
                       ) : (
+                        isRootAdmin &&
                         (exam.is_published || ["PUBLISHED", "EVALUATED", "COMPLETED"].includes(exam.status)) && (
                           <button
                             type="button"
@@ -833,15 +866,24 @@ export default function ExamsPage() {
                         )
                       )}
 
-                      {canDeleteExam(exam) && (
+                      {canDeleteExam(exam) && (!isArchived || isRootAdmin) && (
                         <button
                           type="button"
                           onClick={() => promptDeleteExam(exam)}
-                          className="notion-btn-danger min-h-0 h-8 px-2.5 text-xs"
-                          title="Permanently Delete Exam"
+                          disabled={!isRootAdmin && archivingExamId === exam.id}
+                          className="notion-btn-danger min-h-0 h-8 px-2.5 text-xs disabled:opacity-50 disabled:cursor-not-allowed"
+                          title={
+                            isRootAdmin
+                              ? "Permanently Delete Exam"
+                              : "Delete Exam (Archives until Root Admin approves permanent deletion)"
+                          }
                         >
-                          <Trash2 className="h-3.5 w-3.5 shrink-0" />
-                          <span>Delete</span>
+                          {!isRootAdmin && archivingExamId === exam.id ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                          ) : (
+                            <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                          )}
+                          <span>{!isRootAdmin && archivingExamId === exam.id ? "Deleting..." : "Delete"}</span>
                         </button>
                       )}
                     </div>
