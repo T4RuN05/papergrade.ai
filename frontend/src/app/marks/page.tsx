@@ -72,7 +72,7 @@ function ClassMarksPageContent() {
   }
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto pb-16">
+    <div className="space-y-6 max-w-7xl mx-auto pb-16 min-w-0">
       {/* Header */}
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-4 border-b border-hairline">
         <div className="min-w-0">
@@ -98,7 +98,7 @@ function ClassMarksPageContent() {
         </div>
 
         {exams.length > 0 && (
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full lg:w-auto shrink-0">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full lg:w-auto min-w-0 lg:shrink-0">
             {/* View Switcher: Ranked Standings vs Rubric Matrix */}
             <div className="grid grid-cols-2 sm:inline-flex items-center p-1 rounded-md bg-canvas-soft border border-hairline w-full sm:w-auto">
               <button
@@ -129,7 +129,7 @@ function ClassMarksPageContent() {
               </button>
             </div>
 
-            <div className="flex items-center gap-2 w-full sm:w-auto">
+            <div className="flex items-center gap-2 w-full sm:w-auto min-w-0">
               <span className="text-xs font-medium text-ink-muted shrink-0">Exam:</span>
               <AppleSelect
                 size="sm"
@@ -139,7 +139,7 @@ function ClassMarksPageContent() {
                   value: e.id,
                   label: `${e.title} (${e.subject})`,
                 }))}
-                className="flex-1 sm:w-[240px] md:w-[260px]"
+                className="flex-1 min-w-0 max-w-full sm:w-[240px] md:w-[260px]"
               />
             </div>
           </div>

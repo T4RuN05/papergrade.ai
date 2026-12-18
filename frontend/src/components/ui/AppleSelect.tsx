@@ -84,7 +84,7 @@ export function AppleSelect({
     const availableSpace = openUpward ? spaceAbove : spaceBelow;
     const dynamicMaxHeight = Math.max(100, Math.min(240, Math.floor(availableSpace)));
 
-    const minWidth = Math.max(rect.width, 160);
+    const minWidth = Math.min(Math.max(rect.width, 160), Math.max(160, window.innerWidth - 24));
 
     const isRightHalf = rect.right > window.innerWidth * 0.55;
     const effectiveAlign = align === "right" || isRightHalf ? "right" : "left";
@@ -218,7 +218,7 @@ export function AppleSelect({
   }[size];
 
   return (
-    <div ref={containerRef} className={`relative inline-block text-left ${className}`}>
+    <div ref={containerRef} className={`relative inline-block min-w-0 max-w-full text-left ${className}`}>
       {/* Dropdown Trigger Button */}
       <button
         ref={buttonRef}
@@ -228,9 +228,9 @@ export function AppleSelect({
         aria-label={ariaLabel || selectedOption?.label || placeholder}
         aria-haspopup="listbox"
         aria-expanded={isOpen}
-        className={`w-full flex items-center justify-between gap-2 border border-hairline bg-surface hover:bg-canvas-soft text-ink font-medium transition-colors select-none cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${sizeStyles} ${buttonClassName}`}
+        className={`w-full min-w-0 flex items-center justify-between gap-2 border border-hairline bg-surface hover:bg-canvas-soft text-ink font-medium transition-colors select-none cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${sizeStyles} ${buttonClassName}`}
       >
-        <span className="flex items-center gap-1.5 truncate">
+        <span className="min-w-0 flex items-center gap-1.5 truncate">
           {icon && <span className="shrink-0 text-ink-muted">{icon}</span>}
           {selectedOption?.icon && <span className="shrink-0">{selectedOption.icon}</span>}
           <span className="truncate">{selectedOption ? selectedOption.label : placeholder}</span>
