@@ -108,3 +108,15 @@ def test_root_admin_prompt_is_decoupled_jarvis():
     assert "root_query_activity" in prompt
     assert "root_live_system_health" in prompt
     assert "PRIVACY & SAFETY INVARIANT" in prompt
+
+
+def test_prompt_payload_includes_live_server_clock():
+    from backend.app.chat.orchestrator import _build_prompt_payload
+
+    payload = _build_prompt_payload("ROOT_ADMIN", {}, [], "what time is it")
+    assert "CURRENT_SERVER_TIME:" in payload
+    assert "IST (UTC+05:30)" in payload
+
+    health = execute_root_admin_tool("root_live_system_health", {})
+    assert "current_time_ist" in health["process"]
+    assert "current_time_utc" in health["process"]

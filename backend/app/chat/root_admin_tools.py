@@ -1044,8 +1044,12 @@ def _tool_live_system_health(_args: Dict[str, Any]) -> Dict[str, Any]:
             or 0
         )
 
+    now_utc = datetime.now(timezone.utc)
+    now_ist = now_utc + timedelta(hours=5, minutes=30)
     return {
         "process": {
+            "current_time_ist": now_ist.strftime("%Y-%m-%d %H:%M:%S IST (UTC+05:30)"),
+            "current_time_utc": now_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
             "rss_mb": round(float(rss_mb or 0.0), 1),
             "chat_mode": chat_mode,
             "grading_active": bool(grading_active),

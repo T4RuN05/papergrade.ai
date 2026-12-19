@@ -870,7 +870,13 @@ def _build_prompt_payload(
         if missing_ids
         else ""
     )
+    from datetime import datetime, timedelta, timezone
+
+    now_utc = datetime.now(timezone.utc)
+    now_ist = now_utc + timedelta(hours=5, minutes=30)
     return (
+        f"CURRENT_SERVER_TIME: {now_ist.strftime('%Y-%m-%d %H:%M:%S')} IST (UTC+05:30) | "
+        f"UTC: {now_utc.strftime('%Y-%m-%dT%H:%M:%SZ')}\n\n"
         f"ROLE: {role}\n"
         f"{extra_block}"
         f"STUDENT_PROFILE:\n{_json_budgeted(ctx.get('student_profile', {}), 1500, 'profile')}\n\n"
