@@ -1288,7 +1288,7 @@ def background_dispatch_results_published(
                             Submission.total_awarded_marks,
                             Submission.max_marks,
                             Submission.percentage,
-                        ).where(Submission.id.in_([sid for sid, _ in students_to_notify]))
+                        ).where(Submission.id.in_([r.submission_id for r in students_to_notify]))
                     ).all()
                     student_id_by_roll = {
                         (row[1] or "").upper(): row[0]
@@ -1329,7 +1329,8 @@ def background_dispatch_results_published(
                 try:
                     import asyncio
                     from backend.app.services.google_drive_service import sync_published_submission_to_google_drive
-                    for sub_id, _ in students_to_notify:
+                    for row in students_to_notify:
+                        sub_id = row.submission_id
                         try:
                             asyncio.run(sync_published_submission_to_google_drive(session, sub_id))
                         except Exception as sync_err:

@@ -53,7 +53,7 @@ else:
         engine_kwargs["pool_timeout"] = settings.DB_POOL_TIMEOUT
         engine_kwargs["pool_recycle"] = settings.DB_POOL_RECYCLE
         engine_kwargs["pool_use_lifo"] = True
-        engine_kwargs["pool_pre_ping"] = False
+        engine_kwargs["pool_pre_ping"] = True
 
     engine_kwargs["connect_args"] = {
         "connect_timeout": 10,
@@ -107,7 +107,7 @@ else:
     chat_engine_kwargs["pool_timeout"] = 5
     chat_engine_kwargs["pool_recycle"] = settings.DB_POOL_RECYCLE
     chat_engine_kwargs["pool_use_lifo"] = True
-    chat_engine_kwargs["pool_pre_ping"] = False
+    chat_engine_kwargs["pool_pre_ping"] = True
     chat_engine_kwargs["connect_args"] = {
         "connect_timeout": 10,
         "keepalives": 1,

@@ -85,7 +85,11 @@ def parent_lookup(req: ParentLookupRequest, request: Request, db: Session = Depe
     """
     clean_roll = (req.roll_number or "").strip().upper()
     phone = normalize_phone_number(req.phone_number)
-    client_ip = (request.client.host if request and request.client else "unknown") or "unknown"
+    client_ip = (
+        request.headers.get("cf-connecting-ip", "").strip()
+        or request.headers.get("x-real-ip", "").strip()
+        or (request.client.host if request and request.client else "unknown")
+    ) if request else "unknown"
 
     if not clean_roll or not phone:
         raise HTTPException(

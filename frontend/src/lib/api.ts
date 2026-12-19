@@ -231,7 +231,7 @@ async function fetchApiReadWithFallback(
   }
 }
 
-function buildHttpError(res: Response, message: string, clearAuthOn401 = false): Error {
+function buildHttpError(res: Response, message: string, clearAuthOn401 = true): Error {
   if (res.status === 401 && clearAuthOn401) {
     removeAuthToken();
   }
@@ -248,7 +248,8 @@ export async function safeJson<T = any>(
   fallbackDetail = "Request failed",
   options?: { clearAuthOn401?: boolean }
 ): Promise<T> {
-  const clearAuthOn401 = Boolean(options?.clearAuthOn401);
+  // P0-9: Clear stale/revoked auth token on 401 by default (opt-out on login/claim/reset)
+  const clearAuthOn401 = options?.clearAuthOn401 ?? true;
   let text = "";
   try {
     text = await res.text();
@@ -351,7 +352,7 @@ export const api = {
       headers,
       body,
     });
-    const data = await safeJson(res, "Invalid email or password");
+    const data = await safeJson(res, "Invalid email or password", { clearAuthOn401: false });
     const userPayload = data.user || {
       id: data.user_id,
       role: data.role,
@@ -381,7 +382,7 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
     });
-    const resData = await safeJson(res, "Failed to claim account");
+    const resData = await safeJson(res, "Failed to claim account", { clearAuthOn401: false });
     setAuthToken(resData.access_token, {
       id: resData.user_id,
       role: resData.role,
@@ -403,7 +404,7 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
     });
-    return safeJson(res, "No student found matching this roll number and mobile number.");
+    return safeJson(res, "No student found matching this roll number and mobile number.", { clearAuthOn401: false });
   },
 
   async parentConfirm(confirmToken: string): Promise<any> {
@@ -412,7 +413,7 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ confirm_token: confirmToken }),
     });
-    const data = await safeJson(res, "Could not complete parent sign-in.");
+    const data = await safeJson(res, "Could not complete parent sign-in.", { clearAuthOn401: false });
     setAuthToken(data.access_token, data.user);
     clearApiCache();
     return data;
@@ -612,7 +613,7 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
     });
-    return safeJson(res, "Failed to verify code");
+    return safeJson(res, "Failed to verify code", { clearAuthOn401: false });
   },
 
   async escalatePasswordResetToAdmin(data: {
@@ -658,7 +659,7 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
     });
-    return safeJson(res, "Failed to complete password reset");
+    return safeJson(res, "Failed to complete password reset", { clearAuthOn401: false });
   },
 
   async changePassword(data: { current_password: string; new_password: string }): Promise<{ status: string; message: string }> {
@@ -667,7 +668,7 @@ export const api = {
       headers: { ...getAuthHeaders(), "Content-Type": "application/json" },
       body: JSON.stringify(data),
     });
-    return safeJson(res, "Failed to change password");
+    return safeJson(res, "Failed to change password", { clearAuthOn401: false });
   },
 
   async getGoogleClientConfig(): Promise<{
@@ -695,7 +696,7 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ credential }),
     });
-    return safeJson(res, "Failed to verify Google Sign-In");
+    return safeJson(res, "Failed to verify Google Sign-In", { clearAuthOn401: false });
   },
 
   async getGoogleAuthUrl(

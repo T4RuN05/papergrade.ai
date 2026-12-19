@@ -92,30 +92,64 @@ def revoke_all_user_sessions_cache(user_id: str) -> None:
             if isinstance(val, tuple) and len(val) >= 1 and val[0] == user_id:
                 _session_auth_cache._data[sid] = ((user_id, False, 0.0), exp)
 
+# P1-3: Coalesced dirty session touches (1 batched UPDATE / 60s instead of 1 thread/DB conn per student)
+_dirty_session_touches: set[str] = set()
+_touch_flush_lock = threading.Lock()
+_touch_flush_scheduled = False
+_TOUCH_FLUSH_INTERVAL_SEC = 60.0
+
+
+def _flush_dirty_session_touches() -> None:
+    global _touch_flush_scheduled
+    with _touch_flush_lock:
+        batch = list(_dirty_session_touches)
+        _dirty_session_touches.clear()
+        _touch_flush_scheduled = False
+
+    if not batch:
+        return
+
+    try:
+        from backend.app.db.session import get_session
+        from backend.app.db.models import UserSession
+        from backend.app.db.base import get_iso_now
+        from sqlalchemy import update
+
+        with get_session() as db:
+            db.execute(
+                update(UserSession)
+                .where(UserSession.id.in_(batch), UserSession.is_revoked == 0)
+                .values(last_active_at=get_iso_now())
+            )
+            db.commit()
+    except Exception:
+        pass
+
+    # Reschedule only if new dirty sessions arrived during flush (Zero-Egress dormancy when empty)
+    with _touch_flush_lock:
+        if _dirty_session_touches and not _touch_flush_scheduled:
+            _touch_flush_scheduled = True
+            t = threading.Timer(_TOUCH_FLUSH_INTERVAL_SEC, _flush_dirty_session_touches)
+            t.daemon = True
+            t.name = "session-touch-flush"
+            t.start()
+
+
 def _touch_session_if_due(session_id: str) -> None:
-    """Update UserSession.last_active_at at most once every 15 minutes off the request hot path."""
+    """Update UserSession.last_active_at at most once every 15 minutes via coalesced batch flush."""
+    global _touch_flush_scheduled
     if _session_touch_cache.get(session_id) is not None:
         return
     _session_touch_cache.set(session_id, True)
 
-    def _bg_touch():
-        try:
-            from backend.app.db.session import get_session
-            from backend.app.db.models import UserSession
-            from backend.app.db.base import get_iso_now
-            from sqlalchemy import update
-
-            with get_session() as db:
-                db.execute(
-                    update(UserSession)
-                    .where(UserSession.id == session_id, UserSession.is_revoked == 0)
-                    .values(last_active_at=get_iso_now())
-                )
-                db.commit()
-        except Exception:
-            pass
-
-    threading.Thread(target=_bg_touch, daemon=True, name=f"touch-{session_id[:12]}").start()
+    with _touch_flush_lock:
+        _dirty_session_touches.add(session_id)
+        if not _touch_flush_scheduled:
+            _touch_flush_scheduled = True
+            t = threading.Timer(_TOUCH_FLUSH_INTERVAL_SEC, _flush_dirty_session_touches)
+            t.daemon = True
+            t.name = "session-touch-flush"
+            t.start()
 
 def get_session_auth_state(user_id: str, session_id: str) -> bool:
     """Check whether a session ID is active and un-expired, using _session_auth_cache for zero DB hits."""

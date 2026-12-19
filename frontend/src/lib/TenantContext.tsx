@@ -140,8 +140,13 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
             setCurrentUser(me);
             setStoredUser(me);
           }
-        } catch (e) {
+        } catch (e: any) {
           console.warn("TenantContext: api.getMe() fallback failed", e);
+          if (e?.status === 401 || /unauthor/i.test(e?.message || "")) {
+            setCurrentUser(null);
+            setLoading(false);
+            return;
+          }
         }
       }
 

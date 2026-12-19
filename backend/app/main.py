@@ -246,8 +246,15 @@ def get_batches_shortcut(
             stmt = stmt.where(Batch.branch_id.in_(inst_branches))
             if branch_id:
                 stmt = stmt.where(Batch.branch_id == branch_id)
-        elif branch_id:
-            stmt = stmt.where(Batch.branch_id == branch_id)
+        elif user_role == "TEACHER":
+            if not user_branch:
+                return []
+            stmt = stmt.where(Batch.branch_id == user_branch)
+        elif user_role == "ROOT_ADMIN":
+            if branch_id:
+                stmt = stmt.where(Batch.branch_id == branch_id)
+        else:
+            raise HTTPException(status_code=403, detail="Forbidden: Role not permitted to list batches.")
         stmt = stmt.order_by(Batch.created_at.desc())
         batches = session.scalars(stmt).all()
         return [
@@ -288,6 +295,11 @@ def get_batch_by_id(
                 raise HTTPException(status_code=403, detail="Forbidden: batch belongs to another institute.")
         if user_role == "STUDENT":
             raise HTTPException(status_code=403, detail="Forbidden: students cannot inspect batch admin rosters.")
+        elif user_role == "TEACHER":
+            if not user_branch or batch.branch_id != user_branch:
+                raise HTTPException(status_code=403, detail="Forbidden: batch belongs to another branch.")
+        elif user_role not in ("ROOT_ADMIN", "BRANCH_MANAGER", "INSTITUTE_DIRECTOR"):
+            raise HTTPException(status_code=403, detail="Forbidden: Role not permitted to inspect batch admin rosters.")
         submissions = session.scalars(
             select(Submission).where(Submission.batch_id == batch_id).order_by(Submission.roll_number.asc())
         ).all()

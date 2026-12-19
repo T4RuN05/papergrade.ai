@@ -35,20 +35,26 @@ import {
   clearDraftPages,
 } from "@/lib/scanDraftStore";
 
-async function retryWithBackoff<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
+async function retryWithBackoff<T>(
+  fn: () => Promise<T>,
+  attempts = 3,
+  options?: { retryOn409?: boolean }
+): Promise<T> {
   let lastError: unknown;
   for (let i = 0; i < attempts; i++) {
     try {
       return await fn();
     } catch (err: any) {
       lastError = err;
+      const isRetryable409 = Boolean(options?.retryOn409 && err?.status === 409);
       const isNonRetryable4xx =
         typeof err?.status === "number" &&
         err.status >= 400 &&
         err.status < 500 &&
         err.status !== 408 &&
-        err.status !== 429;
-      if (err?.nonRetryable || isNonRetryable4xx || i === attempts - 1) throw err;
+        err.status !== 429 &&
+        !isRetryable409;
+      if ((err?.nonRetryable && !isRetryable409) || isNonRetryable4xx || i === attempts - 1) throw err;
       const delay = 400 * Math.pow(2, i) + Math.floor(Math.random() * 1200);
       await new Promise((r) => setTimeout(r, delay));
     }
@@ -642,28 +648,39 @@ export function ActiveExamSubmissionCard({
           });
         };
 
+        // P0-8: Retry direct-to-R2 upload (3 attempts with jitter) before falling back to VPS multipart
         if (ticket.is_direct_cloud && ticket.fields && Object.keys(ticket.fields).length > 0) {
-          const cloudFormData = new FormData();
-          Object.entries(ticket.fields).forEach(([k, v]) => {
-            cloudFormData.append(k, String(v));
-          });
-          cloudFormData.append("file", finalPdfFile);
-          await uploadXhrWithProgress(
-            ticket.upload_url,
-            "POST",
-            cloudFormData,
-            {},
-            60000,
-            reportByteProgress
+          const ticketFields = ticket.fields;
+          await retryWithBackoff(
+            () => {
+              const cloudFormData = new FormData();
+              Object.entries(ticketFields).forEach(([k, v]) => {
+                cloudFormData.append(k, String(v));
+              });
+              cloudFormData.append("file", finalPdfFile);
+              return uploadXhrWithProgress(
+                ticket.upload_url,
+                "POST",
+                cloudFormData,
+                {},
+                60000,
+                reportByteProgress
+              );
+            },
+            3
           );
         } else {
-          await uploadXhrWithProgress(
-            ticket.upload_url,
-            ticket.method || "PUT",
-            finalPdfFile,
-            ticket.headers || { "Content-Type": "application/pdf" },
-            60000,
-            reportByteProgress
+          await retryWithBackoff(
+            () =>
+              uploadXhrWithProgress(
+                ticket.upload_url,
+                ticket.method || "PUT",
+                finalPdfFile,
+                ticket.headers || { "Content-Type": "application/pdf" },
+                60000,
+                reportByteProgress
+              ),
+            3
           );
         }
         r2PutCompleted = true;
@@ -678,6 +695,7 @@ export function ActiveExamSubmissionCard({
 
         const verifiedPageCount = scannedPages.length || 1;
 
+        // P0-8: Treat 409 Conflict on confirm-upload as retryable so retries hit the 15s idempotency cache
         result = await retryWithBackoff(
           () =>
             api.confirmPresignedUpload(activeExam.id, {
@@ -693,7 +711,8 @@ export function ActiveExamSubmissionCard({
               capture_source: "NATIVE_CAMERA",
               page_hashes: pageHashes,
             }),
-          5
+          5,
+          { retryOn409: true }
         );
       } catch (directErr: any) {
         const isClientRejection =

@@ -90,6 +90,7 @@ export default function ParentPortalPage() {
       }
     } catch (err: any) {
       if (err?.status === 401 || /unauthor/i.test(err?.message || "")) {
+        api.logout();
         window.location.replace("/parent/login");
         return;
       }

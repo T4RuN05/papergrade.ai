@@ -368,9 +368,7 @@ def list_submissions(
         if not user_inst:
             raise HTTPException(status_code=403, detail="Forbidden: Institute assignment missing.")
         stmt = stmt.where(Exam.institute_id == user_inst)
-
-    # Student privacy isolation (identity + tenant scoped; never match by full_name)
-    if user_role == "STUDENT":
+    elif user_role == "STUDENT":
         stu_records = db.scalars(
             select(Student).where(Student.user_id == current_user["sub"])
         ).all()
@@ -400,6 +398,8 @@ def list_submissions(
             stmt = stmt.where(or_(Exam.institute_id == user_inst, Exam.institute_id.is_(None)))
         if user_branch:
             stmt = stmt.where(or_(Exam.branch_id == user_branch, Exam.branch_id.is_(None)))
+    elif user_role != "ROOT_ADMIN":
+        raise HTTPException(status_code=403, detail="Forbidden: Role not permitted to list submissions.")
 
     stmt = stmt.order_by(Submission.roll_number.asc(), Submission.created_at.asc()).offset(offset).limit(limit)
     results = db.execute(stmt).all()
@@ -1026,6 +1026,22 @@ def _do_confirm_presigned_upload(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid storage key for this examination."
         )
+
+    # P0-5: Verify ownership of storage_key BEFORE any DB check or delete_file()
+    if current_user.get("role") == "STUDENT":
+        key_leaf = req.storage_key.rsplit("/", 1)[-1].upper()
+        stu_id_token = (req.student_id or current_user.get("student_id") or "").strip().upper()
+        roll_token = clean_roll.strip().upper()
+        roll_sanitized = roll_token.replace("/", "_").replace(" ", "_")
+        owns_key = (
+            (roll_token and (roll_token in key_leaf or roll_sanitized in key_leaf))
+            or (stu_id_token and stu_id_token in key_leaf)
+        )
+        if not owns_key:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Forbidden: Storage key does not belong to the authenticated student.",
+            )
 
     if req.page_count and req.page_count > settings.MAX_PAGE_COUNT:
         raise HTTPException(

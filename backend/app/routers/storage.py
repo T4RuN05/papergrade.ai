@@ -196,7 +196,18 @@ async def upload_file_proxy(
         except ValueError:
             pass
 
+    storage = get_storage_service()
+    # P0-4: Disable proxy upload when remote cloud storage (R2) is active — all prod uploads
+    # must use short-lived presigned URLs issued after window/eligibility checks.
+    if not isinstance(storage, LocalStorageService):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Direct backend proxy upload is disabled when cloud storage is active. Use presigned upload URLs.",
+        )
+
     role = current_user.get("role")
+    if role == "PARENT":
+        raise HTTPException(status_code=403, detail="Forbidden: Parents cannot upload files.")
     # Ownership & namespace enforcement BEFORE reading request body into RAM
     if role == "STUDENT":
         if not clean_key.startswith("submissions/"):
@@ -208,11 +219,13 @@ async def upload_file_proxy(
             raise HTTPException(status_code=403, detail="Forbidden: Invalid upload storage namespace.")
         parts = clean_key.split("/")
         exam_id = parts[1] if len(parts) > 1 else ""
-        if exam_id:
-            with get_session() as session:
-                ex = session.scalar(select(Exam).where(Exam.id == exam_id))
-                if ex:
-                    verify_staff_exam_scope(current_user, ex.institute_id, ex.branch_id, exam_id=ex.id)
+        if not exam_id:
+            raise HTTPException(status_code=400, detail="Invalid upload storage key: missing exam ID.")
+        with get_session() as session:
+            ex = session.scalar(select(Exam).where(Exam.id == exam_id))
+            if not ex:
+                raise HTTPException(status_code=404, detail="Exam not found for upload target.")
+            verify_staff_exam_scope(current_user, ex.institute_id, ex.branch_id, exam_id=ex.id)
 
     chunks = []
     total_bytes = 0

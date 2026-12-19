@@ -1,4 +1,5 @@
 import uuid
+import hmac
 import asyncio
 from datetime import datetime, timezone, timedelta
 from typing import Optional, Dict, Any
@@ -839,7 +840,12 @@ def request_password_reset(
     if not clean_id:
         raise HTTPException(status_code=400, detail="Roll number, student ID, or email is required.")
 
-    client_ip = request.client.host if (request and request.client) else "unknown"
+    # P1-1: Use Cloudflare/Nginx client IP header instead of always collapsing behind 127.0.0.1
+    client_ip = (
+        request.headers.get("cf-connecting-ip", "").strip()
+        or request.headers.get("x-real-ip", "").strip()
+        or (request.client.host if (request and request.client) else "unknown")
+    ) if request else "unknown"
     for rl_key in (f"ip:{client_ip}", f"id:{clean_id.upper()}"):
         hits = (_forgot_pwd_rate_cache.get(rl_key) or 0) + 1
         _forgot_pwd_rate_cache.set(rl_key, hits)
@@ -957,18 +963,18 @@ def request_password_reset(
     )
     if existing:
         if existing.status == "PENDING_OTP" and existing.otp_expires_at and existing.otp_expires_at > now:
+            # P0-3: Never leak existing.reset_token (session_secret) to unauthenticated callers
             return {
                 "status": "success",
                 "request_id": existing.id,
-                "session_secret": existing.reset_token,
                 "request_status": "PENDING_OTP",
                 "verification_method": "EMAIL_OTP",
                 "email_hint": _obfuscate_email(existing.student_email),
-                "message": f"A verification code was recently sent to {_obfuscate_email(existing.student_email)}. Please enter it below.",
+                "message": f"A verification code was recently sent to {_obfuscate_email(existing.student_email)}. Please enter it from the original tab or wait for it to expire.",
                 "student_name": target_name,
                 "roll_number": target_roll,
                 "is_staff": is_staff,
-                "can_escalate": True,
+                "can_escalate": False,
             }
         elif existing.status in ["PENDING", "APPROVED"]:
             msg = "A reset request is already active. Please wait for authorization."
@@ -1116,8 +1122,13 @@ def verify_password_reset_otp(req: VerifyOtpRequest, db: Session = Depends(get_d
 
     if pr.status != "PENDING_OTP":
         if pr.status == "APPROVED":
+            # P0-3: Require matching session_secret before re-returning reset_token
             stored = pr.reset_token or ""
-            actual_token = stored.split(":", 1)[1] if ":" in stored else stored
+            if ":" not in stored:
+                raise HTTPException(status_code=403, detail="Forbidden: Verification session mismatch.")
+            init_sec, actual_token = stored.split(":", 1)
+            if not req.session_secret or not hmac.compare_digest(init_sec, req.session_secret):
+                raise HTTPException(status_code=403, detail="Forbidden: Invalid verification session.")
             return {
                 "status": "success",
                 "reset_token": actual_token,
@@ -1137,7 +1148,7 @@ def verify_password_reset_otp(req: VerifyOtpRequest, db: Session = Depends(get_d
         raise HTTPException(status_code=429, detail="Too many failed attempts. Please request a new verification code.")
 
     expected_hash = hashlib.sha256(f"{clean_code}:{req.session_secret}".encode()).hexdigest()
-    if not pr.otp_code_hash or pr.otp_code_hash != expected_hash:
+    if not pr.otp_code_hash or not hmac.compare_digest(pr.otp_code_hash, expected_hash):
         pr.otp_attempts = (pr.otp_attempts or 0) + 1
         db.commit()
         remaining = max(0, 5 - pr.otp_attempts)
@@ -1176,6 +1187,11 @@ def escalate_password_reset_to_admin(req: EscalateResetRequest, db: Session = De
             "request_status": pr.status,
             "message": f"Request is currently {pr.status}.",
         }
+
+    # P0-3: Verify session_secret before escalating OTP flow to manual admin approval
+    stored_sec = (pr.reset_token or "").split(":", 1)[0]
+    if not req.session_secret or not stored_sec or not hmac.compare_digest(stored_sec, req.session_secret):
+        raise HTTPException(status_code=403, detail="Forbidden: Invalid verification session.")
 
     now = get_iso_now()
     pr.status = "PENDING"

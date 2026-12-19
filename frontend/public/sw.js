@@ -1,4 +1,4 @@
-const CACHE_NAME = "papergrade-shell-v9";
+const CACHE_NAME = "papergrade-shell-v10";
 
 // Bypass and do not cache on localhost / dev
 const isLocalhost =
@@ -26,28 +26,53 @@ self.addEventListener("activate", (event) => {
   self.clients.claim();
 });
 
+const IMMUTABLE_STATIC_PREFIXES = ["/cmaps/", "/icons/", "/manual/", "/docs/"];
+const IMMUTABLE_STATIC_EXACT = new Set([
+  "/pdf.worker.min.js",
+  "/favicon.ico",
+  "/icon-192.png",
+  "/icon-512.png",
+  "/apple-touch-icon.png",
+  "/landing-logo.png",
+  "/manifest.webmanifest",
+]);
+
 self.addEventListener("fetch", (event) => {
-  // Always bypass for localhost, non-GET, API calls, or Next.js dev server assets
+  // Always bypass for localhost, non-GET, API calls, Next.js build chunks, and RSC payloads
   if (
     isLocalhost ||
     event.request.method !== "GET" ||
     event.request.url.includes("/api/") ||
-    event.request.url.includes("/_next/")
+    event.request.url.includes("/_next/") ||
+    event.request.headers.get("RSC") === "1" ||
+    event.request.headers.get("Next-Router-State-Tree")
   ) {
     return;
   }
 
-  // Strictly only intercept same-origin requests; NEVER intercept external storage (R2 / Cloudinary / Supabase)
+  // Strictly only intercept immutable same-origin public static assets — NEVER cache HTML or RSC
+  let reqUrl;
   try {
-    const reqUrl = new URL(event.request.url);
+    reqUrl = new URL(event.request.url);
     if (reqUrl.origin !== self.location.origin) {
+      return;
+    }
+    if (reqUrl.searchParams.has("_rsc")) {
       return;
     }
   } catch (e) {
     return;
   }
 
-  // Network-First strategy (never serve stale HTML if network is available)
+  const pathname = reqUrl.pathname;
+  const isStaticAsset =
+    IMMUTABLE_STATIC_EXACT.has(pathname) ||
+    IMMUTABLE_STATIC_PREFIXES.some((prefix) => pathname.startsWith(prefix));
+  if (!isStaticAsset) {
+    return;
+  }
+
+  // Network-First for immutable public static assets only
   event.respondWith(
     fetch(event.request)
       .then((response) => {
@@ -60,8 +85,6 @@ self.addEventListener("fetch", (event) => {
       .catch(async () => {
         const cached = await caches.match(event.request);
         if (cached) return cached;
-        const fallback = await caches.match("/");
-        if (fallback) return fallback;
         return new Response("Offline", { status: 503, statusText: "Service Unavailable" });
       })
   );

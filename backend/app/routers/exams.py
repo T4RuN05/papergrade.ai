@@ -180,11 +180,14 @@ def list_exams(
             stmt = stmt.where(Exam.institute_id == user_inst)
         elif user_branch:
             stmt = stmt.where(Exam.branch_id == user_branch)
-    elif branch_id:
-        if user_inst:
-            stmt = stmt.where(Exam.institute_id == user_inst, Exam.branch_id == branch_id)
-        else:
-            stmt = stmt.where(Exam.branch_id == branch_id)
+    elif user_role == "ROOT_ADMIN":
+        if branch_id:
+            if user_inst:
+                stmt = stmt.where(Exam.institute_id == user_inst, Exam.branch_id == branch_id)
+            else:
+                stmt = stmt.where(Exam.branch_id == branch_id)
+    else:
+        raise HTTPException(status_code=403, detail="Forbidden: Role not permitted to list exams.")
 
     stmt = stmt.order_by(Exam.created_at.desc()).offset(offset).limit(limit)
     rows = db.execute(stmt).all()
@@ -2403,16 +2406,23 @@ def get_exam_rankings(
     is_student = user_role == "STUDENT"
     caller_user_id = current_user.get("sub") or current_user.get("id")
 
-    # Multi-tenancy check
+    # Multi-tenancy check (fail-closed)
     if user_role == "BRANCH_MANAGER":
         if exam.branch_id != current_user.get("branch_id") or (current_user.get("institute_id") and exam.institute_id != current_user.get("institute_id")):
             raise HTTPException(status_code=403, detail="Forbidden: Exam belongs to another branch/institute.")
+    elif user_role == "TEACHER":
+        if current_user.get("institute_id") and exam.institute_id != current_user.get("institute_id"):
+            raise HTTPException(status_code=403, detail="Forbidden: Exam belongs to another institute.")
+        if current_user.get("branch_id") and exam.branch_id != current_user.get("branch_id"):
+            raise HTTPException(status_code=403, detail="Forbidden: Exam belongs to another branch.")
     elif user_role == "INSTITUTE_DIRECTOR":
         if current_user.get("institute_id") and exam.institute_id != current_user.get("institute_id"):
             raise HTTPException(status_code=403, detail="Forbidden: Exam belongs to another institute.")
     elif is_student:
         if current_user.get("institute_id") and exam.institute_id and exam.institute_id != current_user.get("institute_id"):
             raise HTTPException(status_code=403, detail="Forbidden: Exam belongs to another institute.")
+    elif user_role != "ROOT_ADMIN":
+        raise HTTPException(status_code=403, detail="Forbidden: Role not permitted to view exam rankings.")
 
     # Match student identity
     student_record = None
