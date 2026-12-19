@@ -23,7 +23,7 @@ def test_email_otp_lifecycle_and_verification():
     """Verify full Email-First OTP generation, validation, wrong OTP lockout, and completion."""
     now_str = "2026-11-25T12:00:00Z"
     test_user_id = f"usr_stu_{uuid.uuid4().hex[:8]}"
-    test_email = f"student_{uuid.uuid4().hex[:6]}@test.edu"
+    test_email = f"student_{uuid.uuid4().hex[:6]}@papergrade-otp-mock.in"
     test_roll = f"ROLL_{uuid.uuid4().hex[:4].upper()}"
     initial_pass = "InitialPass123!"
 
@@ -150,7 +150,7 @@ def test_email_otp_fallback_escalation_to_admin():
     """Verify fallback path: escalating from PENDING_OTP to ADMIN_APPROVAL."""
     now_str = "2026-11-25T12:00:00Z"
     test_user_id = f"usr_stu_{uuid.uuid4().hex[:8]}"
-    test_email = f"student_esc_{uuid.uuid4().hex[:6]}@test.edu"
+    test_email = f"student_esc_{uuid.uuid4().hex[:6]}@papergrade-otp-mock.in"
     test_roll = f"ROLL_{uuid.uuid4().hex[:4].upper()}"
 
     with get_session() as session:

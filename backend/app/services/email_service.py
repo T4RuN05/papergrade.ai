@@ -203,6 +203,31 @@ def _build_brevo_request(
     return payload, headers, clean_to
 
 
+_NON_DELIVERABLE_EXACT_DOMAINS = {
+    "test.edu",
+    "example.com",
+    "example.org",
+    "example.net",
+    "papergrade.local",
+}
+_NON_DELIVERABLE_SUFFIXES = (".local", ".invalid", ".test", ".example")
+
+
+def is_deliverable_email(email: Optional[str]) -> bool:
+    """Return False for empty, malformed, or synthetic/placeholder non-deliverable email domains."""
+    clean = (email or "").strip().lower()
+    if not clean or "@" not in clean:
+        return False
+    local, _, domain = clean.rpartition("@")
+    if not local or not domain or "." not in domain:
+        return False
+    if domain in _NON_DELIVERABLE_EXACT_DOMAINS:
+        return False
+    if any(domain.endswith(sfx) for sfx in _NON_DELIVERABLE_SUFFIXES):
+        return False
+    return True
+
+
 async def send_transactional_email(
     to_email: str,
     subject: str,
@@ -225,6 +250,18 @@ async def send_transactional_email(
             status="MOCK",
         )
         return bool(to_email and "@" in to_email)
+
+    if not is_deliverable_email(to_email):
+        logger.warning("Blocked Brevo email to non-deliverable/synthetic address: %s", to_email)
+        log_email_event(
+            email_type=_infer_email_type(subject),
+            to_email=to_email,
+            to_name=to_name,
+            subject=subject,
+            status="SKIPPED",
+            error_detail="Non-deliverable or synthetic test domain",
+        )
+        return False
 
     req = _build_brevo_request(
         to_email=to_email,
@@ -303,6 +340,18 @@ def send_transactional_email_sync(
             status="MOCK",
         )
         return bool(to_email and "@" in to_email)
+
+    if not is_deliverable_email(to_email):
+        logger.warning("Blocked Brevo email to non-deliverable/synthetic address: %s", to_email)
+        log_email_event(
+            email_type=_infer_email_type(subject),
+            to_email=to_email,
+            to_name=to_name,
+            subject=subject,
+            status="SKIPPED",
+            error_detail="Non-deliverable or synthetic test domain",
+        )
+        return False
 
     req = _build_brevo_request(
         to_email=to_email,

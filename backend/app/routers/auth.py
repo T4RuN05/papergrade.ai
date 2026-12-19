@@ -46,7 +46,7 @@ from backend.app.services.notification_service import (
     notify_branch_managers,
     notify_root_admins,
 )
-from backend.app.services.email_service import send_otp_email_sync
+from backend.app.services.email_service import is_deliverable_email, send_otp_email_sync
 import secrets
 import hashlib
 
@@ -941,7 +941,7 @@ def request_password_reset(
             student_match.email if student_match else None,
             user_match.google_email if user_match else None,
         ]
-        target_email = next((c for c in candidates if c and "@" in c and not c.lower().endswith(".local")), "")
+        target_email = next((c for c in candidates if is_deliverable_email(c)), "")
         target_branch_id = None
         if student_match and student_match.batch_id:
             b = db.scalar(select(Batch).where(Batch.id == student_match.batch_id))
