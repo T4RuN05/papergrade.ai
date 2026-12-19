@@ -301,8 +301,20 @@ def get_batch_by_id(
                 raise HTTPException(status_code=403, detail="Forbidden: batch belongs to another branch.")
         elif user_role not in ("ROOT_ADMIN", "BRANCH_MANAGER", "INSTITUTE_DIRECTOR"):
             raise HTTPException(status_code=403, detail="Forbidden: Role not permitted to inspect batch admin rosters.")
-        submissions = session.scalars(
-            select(Submission).where(Submission.batch_id == batch_id).order_by(Submission.roll_number.asc())
+        submissions = session.execute(
+            select(
+                Submission.id,
+                Submission.roll_number,
+                Submission.student_name,
+                Submission.submission_status,
+                Submission.status,
+                Submission.total_awarded_marks,
+                Submission.max_marks,
+                Submission.percentage,
+                Submission.created_at,
+            )
+            .where(Submission.batch_id == batch_id)
+            .order_by(Submission.roll_number.asc())
         ).all()
         return {
             "id": batch.id,
@@ -354,13 +366,26 @@ def health_check():
         "storage": type(storage).__name__
     }
 
+_status_cache_lock = __import__("threading").Lock()
+_status_cache: Dict[str, Any] = {"ts": 0.0, "counts": None}
+_STATUS_CACHE_TTL_SECONDS = 60.0
+
+
 @app.api_route("/api/status", methods=["GET", "HEAD"])
 def system_status():
-    with get_session() as session:
-        exam_count = session.scalar(select(func.count(Exam.id))) or 0
-        sub_count = session.scalar(select(func.count(Submission.id))) or 0
-        queued_count = session.scalar(select(func.count(Submission.id)).where(Submission.status == 'QUEUED')) or 0
-        api_events_count = session.scalar(select(func.count(ApiUsageEvent.id))) or 0
+    import time
+    now_mono = time.monotonic()
+    with _status_cache_lock:
+        if _status_cache["counts"] is not None and (now_mono - _status_cache["ts"]) < _STATUS_CACHE_TTL_SECONDS:
+            exam_count, sub_count, queued_count, api_events_count = _status_cache["counts"]
+        else:
+            with get_session() as session:
+                exam_count = session.scalar(select(func.count(Exam.id))) or 0
+                sub_count = session.scalar(select(func.count(Submission.id))) or 0
+                queued_count = session.scalar(select(func.count(Submission.id)).where(Submission.status == 'QUEUED')) or 0
+                api_events_count = session.scalar(select(func.count(ApiUsageEvent.id))) or 0
+            _status_cache["counts"] = (exam_count, sub_count, queued_count, api_events_count)
+            _status_cache["ts"] = now_mono
 
     return {
         "gemini_configured": settings.is_gemini_configured,

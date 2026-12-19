@@ -13,6 +13,7 @@ a complete state refresh within at most 60 seconds.
 """
 
 import time
+import uuid
 import threading
 from collections import OrderedDict
 from typing import Callable, List, Optional
@@ -39,6 +40,7 @@ class PortalStateEpochManager:
     _branch_epochs: OrderedDict[str, int] = OrderedDict()
     _user_epochs: OrderedDict[str, int] = OrderedDict()
     _global_epoch: int = 1
+    _boot_nonce: str = uuid.uuid4().hex[:8]
     _MAX_BRANCH_CACHE_SIZE: int = 500
     _MAX_USER_CACHE_SIZE: int = 10000
     # 0 disables the coarse bucket (safe for uvicorn --workers 1, the documented
@@ -51,7 +53,12 @@ class PortalStateEpochManager:
         cls._sync_bucket_seconds = max(0, int(seconds or 0))
 
     @classmethod
-    def get_etag(cls, branch_id: Optional[str] = None, user_id: Optional[str] = None) -> str:
+    def get_etag(
+        cls,
+        branch_id: Optional[str] = None,
+        user_id: Optional[str] = None,
+        scope_suffix: Optional[str] = None,
+    ) -> str:
         """Return a weak ETag for the composite state.
 
         When `_sync_bucket_seconds` is 0 (default) the validator changes only
@@ -76,7 +83,8 @@ class PortalStateEpochManager:
                 u = cls._user_epochs[user_id]
             else:
                 u = 1
-            return f'W/"{g}-{b}-{u}-{bucket}"'
+            suffix = f"-{scope_suffix}" if scope_suffix else ""
+            return f'W/"{cls._boot_nonce}-{g}-{b}-{u}-{bucket}{suffix}"'
 
     @classmethod
     def bump_branch(cls, branch_id: Optional[str] = None) -> None:

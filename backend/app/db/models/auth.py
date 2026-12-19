@@ -35,6 +35,7 @@ class User(Base, TimestampMixin):
     google_email: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     google_picture: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     google_linked_at: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    chat_consent_at: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     # Relationships
     institute: Mapped[Optional["Institute"]] = relationship("Institute", back_populates="users")

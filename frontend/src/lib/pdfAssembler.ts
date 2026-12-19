@@ -645,7 +645,14 @@ export async function assembleMixedItemsToPdf(
     statusMessage: "Finalizing canonical PDF...",
   });
 
-  const pdfBytes = await mergedPdf.save();
+  const pdfBytes = await mergedPdf.save({ useObjectStreams: true });
+  if (pdfBytes.byteLength > MAX_TARGET_PDF_BYTES) {
+    throw new Error(
+      `Combined PDF (${(pdfBytes.byteLength / (1024 * 1024)).toFixed(1)} MB) exceeds the ${(
+        MAX_TARGET_PDF_BYTES / (1024 * 1024)
+      ).toFixed(1)} MB upload budget. Please reduce page count or image size.`
+    );
+  }
   const outName = options?.outputFilename || `submission_${Date.now()}.pdf`;
   const pdfFile = new File([pdfBytes as unknown as BlobPart], outName, {
     type: "application/pdf",

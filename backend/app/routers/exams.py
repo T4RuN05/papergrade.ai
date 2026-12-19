@@ -2165,9 +2165,50 @@ def get_exam_artifact_meta(
     }
 
 
+def _cleanup_deleted_exam_artifacts(
+    exam_id: str,
+    keys_to_delete: List[str],
+    prefixes_to_delete: List[str],
+    sub_ids: List[str],
+) -> None:
+    """Background cleanup of R2 and local disk artifacts after exam deletion commit."""
+    storage = get_storage_service()
+    for path_key in dict.fromkeys(keys_to_delete):
+        try:
+            storage.delete_file(path_key)
+        except Exception as e:
+            logger.warning(f"Failed to delete storage file {path_key}: {e}")
+
+    for prefix in dict.fromkeys(prefixes_to_delete):
+        try:
+            storage.delete_prefix(prefix)
+        except Exception:
+            pass
+
+    for sub_id in sub_ids:
+        local_sub_dir = settings.DATA_DIR / "uploads" / "submissions" / sub_id
+        if local_sub_dir.exists():
+            shutil.rmtree(local_sub_dir, ignore_errors=True)
+        for render_sub_dir in (settings.RENDERS_DIR / sub_id, settings.RENDERS_DIR / f"sub_{sub_id}"):
+            if render_sub_dir.exists():
+                shutil.rmtree(render_sub_dir, ignore_errors=True)
+        annotated_pdf = settings.EXPORTS_DIR / f"{sub_id}_annotated.pdf"
+        if annotated_pdf.exists():
+            annotated_pdf.unlink(missing_ok=True)
+
+    local_exam_dir = settings.UPLOADS_DIR / f"exam_{exam_id}"
+    if local_exam_dir.exists():
+        shutil.rmtree(local_exam_dir, ignore_errors=True)
+    for clean_art in ["question-paper", "answer-key"]:
+        r_dir = settings.RENDERS_DIR / f"exam_{exam_id}_{clean_art}"
+        if r_dir.exists():
+            shutil.rmtree(r_dir, ignore_errors=True)
+
+
 @router.delete("/{exam_id}")
 def delete_exam(
     exam_id: str,
+    background_tasks: BackgroundTasks,
     confirm_delete_title: Optional[str] = Query(None, description="Mandatory confirmation matching exam title if exam is published"),
     current_user: Dict[str, Any] = Depends(require_branch_manager),
 ):
@@ -2262,40 +2303,15 @@ def delete_exam(
         db.delete(exam)
         db.commit()
 
-    # Execute cloud & local artifact cleanup strictly outside DB transaction
-    storage = get_storage_service()
-    deleted_files_count = 0
-    for path_key in dict.fromkeys(keys_to_delete):
-        try:
-            storage.delete_file(path_key)
-            deleted_files_count += 1
-        except Exception as e:
-            logger.warning(f"Failed to delete storage file {path_key}: {e}")
-
-    for prefix in dict.fromkeys(prefixes_to_delete):
-        try:
-            deleted_files_count += storage.delete_prefix(prefix)
-        except Exception:
-            pass
-
-    for sub_id in sub_ids:
-        local_sub_dir = settings.DATA_DIR / "uploads" / "submissions" / sub_id
-        if local_sub_dir.exists():
-            shutil.rmtree(local_sub_dir, ignore_errors=True)
-        for render_sub_dir in (settings.RENDERS_DIR / sub_id, settings.RENDERS_DIR / f"sub_{sub_id}"):
-            if render_sub_dir.exists():
-                shutil.rmtree(render_sub_dir, ignore_errors=True)
-        annotated_pdf = settings.EXPORTS_DIR / f"{sub_id}_annotated.pdf"
-        if annotated_pdf.exists():
-            annotated_pdf.unlink(missing_ok=True)
-
-    local_exam_dir = settings.UPLOADS_DIR / f"exam_{exam_id}"
-    if local_exam_dir.exists():
-        shutil.rmtree(local_exam_dir, ignore_errors=True)
-    for clean_art in ["question-paper", "answer-key"]:
-        r_dir = settings.RENDERS_DIR / f"exam_{exam_id}_{clean_art}"
-        if r_dir.exists():
-            shutil.rmtree(r_dir, ignore_errors=True)
+    # Execute cloud & local artifact cleanup asynchronously off the HTTP thread
+    deleted_files_count = len(dict.fromkeys(keys_to_delete))
+    background_tasks.add_task(
+        _cleanup_deleted_exam_artifacts,
+        exam_id,
+        list(keys_to_delete),
+        list(prefixes_to_delete),
+        list(sub_ids),
+    )
 
     PortalStateEpochManager.bump_branch(exam_branch)
     logger.info(f"Exam '{exam_title}' ({exam_id}) completely purged by {current_user.get('email')}.")

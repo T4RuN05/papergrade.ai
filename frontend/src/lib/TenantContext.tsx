@@ -156,8 +156,8 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
       }
       setStoredUser(me);
 
-      // Students do not administer institutes or branches; skip redundant administrative API calls
-      if (me.role === "STUDENT") {
+      // Students and parents do not administer institutes or branches; skip redundant administrative API calls
+      if (me.role === "STUDENT" || me.role === "PARENT") {
         setInstitutes([]);
         setAllBranches([]);
         setSelectedBranch(null);

@@ -148,6 +148,15 @@ export function AdminSeedPaperModal({
   }, [isOpen, examId, toast]);
 
   // Clean up object URLs on close/unmount
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  useEffect(() => {
+    return () => {
+      itemsRef.current.forEach((it) => {
+        if (it.previewUrl) URL.revokeObjectURL(it.previewUrl);
+      });
+    };
+  }, []);
   useEffect(() => {
     if (isOpen) return;
     setItems((prev) => {

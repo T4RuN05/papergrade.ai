@@ -8,7 +8,7 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 from typing import Dict, Any, List, Optional
 from pydantic import BaseModel, Field
-from fastapi import APIRouter, HTTPException, Depends, UploadFile, File, Form, status, BackgroundTasks
+from fastapi import APIRouter, HTTPException, Depends, UploadFile, File, Form, Query, status, BackgroundTasks
 from fastapi.responses import FileResponse, Response, RedirectResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import select, func, case
@@ -684,6 +684,8 @@ def list_reports(
     branch_id: Optional[str] = None,
     origin: Optional[str] = None,
     category: Optional[str] = None,
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
     current_user: Dict[str, Any] = Depends(require_root_admin),
     db: Session = Depends(get_db)
 ):
@@ -725,7 +727,7 @@ def list_reports(
         (TechnicalReport.status == 'IN_PROGRESS', 2),
         else_=3
     )
-    stmt = stmt.order_by(status_priority, TechnicalReport.created_at.desc())
+    stmt = stmt.order_by(status_priority, TechnicalReport.created_at.desc()).limit(limit).offset(offset)
 
     rows = db.execute(stmt).all()
 

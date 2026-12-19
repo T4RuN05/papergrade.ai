@@ -119,6 +119,11 @@ export function ClippedAnswerCrop({
 
     return () => {
       isCancelled = true;
+      const c = displayCanvasRef.current;
+      if (c) {
+        c.width = 0;
+        c.height = 0;
+      }
     };
   }, [submissionId, targetPage, region, pdfUrl, hasValidRegion]);
 

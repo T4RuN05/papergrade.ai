@@ -124,6 +124,11 @@ export function PdfPageView({
           currentRenderTask.cancel();
         } catch {}
       }
+      const c = canvasRef.current;
+      if (c) {
+        c.width = 0;
+        c.height = 0;
+      }
     };
   }, [pdfUrl, cacheKey, pageNumber, targetWidth]);
 

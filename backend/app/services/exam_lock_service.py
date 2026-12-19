@@ -90,7 +90,7 @@ def get_student_active_exam_lock(
         select(SubmissionWindow, Exam)
         .join(Exam, SubmissionWindow.exam_id == Exam.id)
         .where(Exam.branch_id == branch_id)
-        .where(SubmissionWindow.status == "OPEN")
+        .where(SubmissionWindow.status.in_(("OPEN", "GRACE")))
     ).all()
 
     now_utc = datetime.now(timezone.utc)

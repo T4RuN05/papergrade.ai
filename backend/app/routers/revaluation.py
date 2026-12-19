@@ -4,7 +4,7 @@ from datetime import datetime, timezone, timedelta
 from typing import Optional, List, Dict, Any, Tuple
 from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 from sqlalchemy import select, func, or_
 
 from backend.app.config import settings
@@ -293,6 +293,7 @@ def get_my_revaluation_requests(
 
     stmt = (
         select(RevaluationRequest, Submission, Exam)
+        .options(defer(Submission.stage1_extraction_json), defer(Exam.rubric_data))
         .join(Submission, RevaluationRequest.submission_id == Submission.id)
         .join(Exam, Submission.exam_id == Exam.id)
         .where(*where_clauses)
@@ -356,6 +357,7 @@ def list_revaluation_requests(
     """
     stmt = (
         select(RevaluationRequest, Submission, Exam)
+        .options(defer(Submission.stage1_extraction_json), defer(Exam.rubric_data))
         .join(Submission, RevaluationRequest.submission_id == Submission.id)
         .join(Exam, Submission.exam_id == Exam.id)
     )

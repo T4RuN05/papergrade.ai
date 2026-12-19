@@ -331,7 +331,9 @@ def _portal_state_with_etag_sync(
         student = get_authorized_student(db, parent_user, student_id)
         batch = db.scalar(select(Batch).where(Batch.id == student.batch_id)) if student.batch_id else None
         branch_id = batch.branch_id if batch else None
-        current_etag = PortalStateEpochManager.get_etag(branch_id=branch_id, user_id=parent_user["sub"])
+        current_etag = PortalStateEpochManager.get_etag(
+            branch_id=branch_id, user_id=parent_user["sub"], scope_suffix=student.id
+        )
         if if_none_match == current_etag:
             return current_etag, None
         return current_etag, _build_portal_state(db, parent_user, student_id)
