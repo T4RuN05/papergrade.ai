@@ -24,6 +24,21 @@ export interface LabelWalkthroughRow {
   meaning: string;
 }
 
+export interface DocVideoChapter {
+  label: string;
+  startSec: number;
+}
+
+export interface DocVideoRef {
+  youtubeId: string;
+  startSec: number;
+  label: string;
+  chapters?: DocVideoChapter[];
+}
+
+const STUDENT_YT_ID = "uV27zo1gz9A";
+const BM_YT_ID = "icJxGoCAiH4";
+
 export interface DocStep {
   title: string;
   description: string;
@@ -54,6 +69,7 @@ export interface DocArticle {
   readTimeMinutes: number;
   lastUpdated: string;
   prerequisites: DocPrerequisite;
+  video?: DocVideoRef;
   screenshotSlot?: ScreenshotSlot;
   walkthroughTable?: LabelWalkthroughRow[];
   overview: string;
@@ -97,6 +113,15 @@ export const HELP_ROLE_TRACKS: RoleTrack[] = [
           where: "Sign-In screen (/auth/login), QR / Roll link (/auth/claim?roll=...), and Settings (/settings).",
           rules: "Sessions stay signed in for 7 days. Sign in before entering the exam classroom.",
         },
+        video: {
+          youtubeId: STUDENT_YT_ID,
+          startSec: 10,
+          label: "Install the Web App, Claim Your Roll ID, Link Parents & Enable Alerts",
+          chapters: [
+            { label: "Install Web App (Android & iOS)", startSec: 10 },
+            { label: "Claim ID, Parent Link & Alerts", startSec: 56 },
+          ],
+        },
         screenshotSlot: {
           suggestedPath: "/manual/student/auth-login.png",
           caption:
@@ -115,7 +140,11 @@ export const HELP_ROLE_TRACKS: RoleTrack[] = [
             description:
               "On iPhone or iPad, open PaperGrade AI in Safari, tap the Share button, choose 'Add to Home Screen', and tap 'Add'. On Android, open PaperGrade AI in Chrome and accept the 'Install App' prompt—or tap 'Install Student App on this Device' below the student sign-in card.",
             uiPills: [{ label: "Install Student App on this Device", variant: "utility" }],
-            note: "Always use Safari on iOS and Chrome on Android so camera capture and device alerts work smoothly.",
+            screenshot: {
+              suggestedPath: "/manual/student/ios-install-safari.png",
+              caption: "iPhone Safari installation prompt — Safari is required to add PaperGrade AI to your iOS Home Screen.",
+            },
+            note: "Always use Safari on iPhone/iPad (other iOS browsers do not support Home Screen app install) and Chrome on Android so camera capture and device alerts work smoothly.",
             noteType: "tip",
           },
           {
@@ -144,10 +173,22 @@ export const HELP_ROLE_TRACKS: RoleTrack[] = [
             ],
           },
           {
-            title: "4. Enable Exam Alerts & Check Notifications",
+            title: "4. Link Parent Mobile & Enable Exam Alerts",
             description:
-              "Tap the Bell icon in the top navigation bar to view exam window alerts, published results, and revaluation decisions. When prompted, tap 'Enable Device Notifications' so your phone notifies you the moment an exam opens or marks are released.",
-            uiPills: [{ label: "Enable Device Notifications", variant: "primary" }],
+              "Right after claiming your account, if no parent phone is on file yet, tap 'Edit number' on the parent banner so your guardian can access the read-only Parent Portal. Then tap 'Enable Alerts' (or the Bell icon in the top bar) and tap 'Allow' so your phone notifies you the moment an exam opens or marks are released.",
+            uiPills: [
+              { label: "Edit number", variant: "utility" },
+              { label: "Enable Alerts", variant: "primary" },
+            ],
+            screenshot: {
+              suggestedPath: "/manual/student/parent-link-banner.png",
+              caption: "Student Portal showing the Add your parent's number banner and Turn on device notifications prompt.",
+            },
+          },
+          {
+            title: "5. Check Notifications Anytime",
+            description:
+              "Tap the Bell icon in the top navigation bar anytime to review exam window alerts, published results, and revaluation decisions.",
             screenshot: {
               suggestedPath: "/manual/student/notification-bell.png",
               caption: "Notification bell and alert drawer showing exam and result updates.",
@@ -181,6 +222,11 @@ export const HELP_ROLE_TRACKS: RoleTrack[] = [
           who: "Students submitting handwritten answer sheets during a scheduled test.",
           where: "Student Portal (/student/portal) -> Active Exam Submission Card.",
           rules: "Camera-only capture (no gallery/device PDF uploads). Max 15 pages / 7 MB. Mark AI pauses automatically while the window is open.",
+        },
+        video: {
+          youtubeId: STUDENT_YT_ID,
+          startSec: 167,
+          label: "Live Exam Scanning, Cropping, Reordering & Replacing Submissions",
         },
         screenshotSlot: {
           suggestedPath: "/manual/student/student-portal-dashboard.png",
@@ -227,14 +273,19 @@ export const HELP_ROLE_TRACKS: RoleTrack[] = [
             noteType: "tip",
           },
           {
-            title: "3. Review, Reorder & Submit Your Sheet",
+            title: "3. Crop, Reorder, Retake Blurry Pages & Submit",
             description:
-              "Check every thumbnail in the Scanned Pages list. Drag cards (on mobile) or use the Up/Down arrows (on desktop) to fix page order, tap the Trash icon to retake a blurry page, and tap 'Submit Answer Sheet'. Wait until you see 'Submission Received' before closing the tab.",
+              "Trim away desk edges using the responsive crop grid, check every thumbnail in the Scanned Pages list, drag cards to fix page order, and tap the Trash icon to delete and retake any blurry page. Tap 'Submit Answer Sheet' and wait for 'Submission Received'.",
             uiPills: [
               { label: "Submit Answer Sheet", variant: "primary" },
               { label: "Replace Answer Sheet", variant: "utility" },
+              { label: "Keep Current", variant: "utility" },
             ],
-            note: "If you spot a missing page before the timer runs out, tap 'Replace Answer Sheet' to re-scan and overwrite your earlier upload.",
+            screenshot: {
+              suggestedPath: "/manual/student/crop-and-reorder.gif",
+              caption: "Dragging scanned answer sheet cards to reorder pages cleanly before submission.",
+            },
+            note: "If you spot a missing page before the timer ends, tap 'Replace Answer Sheet' — you can either upload a fresh scan or choose 'Keep Current' if you change your mind.",
             noteType: "important",
           },
           {
@@ -277,6 +328,15 @@ export const HELP_ROLE_TRACKS: RoleTrack[] = [
           who: "Students inspecting published exam results.",
           where: "Student Portal (/student/portal) -> Past Exams tab, and Paper Viewer (/student/submissions/[id]).",
           rules: "Checked answer sheet PDFs remain available online for 360 days after result publication; marks and question records stay permanent.",
+        },
+        video: {
+          youtubeId: STUDENT_YT_ID,
+          startSec: 251,
+          label: "Viewing Past Exams, Class Standings, Answer Keys & Checked Sheets",
+          chapters: [
+            { label: "Dashboard & Score Graph", startSec: 127 },
+            { label: "Past Exams, Standings & Keys", startSec: 251 },
+          ],
         },
         screenshotSlot: {
           suggestedPath: "/manual/student/past-exams-list.png",
@@ -338,6 +398,10 @@ export const HELP_ROLE_TRACKS: RoleTrack[] = [
             description:
               "Tap 'Class Standings' on a published exam card to view the top podium and your rank within your batch. For student privacy, you only see your own rank and batch-level standings—never private marks of individual classmates beyond published toppers.",
             uiPills: [{ label: "Class Standings", variant: "utility" }],
+            screenshot: {
+              suggestedPath: "/manual/student/class-standings-modal.png",
+              caption: "Class Standings drawer showing the top podium and your batch rank.",
+            },
           },
         ],
       },
@@ -355,6 +419,11 @@ export const HELP_ROLE_TRACKS: RoleTrack[] = [
           who: "Students reviewing strengths, weak chapters, and mark-recovery opportunities across published exams.",
           where: "Academic Analytics (/student/analytics) and Topics Mastery & Attention (/student/analytics/topics).",
           rules: "Updates automatically as new exam results are published. Class benchmark lines only appear when at least 10 students took the test.",
+        },
+        video: {
+          youtubeId: STUDENT_YT_ID,
+          startSec: 356,
+          label: "Academic Analytics, Lost-Marks Autopsy & Topic Intelligence",
         },
         screenshotSlot: {
           suggestedPath: "/manual/student/analytics-overview.png",
@@ -457,6 +526,15 @@ export const HELP_ROLE_TRACKS: RoleTrack[] = [
           where: "Student Portal -> Past Exams -> Request Revaluation, and Revaluations (/student/revaluation).",
           rules: "Revaluation requests must be submitted within 7 days of result publication.",
         },
+        video: {
+          youtubeId: STUDENT_YT_ID,
+          startSec: 251,
+          label: "Submitting Revaluation Appeals & Reporting Technical Issues",
+          chapters: [
+            { label: "Revaluation Appeals & Outcomes", startSec: 251 },
+            { label: "Report Technical Issue", startSec: 127 },
+          ],
+        },
         overview:
           "If you believe a step in your answer deserves more marks after checking the official Answer Key, submit a question-level revaluation appeal within 7 days. For technical issues or display problems, use the built-in issue reporter.",
         steps: [
@@ -510,6 +588,11 @@ export const HELP_ROLE_TRACKS: RoleTrack[] = [
           where: "Sign-In page (/auth/login) -> Forgot Password.",
           rules: "Email OTP resets work immediately; Roll Number requests require Branch Manager approval.",
         },
+        video: {
+          youtubeId: STUDENT_YT_ID,
+          startSec: 452,
+          label: "Forgot Password: Email 6-Digit OTP & Branch Manager Approval",
+        },
         screenshotSlot: {
           suggestedPath: "/manual/student/auth-login.png",
           caption: "Use 'Forgot Password?' on the Student Sign-In card to begin recovery.",
@@ -529,8 +612,13 @@ export const HELP_ROLE_TRACKS: RoleTrack[] = [
           {
             title: "2. Request Branch Manager Approval (No Email on File)",
             description:
-              "If your student profile does not have an email address, enter your Roll Number in the recovery screen and submit a reset request. Once your Branch Manager approves the request from their Batches & Roster desk, return to the same screen to set your new password.",
-            note: "If you already linked a Google account in Settings, you can also sign back in using 'Continue with Google'.",
+              "If your student profile does not have an email address, enter your Roll Number on the Forgot Password screen and tap 'Request Manager Approval'. Stay on that waiting screen while your Branch Manager approves your request in person — navigating away cancels the live request.",
+            uiPills: [{ label: "Request Manager Approval", variant: "primary" }],
+            screenshot: {
+              suggestedPath: "/manual/student/forgot-password-approval.png",
+              caption: "Live waiting screen while your Branch Manager approves your password reset request.",
+            },
+            note: "If you already linked a Google account in Settings, you can also sign back in immediately using 'Continue with Google'.",
             noteType: "tip",
           },
         ],
@@ -549,6 +637,11 @@ export const HELP_ROLE_TRACKS: RoleTrack[] = [
           who: "Students managing cloud storage, Google Sign-In, and active devices.",
           where: "Profile Avatar -> Settings (/settings).",
           rules: "Papers stay on PaperGrade AI for 360 days after publication. Google Drive linking is completely optional.",
+        },
+        video: {
+          youtubeId: STUDENT_YT_ID,
+          startSec: 415,
+          label: "Profile Settings, 1-Click Google Sign-In & Google Drive Auto-Sync",
         },
         overview:
           "PaperGrade AI keeps your graded answer sheet PDFs accessible online for 360 days after results are published, while your marks, question scores, and topic analytics stay permanently in your academic ledger. Linking Google Drive is optional if you want to keep personal copies beyond 360 days.",
@@ -941,22 +1034,94 @@ export const HELP_ROLE_TRACKS: RoleTrack[] = [
   },
 
   // =========================================================================
-  // TRACK 3: BRANCH MANAGER GUIDE (slug id: "faculty", B-01 to B-08)
+  // TRACK 3: BRANCH MANAGER GUIDE (slug id: "faculty", B-01 to B-09)
   // =========================================================================
   {
     id: "faculty",
     label: "Branch Manager Guide",
     badge: "Branch Manager Guide",
     description:
-      "Manage batches, student & parent rosters, exam creation, rubrics, live camera windows, integrity flags, evaluation modes, appeals, branch analytics, and Mark AI.",
+      "Install the app, enable alerts, manage batches & rosters, run live exam windows, inspect sheets & overrides, resolve appeals, and track branch analytics.",
     iconName: "Users",
     articles: [
+      {
+        id: "b-00",
+        slug: "staff-app-setup-and-alerts",
+        role: "faculty",
+        guideCode: "B-01",
+        title: "Installing the App, First Sign-In, Alerts & Google Link",
+        summary:
+          "Add PaperGrade AI to your phone home screen, sign in to the Faculty console, turn on push alerts, link your Google account for 1-tap login, and customize theme or password settings.",
+        readTimeMinutes: 4,
+        lastUpdated: "December 2026",
+        prerequisites: {
+          who: "Branch Managers, Operations Staff, and Faculty setting up their device for the first time.",
+          where: "Sign-In (/auth/login), Notification Bell, Account Settings (/settings), and Left Menu.",
+          rules: "Use Google Chrome on Android and Safari on iPhone (other iOS browsers do not support Home Screen install).",
+        },
+        video: {
+          youtubeId: BM_YT_ID,
+          startSec: 0,
+          label: "Install the Web App, Sign In, Enable Alerts & Link Google Account",
+          chapters: [
+            { label: "Install Web App (Android & iOS)", startSec: 0 },
+            { label: "Sign-In, Alerts & Google Link", startSec: 67 },
+          ],
+        },
+        screenshotSlot: {
+          suggestedPath: "/manual/faculty/staff-sign-in.png",
+          caption: "Faculty & Staff Sign-In screen with email/password login and Continue with Google.",
+        },
+        overview:
+          "Setting up PaperGrade AI as a home-screen app takes under two minutes and gives you instant push notifications for student password reset requests and revaluation appeals, plus one-tap Google sign-in.",
+        steps: [
+          {
+            title: "1. Install the Web App on Android or iPhone",
+            description:
+              "On Android Chrome, visit papergradeai.in, tap the three-dot menu in the top corner, choose 'Install app' or 'Add to Home screen', and tap 'Install'. On iPhone, open papergradeai.in in Safari specifically, tap the Share icon at the bottom, choose 'Add to Home Screen', and tap 'Add'.",
+            uiPills: [
+              { label: "Install app", variant: "primary" },
+              { label: "Add to Home Screen", variant: "utility" },
+            ],
+            note: "On iPhone, Safari is required to install the web app — Chrome or other browsers on iOS cannot add standalone web apps to the Home Screen.",
+            noteType: "important",
+          },
+          {
+            title: "2. Sign In to the Faculty Console & Save Password",
+            description:
+              "Open your installed PaperGrade AI app, tap 'Sign In', switch to the 'Faculty' tab, enter the email and password provided by your administrator, and tap 'Sign In to Console'. When your browser offers to save your password, tap 'Save' for faster access.",
+            uiPills: [
+              { label: "Faculty", variant: "utility" },
+              { label: "Sign In to Console", variant: "primary" },
+            ],
+          },
+          {
+            title: "3. Enable Push Alerts via the Bell Icon",
+            description:
+              "Tap the Bell icon in the top bar, tap 'Allow Notifications', and tap 'Allow' on your phone's permission prompt. You will immediately receive a confirmation alert — ensuring you never miss a live student password request or incoming revaluation appeal.",
+            uiPills: [{ label: "Allow Notifications", variant: "primary" }],
+          },
+          {
+            title: "4. Link Google Account, Set Password or Switch Theme",
+            description:
+              "Tap your profile avatar in the top right to open Account Settings, verify your assigned institute and branch, and tap 'Link Google Account'. Once linked, you can enter your console in one tap using Google next time. If you prefer email and password instead, use 'One-Time Password Setup' in the top-left menu, where you can also toggle Light and Dark themes.",
+            uiPills: [
+              { label: "Link Google Account", variant: "primary" },
+              { label: "One-Time Password Setup", variant: "utility" },
+            ],
+            screenshot: {
+              suggestedPath: "/manual/faculty/staff-settings-google.png",
+              caption: "Account Settings page showing assigned branch scope and Google Account Integration.",
+            },
+          },
+        ],
+      },
       {
         id: "b-01",
         slug: "batches-roster-and-resets",
         role: "faculty",
-        guideCode: "B-01",
-        title: "Staff Sign-In, Batches, Student Roster & Parent Linking",
+        guideCode: "B-02",
+        title: "Batches, Student Roster, Parent Linking & Password Resets",
         summary:
           "Create and edit batches, manage student and guardian mobile numbers in one drawer, bulk-import from Excel, download parent invites, and approve password resets.",
         readTimeMinutes: 5,
@@ -965,6 +1130,15 @@ export const HELP_ROLE_TRACKS: RoleTrack[] = [
           who: "Branch Managers managing student enrollment and parent access.",
           where: "Academic Operations -> Batches & Roster (/branch/batches and /batches/[id]).",
           rules: "Editing a student's name, email, or phone updates linked exams and submissions automatically.",
+        },
+        video: {
+          youtubeId: BM_YT_ID,
+          startSec: 152,
+          label: "Creating Batches, Enrolling Students, Linking Parents & Password Resets",
+          chapters: [
+            { label: "Batches, Students & Parents", startSec: 152 },
+            { label: "Approve Password Resets", startSec: 209 },
+          ],
         },
         screenshotSlot: {
           suggestedPath: "/manual/faculty/batches-overview.png",
@@ -1008,10 +1182,19 @@ export const HELP_ROLE_TRACKS: RoleTrack[] = [
             },
           },
           {
-            title: "4. Approve Student Password Resets",
+            title: "4. Approve Live Student Password Resets",
             description:
-              "If a student without an email requests a password reset, an alert banner appears at the top of Batches & Roster. Tap 'Review & Approve' to verify the student and unlock their password reset screen.",
-            uiPills: [{ label: "Review & Approve", variant: "primary" }],
+              "Ask the student (physically present in class) to tap 'Forgot Password' -> enter their Roll Number -> tap 'Request Manager Approval' and stay on that waiting screen. Open 'Password Resets' at the top of Batches & Roster and tap 'Approve' — their phone unlocks immediately to set a new password.",
+            uiPills: [
+              { label: "Password Resets", variant: "utility" },
+              { label: "Approve", variant: "primary" },
+            ],
+            screenshot: {
+              suggestedPath: "/manual/faculty/approve-student-reset-modal.png",
+              caption: "Pending student password reset approval drawer inside Batches & Roster.",
+            },
+            note: "Only approve requests when the student is physically verified in class, and remind them not to navigate away from the waiting screen while you approve.",
+            noteType: "important",
           },
         ],
       },
@@ -1019,7 +1202,7 @@ export const HELP_ROLE_TRACKS: RoleTrack[] = [
         id: "b-02",
         slug: "exam-setup-and-materials",
         role: "faculty",
-        guideCode: "B-02",
+        guideCode: "B-03",
         title: "Creating Exams, Multi-File Uploads & Archiving",
         summary:
           "Set up an exam with canonical dates and batch scoping, drag-and-drop multiple Question Paper or Answer Key pages, filter the ledger, and archive old exams.",
@@ -1029,6 +1212,11 @@ export const HELP_ROLE_TRACKS: RoleTrack[] = [
           who: "Branch Managers creating tests and managing exam materials.",
           where: "Academic Operations -> Exams & Rubrics (/exams and /exams/new).",
           rules: "You can upload a PDF or multiple page images and reorder pages before saving.",
+        },
+        video: {
+          youtubeId: BM_YT_ID,
+          startSec: 241,
+          label: "Creating an Exam, Batch Scope & Uploading the Question Paper",
         },
         screenshotSlot: {
           suggestedPath: "/manual/faculty/exam-create.png",
@@ -1071,7 +1259,7 @@ export const HELP_ROLE_TRACKS: RoleTrack[] = [
         id: "b-03",
         slug: "ai-rubrics-and-best-of-n",
         role: "faculty",
-        guideCode: "B-03",
+        guideCode: "B-04",
         title: "AI Rubrics & Best-of-N Optional Question Rules",
         summary:
           "Review the AI-drafted marking scheme, configure Best-of-N optional sections, fine-tune criteria and accepted alternatives, and lock the rubric before grading.",
@@ -1118,8 +1306,8 @@ export const HELP_ROLE_TRACKS: RoleTrack[] = [
         id: "b-04",
         slug: "submission-windows-and-extensions",
         role: "faculty",
-        guideCode: "B-04",
-        title: "Live Submission Windows, Grace Periods & Integrity Alerts",
+        guideCode: "B-05",
+        title: "Live Submission Windows, Unsubmitted Only & Integrity Alerts",
         summary:
           "Open live camera upload windows for students, extend time by +15 minutes, handle grace periods, and spot duplicate-submission integrity alerts.",
         readTimeMinutes: 4,
@@ -1128,6 +1316,11 @@ export const HELP_ROLE_TRACKS: RoleTrack[] = [
           who: "Branch Managers running live classroom or online submission windows.",
           where: "Exams & Rubrics -> [Exam] -> Submission Window Control Bar (/exams/[id]).",
           rules: "Remember our two-phase schedule: live exam windows run during daytime hours, and batch evaluation runs after hours (>= 8:00 PM IST).",
+        },
+        video: {
+          youtubeId: BM_YT_ID,
+          startSec: 307,
+          label: "Opening Live Windows, Student Upload Flow & Unsubmitted Only Reopen",
         },
         screenshotSlot: {
           suggestedPath: "/manual/faculty/live-window-controls.png",
@@ -1144,13 +1337,16 @@ export const HELP_ROLE_TRACKS: RoleTrack[] = [
             uiPills: [{ label: "Open Window", variant: "primary" }],
           },
           {
-            title: "2. Extend by +15 Minutes or Close Early",
+            title: "2. Extend by +15 Minutes, Close & Reopen for Unsubmitted Only",
             description:
-              "If students need a few extra minutes to finish scanning, click '15 Min' to add 15 minutes immediately. Click 'Close Window' to end regular submissions early; a brief automatic grace period still lets students already mid-upload finish cleanly.",
+              "Click '+15 Min' if students need extra scanning time, or click 'Close Window' to end submissions. If a few students missed the deadline (e.g., network drop), reopen the window using 'Unsubmitted Only' — only students who have not yet uploaded will see the submission card, preventing already-submitted students from replacing their papers.",
             uiPills: [
-              { label: "15 Min", variant: "utility" },
+              { label: "+15 Min", variant: "utility" },
               { label: "Close Window", variant: "danger" },
+              { label: "Unsubmitted Only", variant: "primary" },
             ],
+            note: "Always choose 'Unsubmitted Only' when reopening a closed window so already-submitted students cannot re-upload or alter their sheets.",
+            noteType: "important",
           },
           {
             title: "3. Review Passive Integrity Flags on Submissions",
@@ -1171,8 +1367,8 @@ export const HELP_ROLE_TRACKS: RoleTrack[] = [
         id: "b-05",
         slug: "batch-evaluation-and-overrides",
         role: "faculty",
-        guideCode: "B-05",
-        title: "Evaluation Modes, Flagged Papers & Bounding Box Grading",
+        guideCode: "B-06",
+        title: "Graded Papers, Manual Overrides & Adding Missed Boxes",
         summary:
           "Choose Realtime or Overnight Batch Evaluation, filter papers needing review, adjust question bounding boxes, request an AI Second Opinion, and override marks.",
         readTimeMinutes: 5,
@@ -1181,6 +1377,11 @@ export const HELP_ROLE_TRACKS: RoleTrack[] = [
           who: "Branch Managers evaluating submissions and verifying flagged answers.",
           where: "Exams & Rubrics -> [Exam] (/exams/[id]) and Paper Inspection (/grading/[id]).",
           rules: "Batch evaluation runs during the evening/overnight evaluation window (>= 8:00 PM IST) with next-day result delivery.",
+        },
+        video: {
+          youtubeId: BM_YT_ID,
+          startSec: 402,
+          label: "Inspecting Graded Papers, Score Overrides & Adding Missed Answer Boxes",
         },
         screenshotSlot: {
           suggestedPath: "/manual/faculty/grading-canvas.png",
@@ -1210,13 +1411,18 @@ export const HELP_ROLE_TRACKS: RoleTrack[] = [
             ],
           },
           {
-            title: "3. Adjust or Extend Question Bounding Boxes",
+            title: "3. Add a Missed Answer Box or Resize Bounding Boxes",
             description:
-              "If a student wrote an answer across multiple columns or pages, drag the corners of the highlighted bounding box on the sheet canvas to resize it smoothly, or use 'Extend Region' to add another page area to the same question.",
+              "If a written answer was not auto-detected, scroll to 'Unattempted / Missing', tap 'Add Box' on that question, drag the frame over the student's handwritten answer, and tap 'Save Box'. You can also resize existing boxes on the canvas. The paper updates immediately with a 'Teacher Overridden' badge and recalculated total.",
+            uiPills: [
+              { label: "Add Box", variant: "primary" },
+              { label: "Save Box", variant: "primary" },
+              { label: "Teacher Overridden", variant: "status-amber" },
+            ],
             screenshot: {
-              suggestedPath: "/manual/faculty/bounding-box-editor.png",
+              suggestedPath: "/manual/faculty/add-missed-box.png",
               caption:
-                "Interactive bounding box editor for adjusting or extending a question's graded region.",
+                "Inspected sheet displaying the Teacher Overridden badge and updated total after adding a missed answer box.",
             },
           },
           {
@@ -1239,8 +1445,8 @@ export const HELP_ROLE_TRACKS: RoleTrack[] = [
         id: "b-06",
         slug: "publishing-and-marks-matrix",
         role: "faculty",
-        guideCode: "B-06",
-        title: "Ranked Standings, Exports (CSV & JPEG) & Result Publishing",
+        guideCode: "B-07",
+        title: "Ranked Standings, Rubric Matrix, Exports (CSV & JPEG) & Publishing",
         summary:
           "Switch between Roster and Ranked Standings views, export CSV spreadsheets or shareable JPEG standings cards, and publish results to students and parents.",
         readTimeMinutes: 3,
@@ -1249,6 +1455,11 @@ export const HELP_ROLE_TRACKS: RoleTrack[] = [
           who: "Branch Managers finalizing grades and releasing results.",
           where: "Exams & Rubrics -> [Exam] (/exams/[id]) -> Ranked Standings & Action Header.",
           rules: "Publishing results locks the submission window permanently, sends notifications, and starts the 360-day paper retention period.",
+        },
+        video: {
+          youtubeId: BM_YT_ID,
+          startSec: 465,
+          label: "Ranked Standings, Printable JPEG Export & Marks Rubric Matrix CSV",
         },
         screenshotSlot: {
           suggestedPath: "/manual/faculty/ranked-standings-export.png",
@@ -1268,13 +1479,18 @@ export const HELP_ROLE_TRACKS: RoleTrack[] = [
             ],
           },
           {
-            title: "2. Export CSV & Shareable JPEG Standings",
+            title: "2. Open Marks & Inspection Rubric Matrix & Export CSV / JPEG",
             description:
-              "Click 'Export CSV' to download a full spreadsheet of marks and ranks for office records, or click 'Export JPEG' to generate a clean, high-resolution Ranked Standings image card ready for noticeboards or parent groups.",
+              "Tap 'Export JPEG' on Ranked Standings to download a clean, high-resolution standings sheet ready to share. For a full question-by-question class ledger (Q1–Q17), open 'Marks & Inspection' from the menu, select your exam, review the Rubric Matrix, and tap 'Export Marks (CSV)' anytime.",
             uiPills: [
-              { label: "Export CSV", variant: "utility" },
               { label: "Export JPEG", variant: "utility" },
+              { label: "Rubric Matrix", variant: "utility" },
+              { label: "Export Marks (CSV)", variant: "primary" },
             ],
+            screenshot: {
+              suggestedPath: "/manual/faculty/marks-matrix.png",
+              caption: "Marks & Inspection Rubric Matrix comparing question-by-question scores with one-tap CSV export.",
+            },
           },
           {
             title: "3. Publish Results",
@@ -1288,7 +1504,7 @@ export const HELP_ROLE_TRACKS: RoleTrack[] = [
         id: "b-07",
         slug: "resolving-revaluations",
         role: "faculty",
-        guideCode: "B-07",
+        guideCode: "B-08",
         title: "Resolving Student Revaluation Appeals",
         summary:
           "Review incoming 7-day revaluation requests side by side with the student's highlighted script and publish mark revisions or uphold original scores.",
@@ -1298,6 +1514,11 @@ export const HELP_ROLE_TRACKS: RoleTrack[] = [
           who: "Branch Managers handling post-publication student appeals.",
           where: "Academic Operations -> Revaluation Desk (/revaluation).",
           rules: "Students can submit appeals within 7 days of result publication; parents can view appeal status read-only.",
+        },
+        video: {
+          youtubeId: BM_YT_ID,
+          startSec: 495,
+          label: "Real-Time Revaluation Alerts, Evidence Review & Publishing Decisions",
         },
         screenshotSlot: {
           suggestedPath: "/manual/faculty/revaluation-resolution.png",
@@ -1313,14 +1534,15 @@ export const HELP_ROLE_TRACKS: RoleTrack[] = [
               "Open 'Revaluation Desk' from the left sidebar. Pending requests appear first in the queue. Select any student paper to see their challenged question numbers and written explanation.",
           },
           {
-            title: "2. Inspect the Highlighted Answer & Decide",
+            title: "2. Inspect the Highlighted Answer, Decide & Publish",
             description:
-              "The sheet viewer automatically scrolls to the appealed question. Compare the student's handwriting against the official Answer Key and rubric criteria, then open the resolution modal to either uphold the current marks or revise the score with a brief explanation.",
+              "The sheet viewer jumps directly to the appealed question's handwriting crop, extracted text, and rubric breakdown. Choose 'Revise Marks' to update the score, or 'Uphold Original Score' if the grading is accurate. Add a short audit note and tap 'Finalize and Publish'.",
             uiPills: [
-              { label: "Resolve Appeal", variant: "primary" },
-              { label: "RESOLVED", variant: "status-green" },
+              { label: "Revise Marks", variant: "utility" },
+              { label: "Uphold Original Score", variant: "utility" },
+              { label: "Finalize and Publish", variant: "primary" },
             ],
-            note: "Resolving an appeal updates the student's total score, batch standings, and analytics immediately, and notifies both the student and linked parent.",
+            note: "Finalizing an appeal updates the student's total score, batch standings, and analytics immediately, and notifies both the student and linked parent automatically.",
             noteType: "important",
           },
         ],
@@ -1329,8 +1551,8 @@ export const HELP_ROLE_TRACKS: RoleTrack[] = [
         id: "b-08",
         slug: "branch-analytics-and-mark-ai",
         role: "faculty",
-        guideCode: "B-08",
-        title: "Branch Analytics, Cohort Topic Radar & Mark AI Assistant",
+        guideCode: "B-09",
+        title: "Branch Analytics, Topic Intelligence, Mark AI & Support",
         summary:
           "Use Branch Analytics, Cohort Topic Radar, Student Drill-Down Drawers, and Mark AI (with exact staff rate limits and terms) to guide teaching interventions.",
         readTimeMinutes: 5,
@@ -1339,6 +1561,11 @@ export const HELP_ROLE_TRACKS: RoleTrack[] = [
           who: "Branch Managers analyzing cohort performance and using Mark AI.",
           where: "Academic Analytics (/academic-analytics) and Cohort Topic Intelligence (/academic-analytics/topics).",
           rules: "Mark AI staff limits: 40 turns/chat, 100 turns/24h, 14-day history, max 10 sessions, 1,500 chars/message.",
+        },
+        video: {
+          youtubeId: BM_YT_ID,
+          startSec: 540,
+          label: "Academic Analytics, Topic Intelligence (Needs Attention & Mastery) & Support",
         },
         screenshotSlot: {
           suggestedPath: "/manual/faculty/academic-analytics-overview.png",
@@ -1384,7 +1611,30 @@ export const HELP_ROLE_TRACKS: RoleTrack[] = [
             },
           },
           {
-            title: "4. Use Mark AI for Branch Operations (Guide & Terms)",
+            title: "4. Verify Mastered Chapters in Solid Mastery",
+            description:
+              "Switch to the 'Solid Mastery' tab inside Cohort Topic Intelligence to confirm chapters where your class already shows strong grasp (75%+ mastery), so faculty revision hours stay focused on the highest-impact gaps.",
+            uiPills: [{ label: "Solid Mastery", variant: "status-green" }],
+            screenshot: {
+              suggestedPath: "/manual/faculty/solid-mastery-cohort.png",
+              caption: "Cohort Solid Mastery tab highlighting strongly mastered chapters across the batch.",
+            },
+          },
+          {
+            title: "5. Report a Technical Issue Directly from the Menu",
+            description:
+              "If you ever encounter a portal glitch or upload issue, open the left menu and tap 'Report Technical Issue'. Choose a category, describe what happened, attach up to 3 screenshots, and submit directly to the PaperGrade support team.",
+            uiPills: [
+              { label: "Report Technical Issue", variant: "utility" },
+              { label: "Submit Technical Report", variant: "primary" },
+            ],
+            screenshot: {
+              suggestedPath: "/manual/faculty/report-issue-form.png",
+              caption: "In-app Technical Support & Issue Report form with category selector and screenshot attachments.",
+            },
+          },
+          {
+            title: "6. Use Mark AI for Branch Operations (Guide & Terms)",
             description:
               "Tap the floating Mark AI button to look up any student by name or Roll Number, generate PTM briefs, view at-risk tables, or jump directly to a paper in Grading/Inspection via clickable source chips. Staff limits and terms apply across all Branch Manager sessions.",
             screenshot: {

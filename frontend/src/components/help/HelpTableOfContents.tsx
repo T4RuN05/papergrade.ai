@@ -30,13 +30,13 @@ function RollingPillText({ value, className = "" }: { value: string; className?:
   }, [value]);
 
   return (
-    <span aria-live="polite" className={`relative block h-4 overflow-hidden [perspective:400px] ${className}`}>
+    <span aria-live="polite" className={`relative block h-5 leading-5 overflow-hidden [perspective:400px] ${className}`}>
       {previous !== null && rolling && (
-        <span aria-hidden="true" className="absolute inset-x-0 top-0 block truncate toc-active-label-exit">
+        <span aria-hidden="true" className="absolute inset-x-0 top-0 block truncate leading-5 toc-active-label-exit">
           {previous}
         </span>
       )}
-      <span className={`block truncate ${rolling ? "toc-active-label-enter" : ""}`}>
+      <span className={`block truncate leading-5 ${rolling ? "toc-active-label-enter" : ""}`}>
         {shown}
       </span>
     </span>
@@ -157,7 +157,7 @@ export function HelpTableOfContents({
             <AlignLeft className="h-3.5 w-3.5 text-primary shrink-0" />
             <span className="text-xs font-semibold text-ink shrink-0">On this page</span>
             <span className="text-ink-faint text-xs shrink-0">·</span>
-            <RollingPillText value={activeLabel} className="min-w-0 flex-1" />
+            <RollingPillText value={activeLabel} className="min-w-0 flex-1 text-xs font-medium text-ink-secondary" />
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
             <RollingPillText value={`${safeIdx + 1}/${totalSections}`} className="text-[11px] font-mono text-ink-muted tabular-nums" />

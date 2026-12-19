@@ -317,7 +317,13 @@ export function RouteGuard({ children }: RouteGuardProps) {
 
         <div className="flex-1 flex flex-col min-w-0">
           <AdminHeader onOpenMobileSidebar={() => setMobileSidebarOpen(true)} />
-          <main className="flex-1 w-full max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 lg:py-8">
+          <main
+            className={
+              isHelpRoute
+                ? "flex-1 w-full min-w-0 overflow-x-clip sm:overflow-x-visible"
+                : "flex-1 w-full max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 lg:py-8"
+            }
+          >
             {children}
           </main>
           <footer className="border-t border-hairline bg-canvas-soft px-4 py-4 text-xs text-ink-muted">

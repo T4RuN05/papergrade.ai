@@ -135,10 +135,10 @@ export default function HelpHubPage() {
         icon: UserCheck,
       },
       {
-        title: "Live Windows, Grace Periods & Integrity Alerts",
+        title: "Live Windows, Unsubmitted Only & Integrity Alerts",
         role: "faculty" as RoleId,
         slug: "submission-windows-and-extensions",
-        guideCode: "B-04",
+        guideCode: "B-05",
         roleLabel: "Branch Manager Guide",
         icon: Clock,
       },
@@ -146,7 +146,7 @@ export default function HelpHubPage() {
         title: "Ranked Standings, Exports & Publishing",
         role: "faculty" as RoleId,
         slug: "publishing-and-marks-matrix",
-        guideCode: "B-06",
+        guideCode: "B-07",
         roleLabel: "Branch Manager Guide",
         icon: FileSpreadsheet,
       },
@@ -189,7 +189,7 @@ export default function HelpHubPage() {
 
   if (!ready) {
     return (
-      <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 space-y-8 pb-16">
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-5 sm:pt-8 space-y-8 pb-16">
         <div className="pb-6 border-b border-hairline space-y-4">
           <Skeleton className="h-4 w-36 rounded" />
           <Skeleton className="h-9 w-72 rounded" />
@@ -205,7 +205,7 @@ export default function HelpHubPage() {
   }
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 space-y-8 sm:space-y-10 pb-16">
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-5 sm:pt-8 space-y-8 sm:space-y-10 pb-16">
       {/* Editorial Header */}
       <header className="pb-6 border-b border-hairline space-y-5">
         <div className="space-y-2">

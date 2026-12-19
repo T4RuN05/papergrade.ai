@@ -26,6 +26,7 @@ import { ScreenshotFigure } from "@/components/help/ScreenshotFigure";
 import { HelpTableOfContents } from "@/components/help/HelpTableOfContents";
 import { HelpPrerequisitesBar } from "@/components/help/HelpPrerequisitesBar";
 import { HelpWalkthroughTable } from "@/components/help/HelpWalkthroughTable";
+import { HelpVideoCard } from "@/components/help/HelpVideoCard";
 import { useHelpViewerRole } from "@/components/help/useHelpViewerRole";
 
 export default function HelpArticlePage() {
@@ -94,7 +95,7 @@ export default function HelpArticlePage() {
       <HelpSidebar currentGuideCode={article.guideCode} currentRoleBadge={track.label} />
 
       {/* Center Editorial Reading Column + Right Sticky TOC */}
-      <div className="flex-1 min-w-0 flex justify-center px-4 sm:px-8 lg:px-10 py-6 sm:py-10">
+      <div className="flex-1 min-w-0 flex justify-center px-4 sm:px-6 lg:px-10 py-5 sm:py-8">
         <div className="w-full max-w-[1060px] flex items-start gap-8 lg:gap-10">
           <article className="flex-1 min-w-0 max-w-3xl space-y-8 pb-12">
             {/* Breadcrumb */}
@@ -159,6 +160,9 @@ export default function HelpArticlePage() {
                 <p className="text-sm text-ink-secondary leading-relaxed">{article.overview}</p>
               </div>
             )}
+
+            {/* Timestamped YouTube Video Walkthrough (collapsed by default) */}
+            {article.video && <HelpVideoCard video={article.video} />}
 
             {/* Article-level Hero Screenshot (if defined) */}
             {article.screenshotSlot && (
