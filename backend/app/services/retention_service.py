@@ -376,27 +376,31 @@ class RetentionService:
         purged_exam_ids = []
 
         with get_session() as session:
-            # 1. Scan submissions
-            subs = session.scalars(
-                select(Submission).where(
-                    Submission.is_document_purged == 0,
-                    Submission.retention_expires_at.isnot(None),
-                    Submission.retention_expires_at != '',
-                    Submission.status.in_(['COMPLETED', 'NEEDS_REVIEW', 'GRADED'])
-                )
-            ).all()
-            sub_candidates = [(s.id, s.retention_expires_at) for s in subs]
+            # 1. Scan submissions (project only id & expiry to avoid pulling stage1_extraction_json blobs)
+            sub_candidates = [
+                (row[0], row[1])
+                for row in session.execute(
+                    select(Submission.id, Submission.retention_expires_at).where(
+                        Submission.is_document_purged == 0,
+                        Submission.retention_expires_at.isnot(None),
+                        Submission.retention_expires_at != '',
+                        Submission.status.in_(['COMPLETED', 'NEEDS_REVIEW', 'GRADED'])
+                    )
+                ).all()
+            ]
 
-            # 2. Scan published exams
-            exams = session.scalars(
-                select(Exam).where(
-                    Exam.is_published == 1,
-                    Exam.is_document_purged == 0,
-                    Exam.retention_expires_at.isnot(None),
-                    Exam.retention_expires_at != ''
-                )
-            ).all()
-            exam_candidates = [(e.id, e.retention_expires_at) for e in exams]
+            # 2. Scan published exams (project only id & expiry)
+            exam_candidates = [
+                (row[0], row[1])
+                for row in session.execute(
+                    select(Exam.id, Exam.retention_expires_at).where(
+                        Exam.is_published == 1,
+                        Exam.is_document_purged == 0,
+                        Exam.retention_expires_at.isnot(None),
+                        Exam.retention_expires_at != ''
+                    )
+                ).all()
+            ]
 
         for sub_id, exp_iso in sub_candidates:
             try:

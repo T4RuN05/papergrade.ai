@@ -934,13 +934,27 @@ def get_parent_analytics(db: Session, parent_user_id: str, student_id: str) -> D
     student_data = get_student_analytics(db, student_id)
     trajectory = student_data["trajectory"]
 
-    # Enrich trajectory with anonymized batch average ONLY when submitted_count >= 10
+    # Enrich trajectory with anonymized batch average ONLY when submitted_count >= 10 (single batched query)
+    traj_exam_ids = list({item["exam_id"] for item in trajectory if item.get("exam_id")})
+    snap_by_exam = (
+        {
+            row.exam_id: row
+            for row in db.execute(
+                select(
+                    ExamAnalyticsSnapshot.exam_id,
+                    ExamAnalyticsSnapshot.submitted_count,
+                    ExamAnalyticsSnapshot.mean_pct,
+                    ExamAnalyticsSnapshot.median_pct,
+                )
+                .where(ExamAnalyticsSnapshot.exam_id.in_(traj_exam_ids))
+                .where(ExamAnalyticsSnapshot.scope_key == "ALL")
+            ).all()
+        }
+        if traj_exam_ids
+        else {}
+    )
     for item in trajectory:
-        snap = db.scalar(
-            select(ExamAnalyticsSnapshot)
-            .where(ExamAnalyticsSnapshot.exam_id == item["exam_id"])
-            .where(ExamAnalyticsSnapshot.scope_key == "ALL")
-        )
+        snap = snap_by_exam.get(item["exam_id"])
         if snap and snap.submitted_count >= 10:
             item["batch_average_pct"] = round(snap.mean_pct, 1)
             median_pct = getattr(snap, "median_pct", None)
@@ -1031,23 +1045,25 @@ def get_branch_analytics(
     ).all()
 
     exam_ids = [e.id for e in exams]
-    snaps = (
-        db.scalars(
-            select(ExamAnalyticsSnapshot)
-            .where(ExamAnalyticsSnapshot.exam_id.in_(exam_ids))
-            .where(ExamAnalyticsSnapshot.scope_key == "ALL")
-        ).all()
-        if exam_ids
-        else []
-    )
-    snap_map = {s.exam_id: s for s in snaps}
 
     # Aggregate score bands from latest published exam snapshot (compute on-demand if missing)
-    latest_snap = snap_map.get(exams[0].id) if exams else None
+    # Only read score_bands_json for exams[0]; never pull topic_snapshot_json across 10 exams.
+    latest_snap = (
+        db.execute(
+            select(ExamAnalyticsSnapshot.score_bands_json)
+            .where(ExamAnalyticsSnapshot.exam_id == exams[0].id)
+            .where(ExamAnalyticsSnapshot.scope_key == "ALL")
+        ).first()
+        if exams
+        else None
+    )
     if exams and not latest_snap:
-        latest_snap = compute_exam_snapshot(db, exams[0].id)
+        computed_snap = compute_exam_snapshot(db, exams[0].id)
         db.commit()
-    bands = json.loads(latest_snap.score_bands_json) if latest_snap else {"lt40": 0, "40_60": 0, "60_80": 0, "80_plus": 0}
+        bands_json = computed_snap.score_bands_json if computed_snap else None
+    else:
+        bands_json = latest_snap.score_bands_json if latest_snap else None
+    bands = json.loads(bands_json) if bands_json else {"lt40": 0, "40_60": 0, "60_80": 0, "80_plus": 0}
 
     # At-risk student radar (rolling avg < 40%)
     stu_query = (
@@ -1285,8 +1301,12 @@ def get_executive_analytics(
     branches = db.scalars(br_query).all()
     matrix: List[Dict[str, Any]] = []
     for br in branches:
-        snaps = db.scalars(
-            select(ExamAnalyticsSnapshot)
+        snaps = db.execute(
+            select(
+                ExamAnalyticsSnapshot.mean_pct,
+                ExamAnalyticsSnapshot.pass_pct,
+                ExamAnalyticsSnapshot.computed_at,
+            )
             .where(ExamAnalyticsSnapshot.branch_id == br.id)
             .where(ExamAnalyticsSnapshot.scope_key == "ALL")
             .order_by(desc(ExamAnalyticsSnapshot.computed_at))
@@ -2201,11 +2221,27 @@ def _collect_cohort_topic_student_rows(
     if include_attempts:
         ans_cols.extend([Answer.page_number, Answer.grading_rationale, Answer.extracted_text])
 
-    answers = db.execute(
+    allowed_qids: set[str] = set()
+    for tmap in topic_maps.values():
+        for t_key in tmap.keys():
+            allowed_qids.add(t_key)
+            base_q = t_key.split("::", 1)[0].strip()
+            if base_q:
+                allowed_qids.add(base_q)
+                stripped_q = base_q.lstrip("Qq")
+                if stripped_q:
+                    allowed_qids.add(stripped_q)
+                    allowed_qids.add(f"Q{stripped_q}")
+                    allowed_qids.add(f"q{stripped_q}")
+
+    ans_query = (
         select(*ans_cols)
         .where(Answer.submission_id.in_(list(sub_by_id.keys())))
         .where(or_(Answer.is_extra_attempt == 0, Answer.is_extra_attempt.is_(None)))
-    ).all()
+    )
+    if allowed_qids:
+        ans_query = ans_query.where(Answer.question_id.in_(list(allowed_qids)))
+    answers = db.execute(ans_query).all()
     lost_ans_ids = [
         a.id for a in answers
         if float(a.awarded_marks or 0.0) < float(a.max_marks or 0.0) and int(a.is_missing or 0) == 0

@@ -119,10 +119,15 @@ def _enforce_portal_etag_worker_safety() -> None:
 async def lifespan(app: FastAPI):
     # Startup: ensure local directories exist, start worker/retention if needed (schema managed via Alembic)
     _enforce_portal_etag_worker_safety()
+    settings.validate_production_secrets()
     settings.ensure_directories()
     # On startup, only wake queue_worker if there are unfinished evaluation jobs left in DB
     if queue_worker.has_pending_jobs():
-        print("[QueueWorker] Unfinished evaluation jobs detected on startup. Waking worker pool...")
+        print("[QueueWorker] Unfinished evaluation jobs detected on startup. Recovering stalled jobs and waking worker pool...")
+        try:
+            queue_worker.recover_stalled_jobs(stale_only=False)
+        except Exception as e:
+            print(f"[QueueWorker] Startup stalled job recovery failed: {e}")
         queue_worker.wake_up()
     else:
         print("[QueueWorker] No real-time evaluation jobs on startup; worker remains dormant.")
@@ -131,10 +136,6 @@ async def lifespan(app: FastAPI):
         vertex_batch_worker.wake_up()
     else:
         print("[VertexBatchWorker] No active batch work on startup; worker remains dormant.")
-
-    # Low-frequency safety net so an orphaned job left by a crashed request is
-    # picked up even when no new start-evaluation call arrives.
-    queue_worker.start_safety_heartbeat()
 
     retention_daemon.start()
     campaign_worker.start()
@@ -167,7 +168,7 @@ if settings.FRONTEND_URL and settings.FRONTEND_URL not in ALLOWED_ORIGINS:
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
-    allow_origin_regex=r"^https:\/\/.*(\.vercel\.app|papergradeai\.in)$",
+    allow_origin_regex=r"^https://([a-z0-9-]+\.)?papergradeai\.in$|^https://papergrade-ai(-[a-z0-9-]+)?\.vercel\.app$",
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],

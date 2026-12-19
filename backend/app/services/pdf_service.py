@@ -65,13 +65,17 @@ class PDFService:
                 ext = p.suffix.lower()
                 if ext == ".pdf":
                     sub_doc = fitz.open(str(p))
-                    doc.insert_pdf(sub_doc)
-                    sub_doc.close()
+                    try:
+                        doc.insert_pdf(sub_doc)
+                    finally:
+                        sub_doc.close()
                 elif ext in [".png", ".jpg", ".jpeg", ".webp", ".bmp"]:
                     pdf_bytes = PDFService._image_to_upright_pdf_bytes(p)
                     img_pdf = fitz.open("pdf", pdf_bytes)
-                    doc.insert_pdf(img_pdf)
-                    img_pdf.close()
+                    try:
+                        doc.insert_pdf(img_pdf)
+                    finally:
+                        img_pdf.close()
             doc.save(str(output_pdf_path))
         finally:
             doc.close()

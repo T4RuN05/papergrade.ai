@@ -146,6 +146,9 @@ async def refresh_google_access_token(encrypted_refresh_token: str) -> str:
         resp = await client.post(GOOGLE_TOKEN_URL, data=payload)
         if resp.status_code != 200:
             logger.error(f"Failed to refresh Google access token: {resp.status_code} {resp.text}")
+            err_body = (resp.text or "").lower()
+            if resp.status_code in (400, 401) and ("invalid_grant" in err_body or "invalid_client" in err_body or resp.status_code == 401):
+                raise ValueError("REVOKED_AUTH: Google access token refresh failed (invalid_grant). User re-authentication required.")
             raise ValueError("Google access token refresh failed. User re-authentication required.")
         data = resp.json()
         return data["access_token"]
@@ -346,7 +349,7 @@ def _raise_drive_api_error(resp: httpx.Response, action_desc: str) -> None:
         raise ValueError("storageQuotaExceeded: Your Google Drive storage is full.")
     if resp.status_code == 401 or reason in ("insufficientPermissions", "insufficientFilePermissions", "authError"):
         raise ValueError(
-            "Google Drive authorization is missing or expired. Please unlink and reconnect your Google account from Account & Settings."
+            "REVOKED_AUTH: Google Drive authorization is missing or expired. Please unlink and reconnect your Google account from Account & Settings."
         )
     raise ValueError(f"{action_desc}: {message[:220]}")
 
@@ -647,7 +650,24 @@ async def sync_published_submission_to_google_drive(
     except Exception as e:
         logger.error(f"Error syncing submission {submission_id} to Google Drive: {e}", exc_info=True)
         if conn:
-            conn.error_state = str(e)[:255]
+            err_text = str(e)
+            err_upper = err_text.upper()
+            conn.error_state = err_text[:255]
+            if any(
+                kw in err_upper
+                for kw in (
+                    "REVOKED_AUTH",
+                    "INVALID_GRANT",
+                    "INSUFFICIENTPERMISSIONS",
+                    "INSUFFICIENTFILEPERMISSIONS",
+                    "AUTHERROR",
+                )
+            ):
+                conn.is_active = 0
+                conn.backfill_pending = 0
+                logger.warning(
+                    f"Deactivated Google Drive connection for user {conn.user_id} due to revoked/insufficient auth."
+                )
             db.commit()
         if raise_on_error:
             raise
@@ -675,9 +695,9 @@ def run_nightly_drive_backfill(respect_window: bool = True, pace_seconds: float 
     """
     import asyncio
     import time
-    from sqlalchemy import or_
+    from sqlalchemy import and_, or_
     from backend.app.db.session import get_session
-    from backend.app.db.models import Exam, Student, Submission, User
+    from backend.app.db.models import Batch, Exam, Student, Submission, User
 
     if respect_window and not _is_overnight_window_ist():
         return {"status": "skipped_daytime_window", "processed": 0, "synced": 0, "failed": 0}
@@ -708,13 +728,16 @@ def run_nightly_drive_backfill(respect_window: bool = True, pace_seconds: float 
             if not user:
                 continue
 
-            student_rows = session.scalars(
-                select(Student).where(Student.user_id == uid)
+            student_rows = session.execute(
+                select(Student.id, Student.roll_number, Batch.branch_id)
+                .outerjoin(Batch, Student.batch_id == Batch.id)
+                .where(Student.user_id == uid)
             ).all()
             student_ids = [s.id for s in student_rows]
             roll_numbers = [s.roll_number for s in student_rows if s.roll_number]
+            student_branch_ids = list({s.branch_id for s in student_rows if s.branch_id})
 
-            if not student_ids and not roll_numbers:
+            if not student_ids and not (roll_numbers and student_branch_ids):
                 conn = session.scalar(
                     select(GoogleStorageConnection).where(GoogleStorageConnection.user_id == uid)
                 )
@@ -727,8 +750,13 @@ def run_nightly_drive_backfill(respect_window: bool = True, pace_seconds: float 
             ownership_filters = []
             if student_ids:
                 ownership_filters.append(Submission.student_id.in_(student_ids))
-            if roll_numbers:
-                ownership_filters.append(Submission.roll_number.in_(roll_numbers))
+            if roll_numbers and student_branch_ids:
+                ownership_filters.append(
+                    and_(
+                        Submission.roll_number.in_(roll_numbers),
+                        Exam.branch_id.in_(student_branch_ids),
+                    )
+                )
 
             already_exported_sub_ids = select(PublishedDocumentArchive.submission_id).where(
                 PublishedDocumentArchive.archive_status == "EXPORTED"
@@ -774,7 +802,15 @@ def run_nightly_drive_backfill(respect_window: bool = True, pace_seconds: float 
                     conn.error_state
                     and any(
                         kw in conn.error_state.upper()
-                        for kw in ("QUOTA", "REVOKED", "INVALID_GRANT", "STORAGEQUOTAEXCEEDED")
+                        for kw in (
+                            "QUOTA",
+                            "REVOKED",
+                            "REVOKED_AUTH",
+                            "INVALID_GRANT",
+                            "INSUFFICIENTPERMISSIONS",
+                            "INSUFFICIENTFILEPERMISSIONS",
+                            "STORAGEQUOTAEXCEEDED",
+                        )
                     )
                 ):
                     user_aborted = True

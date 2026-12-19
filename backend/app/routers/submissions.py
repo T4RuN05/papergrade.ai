@@ -200,6 +200,27 @@ def _verify_student_exam_eligibility(
                 detail="This submission window was reopened for unsubmitted students only. Re-submissions are not permitted.",
             )
 
+    # Enforce strict branch/institute isolation regardless of batch_scope="ALL"
+    exam_branch_id = getattr(exam, "branch_id", None)
+    if exam_branch_id:
+        student_branch_row = db.execute(
+            select(Batch.branch_id)
+            .join(Student, Student.batch_id == Batch.id)
+            .where(
+                or_(
+                    Student.id == (student_id or ""),
+                    Student.user_id == (current_user_id or ""),
+                    func.upper(Student.roll_number) == clean_roll,
+                )
+            )
+            .limit(1)
+        ).first()
+        if student_branch_row and student_branch_row[0] and student_branch_row[0] != exam_branch_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This examination belongs to a different branch. You are not eligible to submit.",
+            )
+
     if exam.batch_scope in ("SPECIFIC", "BATCHES"):
         student_batch = batch_id
         if not student_batch:
@@ -248,6 +269,7 @@ def get_exam_and_active_window(
         select(
             Exam.id,
             Exam.title,
+            Exam.institute_id,
             Exam.branch_id,
             Exam.total_marks,
             Exam.batch_scope,
@@ -272,6 +294,7 @@ def get_exam_and_active_window(
     exam = SimpleNamespace(
         id=row.id,
         title=row.title,
+        institute_id=row.institute_id,
         branch_id=row.branch_id,
         total_marks=row.total_marks,
         batch_scope=row.batch_scope,
@@ -1102,13 +1125,30 @@ def _do_confirm_presigned_upload(
     if local_path and local_path.exists():
         file_size = local_path.stat().st_size
         try:
+            with open(local_path, "rb") as f:
+                local_magic = f.read(5)
+        except Exception:
+            local_magic = b""
+        if file_size <= 0 or not local_magic.startswith(b"%PDF-"):
+            storage.delete_file(req.storage_key)
+            raise HTTPException(status_code=400, detail="Uploaded file is not a valid PDF document.")
+        try:
             doc = fitz.open(str(local_path))
             try:
                 page_count = len(doc)
             finally:
                 doc.close()
         except Exception:
-            pass
+            storage.delete_file(req.storage_key)
+            raise HTTPException(status_code=400, detail="Uploaded PDF is corrupted or unreadable.")
+    elif hasattr(storage, "get_object_size_and_magic"):
+        try:
+            file_size, remote_magic = storage.get_object_size_and_magic(req.storage_key, magic_bytes=5)
+        except Exception:
+            raise HTTPException(status_code=400, detail="Uploaded file could not be verified in storage. Please re-upload.")
+        if file_size <= 0 or not remote_magic.startswith(b"%PDF-"):
+            storage.delete_file(req.storage_key)
+            raise HTTPException(status_code=400, detail="Uploaded file is not a valid PDF document.")
 
     max_bytes = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
     if file_size > max_bytes:

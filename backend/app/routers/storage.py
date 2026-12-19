@@ -221,11 +221,13 @@ async def upload_file_proxy(
         exam_id = parts[1] if len(parts) > 1 else ""
         if not exam_id:
             raise HTTPException(status_code=400, detail="Invalid upload storage key: missing exam ID.")
-        with get_session() as session:
-            ex = session.scalar(select(Exam).where(Exam.id == exam_id))
-            if not ex:
-                raise HTTPException(status_code=404, detail="Exam not found for upload target.")
-            verify_staff_exam_scope(current_user, ex.institute_id, ex.branch_id, exam_id=ex.id)
+        def _check_upload_scope() -> None:
+            with get_session() as session:
+                ex = session.scalar(select(Exam).where(Exam.id == exam_id))
+                if not ex:
+                    raise HTTPException(status_code=404, detail="Exam not found for upload target.")
+                verify_staff_exam_scope(current_user, ex.institute_id, ex.branch_id, exam_id=ex.id)
+        await __import__("asyncio").to_thread(_check_upload_scope)
 
     chunks = []
     total_bytes = 0

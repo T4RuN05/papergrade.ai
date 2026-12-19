@@ -32,21 +32,34 @@ def _atomic_write_bytes(target_path: Path, data: bytes) -> None:
             tmp_path.unlink(missing_ok=True)
 
 
+_prune_lock = threading.Lock()
+
+
 def _prune_cache_dir(cache_dir: Path, max_bytes: int = 400 * 1024 * 1024, target_bytes: int = 250 * 1024 * 1024) -> None:
     """Enforce high/low watermark disk pruning on local object-storage caches."""
+    if not _prune_lock.acquire(blocking=False):
+        return
     try:
         if not cache_dir.exists():
             return
-        files = [f for f in cache_dir.rglob("*") if f.is_file() and not f.name.startswith(".")]
-        total_size = sum(f.stat().st_size for f in files)
+        file_entries = []
+        total_size = 0
+        for f in cache_dir.rglob("*"):
+            if not f.is_file() or f.name.startswith("."):
+                continue
+            try:
+                st = f.stat()
+            except FileNotFoundError:
+                continue
+            file_entries.append((st.st_mtime, st.st_size, f))
+            total_size += st.st_size
         if total_size <= max_bytes:
             return
-        files.sort(key=lambda f: f.stat().st_atime)
+        file_entries.sort(key=lambda item: item[0])
         current_size = total_size
-        for f in files:
+        for _mtime, sz, f in file_entries:
             if current_size <= target_bytes:
                 break
-            sz = f.stat().st_size
             try:
                 f.unlink(missing_ok=True)
                 current_size -= sz
@@ -54,6 +67,8 @@ def _prune_cache_dir(cache_dir: Path, max_bytes: int = 400 * 1024 * 1024, target
                 pass
     except Exception as e:
         logger.warning(f"Error during storage cache pruning: {e}")
+    finally:
+        _prune_lock.release()
 
 class StorageService(ABC):
     """Abstract interface for object storage (Cloudflare R2 or Local Disk)."""
@@ -215,7 +230,11 @@ class CloudflareR2StorageService(StorageService):
             aws_access_key_id=settings.R2_ACCESS_KEY_ID,
             aws_secret_access_key=settings.R2_SECRET_ACCESS_KEY,
             region_name="auto",
-            config=Config(signature_version="s3v4", s3={"addressing_style": "path"}),
+            config=Config(
+                signature_version="s3v4",
+                s3={"addressing_style": "path"},
+                max_pool_connections=50,
+            ),
         )
 
         self.cache_dir = settings.DATA_DIR / "r2_cache"
@@ -325,6 +344,26 @@ class CloudflareR2StorageService(StorageService):
             return True
         except Exception:
             return False
+
+    def get_object_size_and_magic(self, key: str, magic_bytes: int = 5) -> tuple[int, bytes]:
+        """Return (ContentLength, leading magic bytes) from R2 without downloading the whole object."""
+        clean_key = key.replace("\\", "/").lstrip("/")
+        head = self.s3_client.head_object(Bucket=self.bucket_name, Key=clean_key)
+        size = int(head.get("ContentLength") or 0)
+        magic = b""
+        if size > 0 and magic_bytes > 0:
+            end_byte = min(size, magic_bytes) - 1
+            resp = self.s3_client.get_object(
+                Bucket=self.bucket_name,
+                Key=clean_key,
+                Range=f"bytes=0-{end_byte}",
+            )
+            body = resp["Body"]
+            try:
+                magic = body.read()
+            finally:
+                body.close()
+        return size, magic
 
     def get_local_path_or_download(self, key: str) -> Path:
         clean_key = key.replace("\\", "/").lstrip("/")

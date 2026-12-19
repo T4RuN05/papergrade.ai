@@ -25,6 +25,7 @@ from backend.app.services.auth import (
     get_current_user,
     create_access_token,
     invalidate_user_auth_cache,
+    _validate_payload_state,
 )
 from backend.app.services.session_service import create_user_session
 from backend.app.services.google_drive_service import (
@@ -348,6 +349,7 @@ async def verify_google_id_token(
 
 @router.get("/authorize")
 def authorize_google(
+    request: Request,
     mode: str = Query("login", pattern="^(login|link|byos)$"),
     role: Optional[str] = Query(None),
     user_token: Optional[str] = Query(None),
@@ -369,15 +371,25 @@ def authorize_google(
 
     uid = None
     if mode in ("byos", "link"):
-        if not user_token:
+        auth_header = (request.headers.get("authorization") or "").strip()
+        bearer_token = (
+            auth_header[7:].strip()
+            if auth_header.lower().startswith("bearer ")
+            else None
+        )
+        link_token = bearer_token or user_token
+        if not link_token:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Authentication token required to link your Google account.",
             )
         try:
             from backend.app.services.auth import decode_access_token
-            payload = decode_access_token(user_token)
+            payload = decode_access_token(link_token)
+            _validate_payload_state(payload)
             uid = payload.get("sub")
+        except HTTPException:
+            raise
         except Exception:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
@@ -664,32 +676,40 @@ def disconnect_google_connection(
 @router.get("/storage-quota")
 async def get_google_storage_quota(
     current_user: Dict[str, Any] = Depends(get_current_user),
-    db: Session = Depends(get_db),
 ):
     """Fetches live Google Drive storage quota and near-full status."""
+    import asyncio
+    from backend.app.db.session import get_session
+
     uid = current_user.get("sub")
-    conn = db.scalar(
-        select(GoogleStorageConnection).where(
-            GoogleStorageConnection.user_id == uid,
-            GoogleStorageConnection.is_active == 1,
-        )
-    )
-    if not conn or not conn.encrypted_refresh_token:
+
+    def _load_conn_creds() -> Tuple[Optional[str], Optional[str]]:
+        with get_session() as session:
+            row = session.execute(
+                select(GoogleStorageConnection.encrypted_refresh_token, GoogleStorageConnection.google_email).where(
+                    GoogleStorageConnection.user_id == uid,
+                    GoogleStorageConnection.is_active == 1,
+                )
+            ).first()
+            return (row[0], row[1]) if row else (None, None)
+
+    enc_token, google_email = await asyncio.to_thread(_load_conn_creds)
+    if not enc_token:
         return {"is_connected": False}
 
     try:
         from backend.app.services.google_drive_service import get_google_drive_storage_quota
-        quota_data = await get_google_drive_storage_quota(conn.encrypted_refresh_token)
+        quota_data = await get_google_drive_storage_quota(enc_token)
         return {
             "is_connected": True,
-            "google_email": conn.google_email,
+            "google_email": google_email,
             **quota_data,
         }
     except Exception as e:
         logger.error(f"Failed to query Google Drive storage quota for user {uid}: {e}")
         return {
             "is_connected": True,
-            "google_email": conn.google_email,
+            "google_email": google_email,
             "error": "Failed to fetch storage quota",
         }
 
@@ -731,6 +751,8 @@ async def sync_single_submission_to_google_drive(
             raise HTTPException(status_code=403, detail="You can only sync your linked child's examination papers.")
         target_user_id = uid
     else:
+        from backend.app.services.authorization import verify_submission_tenancy
+        verify_submission_tenancy(submission_id, current_user, db)
         if sub.student_id:
             st = db.scalar(select(Student).where(Student.id == sub.student_id))
             if st and st.user_id:

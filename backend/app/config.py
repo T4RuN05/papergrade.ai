@@ -230,6 +230,14 @@ class Settings:
         for directory in [self.DATA_DIR, self.UPLOADS_DIR, self.RENDERS_DIR, self.EXPORTS_DIR, self.REPORTS_DIR]:
             directory.mkdir(parents=True, exist_ok=True)
 
+    def validate_production_secrets(self) -> None:
+        if (self.ENVIRONMENT or "").strip().lower() != "production":
+            return
+        if not self.JWT_SECRET or self.JWT_SECRET == "pg_dev_jwt_secret_change_in_production":
+            raise RuntimeError("Production startup aborted: JWT_SECRET is missing or using dev default.")
+        if not self.GOOGLE_STORAGE_ENCRYPTION_KEY or self.GOOGLE_STORAGE_ENCRYPTION_KEY == "papergrade-byos-default-vault-key-2026":
+            raise RuntimeError("Production startup aborted: GOOGLE_STORAGE_ENCRYPTION_KEY is missing or using dev default.")
+
     @property
     def configured_api_keys(self) -> list[str]:
         raw_candidates: list[str] = []

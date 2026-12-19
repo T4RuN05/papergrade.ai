@@ -915,6 +915,10 @@ class GradingService:
                         sub.annotated_pdf_path = annotated_key
                         sub.updated_at = get_iso_now()
                         session.commit()
+                try:
+                    export_pdf.unlink(missing_ok=True)
+                except Exception:
+                    pass
 
     @staticmethod
     def get_submission_details(submission_id: str) -> Optional[Dict[str, Any]]:

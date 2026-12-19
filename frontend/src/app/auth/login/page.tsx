@@ -593,12 +593,22 @@ function LoginForm() {
     };
   }, [toast]);
 
-  // Live polling for Branch Manager approval while awaiting
+  // Live polling for Branch Manager approval while awaiting (paused when hidden, 15m cap)
   useEffect(() => {
     if (viewMode !== "AWAITING_APPROVAL" || !activeRequestId || !sessionSecret) return;
 
     let isMounted = true;
-    const interval = setInterval(async () => {
+    const deadline = Date.now() + 15 * 60 * 1000;
+    const pollStatus = async () => {
+      if (!isMounted || document.visibilityState !== "visible") return;
+      if (Date.now() > deadline) {
+        toast.error("Reset approval polling timed out. Please submit a new request or refresh.", {
+          title: "Request Expired",
+        });
+        setForgotError("Reset request timed out after 15 minutes. Please submit a new request.");
+        setViewMode("FORGOT_REQUEST");
+        return;
+      }
       try {
         const res = await api.getPasswordResetStatus(activeRequestId, sessionSecret);
         if (!isMounted) return;
@@ -628,11 +638,23 @@ function LoginForm() {
       } catch (err) {
         console.warn("Polling reset status...", err);
       }
-    }, 2000);
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        void pollStatus();
+      }
+    };
+
+    const interval = setInterval(() => {
+      void pollStatus();
+    }, 5000);
+    document.addEventListener("visibilitychange", onVisibilityChange);
 
     return () => {
       isMounted = false;
       clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, [viewMode, activeRequestId, sessionSecret, toast, loginRole]);
 

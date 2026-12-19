@@ -32,6 +32,7 @@ logger = logging.getLogger(__name__)
 
 _ACTIVE_RUN_STATES = (
     "STAGING",
+    "SUBMITTING",
     "SUBMITTED",
     "JOB_STATE_QUEUED",
     "JOB_STATE_PENDING",
@@ -153,11 +154,16 @@ class VertexBatchWorker:
                             self._stop_event.wait(max(1, settings.VERTEX_BATCH_POLL_SECONDS))
                         continue
                     if not run.provider_job_name:
+                        is_unknown = run.status != "STAGING"
                         self._fail_unsubmitted_run(
                             run.id,
-                            "Worker restarted before the Vertex provider job name was persisted; "
-                            "automatic resubmission was blocked to avoid duplicate billing.",
-                            unknown=True,
+                            (
+                                "Worker restarted while submitting to Vertex; "
+                                "automatic resubmission was blocked to avoid duplicate billing."
+                                if is_unknown
+                                else "Worker restarted during staging before calling Vertex; safe to retry."
+                            ),
+                            unknown=is_unknown,
                         )
                         continue
                     if run.status == "RECONCILING":
@@ -350,6 +356,17 @@ class VertexBatchWorker:
                 )
                 self._refresh_exam_and_batches(exam_id, batch_ids)
                 return True
+
+        # Transition STAGING -> SUBMITTING strictly before calling Vertex submit API
+        # so a crash during staging requeues cleanly while a crash mid-submit locks safely.
+        with get_session() as session:
+            persisted_run = session.scalar(
+                select(VertexBatchRun).where(VertexBatchRun.id == run_id)
+            )
+            if persisted_run:
+                persisted_run.status = "SUBMITTING"
+                persisted_run.updated_at = get_iso_now()
+            session.commit()
 
         try:
             result = gateway.submit(

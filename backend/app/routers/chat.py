@@ -222,6 +222,9 @@ def list_session_messages(
         }
 
 
+_SSE_CONCURRENCY_SEM = __import__("threading").Semaphore(12)
+
+
 @router.post("/stream")
 def stream_assistant(
     req: ChatAskRequest,
@@ -261,14 +264,26 @@ def stream_assistant(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
+    if not _SSE_CONCURRENCY_SEM.acquire(blocking=False):
+        raise HTTPException(
+            status_code=503,
+            detail="Assistant is currently serving too many concurrent streams. Please retry shortly.",
+        )
+
+    def _guarded_stream():
+        try:
+            yield from ChatOrchestrator.ask_stream(
+                current_user=current_user,
+                query=clean_query,
+                session_id=req.session_id,
+                student_id=req.student_id,
+                branch_id=req.branch_id,
+            )
+        finally:
+            _SSE_CONCURRENCY_SEM.release()
+
     return StreamingResponse(
-        ChatOrchestrator.ask_stream(
-            current_user=current_user,
-            query=clean_query,
-            session_id=req.session_id,
-            student_id=req.student_id,
-            branch_id=req.branch_id,
-        ),
+        _guarded_stream(),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
@@ -305,9 +320,17 @@ def ask_assistant(
             headers={"Retry-After": str(retry_after)},
         )
 
+    if not chat_circuit_breaker.allow():
+        raise HTTPException(status_code=503, detail="Assistant temporarily recovering. Please retry in 30s.")
+
+    try:
+        clean_query = validate_chat_input(req.query)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
     return ChatOrchestrator.ask(
         current_user=current_user,
-        query=req.query,
+        query=clean_query,
         session_id=req.session_id,
         student_id=req.student_id,
         branch_id=req.branch_id,

@@ -6,7 +6,7 @@ import logging
 import threading
 from typing import Optional, List, Dict, Any
 from sqlalchemy.orm import Session
-from sqlalchemy import select, or_, func
+from sqlalchemy import select, or_, and_, func
 
 from backend.app.config import settings
 from backend.app.services.auth import BoundedTTLCache
@@ -1096,6 +1096,54 @@ def _parent_user_ids_by_student(session, student_ids: List[str]) -> Dict[str, Li
     return result
 
 
+def _batch_dispatch_webpush(
+    session: Session,
+    push_payload_by_uid: Dict[str, Dict[str, str]],
+    default_title: str = "Notification",
+    default_body: str = "",
+    default_url: str = "/overview",
+) -> None:
+    """Send WebPush alerts via 1 subscription query and a bounded 8-worker pool."""
+    if not settings.VAPID_PRIVATE_KEY or not push_payload_by_uid:
+        return
+    subs = session.scalars(
+        select(PushSubscription).where(PushSubscription.user_id.in_(list(push_payload_by_uid.keys())))
+    ).all()
+    if not subs:
+        return
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    from sqlalchemy import delete
+
+    tasks = [
+        (
+            s.id,
+            s.endpoint,
+            s.p256dh,
+            s.auth,
+            json.dumps(
+                push_payload_by_uid.get(
+                    s.user_id,
+                    {"title": default_title, "body": default_body, "url": default_url},
+                )
+            ),
+        )
+        for s in subs
+    ]
+    expired_sub_ids: List[str] = []
+    with ThreadPoolExecutor(max_workers=min(8, len(tasks))) as executor:
+        futs = [executor.submit(_send_single_webpush, *t) for t in tasks]
+        for fut in as_completed(futs):
+            try:
+                exp_id = fut.result()
+                if exp_id:
+                    expired_sub_ids.append(exp_id)
+            except Exception:
+                pass
+    if expired_sub_ids:
+        session.execute(delete(PushSubscription).where(PushSubscription.id.in_(expired_sub_ids)))
+        session.commit()
+
+
 def _notify_parents_of_missed_exam(session, exam_id: str, exam_title: str, branch_id: Optional[str]) -> None:
     """Alert parents whose child was enrolled but never submitted this exam."""
     if not branch_id:
@@ -1119,16 +1167,38 @@ def _notify_parents_of_missed_exam(session, exam_id: str, exam_title: str, branc
         return
 
     links = _parent_user_ids_by_student(session, [row[0] for row in missed])
+    now = get_iso_now()
+    push_payload_by_uid: Dict[str, Dict[str, str]] = {}
+    notified_uids: List[str] = []
     for student_id, student_name, _roll in missed:
+        msg = f"The upload window for '{exam_title}' closed without a submission from {student_name}."
         for parent_user_id in links.get(student_id, []):
-            send_notification(
-                cursor=session,
+            session.add(Notification(
+                id=f"notif_{uuid.uuid4().hex[:12]}",
                 user_id=parent_user_id,
-                notif_type="SUBMISSION_MISSED",
+                type="SUBMISSION_MISSED",
                 title="Submission Missed",
-                message=f"The upload window for '{exam_title}' closed without a submission from {student_name}.",
+                message=msg,
                 link_url="/parent/portal",
-            )
+                is_read=0,
+                created_at=now,
+            ))
+            push_payload_by_uid[parent_user_id] = {
+                "title": "Submission Missed",
+                "body": msg,
+                "url": "/parent/portal",
+            }
+            notified_uids.append(parent_user_id)
+    if notified_uids:
+        session.commit()
+        for uid in set(notified_uids):
+            invalidate_notification_cache(uid)
+        _batch_dispatch_webpush(
+            session,
+            push_payload_by_uid,
+            default_title="Submission Missed",
+            default_url="/parent/portal",
+        )
 
 
 def _format_score_num(val: Optional[float]) -> str:
@@ -1148,6 +1218,7 @@ def background_dispatch_results_published(
     target_submission_ids: Optional[List[str]] = None,
 ):
     """FastAPI BackgroundTask: Dispatches RESULT_PUBLISHED & re-evaluation notifications using ORM."""
+    drive_sub_ids: List[str] = []
     try:
         with get_session() as session:
             if _is_prod_c25_scope_in_test(session, branch_id=branch_id, exam_id=exam_id):
@@ -1155,6 +1226,20 @@ def background_dispatch_results_published(
                 return
             if target_submission_ids is not None and len(target_submission_ids) == 0:
                 return
+            effective_branch_id = branch_id or session.scalar(select(Exam.branch_id).where(Exam.id == exam_id))
+            roll_join_cond = (
+                and_(
+                    func.upper(Submission.roll_number) == func.upper(Student.roll_number),
+                    Batch.branch_id == effective_branch_id,
+                )
+                if effective_branch_id
+                else None
+            )
+            student_join_cond = (
+                or_(Submission.student_id == Student.id, roll_join_cond)
+                if roll_join_cond is not None
+                else (Submission.student_id == Student.id)
+            )
             stmt = (
                 select(
                     Submission.id.label("submission_id"),
@@ -1165,13 +1250,8 @@ def background_dispatch_results_published(
                     Submission.total_awarded_marks,
                     Submission.max_marks,
                 )
-                .join(
-                    Student,
-                    or_(
-                        Submission.student_id == Student.id,
-                        func.upper(Submission.roll_number) == func.upper(Student.roll_number)
-                    )
-                )
+                .join(Student, student_join_cond)
+                .outerjoin(Batch, Student.batch_id == Batch.id)
                 .where(
                     Submission.exam_id == exam_id,
                     Student.user_id.isnot(None),
@@ -1188,6 +1268,7 @@ def background_dispatch_results_published(
             students_to_notify = [r for r in raw_rows if r.user_id in allowed_uids]
 
             if students_to_notify:
+                drive_sub_ids = list(dict.fromkeys(r.submission_id for r in students_to_notify if r.submission_id))
                 now = get_iso_now()
                 default_msg = f"Results for '{exam_title}' have been officially published. Tap to view your score breakdown."
                 push_payload_by_uid: Dict[str, Dict[str, str]] = {}
@@ -1240,44 +1321,16 @@ def background_dispatch_results_published(
                 for row in students_to_notify:
                     invalidate_notification_cache(row.user_id)
 
-                # Dispatch WebPush using 1 single subscription query + bounded 8-worker pool (no per-user thread storm)
-                if settings.VAPID_PRIVATE_KEY and push_payload_by_uid:
-                    subs = session.scalars(
-                        select(PushSubscription).where(PushSubscription.user_id.in_(list(push_payload_by_uid.keys())))
-                    ).all()
-                    if subs:
-                        from concurrent.futures import ThreadPoolExecutor, as_completed
-                        from sqlalchemy import delete
-                        tasks = [
-                            (
-                                s.id,
-                                s.endpoint,
-                                s.p256dh,
-                                s.auth,
-                                json.dumps(
-                                    push_payload_by_uid.get(
-                                        s.user_id,
-                                        {"title": "Results Published", "body": default_msg, "url": "/overview"},
-                                    )
-                                ),
-                            )
-                            for s in subs
-                        ]
-                        expired_sub_ids = []
-                        with ThreadPoolExecutor(max_workers=min(8, len(tasks))) as executor:
-                            futs = [executor.submit(_send_single_webpush, *t) for t in tasks]
-                            for fut in as_completed(futs):
-                                try:
-                                    exp_id = fut.result()
-                                    if exp_id:
-                                        expired_sub_ids.append(exp_id)
-                                except Exception:
-                                    pass
-                        if expired_sub_ids:
-                            session.execute(delete(PushSubscription).where(PushSubscription.id.in_(expired_sub_ids)))
-                            session.commit()
+                # Dispatch WebPush using 1 single subscription query + bounded 8-worker pool
+                _batch_dispatch_webpush(
+                    session,
+                    push_payload_by_uid,
+                    default_title="Results Published",
+                    default_body=default_msg,
+                    default_url="/overview",
+                )
 
-                # Fan out a read-only portal alert to every linked parent.
+                # Fan out a read-only portal alert to every linked parent (batched, no thread storm).
                 try:
                     sub_rows = session.execute(
                         select(
@@ -1288,20 +1341,29 @@ def background_dispatch_results_published(
                             Submission.total_awarded_marks,
                             Submission.max_marks,
                             Submission.percentage,
-                        ).where(Submission.id.in_([r.submission_id for r in students_to_notify]))
+                        ).where(Submission.id.in_(drive_sub_ids))
                     ).all()
-                    student_id_by_roll = {
-                        (row[1] or "").upper(): row[0]
-                        for row in session.execute(
-                            select(Student.id, Student.roll_number).where(
-                                func.upper(Student.roll_number).in_([(r[2] or "").upper() for r in sub_rows if r[2]])
-                            )
-                        ).all()
-                    } if sub_rows else {}
+                    roll_list = [(r[2] or "").upper() for r in sub_rows if r[2]]
+                    student_id_by_roll: Dict[str, str] = {}
+                    if sub_rows and roll_list and effective_branch_id:
+                        student_id_by_roll = {
+                            (row[1] or "").upper(): row[0]
+                            for row in session.execute(
+                                select(Student.id, Student.roll_number)
+                                .join(Batch, Student.batch_id == Batch.id)
+                                .where(
+                                    Batch.branch_id == effective_branch_id,
+                                    func.upper(Student.roll_number).in_(roll_list),
+                                )
+                            ).all()
+                        }
                     link_map = _parent_user_ids_by_student(
                         session,
                         [r[1] for r in sub_rows if r[1]] + list(student_id_by_roll.values()),
                     )
+                    parent_push_payloads: Dict[str, Dict[str, str]] = {}
+                    parent_uids_notified: List[str] = []
+                    parent_now = get_iso_now()
                     for sub_id, student_row_id, roll, student_name, awarded, max_marks, pct in sub_rows:
                         resolved_student_id = student_row_id or student_id_by_roll.get((roll or "").upper())
                         for parent_user_id in link_map.get(resolved_student_id, []):
@@ -1310,35 +1372,41 @@ def background_dispatch_results_published(
                                 if pct is not None
                                 else "results are ready"
                             )
-                            send_notification(
-                                cursor=session,
-                                user_id=parent_user_id,
-                                notif_type="RESULT_PUBLISHED",
-                                title="Results Published",
-                                message=(
-                                    f"Results Published: {student_name} {score_part} in {exam_title}. "
-                                    "Tap to view the checked answer sheet."
-                                ),
-                                link_url=f"/parent/submissions/{sub_id}",
+                            p_msg = (
+                                f"Results Published: {student_name} {score_part} in {exam_title}. "
+                                "Tap to view the checked answer sheet."
                             )
-                    session.commit()
+                            p_link = f"/parent/submissions/{sub_id}"
+                            session.add(Notification(
+                                id=f"notif_{uuid.uuid4().hex[:12]}",
+                                user_id=parent_user_id,
+                                type="RESULT_PUBLISHED",
+                                title="Results Published",
+                                message=p_msg,
+                                link_url=p_link,
+                                is_read=0,
+                                created_at=parent_now,
+                            ))
+                            parent_push_payloads[parent_user_id] = {
+                                "title": "Results Published",
+                                "body": p_msg,
+                                "url": p_link,
+                            }
+                            parent_uids_notified.append(parent_user_id)
+                    if parent_uids_notified:
+                        session.commit()
+                        for p_uid in set(parent_uids_notified):
+                            invalidate_notification_cache(p_uid)
+                        _batch_dispatch_webpush(
+                            session,
+                            parent_push_payloads,
+                            default_title="Results Published",
+                            default_url="/parent/portal",
+                        )
                 except Exception as parent_err:
                     logger.warning(f"Parent result fan-out skipped: {parent_err}")
 
-                # Trigger BYOS Google Drive Archiving (asynchronous sync for connected accounts)
-                try:
-                    import asyncio
-                    from backend.app.services.google_drive_service import sync_published_submission_to_google_drive
-                    for row in students_to_notify:
-                        sub_id = row.submission_id
-                        try:
-                            asyncio.run(sync_published_submission_to_google_drive(session, sub_id))
-                        except Exception as sync_err:
-                            logger.warning(f"BYOS sync skipped for submission {sub_id}: {sync_err}")
-                except Exception as byos_err:
-                    logger.warning(f"BYOS Google Drive archive dispatch encountered an error: {byos_err}")
-
-            # Notify Root Admin and Branch Manager
+            # Notify Root Admin, Branch Manager, and Institute Directors BEFORE Drive sync
             branch_name = get_branch_name(session, branch_id)
             if branch_id and publisher_role == "ROOT_ADMIN":
                 notify_branch_managers(
@@ -1371,5 +1439,19 @@ def background_dispatch_results_published(
                     link_url=f"/exams/{exam_id}",
                     exclude_user_id=publisher_id,
                 )
+
+        # DB session is now CLOSED before running slow BYOS Google Drive uploads
+        if drive_sub_ids:
+            try:
+                import asyncio
+                from backend.app.services.google_drive_service import sync_published_submission_to_google_drive
+                for sub_id in drive_sub_ids:
+                    try:
+                        with get_session() as drive_session:
+                            asyncio.run(sync_published_submission_to_google_drive(drive_session, sub_id))
+                    except Exception as sync_err:
+                        logger.warning(f"BYOS sync skipped for submission {sub_id}: {sync_err}")
+            except Exception as byos_err:
+                logger.warning(f"BYOS Google Drive archive dispatch encountered an error: {byos_err}")
     except Exception as e:
         logger.error(f"Failed in background_dispatch_results_published: {e}", exc_info=True)

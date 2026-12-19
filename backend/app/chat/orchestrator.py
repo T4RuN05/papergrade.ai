@@ -1919,12 +1919,22 @@ class ChatOrchestrator:
                         break
                     llm_client = client
                     llm_status = "SUCCESS"
+                    try:
+                        from backend.app.chat.guardrails import chat_circuit_breaker
+                        chat_circuit_breaker.record_success()
+                    except Exception:
+                        pass
                     break
                 except Exception as exc:
                     mark_key_unhealthy(api_key)
                     logger.warning("Mark LLM call failed for key ...%s (%s); trying next key", api_key[-4:], exc)
             else:
                 # DEGRADED fallback: verified SQL artifacts still return normally.
+                try:
+                    from backend.app.chat.guardrails import chat_circuit_breaker
+                    chat_circuit_breaker.record_failure()
+                except Exception:
+                    pass
                 logger.error("All Mark chat API keys failed; serving SQL artifacts only")
                 llm_status = "FALLBACK"
 
@@ -2314,6 +2324,11 @@ class ChatOrchestrator:
                         break
                     llm_client = client
                     llm_status = "SUCCESS"
+                    try:
+                        from backend.app.chat.guardrails import chat_circuit_breaker
+                        chat_circuit_breaker.record_success()
+                    except Exception:
+                        pass
                     break
                 except Exception as exc:
                     mark_key_unhealthy(api_key)

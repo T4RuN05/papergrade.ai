@@ -14,7 +14,7 @@ def test_nightly_drive_backfill_skips_during_daytime_window():
 def test_nightly_drive_backfill_processes_pending_user_and_clears_flag():
     conn = SimpleNamespace(user_id="usr_stu_1", is_active=1, backfill_pending=1, error_state=None, updated_at=None)
     user = SimpleNamespace(id="usr_stu_1")
-    student = SimpleNamespace(id="stu_1", roll_number="C25-BVI-001")
+    student = SimpleNamespace(id="stu_1", roll_number="C25-BVI-001", branch_id="br_1")
 
     mock_session = MagicMock()
     mock_session.__enter__ = MagicMock(return_value=mock_session)
@@ -22,13 +22,13 @@ def test_nightly_drive_backfill_processes_pending_user_and_clears_flag():
 
     # Sequence of scalars().all() calls:
     # 1. pending_conns
-    # 2. student_rows
-    # 3. sub_ids
+    # 2. sub_ids
     mock_session.scalars.side_effect = [
         MagicMock(all=MagicMock(return_value=[conn])),
-        MagicMock(all=MagicMock(return_value=[student])),
         MagicMock(all=MagicMock(return_value=["sub_old_1", "sub_old_2"])),
     ]
+    # student_rows now uses session.execute(...).all() with branch_id scoping
+    mock_session.execute.return_value = MagicMock(all=MagicMock(return_value=[student]))
     mock_session.get.return_value = user
     mock_session.scalar.return_value = conn
 

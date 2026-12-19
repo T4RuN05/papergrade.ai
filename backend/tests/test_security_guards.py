@@ -149,30 +149,34 @@ def test_storage_proxy_security():
     resp = client.get("/api/v1/storage/download?key=system/secrets.json", headers=headers)
     assert resp.status_code == 403
 
-    # Path traversal in upload
-    resp = client.put(
-        "/api/v1/storage/upload?key=submissions/exam_1/ROLL102/../../traversal.pdf",
-        content=b"%PDF-1.4 dummy",
-        headers={**headers, "Content-Type": "application/pdf"}
-    )
-    assert resp.status_code == 400
+    from unittest.mock import patch
+    from backend.app.services.storage import LocalStorageService
 
-    # Upload non-whitelisted path (student trying to write outside their own roll folder)
-    resp = client.put(
-        "/api/v1/storage/upload?key=submissions/exam_1/OTHER_STUDENT/paper.pdf",
-        content=b"%PDF-1.4 dummy",
-        headers={**headers, "Content-Type": "application/pdf"}
-    )
-    assert resp.status_code == 403
+    with patch("backend.app.routers.storage.get_storage_service", return_value=LocalStorageService()):
+        # Path traversal in upload
+        resp = client.put(
+            "/api/v1/storage/upload?key=submissions/exam_1/ROLL102/../../traversal.pdf",
+            content=b"%PDF-1.4 dummy",
+            headers={**headers, "Content-Type": "application/pdf"}
+        )
+        assert resp.status_code == 400
 
-    # Upload spoofed extension (.pdf) with invalid magic bytes
-    resp = client.put(
-        "/api/v1/storage/upload?key=submissions/exam_1/ROLL102/fake.pdf",
-        content=b"NOT_A_REAL_PDF_FILE_HEADER",
-        headers={**headers, "Content-Type": "application/pdf"}
-    )
-    assert resp.status_code == 400
-    assert "magic bytes" in resp.json().get("detail", "").lower()
+        # Upload non-whitelisted path (student trying to write outside their own roll folder)
+        resp = client.put(
+            "/api/v1/storage/upload?key=submissions/exam_1/OTHER_STUDENT/paper.pdf",
+            content=b"%PDF-1.4 dummy",
+            headers={**headers, "Content-Type": "application/pdf"}
+        )
+        assert resp.status_code == 403
+
+        # Upload spoofed extension (.pdf) with invalid magic bytes
+        resp = client.put(
+            "/api/v1/storage/upload?key=submissions/exam_1/ROLL102/fake.pdf",
+            content=b"NOT_A_REAL_PDF_FILE_HEADER",
+            headers={**headers, "Content-Type": "application/pdf"}
+        )
+        assert resp.status_code == 400
+        assert "magic bytes" in resp.json().get("detail", "").lower()
 
 def test_password_security_and_reset_protection():
     """Verify password length requirement (>=8 chars) and reset session secret protection."""

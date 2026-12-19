@@ -322,32 +322,39 @@ def _build_portal_state(db: Session, parent_user: Dict[str, Any], student_id: Op
     }
 
 
+def _portal_state_with_etag_sync(
+    parent_user: Dict[str, Any],
+    student_id: Optional[str],
+    if_none_match: str,
+) -> tuple[str, Optional[Dict[str, Any]]]:
+    with get_session() as db:
+        student = get_authorized_student(db, parent_user, student_id)
+        batch = db.scalar(select(Batch).where(Batch.id == student.batch_id)) if student.batch_id else None
+        branch_id = batch.branch_id if batch else None
+        current_etag = PortalStateEpochManager.get_etag(branch_id=branch_id, user_id=parent_user["sub"])
+        if if_none_match == current_etag:
+            return current_etag, None
+        return current_etag, _build_portal_state(db, parent_user, student_id)
+
+
 @router.get("/portal-state")
 async def parent_portal_state(
     request: Request,
     response: Response,
     student_id: Optional[str] = Query(None),
     current_user: Dict[str, Any] = Depends(require_parent),
-    db: Session = Depends(get_db),
 ):
     """Consolidated read-only portal payload for the parent dashboard (ETag 304 fast-path)."""
-    student = get_authorized_student(db, current_user, student_id)
-    batch = db.scalar(select(Batch).where(Batch.id == student.batch_id)) if student.batch_id else None
-    branch_id = batch.branch_id if batch else None
-
-    current_etag = PortalStateEpochManager.get_etag(branch_id=branch_id, user_id=current_user["sub"])
-    if request.headers.get("if-none-match", "").strip() == current_etag:
+    if_none_match = request.headers.get("if-none-match", "").strip()
+    current_etag, data = await asyncio.to_thread(
+        _portal_state_with_etag_sync, current_user, student_id, if_none_match
+    )
+    if data is None:
         return Response(status_code=status.HTTP_304_NOT_MODIFIED)
 
-    data = await asyncio.to_thread(_build_portal_state_sync, current_user, student_id)
     response.headers["ETag"] = current_etag
     response.headers["Cache-Control"] = "private, no-cache, must-revalidate"
     return data
-
-
-def _build_portal_state_sync(parent_user: Dict[str, Any], student_id: Optional[str]) -> Dict[str, Any]:
-    with get_session() as db:
-        return _build_portal_state(db, parent_user, student_id)
 
 
 @router.get("/past-submissions")

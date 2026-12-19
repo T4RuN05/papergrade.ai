@@ -527,12 +527,15 @@ async def create_exam(
         exam_uploads_dir = settings.UPLOADS_DIR / f"exam_{exam_id}"
         exam_uploads_dir.mkdir(parents=True, exist_ok=True)
         saved_qp_paths = []
+        def _save_and_validate_qp(src_file, dest_path):
+            with open(dest_path, "wb") as f_out:
+                shutil.copyfileobj(src_file, f_out)
+            return pdf_service.validate_file(dest_path)
+
         for idx, qpf in enumerate(raw_qp_files):
             ext = Path(qpf.filename).suffix or ".jpg"
             saved_part = exam_uploads_dir / f"qp_part_{idx+1}{ext}"
-            with open(saved_part, "wb") as f_out:
-                shutil.copyfileobj(qpf.file, f_out)
-            valid, msg = pdf_service.validate_file(saved_part)
+            valid, msg = await asyncio.to_thread(_save_and_validate_qp, qpf.file, saved_part)
             if not valid:
                 raise HTTPException(status_code=400, detail=f"Question paper ({qpf.filename}) error: {msg}")
             saved_qp_paths.append(saved_part)
@@ -614,13 +617,16 @@ async def upload_answer_key(
     exam_uploads_dir = settings.UPLOADS_DIR / f"exam_{exam_id}"
     exam_uploads_dir.mkdir(parents=True, exist_ok=True)
 
+    def _save_and_validate_ak(src_file, dest_path):
+        with open(dest_path, "wb") as f_out:
+            shutil.copyfileobj(src_file, f_out)
+        return pdf_service.validate_file(dest_path)
+
     saved_ak_paths = []
     for idx, akf in enumerate(answer_key):
         ext = Path(akf.filename).suffix or ".jpg"
         saved_part = exam_uploads_dir / f"ak_part_{idx+1}{ext}"
-        with open(saved_part, "wb") as f_out:
-            shutil.copyfileobj(akf.file, f_out)
-        valid, msg = pdf_service.validate_file(saved_part)
+        valid, msg = await asyncio.to_thread(_save_and_validate_ak, akf.file, saved_part)
         if not valid:
             raise HTTPException(status_code=400, detail=f"Answer key error: {msg}")
         saved_ak_paths.append(saved_part)
@@ -720,13 +726,16 @@ async def upload_question_paper(
     exam_uploads_dir = settings.UPLOADS_DIR / f"exam_{exam_id}"
     exam_uploads_dir.mkdir(parents=True, exist_ok=True)
 
+    def _save_and_validate_qp_part(src_file, dest_path):
+        with open(dest_path, "wb") as f_out:
+            shutil.copyfileobj(src_file, f_out)
+        return pdf_service.validate_file(dest_path)
+
     saved_qp_paths = []
     for idx, qpf in enumerate(question_paper):
         ext = Path(qpf.filename).suffix or ".jpg"
         saved_part = exam_uploads_dir / f"qp_part_{idx+1}{ext}"
-        with open(saved_part, "wb") as f_out:
-            shutil.copyfileobj(qpf.file, f_out)
-        valid, msg = pdf_service.validate_file(saved_part)
+        valid, msg = await asyncio.to_thread(_save_and_validate_qp_part, qpf.file, saved_part)
         if not valid:
             raise HTTPException(status_code=400, detail=f"Question paper error: {msg}")
         saved_qp_paths.append(saved_part)

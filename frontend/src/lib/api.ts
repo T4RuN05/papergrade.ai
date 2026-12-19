@@ -109,7 +109,7 @@ export async function fetchWithCache<T>(
   key: string,
   fetcher: () => Promise<T>,
   _ttlMs: number = 30000,
-  timeoutMs: number = 10000
+  timeoutMs: number = 25000
 ): Promise<T> {
   if (inFlightRequests.has(key)) {
     return inFlightRequests.get(key) as Promise<T>;
@@ -715,10 +715,12 @@ export const api = {
     if (returnTo) {
       query.set("return_to", returnTo);
     }
+    const headers: Record<string, string> = {};
     if ((mode === "byos" || mode === "link") && token) {
-      query.set("user_token", token);
+      headers["Authorization"] = `Bearer ${token}`;
     }
     const res = await fetch(`${API_BASE}/api/oauth/google/authorize?${query.toString()}`, {
+      headers,
       cache: "no-store",
     });
     return safeJson(res, "Failed to initialize Google authentication");
@@ -798,8 +800,7 @@ export const api = {
       headers: { ...getAuthHeaders() },
       cache: "no-store",
     });
-    if (!res.ok) return [];
-    return safeJson<any[]>(res, "Failed to list password resets").catch(() => []);
+    return safeJson<any[]>(res, "Failed to list password resets");
   },
 
   async approvePasswordReset(requestId: string): Promise<any> {
@@ -949,8 +950,7 @@ export const api = {
     if (params.toString()) url += `?${params.toString()}`;
 
     const res = await fetch(url, { headers: { ...getAuthHeaders() }, cache: "no-store" });
-    if (!res.ok) return [];
-    return safeJson<any[]>(res, "Failed to list users").catch(() => []);
+    return safeJson<any[]>(res, "Failed to list users");
   },
 
   async createUser(data: {
@@ -1105,8 +1105,7 @@ export const api = {
       headers: { ...getAuthHeaders() },
       cache: "no-store",
     });
-    if (!res.ok) return [];
-    return safeJson<any[]>(res, "Failed to list batch students").catch(() => []);
+    return safeJson<any[]>(res, "Failed to list batch students");
   },
 
   // -------------------------------------------------------------
@@ -1353,13 +1352,8 @@ export const api = {
   // -------------------------------------------------------------
   async listExams(branchId?: string): Promise<Exam[]> {
     const query = branchId ? `?branch_id=${encodeURIComponent(branchId)}` : "";
-    try {
-      const res = await fetch(`${API_BASE}/api/exams${query}`, { headers: { ...getAuthHeaders() }, cache: "no-store" });
-      if (res.ok) return await safeJson<Exam[]>(res, "Failed to list exams");
-      return [];
-    } catch {
-      return [];
-    }
+    const res = await fetch(`${API_BASE}/api/exams${query}`, { headers: { ...getAuthHeaders() }, cache: "no-store" });
+    return safeJson<Exam[]>(res, "Failed to list exams");
   },
 
   async getExam(id: string, forceRefresh: boolean = false): Promise<Exam> {
@@ -1723,8 +1717,7 @@ export const api = {
       headers: { ...getAuthHeaders() },
       cache: "no-store",
     });
-    if (!res.ok) return [];
-    return safeJson<any[]>(res, "Failed to list my revaluation requests").catch(() => []);
+    return safeJson<any[]>(res, "Failed to list my revaluation requests");
   },
 
   async listRevaluations(examId?: string, branchId?: string): Promise<any[]> {
