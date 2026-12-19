@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from google.genai import types
-from sqlalchemy import desc, func, or_, select
+from sqlalchemy import desc, func, or_, select, text
 
 from backend.app.db.session import get_chat_session
 from backend.app.db.models import (
@@ -47,24 +48,109 @@ ROOT_ADMIN_FUNCTION_DECLARATIONS: List[types.FunctionDeclaration] = [
         name="root_query_users",
         description=(
             "Search or list users across ALL roles (ROOT_ADMIN, INSTITUTE_DIRECTOR, "
-            "BRANCH_MANAGER, STUDENT, PARENT). Returns user identity, role, institute/branch, "
-            "active status, last session activity, and linked children for parents."
+            "BRANCH_MANAGER, TEACHER, STUDENT, PARENT). Supports resolving institute/branch by "
+            "human name, code, or ID (including parents/students linked to a branch via batch), "
+            "and sorting by 'last_active' (default) or 'created_at'."
         ),
         parameters=types.Schema(
             type=types.Type.OBJECT,
             properties={
                 "role": types.Schema(
                     type=types.Type.STRING,
-                    description="Optional role filter: ROOT_ADMIN, INSTITUTE_DIRECTOR, BRANCH_MANAGER, STUDENT, or PARENT.",
+                    description="Optional role filter: ROOT_ADMIN, INSTITUTE_DIRECTOR, BRANCH_MANAGER, TEACHER, STUDENT, or PARENT.",
                 ),
                 "query": types.Schema(
                     type=types.Type.STRING,
                     description="Optional name, email, phone, or roll number search string.",
                 ),
+                "institute": types.Schema(
+                    type=types.Type.STRING,
+                    description="Optional institute ID, code, or name (e.g. 'CATCH 25', 'C25').",
+                ),
                 "institute_id": types.Schema(type=types.Type.STRING),
+                "branch": types.Schema(
+                    type=types.Type.STRING,
+                    description="Optional branch ID, code, or name (e.g. 'Borivali', 'Kandivali (E)').",
+                ),
                 "branch_id": types.Schema(type=types.Type.STRING),
+                "sort_by": types.Schema(
+                    type=types.Type.STRING,
+                    description="Sort order: 'last_active' (default, most recently active first) or 'created_at'.",
+                ),
                 "limit": types.Schema(type=types.Type.INTEGER, description="Max rows (default 25, max 60)."),
             },
+        ),
+    ),
+    types.FunctionDeclaration(
+        name="root_query_activity",
+        description=(
+            "List who was active recently across sessions, logins, and audit logs. "
+            "Resolves institute/branch by human name, code, or ID (including PARENT accounts "
+            "via linked child's batch and STUDENT accounts via batch). Always use this for "
+            "'who was active recently', 'who logged in today', or 'recent actions in branch X'."
+        ),
+        parameters=types.Schema(
+            type=types.Type.OBJECT,
+            properties={
+                "institute": types.Schema(
+                    type=types.Type.STRING,
+                    description="Optional institute ID, code, or name (e.g. 'CATCH 25', 'C25').",
+                ),
+                "branch": types.Schema(
+                    type=types.Type.STRING,
+                    description="Optional branch ID, code, or name (e.g. 'Borivali', 'Kandivali (E)').",
+                ),
+                "role": types.Schema(
+                    type=types.Type.STRING,
+                    description="Optional role filter: ROOT_ADMIN, INSTITUTE_DIRECTOR, BRANCH_MANAGER, TEACHER, STUDENT, or PARENT.",
+                ),
+                "hours": types.Schema(
+                    type=types.Type.INTEGER,
+                    description="Lookback window in hours (default 24, min 1, max 720).",
+                ),
+                "limit": types.Schema(
+                    type=types.Type.INTEGER,
+                    description="Max active users returned (default 30, max 80).",
+                ),
+            },
+        ),
+    ),
+    types.FunctionDeclaration(
+        name="root_run_sql",
+        description=(
+            "Execute a single sandboxed READ-ONLY PostgreSQL SELECT (or WITH ... SELECT) query "
+            "against any of the 42 PaperGrade AI tables for arbitrary cross-table admin questions "
+            "not covered by specialized tools. Strict privacy blocklist forbids passwords, hashes, "
+            "tokens, OTPs, push keys, and raw IP addresses. Never use SELECT * on users, "
+            "user_sessions, password_reset_requests, google_storage_connections, or push_subscriptions."
+        ),
+        parameters=types.Schema(
+            type=types.Type.OBJECT,
+            properties={
+                "sql": types.Schema(
+                    type=types.Type.STRING,
+                    description="A single read-only SELECT or WITH ... SELECT PostgreSQL query with explicit safe columns.",
+                ),
+                "purpose": types.Schema(
+                    type=types.Type.STRING,
+                    description="Brief description of what this query answers.",
+                ),
+            },
+            required=["sql"],
+        ),
+    ),
+    types.FunctionDeclaration(
+        name="root_live_system_health",
+        description=(
+            "Inspect live in-process server runtime health and operational pulse that SQL cannot see: "
+            "process RSS RAM MB, chat degradation mode, DB QueuePool utilization (main & chat), "
+            "PersistentQueueWorker and VertexBatchWorker live states, Gemini API key pool health "
+            "(total vs healthy), Brevo 24h email delivery counts, errored/inactive Google Drive "
+            "connections, open submission windows, evaluation queue counts, and open issue reports."
+        ),
+        parameters=types.Schema(
+            type=types.Type.OBJECT,
+            properties={},
         ),
     ),
     types.FunctionDeclaration(
@@ -320,11 +406,83 @@ def _clamp_limit(val: Any, default: int = 25, maximum: int = 60) -> int:
         return default
 
 
+def _resolve_scope_user_ids(
+    db,
+    institute_filter: Optional[str],
+    branch_filter: Optional[str],
+) -> tuple[Optional[set[str]], List[Institute], List[Branch], Dict[str, str], Dict[str, str]]:
+    """Resolve human institute/branch filters to matching User IDs (including students & parents via batch)."""
+    inst_filter = (institute_filter or "").strip()
+    br_filter = (branch_filter or "").strip()
+
+    all_institutes = db.scalars(select(Institute)).all()
+    all_branches = db.scalars(select(Branch)).all()
+
+    matched_insts = (
+        [i for i in all_institutes if _institute_matches(i, inst_filter)]
+        if inst_filter
+        else list(all_institutes)
+    )
+    matched_inst_ids = {i.id for i in matched_insts}
+
+    if br_filter:
+        candidate_branches = [b for b in all_branches if (not inst_filter or b.institute_id in matched_inst_ids)]
+        matched_branches = _resolve_branches(candidate_branches, br_filter)
+    elif inst_filter:
+        matched_branches = [b for b in all_branches if b.institute_id in matched_inst_ids]
+    else:
+        matched_branches = list(all_branches)
+
+    matched_branch_ids = {b.id for b in matched_branches}
+
+    if not inst_filter and not br_filter:
+        return None, matched_insts, matched_branches, {i.id: i.name for i in all_institutes}, {b.id: b.name for b in all_branches}
+
+    allowed_user_ids: set[str] = set()
+    # Direct institute/branch assignment on User
+    if br_filter:
+        if matched_branch_ids:
+            allowed_user_ids.update(
+                db.scalars(select(User.id).where(User.branch_id.in_(list(matched_branch_ids)))).all()
+            )
+    elif inst_filter and matched_inst_ids:
+        allowed_user_ids.update(
+            db.scalars(select(User.id).where(User.institute_id.in_(list(matched_inst_ids)))).all()
+        )
+        if matched_branch_ids:
+            allowed_user_ids.update(
+                db.scalars(select(User.id).where(User.branch_id.in_(list(matched_branch_ids)))).all()
+            )
+
+    # Students and Parents whose branch lives on Batch (even if User.branch_id is NULL)
+    if matched_branch_ids:
+        stu_rows = db.execute(
+            select(Student.id, Student.user_id)
+            .join(Batch, Student.batch_id == Batch.id)
+            .where(Batch.branch_id.in_(list(matched_branch_ids)))
+        ).all()
+        stu_ids = [r[0] for r in stu_rows]
+        allowed_user_ids.update(r[1] for r in stu_rows if r[1])
+        if stu_ids:
+            parent_uids = db.scalars(
+                select(ParentStudent.parent_user_id).where(
+                    ParentStudent.student_id.in_(stu_ids),
+                    ParentStudent.is_active == 1,
+                )
+            ).all()
+            allowed_user_ids.update(p for p in parent_uids if p)
+
+    return allowed_user_ids, matched_insts, matched_branches, {i.id: i.name for i in all_institutes}, {b.id: b.name for b in all_branches}
+
+
 def _tool_query_users(args: Dict[str, Any]) -> Dict[str, Any]:
     role = (args.get("role") or "").strip().upper() or None
     q = (args.get("query") or "").strip()
-    institute_id = (args.get("institute_id") or "").strip() or None
-    branch_id = (args.get("branch_id") or "").strip() or None
+    institute_filter = (args.get("institute") or args.get("institute_id") or "").strip() or None
+    branch_filter = (args.get("branch") or args.get("branch_id") or "").strip() or None
+    sort_by = (args.get("sort_by") or "last_active").strip().lower()
+    if sort_by not in ("last_active", "created_at"):
+        sort_by = "last_active"
     limit = _clamp_limit(args.get("limit"), 25, 60)
 
     with get_chat_session() as db:
@@ -332,13 +490,23 @@ def _tool_query_users(args: Dict[str, Any]) -> Dict[str, Any]:
             str(r): int(c)
             for r, c in db.execute(select(User.role, func.count(User.id)).group_by(User.role)).all()
         }
+        scoped_uids, matched_insts, matched_branches, inst_map, br_map = _resolve_scope_user_ids(
+            db, institute_filter, branch_filter
+        )
+        if scoped_uids is not None and not scoped_uids:
+            return {
+                "total_users_by_role": role_counts,
+                "resolved_institute": [i.name for i in matched_insts] if institute_filter else None,
+                "resolved_branch": [b.name for b in matched_branches] if branch_filter else None,
+                "returned_count": 0,
+                "users": [],
+            }
+
         stmt = select(User)
         if role:
             stmt = stmt.where(User.role == role)
-        if institute_id:
-            stmt = stmt.where(User.institute_id == institute_id)
-        if branch_id:
-            stmt = stmt.where(User.branch_id == branch_id)
+        if scoped_uids is not None:
+            stmt = stmt.where(User.id.in_(list(scoped_uids)))
         if q:
             like = f"%{q}%"
             stmt = stmt.where(
@@ -349,34 +517,65 @@ def _tool_query_users(args: Dict[str, Any]) -> Dict[str, Any]:
                     User.id == q,
                 )
             )
-        users = db.scalars(stmt.order_by(desc(User.created_at)).limit(limit)).all()
-        user_ids = [u.id for u in users]
 
-        last_active: Dict[str, str] = {}
-        if user_ids:
-            for uid, ts in db.execute(
-                select(UserSession.user_id, func.max(UserSession.last_active_at))
-                .where(UserSession.user_id.in_(user_ids))
+        if sort_by == "last_active":
+            # Sort by most recent session or last_login_at BEFORE applying limit
+            sess_subq = (
+                select(
+                    UserSession.user_id.label("uid"),
+                    func.max(UserSession.last_active_at).label("sess_active"),
+                )
                 .group_by(UserSession.user_id)
-            ).all():
-                if ts:
-                    last_active[uid] = ts
+                .subquery()
+            )
+            users_rows = db.execute(
+                stmt.outerjoin(sess_subq, User.id == sess_subq.c.uid)
+                .add_columns(sess_subq.c.sess_active)
+            ).all()
+            scored = []
+            for u, sess_ts in users_rows:
+                candidates = [t for t in (sess_ts, getattr(u, "last_login_at", None)) if t]
+                best_ts = max(candidates) if candidates else ""
+                scored.append((best_ts, u.created_at or "", u, best_ts or None))
+            scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
+            selected = [(u, best_ts) for _, _, u, best_ts in scored[:limit]]
+            users = [u for u, _ in selected]
+            last_active = {u.id: best_ts for u, best_ts in selected if best_ts}
+        else:
+            users = db.scalars(stmt.order_by(desc(User.created_at)).limit(limit)).all()
+            user_ids = [u.id for u in users]
+            last_active = {}
+            if user_ids:
+                for uid, ts in db.execute(
+                    select(UserSession.user_id, func.max(UserSession.last_active_at))
+                    .where(UserSession.user_id.in_(user_ids))
+                    .group_by(UserSession.user_id)
+                ).all():
+                    if ts:
+                        last_active[uid] = ts
+                for u in users:
+                    ll = getattr(u, "last_login_at", None)
+                    if ll and (u.id not in last_active or ll > last_active[u.id]):
+                        last_active[u.id] = ll
 
-        parent_children: Dict[str, List[Dict[str, str]]] = {}
+        parent_children: Dict[str, List[Dict[str, Any]]] = {}
         parent_ids = [u.id for u in users if u.role == "PARENT"]
         if parent_ids:
             rows = db.execute(
-                select(ParentStudent.parent_user_id, Student.full_name, Student.roll_number, ParentStudent.is_active)
+                select(ParentStudent.parent_user_id, Student.full_name, Student.roll_number, Batch.branch_id, ParentStudent.is_active)
                 .join(Student, Student.id == ParentStudent.student_id)
+                .outerjoin(Batch, Student.batch_id == Batch.id)
                 .where(ParentStudent.parent_user_id.in_(parent_ids))
             ).all()
-            for p_uid, s_name, s_roll, active in rows:
+            for p_uid, s_name, s_roll, b_id, active in rows:
                 parent_children.setdefault(p_uid, []).append(
-                    {"student_name": s_name, "roll_number": s_roll, "link_active": bool(active)}
+                    {
+                        "student_name": s_name,
+                        "roll_number": s_roll,
+                        "branch": br_map.get(b_id) if b_id else None,
+                        "link_active": bool(active),
+                    }
                 )
-
-        inst_map = {i.id: i.name for i in db.scalars(select(Institute)).all()}
-        br_map = {b.id: b.name for b in db.scalars(select(Branch)).all()}
 
         items = []
         for u in users:
@@ -384,12 +583,15 @@ def _tool_query_users(args: Dict[str, Any]) -> Dict[str, Any]:
                 "id": u.id,
                 "full_name": u.full_name,
                 "email": u.email,
+                "google_email": getattr(u, "google_email", None),
                 "phone": getattr(u, "phone_number", None),
                 "role": u.role,
                 "is_active": bool(getattr(u, "is_active", 1)),
+                "has_changed_password": bool(getattr(u, "has_changed_password", 0)),
                 "institute": inst_map.get(u.institute_id) if u.institute_id else None,
                 "branch": br_map.get(u.branch_id) if u.branch_id else None,
                 "last_active_at": last_active.get(u.id),
+                "last_login_at": getattr(u, "last_login_at", None),
                 "created_at": u.created_at,
             }
             if u.role == "PARENT":
@@ -398,9 +600,491 @@ def _tool_query_users(args: Dict[str, Any]) -> Dict[str, Any]:
 
         return {
             "total_users_by_role": role_counts,
+            "resolved_institute": [i.name for i in matched_insts] if institute_filter else None,
+            "resolved_branch": [b.name for b in matched_branches] if branch_filter else None,
+            "sort_by": sort_by,
             "returned_count": len(items),
             "users": items,
         }
+
+
+def _tool_query_activity(args: Dict[str, Any]) -> Dict[str, Any]:
+    from backend.app.db.models import AuditLog
+
+    institute_filter = (args.get("institute") or "").strip() or None
+    branch_filter = (args.get("branch") or "").strip() or None
+    role_filter = (args.get("role") or "").strip().upper() or None
+    try:
+        hours = max(1, min(int(args.get("hours") or 24), 720))
+    except (TypeError, ValueError):
+        hours = 24
+    limit = _clamp_limit(args.get("limit"), 30, 80)
+
+    cutoff_iso = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
+
+    with get_chat_session() as db:
+        scoped_uids, matched_insts, matched_branches, _inst_map, br_map = _resolve_scope_user_ids(
+            db, institute_filter, branch_filter
+        )
+        if scoped_uids is not None and not scoped_uids:
+            return {
+                "window_hours": hours,
+                "resolved_institute": [i.name for i in matched_insts] if institute_filter else None,
+                "resolved_branch": [b.name for b in matched_branches] if branch_filter else None,
+                "active_user_count": 0,
+                "counts_by_role": {},
+                "recent_active_users": [],
+                "recent_audit_actions": [],
+            }
+
+        # 1. Recent session activity (never select ip_address)
+        sess_stmt = (
+            select(
+                UserSession.user_id,
+                UserSession.auth_method,
+                UserSession.device_label,
+                UserSession.last_active_at,
+                UserSession.is_revoked,
+            )
+            .where(
+                or_(
+                    UserSession.last_active_at >= cutoff_iso,
+                    UserSession.created_at >= cutoff_iso,
+                )
+            )
+            .order_by(desc(UserSession.last_active_at))
+        )
+        if scoped_uids is not None:
+            sess_stmt = sess_stmt.where(UserSession.user_id.in_(list(scoped_uids)))
+        sess_rows = db.execute(sess_stmt.limit(500)).all()
+
+        sess_by_user: Dict[str, Dict[str, Any]] = {}
+        for uid, auth_method, device_label, last_active_at, is_revoked in sess_rows:
+            rec = sess_by_user.get(uid)
+            if not rec:
+                sess_by_user[uid] = {
+                    "last_active_at": last_active_at or "",
+                    "auth_method": auth_method,
+                    "device_label": device_label,
+                    "active_sessions_count": 0 if is_revoked else 1,
+                }
+            else:
+                if not is_revoked:
+                    rec["active_sessions_count"] += 1
+                if (last_active_at or "") > rec["last_active_at"]:
+                    rec["last_active_at"] = last_active_at or ""
+                    rec["auth_method"] = auth_method
+                    rec["device_label"] = device_label
+
+        # 2. Also include users whose last_login_at is inside window
+        login_stmt = select(User.id).where(User.last_login_at >= cutoff_iso)
+        if scoped_uids is not None:
+            login_stmt = login_stmt.where(User.id.in_(list(scoped_uids)))
+        login_uids = set(db.scalars(login_stmt.limit(500)).all())
+
+        # 3. Audit log actions in window (never select ip_address)
+        audit_stmt = (
+            select(
+                AuditLog.user_id,
+                AuditLog.action,
+                AuditLog.resource_type,
+                AuditLog.resource_id,
+                AuditLog.created_at,
+            )
+            .where(AuditLog.created_at >= cutoff_iso)
+            .order_by(desc(AuditLog.created_at))
+        )
+        if scoped_uids is not None:
+            audit_stmt = audit_stmt.where(AuditLog.user_id.in_(list(scoped_uids)))
+        audit_rows = db.execute(audit_stmt.limit(25)).all()
+        audit_uids = {r[0] for r in audit_rows if r[0]}
+
+        candidate_uids = set(sess_by_user.keys()) | login_uids | audit_uids
+        if not candidate_uids:
+            return {
+                "window_hours": hours,
+                "resolved_institute": [i.name for i in matched_insts] if institute_filter else None,
+                "resolved_branch": [b.name for b in matched_branches] if branch_filter else None,
+                "active_user_count": 0,
+                "counts_by_role": {},
+                "recent_active_users": [],
+                "recent_audit_actions": [],
+            }
+
+        user_stmt = select(
+            User.id,
+            User.full_name,
+            User.role,
+            User.email,
+            User.branch_id,
+            User.last_login_at,
+        ).where(User.id.in_(list(candidate_uids)))
+        if role_filter:
+            user_stmt = user_stmt.where(User.role == role_filter)
+        user_rows = db.execute(user_stmt).all()
+        user_map = {r.id: r for r in user_rows}
+
+        # Map linked children for parents & branch name for students
+        parent_ids = [r.id for r in user_rows if r.role == "PARENT"]
+        parent_children: Dict[str, List[Dict[str, Any]]] = {}
+        if parent_ids:
+            for p_uid, s_name, s_roll, b_id in db.execute(
+                select(ParentStudent.parent_user_id, Student.full_name, Student.roll_number, Batch.branch_id)
+                .join(Student, Student.id == ParentStudent.student_id)
+                .outerjoin(Batch, Student.batch_id == Batch.id)
+                .where(ParentStudent.parent_user_id.in_(parent_ids), ParentStudent.is_active == 1)
+            ).all():
+                parent_children.setdefault(p_uid, []).append(
+                    {"student_name": s_name, "roll_number": s_roll, "branch": br_map.get(b_id) if b_id else None}
+                )
+
+        stu_uids = [r.id for r in user_rows if r.role == "STUDENT"]
+        stu_branch_map: Dict[str, str] = {}
+        if stu_uids:
+            for suid, b_id in db.execute(
+                select(Student.user_id, Batch.branch_id)
+                .join(Batch, Student.batch_id == Batch.id)
+                .where(Student.user_id.in_(stu_uids))
+            ).all():
+                if suid and b_id and b_id in br_map:
+                    stu_branch_map[suid] = br_map[b_id]
+
+        entries = []
+        counts_by_role: Dict[str, int] = {}
+        for uid, u in user_map.items():
+            sinfo = sess_by_user.get(uid)
+            ts_candidates = [t for t in ((sinfo["last_active_at"] if sinfo else None), u.last_login_at) if t]
+            best_ts = max(ts_candidates) if ts_candidates else ""
+            if not best_ts:
+                continue
+            counts_by_role[u.role] = counts_by_role.get(u.role, 0) + 1
+            branch_label = (
+                br_map.get(u.branch_id) if u.branch_id else None
+            ) or stu_branch_map.get(uid) or (
+                parent_children[uid][0]["branch"] if u.role == "PARENT" and parent_children.get(uid) else None
+            )
+            item: Dict[str, Any] = {
+                "user_id": u.id,
+                "full_name": u.full_name,
+                "role": u.role,
+                "email": u.email,
+                "branch": branch_label,
+                "last_active_at": best_ts,
+                "last_login_at": u.last_login_at,
+                "auth_method": sinfo["auth_method"] if sinfo else None,
+                "device_name": sinfo["device_label"] if sinfo else None,
+                "active_sessions_count": sinfo["active_sessions_count"] if sinfo else 0,
+            }
+            if u.role == "PARENT":
+                item["linked_students"] = parent_children.get(uid, [])
+            entries.append(item)
+
+        entries.sort(key=lambda item: item["last_active_at"], reverse=True)
+
+        recent_audit_actions = []
+        for a_uid, action, res_type, res_id, created_at in audit_rows[:20]:
+            actor = user_map.get(a_uid) if a_uid else None
+            recent_audit_actions.append({
+                "actor_name": actor.full_name if actor else (a_uid or "system"),
+                "actor_role": actor.role if actor else None,
+                "action": action,
+                "resource_type": res_type,
+                "resource_id": res_id,
+                "created_at": created_at,
+            })
+
+        return {
+            "window_hours": hours,
+            "resolved_institute": [i.name for i in matched_insts] if institute_filter else None,
+            "resolved_branch": [b.name for b in matched_branches] if branch_filter else None,
+            "active_user_count": len(entries),
+            "counts_by_role": counts_by_role,
+            "recent_active_users": entries[:limit],
+            "recent_audit_actions": recent_audit_actions,
+        }
+
+
+_SQL_FORBIDDEN_KEYWORDS = re.compile(
+    r"\b("
+    r"INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE|CREATE|REPLACE|MERGE|GRANT|REVOKE|"
+    r"COPY|EXECUTE|CALL|DO|SET|LOCK|VACUUM|ANALYZE|CLUSTER|REINDEX|SECURITY|"
+    r"PG_READ_FILE|PG_READ_BINARY_FILE|PG_LS_DIR|PG_STAT_FILE|LO_IMPORT|LO_EXPORT|"
+    r"DBLINK|PG_SLEEP"
+    r")\b",
+    re.IGNORECASE,
+)
+
+_SQL_SENSITIVE_COLUMNS = re.compile(
+    r"\b("
+    r"password_hash|encrypted_refresh_token|reset_token|otp_hash|token_hash|"
+    r"p256dh|ip_address|google_sub|secret_key|api_key|vapid_private_key"
+    r")\b",
+    re.IGNORECASE,
+)
+
+_SQL_NO_STAR_TABLES = (
+    "users",
+    "user_sessions",
+    "password_reset_requests",
+    "google_storage_connections",
+    "push_subscriptions",
+    "chat_messages",
+)
+
+_RESULT_BLOCKED_EXACT = {
+    "password_hash",
+    "encrypted_refresh_token",
+    "reset_token",
+    "otp_hash",
+    "token_hash",
+    "p256dh",
+    "auth",
+    "ip_address",
+    "google_sub",
+}
+
+
+def _validate_readonly_sql(sql: str) -> str:
+    """Validate that SQL is a single read-only SELECT/WITH query free of sensitive columns."""
+    cleaned = (sql or "").strip()
+    if not cleaned:
+        raise ValueError("SQL query is empty.")
+    if "--" in cleaned or "/*" in cleaned or "*/" in cleaned:
+        raise ValueError("SQL comments (-- or /* */) are not allowed.")
+    # Allow a single optional trailing semicolon only
+    body = cleaned[:-1].strip() if cleaned.endswith(";") else cleaned
+    if ";" in body:
+        raise ValueError("Only a single SQL statement is allowed.")
+    if not re.match(r"^(SELECT|WITH)\b", body, re.IGNORECASE):
+        raise ValueError("Only read-only SELECT or WITH ... SELECT queries are allowed.")
+    kw_match = _SQL_FORBIDDEN_KEYWORDS.search(body)
+    if kw_match:
+        raise ValueError(f"Forbidden SQL keyword: {kw_match.group(1).upper()}")
+    sens_match = _SQL_SENSITIVE_COLUMNS.search(body)
+    if sens_match:
+        raise ValueError(f"Privacy policy blocks querying sensitive column: {sens_match.group(1)}")
+    if re.search(r"\bSELECT\s+(?:\w+\.)?\*", body, re.IGNORECASE):
+        for tbl in _SQL_NO_STAR_TABLES:
+            if re.search(rf"\b(FROM|JOIN)\s+{tbl}\b", body, re.IGNORECASE):
+                raise ValueError(
+                    f"SELECT * is blocked on '{tbl}'. Explicitly list safe columns only."
+                )
+    if re.search(r"\bchat_messages\b", body, re.IGNORECASE) and re.search(
+        r"\b(content|artifacts_json)\b", body, re.IGNORECASE
+    ):
+        raise ValueError(
+            "Privacy policy blocks reading verbatim chat_messages.content or artifacts_json; "
+            "query metadata (id, session_id, user_id, sender, created_at) or chat_sessions instead."
+        )
+    return body
+
+
+def _is_sensitive_result_col(col_name: str) -> bool:
+    cl = (col_name or "").strip().lower()
+    if cl in _RESULT_BLOCKED_EXACT:
+        return True
+    return any(tok in cl for tok in ("secret", "password", "token_hash"))
+
+
+def _serialize_sql_cell(val: Any) -> Any:
+    if val is None or isinstance(val, (int, float, bool)):
+        return val
+    if isinstance(val, datetime):
+        return val.isoformat()
+    s = str(val)
+    return s[:500] + "...[truncated]" if len(s) > 500 else s
+
+
+def _tool_run_sql(args: Dict[str, Any]) -> Dict[str, Any]:
+    raw_sql = args.get("sql") or ""
+    purpose = (args.get("purpose") or "").strip() or None
+    try:
+        validated_sql = _validate_readonly_sql(raw_sql)
+    except ValueError as err:
+        return {"error": str(err)}
+
+    with get_chat_session() as db:
+        try:
+            dialect = db.bind.dialect.name if db.bind is not None else ""
+            if dialect == "postgresql":
+                db.execute(text("SET LOCAL TRANSACTION READ ONLY"))
+                db.execute(text("SET LOCAL statement_timeout = '3000ms'"))
+            result = db.execute(text(validated_sql))
+            col_names = list(result.keys())
+            raw_rows = result.fetchmany(101)
+            truncated = len(raw_rows) > 100
+            rows = []
+            touches_chat_messages = bool(re.search(r"\bchat_messages\b", validated_sql, re.IGNORECASE))
+            for r in raw_rows[:100]:
+                row_dict: Dict[str, Any] = {}
+                for idx, col in enumerate(col_names):
+                    col_low = (col or "").strip().lower()
+                    if _is_sensitive_result_col(col) or (
+                        touches_chat_messages and col_low in ("content", "artifacts_json")
+                    ):
+                        row_dict[col] = "[REDACTED]"
+                    else:
+                        row_dict[col] = _serialize_sql_cell(r[idx])
+                rows.append(row_dict)
+            return {
+                "purpose": purpose,
+                "row_count": len(rows),
+                "truncated": truncated,
+                "columns": col_names,
+                "rows": rows,
+            }
+        except Exception as exc:
+            return {"error": f"SQL execution failed: {str(exc)[:300]}"}
+        finally:
+            try:
+                db.rollback()
+            except Exception:
+                pass
+
+
+def _pool_stats(eng) -> Dict[str, Any]:
+    pool = getattr(eng, "pool", None)
+    if pool is None:
+        return {"pool_class": None}
+    stats: Dict[str, Any] = {"pool_class": type(pool).__name__}
+    for attr in ("size", "checkedout", "checkedin", "overflow"):
+        fn = getattr(pool, attr, None)
+        if callable(fn):
+            try:
+                stats[attr] = int(fn())
+            except Exception:
+                pass
+    return stats
+
+
+def _tool_live_system_health(_args: Dict[str, Any]) -> Dict[str, Any]:
+    from backend.app.config import settings
+    from backend.app.db.session import engine, chat_engine
+    from backend.app.chat.guardrails import ModeController
+    from backend.app.chat.key_pool import get_ordered_chat_keys
+    from backend.app.services.storage import get_storage_service
+    from backend.app.worker.queue_worker import queue_worker
+    from backend.app.worker.vertex_batch_worker import vertex_batch_worker
+    from backend.app.db.models.telemetry import EmailLog
+    from backend.app.db.models.byos import GoogleStorageConnection
+
+    chat_mode, rss_mb, grading_active = ModeController.get_mode()
+    storage_name = "unknown"
+    try:
+        storage_name = type(get_storage_service()).__name__
+    except Exception:
+        pass
+
+    configured_keys = settings.configured_api_keys
+    healthy_keys = get_ordered_chat_keys()
+
+    cutoff_24h = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
+    email_24h: Dict[str, int] = {}
+    drive_errored = 0
+    drive_inactive = 0
+    drive_backfill_pending = 0
+    active_windows = 0
+    queue_counts: Dict[str, int] = {}
+    open_reports = 0
+
+    with get_chat_session() as db:
+        for st, cnt in db.execute(
+            select(EmailLog.status, func.count(EmailLog.id))
+            .where(EmailLog.created_at >= cutoff_24h)
+            .group_by(EmailLog.status)
+        ).all():
+            email_24h[str(st)] = int(cnt or 0)
+
+        drive_errored = int(
+            db.scalar(
+                select(func.count(GoogleStorageConnection.id)).where(
+                    GoogleStorageConnection.error_state.isnot(None),
+                    GoogleStorageConnection.error_state != "",
+                )
+            )
+            or 0
+        )
+        drive_inactive = int(
+            db.scalar(
+                select(func.count(GoogleStorageConnection.id)).where(
+                    GoogleStorageConnection.is_active == 0
+                )
+            )
+            or 0
+        )
+        drive_backfill_pending = int(
+            db.scalar(
+                select(func.count(GoogleStorageConnection.id)).where(
+                    GoogleStorageConnection.is_active == 1,
+                    GoogleStorageConnection.backfill_pending == 1,
+                )
+            )
+            or 0
+        )
+        active_windows = int(
+            db.scalar(
+                select(func.count(SubmissionWindow.id)).where(
+                    SubmissionWindow.status.in_(("OPEN", "GRACE"))
+                )
+            )
+            or 0
+        )
+        for st, cnt in db.execute(
+            select(EvaluationQueue.status, func.count(EvaluationQueue.id))
+            .group_by(EvaluationQueue.status)
+        ).all():
+            queue_counts[str(st)] = int(cnt or 0)
+
+        open_reports = int(
+            db.scalar(
+                select(func.count(TechnicalReport.id)).where(
+                    TechnicalReport.status.in_(("OPEN", "IN_PROGRESS"))
+                )
+            )
+            or 0
+        )
+
+    return {
+        "process": {
+            "rss_mb": round(float(rss_mb or 0.0), 1),
+            "chat_mode": chat_mode,
+            "grading_active": bool(grading_active),
+            "environment": settings.ENVIRONMENT,
+            "storage_backend": storage_name,
+            "gemini_model": settings.GEMINI_MODEL,
+            "vertex_batch_enabled": bool(settings.VERTEX_BATCH_ENABLED),
+        },
+        "db_pools": {
+            "main": _pool_stats(engine),
+            "chat": _pool_stats(chat_engine),
+        },
+        "workers": {
+            "queue_worker": {
+                "state": getattr(getattr(queue_worker, "state", None), "value", str(getattr(queue_worker, "state", "unknown"))),
+                "running": bool(getattr(queue_worker, "running", False)),
+                "num_workers": int(getattr(queue_worker, "num_workers", 0)),
+            },
+            "vertex_batch_worker": {
+                "running": bool(getattr(vertex_batch_worker, "running", False)),
+            },
+        },
+        "gemini_key_pool": {
+            "configured_total": len(configured_keys),
+            "healthy_available": len(healthy_keys),
+            "in_cooldown": max(0, len(configured_keys) - len(healthy_keys)),
+        },
+        "ops_pulse": {
+            "brevo_emails_24h": email_24h,
+            "drive_connections": {
+                "errored": drive_errored,
+                "inactive": drive_inactive,
+                "backfill_pending": drive_backfill_pending,
+            },
+            "active_submission_windows": active_windows,
+            "evaluation_queue": queue_counts,
+            "open_technical_reports": open_reports,
+        },
+    }
 
 
 def _tool_inspect_student(args: Dict[str, Any]) -> Dict[str, Any]:
@@ -1325,6 +2009,9 @@ def _tool_query_analytics(args: Dict[str, Any]) -> Dict[str, Any]:
 
 _DISPATCH = {
     "root_query_users": _tool_query_users,
+    "root_query_activity": _tool_query_activity,
+    "root_run_sql": _tool_run_sql,
+    "root_live_system_health": _tool_live_system_health,
     "root_inspect_student": _tool_inspect_student,
     "root_query_roster": _tool_query_roster,
     "root_inspect_exam": _tool_inspect_exam,

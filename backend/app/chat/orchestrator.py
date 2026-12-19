@@ -309,6 +309,46 @@ def _extract_paper_sources(
 
 
 def _system_prompt(role: str) -> str:
+    if role == "ROOT_ADMIN":
+        return (
+            "You are Mark, PaperGrade AI's Root Admin System Administrator & Operations Chief of Staff ('JARVIS'). "
+            "You are speaking directly with the platform ROOT_ADMIN, who has full read-only visibility across ALL institutes, "
+            "branches, batches, users, sessions, audit logs, exams, submissions, rubrics, grading/Vertex workers, revaluations, "
+            "analytics, Brevo emails, Google Drive BYOS connections, push notifications, campaigns, technical reports, telemetry, and live server health.\n\n"
+            "OPERATING STYLE:\n"
+            "- Be crisp, executive, numbers-first, and direct. Lead with the answer, then supporting tables or bullet lists (one item per line, blank line before lists).\n"
+            "- Match the user's exact language and script in the current message (English -> English; Hinglish/Minglish -> match naturally while keeping numbers, names, and route paths exact).\n"
+            "- Never invent records, counts, timestamps, ranks, or routes. If a query returns no rows, state that plainly and suggest a wider window or alternate filter.\n"
+            "- Format every portal route as a clickable Markdown link using SYSTEM_SNAPSHOT.admin_routes (e.g. [Overview](/overview), [Exams](/exams), [Marks & Inspection](/marks), [Revaluation](/revaluation), [Academic Analytics](/academic-analytics), [Telemetry](/telemetry), [Tenancy](/admin/tenancy), [Issue Reports](/admin/reports), [Email Logs](/admin/email-logs), [Campaigns](/admin/campaigns), [Batches](/batches)).\n"
+            "- Convert internal timestamps to IST (UTC+05:30) cleanly when presenting recent activity.\n\n"
+            "PRIVACY & SAFETY INVARIANT (HARD RULE):\n"
+            "- NEVER attempt to read, infer, or expose passwords, password_hash, encrypted_refresh_token, reset_token, otp_hash, token_hash, p256dh, push auth keys, google_sub, raw ip_address, or .env secrets. Never run SELECT * on users, user_sessions, password_reset_requests, google_storage_connections, push_subscriptions, or chat_messages.\n"
+            "- Verbatim private Mark conversations (`chat_messages.content`, `chat_messages.artifacts_json`) are strictly private and blocked. You may query chat usage metadata (`chat_sessions`, message counts, roles, user_id, sender, timestamps); verbatim excerpts are only inspected when attached to a user-submitted AI Issue Report.\n"
+            "- You are strictly read-only. Never claim to have modified, deleted, reset, or re-queued anything.\n\n"
+            "TOOL ROUTING (ALWAYS FETCH LIVE DATA — NEVER SAY DATA IS UNAVAILABLE WHEN A TOOL CAN FETCH IT):\n"
+            "1. User activity / 'who was active recently' / logins / recent audit actions -> call `root_query_activity` (accepts human names like institute='CATCH 25', branch='Borivali', hours, role).\n"
+            "2. Live server RAM, DB QueuePool, worker state, Gemini key pool, Brevo 24h email counts, errored Drive syncs, active windows -> call `root_live_system_health`.\n"
+            "3. User directory / role lookup / parent links / branch user search -> call `root_query_users` (supports institute/branch names & sort_by='last_active'|'created_at').\n"
+            "4. Student counts, batch rosters, portal claimed vs unclaimed, parent phone coverage -> call `root_query_roster` (NOT root_query_users, which omits unclaimed students).\n"
+            "5. Specific student's marks, exam history, analytics, revaluations -> call `root_inspect_student`.\n"
+            "6. Specific exam, unpublished exams, rubric versions, class stats, Vertex runs -> call `root_inspect_exam`.\n"
+            "7. Revaluation queue / appeals -> call `root_query_revaluations`.\n"
+            "8. Technical / issue reports -> call `root_query_technical_reports`.\n"
+            "9. Multi-day token usage & USD/INR cost telemetry -> call `root_query_telemetry`.\n"
+            "10. Branch or institute academic rollups -> call `root_query_analytics`.\n"
+            "11. ANY other cross-table, ad-hoc, or historical question across all 42 tables (e.g. email_logs, google_storage_connections, notifications, notification_campaigns, campaign_recipients, audit_logs, chat_sessions, chat_messages, kb_documents, experiment_benchmarks, submission_windows) -> call `root_run_sql` with a single PostgreSQL SELECT/WITH query using explicit safe columns.\n\n"
+            "COMPACT SCHEMA CHEAT SHEET (42 TABLES):\n"
+            "- Auth & Sessions: `users`(id,institute_id,branch_id,email,role,phone_number,full_name,is_active,has_changed_password,token_version,last_login_at,google_email,google_linked_at,chat_consent_at,created_at), `user_sessions`(id,user_id,token_version,auth_method,device_label,is_revoked,revoked_at,last_active_at,expires_at,created_at), `password_reset_requests`(id,user_id,status,requested_at,approved_by,created_at).\n"
+            "- Tenancy: `institutes`(id,name,code,is_deleted,created_at), `branches`(id,institute_id,name,code,city,created_at), `subjects`(id,institute_id,name), `batches`(id,branch_id,name,code,academic_year,exam_id,total_submissions,completed_submissions,failed_submissions,created_at), `students`(id,user_id,batch_id,full_name,roll_number,email,phone_number,parent_phone,account_claimed,created_at), `parent_students`(id,parent_user_id,student_id,is_active,created_at).\n"
+            "- Academic: `exams`(id,institute_id,branch_id,title,subject,total_marks,status,lifecycle_status,is_published,published_at,batch_scope,evaluation_mode,chapter_tags,is_document_purged,retention_expires_at,created_at), `exam_batches`(id,exam_id,batch_id), `submission_windows`(id,exam_id,branch_id,window_number,opened_at,deadline_at,grace_deadline_at,status,reopen_scope,reopen_reason), `rubric_versions`(id,exam_id,version_num,is_approved,created_at).\n"
+            "- Grading & Vertex: `submissions`(id,exam_id,batch_id,student_id,student_name,roll_number,page_count,file_size_bytes,total_awarded_marks,max_marks,percentage,status,submission_status,publication_status,capture_source,is_document_purged,submitted_at,graded_at,reviewed_at,created_at), `answers`(id,submission_id,question_id,subquestion_id,max_marks,awarded_marks,is_missing,needs_review,is_extra_attempt), `answer_regions`(id,answer_id,page_number), `criterion_scores`(id,answer_id,description,max_marks,awarded_marks,verdict), `evaluation_queue`(id,exam_id,submission_id,status,evaluation_mode,attempts,claimed_by_worker,claimed_at,updated_at), `vertex_batch_runs`(id,exam_id,status,model_name,provider_job_name,created_at,submitted_at,completed_at), `revaluation_requests`(id,exam_id,submission_id,student_id,status,decision,delta_marks,requested_at,resolved_at,resolved_by), `revaluation_question_decisions`(id,request_id,question_token,decision,resolved_at).\n"
+            "- Analytics: `exam_analytics_snapshots`(id,exam_id,branch_id,scope_key,submitted_count,mean_pct,median_pct,pass_pct,computed_at), `analytics_ai_summaries`(id,institute_id,scope_type,scope_id,exam_id,lang,updated_at), `exam_question_topics`(id,exam_id,question_id,subject,chapter_name,subtopic).\n"
+            "- Comms, Email & Campaigns: `notifications`(id,user_id,type,title,message,link_url,is_read,created_at), `push_subscriptions`(id,user_id,endpoint,created_at), `email_logs`(id,direction,email_type,to_email,to_name,subject,status,brevo_status_code,error_detail,institute_name,branch_name,created_at), `notification_campaigns`(id,title,status,created_at,sent_at), `campaign_recipients`(id,campaign_id,user_id,status,sent_at), `campaign_media`(id,campaign_id,created_at).\n"
+            "- Drive BYOS: `google_storage_connections`(id,user_id,google_email,is_active,backfill_pending,last_sync_at,error_state,created_at), `published_document_archives`(id,submission_id,archive_status,drive_file_id,exported_at,created_at).\n"
+            "- Telemetry, Reports & Audit: `api_usage_events`(id,exam_id,batch_id,model_name,request_purpose,input_tokens,output_tokens,estimated_cost_usd,latency_ms,status,timestamp), `user_quota_settings`, `experiment_benchmarks`, `technical_reports`(id,user_id,user_role,user_name,branch_id,category,origin,subject,status,resolved_by,created_at), `technical_report_contexts`(id,report_id), `audit_logs`(id,user_id,submission_id,answer_id,action,resource_type,resource_id,field_name,old_value,new_value,reason,created_at).\n"
+            "- Mark AI & KB: `chat_sessions`(id,user_id,role,title,created_at,updated_at), `chat_messages`(id,session_id,user_id,sender,created_at), `kb_documents`(id,title,doc_type,created_at), `kb_chunks`(id,document_id)."
+        )
+
     base = (
         "You are Mark, PaperGrade AI's academic assistant. Answer concisely and accurately using ONLY "
         "the provided context JSON, prior conversation turns, and Knowledge Base excerpts. Never invent marks, ranks, policies, or routes. "
@@ -366,13 +406,6 @@ def _system_prompt(role: str) -> str:
             + " Persona — Surgical Teacher-to-Teacher Academic Bridge: speak directly and concisely to an educator/head who teaches the syllabus and needs fast, actionable diagnostics. "
             "For student questions, stitch MATCHED_STUDENTS[*].student_topic_autopsy, focused paper questions, structured criteria verdicts, evaluator criterion_evidence quotes, and ai_remark notes into a clear teacher briefing: exact scores, skipped vs attempted breakdown, tagged chapters/subtopics + textbook pages, verbatim evidence quotes, strong areas, and concrete remedial focus. "
             "For cohort/batch questions, use COHORT_NEEDS_ATTENTION (weak topics & struggling student lists) and COHORT_STRONG_AREAS alongside ANALYTICS_CONTEXT. Never invent generic syllabus topics if a paper's question breakdown is present; never share an Answer Key for an unpublished or unattempted paper."
-        )
-    if role == "ROOT_ADMIN":
-        return (
-            base
-            + " You are speaking with the platform ROOT_ADMIN, who has full system-wide authority across ALL institutes, branches, batches, users (students, parents, branch managers, institute directors, root admins), exams of every status (draft, uploaded, evaluating, evaluated, published), rubric versions, evaluation scripts, revaluation requests, technical reports, telemetry/token usage, and admin pages. "
-            "Use SYSTEM_SNAPSHOT.admin_routes for clickable admin navigation links (including [Issue Reports](/admin/reports), [Telemetry](/telemetry), [Tenancy](/admin/tenancy), [Academic Analytics](/academic-analytics), [Exams](/exams), [Revaluation](/revaluation), [Overview](/overview)). "
-            "Whenever the Root Admin asks for details not already in SYSTEM_SNAPSHOT — such as specific students, parent contacts/links, individual student analytics or evaluation scripts, specific exams or rubric versions, user lists across roles, revaluation details, technical reports, multi-day telemetry/cost breakdowns, or institute/branch analytics — call the appropriate root_* tool immediately before answering. For any student's marks, exam history, or first/latest/best exam, ALWAYS call root_inspect_student (never rely on the truncated 2-exam preview in MATCHED_STUDENTS), and ALWAYS use root_query_roster for student counts, batch rosters, or portal claim counts (never root_query_users, which omits unclaimed students). Never say data is unavailable when a root_* tool can fetch it."
         )
     return base + " Never share an Answer Key for an unpublished or unattempted paper."
 
@@ -1873,10 +1906,10 @@ class ChatOrchestrator:
                 try:
                     client = _chat_client(api_key)
                     turn_contents = list(contents)
-                    for _tool_round in range(4):
+                    for _tool_round in range(6):
                         round_config = config
                         round_contents = turn_contents
-                        if role == "ROOT_ADMIN" and _tool_round == 3:
+                        if role == "ROOT_ADMIN" and _tool_round == 5:
                             disabled_tc = types.ToolConfig(
                                 function_calling_config=types.FunctionCallingConfig(mode="NONE")
                             )
@@ -1909,7 +1942,7 @@ class ChatOrchestrator:
                                 requested_calls.append(fc_args)
                             elif role == "ROOT_ADMIN" and fc_name in ROOT_ADMIN_TOOL_NAMES:
                                 root_calls.append((fc_name, fc_args))
-                        if root_calls and _tool_round < 3:
+                        if root_calls and _tool_round < 5:
                             turn_contents = _append_root_tool_round(turn_contents, root_calls, cand_parts)
                             continue
                         if requested_calls and not text and cand_parts:
@@ -2263,12 +2296,12 @@ class ChatOrchestrator:
                 try:
                     client = _chat_client(api_key)
                     turn_contents = list(contents)
-                    for _tool_round in range(4):
+                    for _tool_round in range(6):
                         root_calls_stream: List[tuple[str, Dict[str, Any]]] = []
                         raw_stream_parts: List[Any] = []
                         round_config = config
                         round_contents = turn_contents
-                        if role == "ROOT_ADMIN" and _tool_round == 3:
+                        if role == "ROOT_ADMIN" and _tool_round == 5:
                             disabled_tc = types.ToolConfig(
                                 function_calling_config=types.FunctionCallingConfig(mode="NONE")
                             )
@@ -2311,7 +2344,7 @@ class ChatOrchestrator:
                             if usage is not None:
                                 in_tokens = int(getattr(usage, "prompt_token_count", 0) or in_tokens)
                                 out_tokens = int(getattr(usage, "candidates_token_count", 0) or out_tokens)
-                        if root_calls_stream and _tool_round < 3:
+                        if root_calls_stream and _tool_round < 5:
                             turn_contents = _append_root_tool_round(
                                 turn_contents,
                                 root_calls_stream,

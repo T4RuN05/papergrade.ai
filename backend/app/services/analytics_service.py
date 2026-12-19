@@ -1047,10 +1047,15 @@ def get_branch_analytics(
     exam_ids = [e.id for e in exams]
 
     # Aggregate score bands from latest published exam snapshot (compute on-demand if missing)
-    # Only read score_bands_json for exams[0]; never pull topic_snapshot_json across 10 exams.
+    # Only read needed scalar/band columns for exams[0]; never pull topic_snapshot_json across 10 exams.
     latest_snap = (
         db.execute(
-            select(ExamAnalyticsSnapshot.score_bands_json)
+            select(
+                ExamAnalyticsSnapshot.score_bands_json,
+                ExamAnalyticsSnapshot.mean_pct,
+                ExamAnalyticsSnapshot.pass_pct,
+                ExamAnalyticsSnapshot.submitted_count,
+            )
             .where(ExamAnalyticsSnapshot.exam_id == exams[0].id)
             .where(ExamAnalyticsSnapshot.scope_key == "ALL")
         ).first()
@@ -1058,11 +1063,9 @@ def get_branch_analytics(
         else None
     )
     if exams and not latest_snap:
-        computed_snap = compute_exam_snapshot(db, exams[0].id)
+        latest_snap = compute_exam_snapshot(db, exams[0].id)
         db.commit()
-        bands_json = computed_snap.score_bands_json if computed_snap else None
-    else:
-        bands_json = latest_snap.score_bands_json if latest_snap else None
+    bands_json = latest_snap.score_bands_json if latest_snap else None
     bands = json.loads(bands_json) if bands_json else {"lt40": 0, "40_60": 0, "60_80": 0, "80_plus": 0}
 
     # At-risk student radar (rolling avg < 40%)
