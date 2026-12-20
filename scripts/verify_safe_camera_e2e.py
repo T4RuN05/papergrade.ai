@@ -306,12 +306,13 @@ def run_all():
             video = dialog.locator("video")
             video.wait_for(timeout=10000)
 
-            # Verify object-contain (full FOV, no zoomed crop)
+            # Verify object-cover (full-bleed camera inside Gemini-style drawer)
             obj_fit = video.evaluate("el => getComputedStyle(el).objectFit")
-            assert obj_fit == "contain", f"Expected object-contain, got {obj_fit}"
+            assert obj_fit == "cover", f"Expected object-cover, got {obj_fit}"
 
             # Verify drawer height is ~75% of 800px viewport (600px)
-            drawer_box = dialog.locator("> div").bounding_box()
+            # Note: > div nth(0) is backdrop scrim, nth(1) is the rounded-top drawer
+            drawer_box = dialog.locator("> div").nth(1).bounding_box()
             assert drawer_box and 540 <= drawer_box["height"] <= 660, f"Unexpected drawer height: {drawer_box}"
 
             # Wait for video to be ready with fake stream dimensions
@@ -323,13 +324,28 @@ def run_all():
             shutter = dialog.get_by_role("button", name="Capture page")
             shutter.wait_for(state="visible", timeout=10000)
 
-            # Take 3 pictures continuously without closing modal
+            # Take 3 pictures continuously without closing modal and verify stacked thumbnail badge
+            count_badge = dialog.get_by_test_id("safe-cam-thumb-count")
             shutter.click()
-            dialog.get_by_text("1 picture taken").wait_for(timeout=5000)
+            count_badge.wait_for(timeout=5000)
+            page_safe.wait_for_function(
+                "() => document.querySelector('[data-testid=safe-cam-thumb-count]')?.textContent?.trim() === '1'",
+                timeout=5000,
+            )
             shutter.click()
-            dialog.get_by_text("2 pictures taken").wait_for(timeout=5000)
+            page_safe.wait_for_function(
+                "() => document.querySelector('[data-testid=safe-cam-thumb-count]')?.textContent?.trim() === '2'",
+                timeout=5000,
+            )
             shutter.click()
-            dialog.get_by_text("3 pictures taken").wait_for(timeout=5000)
+            page_safe.wait_for_function(
+                "() => document.querySelector('[data-testid=safe-cam-thumb-count]')?.textContent?.trim() === '3'",
+                timeout=5000,
+            )
+            # Wait briefly for flying thumbnail animation to land on the stack
+            page_safe.wait_for_timeout(350)
+            thumb_imgs = dialog.get_by_test_id("safe-cam-thumb-stack").locator("img").count()
+            assert 1 <= thumb_imgs <= 3, f"Expected 1..3 stacked thumbnails, got {thumb_imgs}"
             assert dialog.is_visible(), "Camera drawer closed prematurely before Tick"
 
             # Tap Tick button to finalize
