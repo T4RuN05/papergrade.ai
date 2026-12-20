@@ -137,98 +137,77 @@ export function SafeCropDrawerModal({
     return () => document.removeEventListener("keydown", onKey);
   }, [isOpen, beginClose]);
 
-  const handleUpdateShot = useCallback(
-    (
+  const handleSave = useCallback(
+    async (
       _shotId: number,
       updatedFile: File,
-      thumbDataUrl: string,
+      _thumbDataUrl: string,
       cropRect: CropRect,
       cropRotation: number
     ) => {
-      const current = shotRef.current;
-      if (!current) return;
-      const next: SafeCameraShot = {
-        ...current,
-        file: updatedFile,
-        thumbDataUrl,
-        cropRect,
-        cropRotation,
+      // Build tiny 144x192 thumbnailBlob + dHash from the final output for list preview/dedup
+      let thumbnailBlob: Blob | undefined;
+      let dhash: string | undefined;
+      const thumbCanvas = document.createElement("canvas");
+      try {
+        if (typeof createImageBitmap === "function") {
+          const bmp = await createImageBitmap(updatedFile, { imageOrientation: "from-image" });
+          try {
+            const scale = Math.min(1, THUMB_MAX_W / bmp.width, THUMB_MAX_H / bmp.height);
+            const tw = Math.max(1, Math.round(bmp.width * scale));
+            const th = Math.max(1, Math.round(bmp.height * scale));
+            thumbCanvas.width = tw;
+            thumbCanvas.height = th;
+            const ctx = thumbCanvas.getContext("2d");
+            if (ctx) {
+              ctx.fillStyle = "#ffffff";
+              ctx.fillRect(0, 0, tw, th);
+              ctx.imageSmoothingEnabled = true;
+              ctx.imageSmoothingQuality = "medium";
+              ctx.drawImage(bmp, 0, 0, tw, th);
+              dhash = computeDHashFromSource(thumbCanvas, tw, th);
+              thumbnailBlob =
+                (await new Promise<Blob | null>((resolve) =>
+                  thumbCanvas.toBlob((b) => resolve(b), "image/jpeg", 0.7)
+                )) || undefined;
+            }
+          } finally {
+            bmp.close();
+          }
+        }
+      } catch {
+        // Non-fatal: caller handles missing thumbnail/dhash gracefully
+      } finally {
+        thumbCanvas.width = 0;
+        thumbCanvas.height = 0;
+      }
+
+      const resultState: CropRotateState = {
+        rotation: cropRotation || 0,
+        crop: { ...cropRect },
+        dhash,
+        thumbnailBlob,
       };
-      shotRef.current = next;
-      setShot(next);
+
+      if (closingRef.current) return;
+      closingRef.current = true;
+      setIsEntered(false);
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+      }
+      closeTimerRef.current = window.setTimeout(() => {
+        closeTimerRef.current = null;
+        closingRef.current = false;
+        if (mountedRef.current) {
+          setIsRendered(false);
+          setShot(null);
+          shotRef.current = null;
+        }
+        onSaveRef.current(updatedFile, resultState);
+      }, DRAWER_ANIM_MS);
     },
     []
   );
-
-  const handleDone = useCallback(async () => {
-    const finalShot = shotRef.current;
-    if (!finalShot) {
-      beginClose();
-      return;
-    }
-
-    // Build tiny 144x192 thumbnailBlob + dHash from the final output for list preview/dedup
-    let thumbnailBlob: Blob | undefined;
-    let dhash: string | undefined;
-    const thumbCanvas = document.createElement("canvas");
-    try {
-      if (typeof createImageBitmap === "function") {
-        const bmp = await createImageBitmap(finalShot.file, { imageOrientation: "from-image" });
-        try {
-          const scale = Math.min(1, THUMB_MAX_W / bmp.width, THUMB_MAX_H / bmp.height);
-          const tw = Math.max(1, Math.round(bmp.width * scale));
-          const th = Math.max(1, Math.round(bmp.height * scale));
-          thumbCanvas.width = tw;
-          thumbCanvas.height = th;
-          const ctx = thumbCanvas.getContext("2d");
-          if (ctx) {
-            ctx.fillStyle = "#ffffff";
-            ctx.fillRect(0, 0, tw, th);
-            ctx.imageSmoothingEnabled = true;
-            ctx.imageSmoothingQuality = "medium";
-            ctx.drawImage(bmp, 0, 0, tw, th);
-            dhash = computeDHashFromSource(thumbCanvas, tw, th);
-            thumbnailBlob =
-              (await new Promise<Blob | null>((resolve) =>
-                thumbCanvas.toBlob((b) => resolve(b), "image/jpeg", 0.7)
-              )) || undefined;
-          }
-        } finally {
-          bmp.close();
-        }
-      }
-    } catch {
-      // Non-fatal: caller handles missing thumbnail/dhash gracefully
-    } finally {
-      thumbCanvas.width = 0;
-      thumbCanvas.height = 0;
-    }
-
-    const resultFile = finalShot.file;
-    const resultState: CropRotateState = {
-      rotation: finalShot.cropRotation || 0,
-      crop: finalShot.cropRect ? { ...finalShot.cropRect } : { ...FULL_CROP },
-      dhash,
-      thumbnailBlob,
-    };
-
-    if (closingRef.current) return;
-    closingRef.current = true;
-    setIsEntered(false);
-    if (closeTimerRef.current !== null) {
-      window.clearTimeout(closeTimerRef.current);
-    }
-    closeTimerRef.current = window.setTimeout(() => {
-      closeTimerRef.current = null;
-      closingRef.current = false;
-      if (mountedRef.current) {
-        setIsRendered(false);
-        setShot(null);
-        shotRef.current = null;
-      }
-      onSaveRef.current(resultFile, resultState);
-    }, DRAWER_ANIM_MS);
-  }, [beginClose]);
 
   if (!isRendered || !shot || typeof document === "undefined") return null;
 
@@ -252,14 +231,9 @@ export function SafeCropDrawerModal({
         }`}
       >
         <SafeCameraCropView
-          shots={[shot]}
-          initialIndex={0}
-          slotsLeft={0}
-          onUpdateShot={handleUpdateShot}
-          onReorderShots={() => {}}
-          onDeleteShot={() => beginClose()}
-          onBackToCamera={beginClose}
-          onDone={() => void handleDone()}
+          shot={shot}
+          onSave={(id, f, t, c, r) => void handleSave(id, f, t, c, r)}
+          onCancel={beginClose}
         />
       </div>
     </div>,

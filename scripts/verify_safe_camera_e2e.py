@@ -347,33 +347,38 @@ def run_all():
             assert 1 <= thumb_imgs <= 3, f"Expected 1..3 stacked thumbnails, got {thumb_imgs}"
             assert dialog.is_visible(), "Camera drawer closed prematurely before Tick"
 
-            # Tap green tick in camera mode — must open inline crop/review drawer FIRST (not submit directly)
+            # Tap green tick in camera mode — must open Stage 2 REVIEW drawer first (NO crop grid!)
             dialog.get_by_role("button", name="Review and crop captured pages").click()
-            crop_view = dialog.get_by_test_id("safe-cam-crop-view")
-            crop_view.wait_for(timeout=5000)
+            review_view = dialog.get_by_test_id("safe-cam-review-view")
+            review_view.wait_for(timeout=5000)
             page_safe.wait_for_function(
-                "() => document.querySelector('[data-testid=safe-cam-crop-counter]')?.textContent?.trim() === '3 / 3'",
+                "() => document.querySelector('[data-testid=safe-cam-review-counter]')?.textContent?.trim() === '3 / 3'",
                 timeout=5000,
             )
             # Switch via bottom filmstrip to photo 1
-            crop_view.get_by_role("button", name="Select photo 1").click()
+            review_view.get_by_role("button", name="Select photo 1").click()
             page_safe.wait_for_function(
-                "() => document.querySelector('[data-testid=safe-cam-crop-counter]')?.textContent?.trim() === '1 / 3'",
+                "() => document.querySelector('[data-testid=safe-cam-review-counter]')?.textContent?.trim() === '1 / 3'",
                 timeout=5000,
             )
-            # Switch via Next chevron to photo 2 and rotate it
-            crop_view.get_by_role("button", name="Next photo").click()
+            # Switch via Next chevron to photo 2
+            review_view.get_by_role("button", name="Next photo").click()
             page_safe.wait_for_function(
-                "() => document.querySelector('[data-testid=safe-cam-crop-counter]')?.textContent?.trim() === '2 / 3'",
+                "() => document.querySelector('[data-testid=safe-cam-review-counter]')?.textContent?.trim() === '2 / 3'",
                 timeout=5000,
             )
-            crop_view.get_by_role("button", name="Rotate right").click()
-            crop_view.get_by_test_id("safe-cam-crop-save").wait_for(timeout=5000)
-            crop_view.get_by_test_id("safe-cam-crop-save").click()
-            crop_view.get_by_text("Saved", exact=True).wait_for(timeout=5000)
 
-            # Tap Tick button to finalize all 3 photos (including edited photo 2)
-            crop_view.get_by_role("button", name="Done capturing").click()
+            # Open Stage 3 focused single-image CROP view from Review's Crop button
+            review_view.get_by_test_id("safe-cam-open-crop-btn").click()
+            crop_view = dialog.get_by_test_id("safe-cam-crop-view")
+            crop_view.wait_for(timeout=5000)
+            crop_view.get_by_role("button", name="Rotate clockwise").click()
+            page_safe.wait_for_timeout(150)
+            crop_view.get_by_test_id("safe-cam-crop-save").click()
+
+            # Back in Stage 2 Review — finalize all 3 photos
+            review_view.wait_for(timeout=5000)
+            review_view.get_by_role("button", name="Done capturing").click()
             dialog.wait_for(state="hidden", timeout=5000)
 
             # All 3 pages should appear in normal scanned-page list

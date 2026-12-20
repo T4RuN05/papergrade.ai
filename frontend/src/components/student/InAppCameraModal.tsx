@@ -2,8 +2,9 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AlertCircle, Check, Loader2, X } from "lucide-react";
+import { AlertCircle, Check, Loader2, X, Zap, ZapOff } from "lucide-react";
 import { SafeCameraCropView, type CropRect, type SafeCameraShot } from "./SafeCameraCropView";
+import { SafeCameraReviewView } from "./SafeCameraReviewView";
 
 export interface SafeCameraCaptureMeta {
   originalFile: File;
@@ -97,10 +98,13 @@ export function InAppCameraModal({
 
   const [isRendered, setIsRendered] = useState(false);
   const [isEntered, setIsEntered] = useState(false);
-  const [mode, setMode] = useState<"camera" | "review">("camera");
+  const [mode, setMode] = useState<"camera" | "review" | "crop">("camera");
+  const [activeShotId, setActiveShotId] = useState<number | null>(null);
   const [shots, setShots] = useState<SafeCameraShot[]>([]);
   const [streamReady, setStreamReady] = useState(false);
   const [cameraAspectRatio, setCameraAspectRatio] = useState<string | null>(null);
+  const [torchSupported, setTorchSupported] = useState(false);
+  const [torchOn, setTorchOn] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [capturedCount, setCapturedCount] = useState(0);
   const [capturing, setCapturing] = useState(false);
@@ -156,6 +160,14 @@ export function InAppCameraModal({
     const stream = streamRef.current;
     if (stream) {
       stream.getTracks().forEach((track) => {
+        // Explicitly turn off torch before stopping so phone flashlight never stays stuck on
+        try {
+          if (track.kind === "video") {
+            void track.applyConstraints({
+              advanced: [{ torch: false } as MediaTrackConstraintSet],
+            }).catch(() => {});
+          }
+        } catch {}
         try {
           track.stop();
         } catch {
@@ -174,8 +186,25 @@ export function InAppCameraModal({
     }
     if (mountedRef.current) {
       setStreamReady(false);
+      setTorchOn(false);
     }
   }, []);
+
+  const toggleTorch = useCallback(() => {
+    const track = streamRef.current?.getVideoTracks()[0];
+    if (!track || !torchSupported) return;
+    const next = !torchOn;
+    void track
+      .applyConstraints({
+        advanced: [{ torch: next } as MediaTrackConstraintSet],
+      })
+      .then(() => {
+        if (mountedRef.current) setTorchOn(next);
+      })
+      .catch(() => {
+        // Driver rejected torch constraint
+      });
+  }, [torchOn, torchSupported]);
 
   const beginAnimatedClose = useCallback(
     (kind: "close" | "done") => {
@@ -366,17 +395,23 @@ export function InAppCameraModal({
     if (!isOpen) {
       stopStream();
       setMode("camera");
+      setActiveShotId(null);
       setCapturedCount(0);
       setErrorMsg(null);
       setCapturing(false);
       setFlash(false);
+      setTorchSupported(false);
+      setTorchOn(false);
       resetZoom();
       setShowDiscardConfirm(false);
       revokeAllThumbs();
     } else {
       setMode("camera");
+      setActiveShotId(null);
       setCapturedCount(0);
       setErrorMsg(null);
+      setTorchSupported(false);
+      setTorchOn(false);
       resetZoom();
       setShowDiscardConfirm(false);
       revokeAllThumbs();
@@ -434,7 +469,11 @@ export function InAppCameraModal({
           try {
             const caps = videoTrack.getCapabilities() as MediaTrackCapabilities & {
               zoom?: { min?: number; max?: number };
+              torch?: boolean;
             };
+            if (caps.torch === true && !cancelled) {
+              setTorchSupported(true);
+            }
             if (caps.zoom && typeof caps.zoom.min === "number") {
               const minZ = caps.zoom.min;
               const maxZ = Math.min(caps.zoom.max ?? 4, 4);
@@ -780,10 +819,17 @@ export function InAppCameraModal({
   const handleOpenReview = () => {
     if (shotsRef.current.length === 0 || capturing || closingRef.current) return;
     stopStream();
+    const last = shotsRef.current[shotsRef.current.length - 1];
+    if (last) setActiveShotId(last.id);
     setMode("review");
   };
 
-  const handleUpdateShot = useCallback(
+  const handleOpenCrop = useCallback((shotId: number) => {
+    setActiveShotId(shotId);
+    setMode("crop");
+  }, []);
+
+  const handleSaveCrop = useCallback(
     (
       shotId: number,
       file: File,
@@ -803,6 +849,8 @@ export function InAppCameraModal({
         .map((s) => ({ id: s.id, url: s.thumbDataUrl }));
       thumbUrlsRef.current = nextThumbs;
       setThumbs(nextThumbs);
+      setActiveShotId(shotId);
+      setMode("review");
     },
     []
   );
@@ -874,19 +922,33 @@ export function InAppCameraModal({
             : undefined
         }
         className={`relative w-full max-w-lg rounded-t-3xl shadow-2xl overflow-hidden transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform ${
-          mode === "review"
+          mode !== "camera"
             ? "h-[75dvh] max-h-[760px] bg-surface text-ink"
             : cameraAspectRatio
             ? "min-h-[48dvh] max-h-[88dvh] bg-black text-white"
             : "h-[62dvh] max-h-[760px] bg-black text-white"
         } ${isEntered ? "translate-y-0" : "translate-y-full"}`}
       >
-        {mode === "review" ? (
-          <SafeCameraCropView
+        {mode === "crop" ? (
+          (() => {
+            const cropShot =
+              shots.find((s) => s.id === activeShotId) ?? shots[shots.length - 1] ?? null;
+            if (!cropShot) return null;
+            return (
+              <SafeCameraCropView
+                shot={cropShot}
+                onSave={handleSaveCrop}
+                onCancel={() => setMode("review")}
+              />
+            );
+          })()
+        ) : mode === "review" ? (
+          <SafeCameraReviewView
             shots={shots}
-            initialIndex={Math.max(0, shots.length - 1)}
+            activeShotId={activeShotId}
+            onSelectShot={setActiveShotId}
             slotsLeft={slotsLeft}
-            onUpdateShot={handleUpdateShot}
+            onOpenCrop={handleOpenCrop}
             onReorderShots={handleReorderShots}
             onDeleteShot={handleDeleteShot}
             onBackToCamera={() => setMode("camera")}
@@ -974,15 +1036,33 @@ export function InAppCameraModal({
           </button>
         )}
 
-        {/* Minimal floating top-right Close button */}
-        <button
-          type="button"
-          onClick={requestDismiss}
-          aria-label="Close Safe Camera"
-          className="absolute top-3.5 right-4 z-30 h-9 w-9 rounded-full bg-black/40 text-white/95 hover:bg-black/60 active:scale-95 flex items-center justify-center transition-transform cursor-pointer border border-white/15"
-        >
-          <X className="h-4 w-4" />
-        </button>
+        {/* Top-right controls: feature-detected Torch toggle + Close button */}
+        <div className="absolute top-3.5 right-4 z-30 flex items-center gap-2">
+          {torchSupported && streamReady && !errorMsg && (
+            <button
+              type="button"
+              onClick={toggleTorch}
+              aria-label={torchOn ? "Turn off flashlight" : "Turn on flashlight"}
+              aria-pressed={torchOn}
+              data-testid="safe-cam-torch-btn"
+              className={`h-9 w-9 rounded-full active:scale-95 flex items-center justify-center transition-colors cursor-pointer border ${
+                torchOn
+                  ? "bg-amber-400 text-zinc-950 border-amber-200 shadow-lg"
+                  : "bg-black/45 text-white/95 hover:bg-black/65 border-white/20"
+              }`}
+            >
+              {torchOn ? <Zap className="h-4 w-4 fill-current" /> : <ZapOff className="h-4 w-4" />}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={requestDismiss}
+            aria-label="Close Safe Camera"
+            className="h-9 w-9 rounded-full bg-black/40 text-white/95 hover:bg-black/60 active:scale-95 flex items-center justify-center transition-transform cursor-pointer border border-white/15"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
 
         {/* Flying lightweight thumbnail (center -> bottom-left stack, GPU-only WAAPI) */}
         {flyingThumb && (
