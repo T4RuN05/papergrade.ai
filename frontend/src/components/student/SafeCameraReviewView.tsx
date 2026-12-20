@@ -339,7 +339,7 @@ export function SafeCameraReviewView({
             return (
               <div
                 key={shot.id}
-                style={{ scrollSnapAlign: "center", scrollSnapStop: "normal" }}
+                style={{ scrollSnapAlign: "center", scrollSnapStop: "always" }}
                 className="w-full h-full shrink-0 flex items-center justify-center p-3"
               >
                 {nearActive && url ? (
