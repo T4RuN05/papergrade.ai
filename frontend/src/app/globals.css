@@ -1600,17 +1600,17 @@ input[type="number"] {
   z-index: 10050 !important;
 }
 
-/* Lift dragged thumbnail gently above thumb WITHOUT overriding SortableJS transform */
+/* Butter-smooth 1:1 dragged clone: ZERO transition lag & ZERO offset jump */
 .safe-cam-thumb-fallback {
-  opacity: 1 !important;
+  opacity: 0.96 !important;
   z-index: 10050 !important;
   border: 2px solid #10b981 !important;
   border-radius: 0.5rem !important;
-  box-shadow: 0 12px 24px -6px rgba(0, 0, 0, 0.4), 0 4px 10px -4px rgba(0, 0, 0, 0.25) !important;
-  margin-top: -10px !important;
-  scale: 1.1;
+  box-shadow: 0 10px 22px -6px rgba(0, 0, 0, 0.4), 0 4px 8px -3px rgba(0, 0, 0, 0.25) !important;
   cursor: grabbing !important;
   pointer-events: none !important;
+  transition: none !important;
+  will-change: transform;
 }
 
 /* ==========================================================================

@@ -130,13 +130,16 @@ export function SafeCameraReviewView({
     const applyDockCurve = (peakIdx: number) => {
       const items = getItems();
       items.forEach((node, idx) => {
-        if (node.classList.contains("safe-cam-thumb-ghost")) {
+        if (
+          node.classList.contains("safe-cam-thumb-ghost") ||
+          node.classList.contains("safe-cam-thumb-chosen")
+        ) {
           node.style.transform = "";
           return;
         }
         const dist = Math.abs(idx - peakIdx);
-        const scale = dist === 0 ? 1.1 : dist === 1 ? 1.05 : dist === 2 ? 0.99 : 0.94;
-        const liftY = dist === 0 ? -5 : dist === 1 ? -3 : dist === 2 ? -1 : 0;
+        const scale = dist === 0 ? 1.06 : dist === 1 ? 1.03 : dist === 2 ? 0.99 : 0.96;
+        const liftY = dist === 0 ? -3 : dist === 1 ? -1.5 : 0;
         node.style.transform = `translate3d(0, ${liftY}px, 0) scale(${scale})`;
         node.style.zIndex = String(Math.max(1, 10 - dist));
         const badge = node.querySelector<HTMLElement>(".safe-cam-thumb-num");
