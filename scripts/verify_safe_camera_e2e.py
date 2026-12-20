@@ -348,8 +348,31 @@ def run_all():
             assert 1 <= thumb_imgs <= 3, f"Expected 1..3 stacked thumbnails, got {thumb_imgs}"
             assert dialog.is_visible(), "Camera drawer closed prematurely before Tick"
 
-            # Tap Tick button to finalize
-            dialog.get_by_role("button", name="Done capturing").click()
+            # Tap stacked thumbnail to transform SAME drawer into WhatsApp-style crop review
+            dialog.get_by_test_id("safe-cam-thumb-stack").click()
+            crop_view = dialog.get_by_test_id("safe-cam-crop-view")
+            crop_view.wait_for(timeout=5000)
+            page_safe.wait_for_function(
+                "() => document.querySelector('[data-testid=safe-cam-crop-counter]')?.textContent?.trim() === '3 / 3'",
+                timeout=5000,
+            )
+            # Switch via bottom filmstrip to photo 1
+            crop_view.get_by_role("button", name="Select photo 1").click()
+            page_safe.wait_for_function(
+                "() => document.querySelector('[data-testid=safe-cam-crop-counter]')?.textContent?.trim() === '1 / 3'",
+                timeout=5000,
+            )
+            # Switch via Next chevron to photo 2 and rotate it
+            crop_view.get_by_role("button", name="Next photo").click()
+            page_safe.wait_for_function(
+                "() => document.querySelector('[data-testid=safe-cam-crop-counter]')?.textContent?.trim() === '2 / 3'",
+                timeout=5000,
+            )
+            crop_view.get_by_role("button", name="Rotate right").click()
+            page_safe.wait_for_timeout(150)
+
+            # Tap Tick button to finalize all 3 photos (including edited photo 2)
+            crop_view.get_by_role("button", name="Done capturing").click()
             dialog.wait_for(state="hidden", timeout=5000)
 
             # All 3 pages should appear in normal scanned-page list

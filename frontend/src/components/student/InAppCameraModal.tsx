@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AlertCircle, Check, Loader2, X } from "lucide-react";
+import { SafeCameraCropView, type SafeCameraShot } from "./SafeCameraCropView";
 
 interface InAppCameraModalProps {
   isOpen: boolean;
@@ -84,9 +85,14 @@ export function InAppCameraModal({
   onCloseRef.current = onClose;
   const onDoneRef = useRef(onDone);
   onDoneRef.current = onDone;
+  const onCaptureRef = useRef(onCapture);
+  onCaptureRef.current = onCapture;
+  const shotsRef = useRef<SafeCameraShot[]>([]);
 
   const [isRendered, setIsRendered] = useState(false);
   const [isEntered, setIsEntered] = useState(false);
+  const [mode, setMode] = useState<"camera" | "review">("camera");
+  const [shots, setShots] = useState<SafeCameraShot[]>([]);
   const [streamReady, setStreamReady] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [capturedCount, setCapturedCount] = useState(0);
@@ -101,8 +107,10 @@ export function InAppCameraModal({
 
   const revokeAllThumbs = useCallback(() => {
     thumbUrlsRef.current = [];
+    shotsRef.current = [];
     if (mountedRef.current) {
       setThumbs([]);
+      setShots([]);
       setFlyingThumb(null);
     }
   }, []);
@@ -174,12 +182,17 @@ export function InAppCameraModal({
       }
       closeTimerRef.current = window.setTimeout(() => {
         closeTimerRef.current = null;
+        const finalShots = kind === "done" ? [...shotsRef.current] : [];
         revokeAllThumbs();
         if (mountedRef.current) {
           setIsRendered(false);
+          setMode("camera");
         }
         closingRef.current = false;
         if (kind === "done") {
+          for (const shot of finalShots) {
+            onCaptureRef.current(shot.file);
+          }
           onDoneRef.current();
         } else {
           onCloseRef.current();
@@ -235,24 +248,37 @@ export function InAppCameraModal({
     }
   }, [isOpen, isRendered, revokeAllThumbs, stopStream]);
 
-  // Start camera stream while modal is open
+  // Reset session state cleanly when drawer opens/closes
   useEffect(() => {
     if (!isOpen) {
       stopStream();
+      setMode("camera");
       setCapturedCount(0);
       setErrorMsg(null);
       setCapturing(false);
       setFlash(false);
       setZoomLockedLabel(null);
+      revokeAllThumbs();
+    } else {
+      setMode("camera");
+      setCapturedCount(0);
+      setErrorMsg(null);
+      setZoomLockedLabel(null);
+      revokeAllThumbs();
+    }
+  }, [isOpen, revokeAllThumbs, stopStream]);
+
+  // Start camera stream only while open AND in "camera" mode (stops during "review" to free RAM)
+  useEffect(() => {
+    if (!isOpen || mode !== "camera") {
+      stopStream();
       return;
     }
 
     let cancelled = false;
     setErrorMsg(null);
     setStreamReady(false);
-    setCapturedCount(0);
     setZoomLockedLabel(null);
-    revokeAllThumbs();
 
     const startCamera = async () => {
       if (
@@ -361,7 +387,7 @@ export function InAppCameraModal({
       document.removeEventListener("keydown", handleKeyDown);
       stopStream();
     };
-  }, [isOpen, beginAnimatedClose, revokeAllThumbs, stopStream]);
+  }, [isOpen, mode, beginAnimatedClose, revokeAllThumbs, stopStream]);
 
   // Lightweight pointer drag-down-to-dismiss handlers (direct DOM transform, 0 re-renders)
   const handleDragPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -574,7 +600,16 @@ export function InAppCameraModal({
         type: "image/jpeg",
       });
 
-      onCapture(file);
+      const nextShot: SafeCameraShot = {
+        id: seqId,
+        file,
+        thumbDataUrl: thumbDataUrl || "",
+      };
+      const updatedShots = [...shotsRef.current, nextShot];
+      shotsRef.current = updatedShots;
+      if (mountedRef.current) {
+        setShots(updatedShots);
+      }
     } finally {
       canvas.width = 0;
       canvas.height = 0;
@@ -583,6 +618,47 @@ export function InAppCameraModal({
       }
     }
   };
+
+  const handleOpenReview = () => {
+    if (shotsRef.current.length === 0 || capturing || closingRef.current) return;
+    stopStream();
+    setMode("review");
+  };
+
+  const handleUpdateShot = useCallback(
+    (shotId: number, file: File, thumbDataUrl: string) => {
+      const updatedShots = shotsRef.current.map((s) =>
+        s.id === shotId ? { ...s, file, thumbDataUrl } : s
+      );
+      shotsRef.current = updatedShots;
+      setShots(updatedShots);
+      const nextThumbs = updatedShots
+        .slice()
+        .reverse()
+        .slice(0, MAX_STACK_THUMBS)
+        .map((s) => ({ id: s.id, url: s.thumbDataUrl }));
+      thumbUrlsRef.current = nextThumbs;
+      setThumbs(nextThumbs);
+    },
+    []
+  );
+
+  const handleDeleteShot = useCallback((shotId: number) => {
+    const updatedShots = shotsRef.current.filter((s) => s.id !== shotId);
+    shotsRef.current = updatedShots;
+    setShots(updatedShots);
+    setCapturedCount(updatedShots.length);
+    const nextThumbs = updatedShots
+      .slice()
+      .reverse()
+      .slice(0, MAX_STACK_THUMBS)
+      .map((s) => ({ id: s.id, url: s.thumbDataUrl }));
+    thumbUrlsRef.current = nextThumbs;
+    setThumbs(nextThumbs);
+    if (updatedShots.length === 0) {
+      setMode("camera");
+    }
+  }, []);
 
   if (!isRendered || typeof document === "undefined") return null;
 
@@ -603,13 +679,25 @@ export function InAppCameraModal({
         }`}
       />
 
-      {/* Full-bleed Gemini-style Rounded-Top Drawer (75dvh) */}
+      {/* Full-bleed Gemini-style Rounded-Top Drawer (75dvh) — morphs between Camera & WhatsApp-style Crop Review */}
       <div
         ref={drawerRef}
         className={`relative w-full max-w-lg h-[75dvh] max-h-[760px] rounded-t-3xl bg-black text-white shadow-2xl overflow-hidden transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform ${
           isEntered ? "translate-y-0" : "translate-y-full"
         }`}
       >
+        {mode === "review" ? (
+          <SafeCameraCropView
+            shots={shots}
+            initialIndex={Math.max(0, shots.length - 1)}
+            slotsLeft={slotsLeft}
+            onUpdateShot={handleUpdateShot}
+            onDeleteShot={handleDeleteShot}
+            onBackToCamera={() => setMode("camera")}
+            onDone={() => beginAnimatedClose("done")}
+          />
+        ) : (
+          <>
         {/* Edge-to-edge live camera feed */}
         {errorMsg ? (
           <div className="absolute inset-0 flex flex-col items-center justify-center px-6 text-center gap-2 bg-zinc-950">
@@ -708,14 +796,17 @@ export function InAppCameraModal({
                 {slotsLeft} left
               </div>
             ) : (
-              <div
+              <button
+                type="button"
+                onClick={handleOpenReview}
+                disabled={shots.length === 0 || capturing}
                 aria-label={
                   capturedCount === 1
-                    ? "1 picture taken"
-                    : `${capturedCount} pictures taken`
+                    ? "Review and crop 1 picture"
+                    : `Review and crop ${capturedCount} pictures`
                 }
                 data-testid="safe-cam-thumb-stack"
-                className="relative h-14 w-12"
+                className="relative h-14 w-12 cursor-pointer active:scale-95 transition-transform focus:outline-none disabled:cursor-default"
               >
                 {thumbs
                   .slice()
@@ -728,7 +819,7 @@ export function InAppCameraModal({
                         key={item.id}
                         src={item.url}
                         alt=""
-                        className="absolute inset-0 h-14 w-11 object-cover rounded-lg border-2 border-white/90 shadow-md bg-zinc-900 will-change-transform"
+                        className="absolute inset-0 h-14 w-11 object-cover rounded-lg border-2 border-white/90 shadow-md bg-zinc-900 will-change-transform pointer-events-none"
                         style={{
                           transform: t,
                           zIndex: revIdx + 1,
@@ -743,7 +834,7 @@ export function InAppCameraModal({
                 >
                   {capturedCount}
                 </span>
-              </div>
+              </button>
             )}
           </div>
 
@@ -777,6 +868,8 @@ export function InAppCameraModal({
             </button>
           </div>
         </div>
+          </>
+        )}
       </div>
     </div>,
     document.body
