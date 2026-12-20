@@ -1,4 +1,5 @@
 import * as pdfjsLib from "pdfjs-dist";
+import { registerPdfCache } from "@/lib/pdfCacheRegistry";
 
 // Configure worker to load from the same-origin static public folder
 if (typeof window !== "undefined") {
@@ -215,4 +216,5 @@ class PdfDocumentCache {
 }
 
 export const pdfCache = new PdfDocumentCache();
+registerPdfCache(pdfCache);
 export { pdfjsLib };

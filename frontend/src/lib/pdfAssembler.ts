@@ -13,6 +13,8 @@ export interface AssembleOptions {
   maxPageDimension?: number;
   jpegQuality?: number;
   precomputedHashes?: Array<string | undefined>;
+  /** True when every image page was already normalized by the capture pipeline (JPEG <= max dimension / q0.80). */
+  alreadyOptimized?: boolean;
   onProgress?: (progress: AssemblyProgress) => void;
 }
 
@@ -27,10 +29,167 @@ export interface DownscaledImageResult {
   compressionRatio: number;
   bytesSavedPercent: number;
   dhash: string;
+  /** Small list thumbnail rendered from the same capture canvas before it is released. */
+  thumbnailBlob: Blob | null;
 }
 
-const MAX_TARGET_PDF_BYTES = 6.5 * 1024 * 1024;
+interface InternalAssembleOptions extends AssembleOptions {
+  forceRecompress?: boolean;
+  preserveJpegFlags?: boolean[];
+}
+
+export const MAX_TARGET_PDF_BYTES = 6.5 * 1024 * 1024;
 const PRECOMPRESSED_JPEG_BYTES = 650 * 1024;
+export const THUMBNAIL_MAX_WIDTH = 144;
+export const THUMBNAIL_MAX_HEIGHT = 192;
+export const THUMBNAIL_JPEG_QUALITY = 0.7;
+
+const JPEG_SOF_MARKERS = new Set([
+  0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf,
+]);
+
+interface JpegProbe {
+  width: number;
+  height: number;
+  orientation: number;
+}
+
+interface PreparedBitmapDecode {
+  bitmap: ImageBitmap;
+  originalWidth: number;
+  originalHeight: number;
+  targetWidth: number;
+  targetHeight: number;
+}
+
+function fitWithin(
+  width: number,
+  height: number,
+  maxWidth: number,
+  maxHeight: number
+): { width: number; height: number } {
+  if (width <= 0 || height <= 0) return { width: 1, height: 1 };
+  const scale = Math.min(1, maxWidth / width, maxHeight / height);
+  return {
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)),
+  };
+}
+
+function readExifOrientation(bytes: Uint8Array, start: number, length: number): number {
+  if (length < 14) return 1;
+  // "Exif\0\0"
+  if (
+    bytes[start] !== 0x45 ||
+    bytes[start + 1] !== 0x78 ||
+    bytes[start + 2] !== 0x69 ||
+    bytes[start + 3] !== 0x66 ||
+    bytes[start + 4] !== 0x00 ||
+    bytes[start + 5] !== 0x00
+  ) {
+    return 1;
+  }
+  const tiff = start + 6;
+  const end = start + length;
+  const littleEndian = bytes[tiff] === 0x49 && bytes[tiff + 1] === 0x49;
+  const bigEndian = bytes[tiff] === 0x4d && bytes[tiff + 1] === 0x4d;
+  if (!littleEndian && !bigEndian) return 1;
+
+  const u16 = (offset: number) =>
+    littleEndian
+      ? bytes[offset] | (bytes[offset + 1] << 8)
+      : (bytes[offset] << 8) | bytes[offset + 1];
+  const u32 = (offset: number) =>
+    littleEndian
+      ? (bytes[offset] |
+          (bytes[offset + 1] << 8) |
+          (bytes[offset + 2] << 16) |
+          (bytes[offset + 3] << 24)) >>>
+        0
+      : ((bytes[offset] << 24) |
+          (bytes[offset + 1] << 16) |
+          (bytes[offset + 2] << 8) |
+          bytes[offset + 3]) >>>
+        0;
+
+  if (tiff + 8 > end || u16(tiff + 2) !== 42) return 1;
+  const ifdOffset = tiff + u32(tiff + 4);
+  if (ifdOffset + 2 > end) return 1;
+  const entryCount = u16(ifdOffset);
+  for (let i = 0; i < entryCount; i++) {
+    const entry = ifdOffset + 2 + i * 12;
+    if (entry + 12 > end) break;
+    const tag = u16(entry);
+    if (tag !== 0x0112) continue;
+    const type = u16(entry + 2);
+    const count = u32(entry + 4);
+    if (type === 3 && count >= 1) {
+      const value = u16(entry + 8);
+      return value >= 1 && value <= 8 ? value : 1;
+    }
+    return 1;
+  }
+  return 1;
+}
+
+/**
+ * Reads JPEG dimensions and EXIF orientation from the header only, without decoding pixels.
+ */
+async function probeJpeg(file: Blob, filename?: string): Promise<JpegProbe | null> {
+  const looksLikeJpeg =
+    file.type === "image/jpeg" || /\.jpe?g$/i.test(filename || "");
+  if (!looksLikeJpeg || file.size < 4) return null;
+
+  let bytes: Uint8Array;
+  try {
+    bytes = new Uint8Array(await file.slice(0, 512 * 1024).arrayBuffer());
+  } catch {
+    return null;
+  }
+  if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
+
+  let offset = 2;
+  let width = 0;
+  let height = 0;
+  let orientation = 1;
+
+  while (offset + 4 <= bytes.length) {
+    while (offset < bytes.length && bytes[offset] !== 0xff) offset++;
+    while (offset < bytes.length && bytes[offset] === 0xff) offset++;
+    if (offset >= bytes.length) break;
+    const marker = bytes[offset++];
+    if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
+    if (marker === 0xd9 || marker === 0xda) break;
+    if (offset + 2 > bytes.length) break;
+
+    const segmentLength = (bytes[offset] << 8) | bytes[offset + 1];
+    if (segmentLength < 2 || offset + segmentLength > bytes.length) break;
+    const dataStart = offset + 2;
+    const dataLength = segmentLength - 2;
+
+    if (marker === 0xe1) {
+      if (
+        dataLength >= 6 &&
+        bytes[dataStart] === 0x45 &&
+        bytes[dataStart + 1] === 0x78 &&
+        bytes[dataStart + 2] === 0x69 &&
+        bytes[dataStart + 3] === 0x66 &&
+        bytes[dataStart + 4] === 0x00 &&
+        bytes[dataStart + 5] === 0x00
+      ) {
+        orientation = readExifOrientation(bytes, dataStart, dataLength);
+      }
+    } else if (JPEG_SOF_MARKERS.has(marker) && dataLength >= 5) {
+      height = (bytes[dataStart + 1] << 8) | bytes[dataStart + 2];
+      width = (bytes[dataStart + 3] << 8) | bytes[dataStart + 4];
+      if (width > 0 && height > 0) break;
+    }
+    offset += segmentLength;
+  }
+
+  if (width <= 0 || height <= 0) return null;
+  return { width, height, orientation };
+}
 
 function isIOSDevice(): boolean {
   if (typeof navigator === "undefined") return false;
@@ -95,6 +254,152 @@ async function decodeImageBitmapWithExif(file: File): Promise<ImageBitmap> {
   }
 }
 
+/**
+ * Decodes an image straight to a bounded size when possible.
+ * For JPEGs with EXIF orientation, Chromium interprets resize dimensions in stored
+ * (pre-rotation) coordinates and rotates afterwards, so we pass swapped dimensions
+ * for orientations 5-8 and verify the resulting bitmap size before using it.
+ */
+async function decodeBitmapBounded(
+  file: File,
+  maxWidth: number,
+  maxHeight: number
+): Promise<PreparedBitmapDecode> {
+  const probe = await probeJpeg(file, file.name);
+  if (probe) {
+    const swapsAxes = probe.orientation >= 5 && probe.orientation <= 8;
+    const displayW = swapsAxes ? probe.height : probe.width;
+    const displayH = swapsAxes ? probe.width : probe.height;
+    const target = fitWithin(displayW, displayH, maxWidth, maxHeight);
+    const needsDownscale = target.width !== displayW || target.height !== displayH;
+    if (needsDownscale) {
+      try {
+        const resizeWidth = swapsAxes ? target.height : target.width;
+        const resizeHeight = swapsAxes ? target.width : target.height;
+        const bitmap = await createImageBitmap(file, {
+          resizeWidth,
+          resizeHeight,
+          resizeQuality: "high",
+          imageOrientation: "from-image",
+        } as ImageBitmapOptions);
+        if (
+          Math.abs(bitmap.width - target.width) <= 1 &&
+          Math.abs(bitmap.height - target.height) <= 1
+        ) {
+          return {
+            bitmap,
+            originalWidth: displayW,
+            originalHeight: displayH,
+            targetWidth: bitmap.width,
+            targetHeight: bitmap.height,
+          };
+        }
+        try {
+          bitmap.close();
+        } catch {}
+      } catch {
+        // Fall through to full-resolution decode when resized decoding is unsupported.
+      }
+    }
+  }
+
+  const bitmap = await decodeImageBitmapWithExif(file);
+  const originalWidth = bitmap.width;
+  const originalHeight = bitmap.height;
+  const target = fitWithin(originalWidth, originalHeight, maxWidth, maxHeight);
+  return {
+    bitmap,
+    originalWidth,
+    originalHeight,
+    targetWidth: target.width,
+    targetHeight: target.height,
+  };
+}
+
+/**
+ * Renders a compact JPEG thumbnail (max 144x192, q0.70) from an existing canvas/source.
+ * Used for the scanned-page list so the UI never decodes full-resolution page bitmaps.
+ */
+export async function createThumbnailBlob(
+  source: CanvasImageSource,
+  sourceWidth: number,
+  sourceHeight: number
+): Promise<Blob | null> {
+  if (typeof document === "undefined" || sourceWidth <= 0 || sourceHeight <= 0) return null;
+  const size = fitWithin(sourceWidth, sourceHeight, THUMBNAIL_MAX_WIDTH, THUMBNAIL_MAX_HEIGHT);
+  let canvas: HTMLCanvasElement | null = document.createElement("canvas");
+  try {
+    canvas.width = size.width;
+    canvas.height = size.height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, size.width, size.height);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(source, 0, 0, size.width, size.height);
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas!.toBlob(resolve, "image/jpeg", THUMBNAIL_JPEG_QUALITY)
+    );
+    return blob;
+  } catch {
+    return null;
+  } finally {
+    if (canvas) {
+      canvas.width = 0;
+      canvas.height = 0;
+      canvas = null;
+    }
+  }
+}
+
+/**
+ * Rebuilds a small thumbnail from a persisted page (used for legacy drafts that
+ * were saved before thumbnailBlob was persisted).
+ */
+export async function createThumbnailFromFile(file: File): Promise<Blob | null> {
+  if (typeof window === "undefined") return null;
+
+  if ("createImageBitmap" in window) {
+    let bitmap: ImageBitmap | null = null;
+    try {
+      const prepared = await decodeBitmapBounded(
+        file,
+        THUMBNAIL_MAX_WIDTH,
+        THUMBNAIL_MAX_HEIGHT
+      );
+      bitmap = prepared.bitmap;
+      return await createThumbnailBlob(bitmap, bitmap.width, bitmap.height);
+    } catch {
+      // Fall through to the Image() element path below.
+    } finally {
+      try {
+        bitmap?.close();
+      } catch {}
+    }
+  }
+
+  let objectUrl: string | null = null;
+  try {
+    objectUrl = URL.createObjectURL(file);
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("Unable to decode image for thumbnail."));
+      el.src = objectUrl!;
+    });
+    return await createThumbnailBlob(
+      img,
+      img.naturalWidth || img.width,
+      img.naturalHeight || img.height
+    );
+  } catch {
+    return null;
+  } finally {
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+  }
+}
+
 export async function computeFileDHash(file: File): Promise<string> {
   if (typeof window === "undefined" || !("createImageBitmap" in window)) return "";
   let bitmap: ImageBitmap | null = null;
@@ -133,24 +438,15 @@ export async function downscaleImageFile(
 
   if (typeof window !== "undefined" && "createImageBitmap" in window) {
     try {
-      const bitmap = await decodeImageBitmapWithExif(file);
+      const prepared = await decodeBitmapBounded(file, maxDimension, maxDimension);
+      const bitmap = prepared.bitmap;
+      const canvas = document.createElement("canvas");
       try {
-        const origW = bitmap.width;
-        const origH = bitmap.height;
-        let width = origW;
-        let height = origH;
+        const origW = prepared.originalWidth;
+        const origH = prepared.originalHeight;
+        const width = prepared.targetWidth;
+        const height = prepared.targetHeight;
 
-        if (width > maxDimension || height > maxDimension) {
-          if (width > height) {
-            height = Math.round((height * maxDimension) / width);
-            width = maxDimension;
-          } else {
-            width = Math.round((width * maxDimension) / height);
-            height = maxDimension;
-          }
-        }
-
-        const canvas = document.createElement("canvas");
         canvas.width = width;
         canvas.height = height;
         const ctx = canvas.getContext("2d");
@@ -162,14 +458,15 @@ export async function downscaleImageFile(
         ctx.fillRect(0, 0, width, height);
         ctx.drawImage(bitmap, 0, 0, width, height);
         const dhash = computeDHashFromSource(canvas, width, height);
-        bitmap.close();
+        try {
+          bitmap.close();
+        } catch {}
 
-        const blob = await new Promise<Blob | null>((res) =>
+        const blobPromise = new Promise<Blob | null>((res) =>
           canvas.toBlob(res, "image/jpeg", quality)
         );
-        // Release backing raster/GPU buffers immediately (crucial on iOS Safari)
-        canvas.width = 0;
-        canvas.height = 0;
+        const thumbnailPromise = createThumbnailBlob(canvas, width, height).catch(() => null);
+        const [blob, thumbnailBlob] = await Promise.all([blobPromise, thumbnailPromise]);
 
         if (!blob) {
           throw new Error("Failed to render canvas to JPEG blob.");
@@ -194,12 +491,15 @@ export async function downscaleImageFile(
           compressionRatio: Number(ratio.toFixed(4)),
           bytesSavedPercent: Number(savedPercent.toFixed(2)),
           dhash,
+          thumbnailBlob,
         };
-      } catch (innerErr) {
+      } finally {
+        // Release backing raster/GPU buffers immediately (crucial on iOS Safari)
+        canvas.width = 0;
+        canvas.height = 0;
         try {
           bitmap.close();
         } catch {}
-        throw innerErr;
       }
     } catch {
       // Fall through to Image() element fallback (older Safari / HEIC decode quirk)
@@ -222,22 +522,32 @@ export async function downscaleImageFile(
     bytesSavedPercent:
       originalSize > 0 ? ((originalSize - downscaledFile.size) / originalSize) * 100 : 0,
     dhash: fallback.dhash,
+    thumbnailBlob: fallback.thumbnailBlob,
   };
+}
+
+async function canEmbedJpegDirectly(
+  file: File,
+  maxDimension: number,
+  allowLargeAlreadyOptimized: boolean
+): Promise<boolean> {
+  if (file.type !== "image/jpeg" || file.size <= 0) return false;
+  if (file.size <= PRECOMPRESSED_JPEG_BYTES) return true;
+  if (!allowLargeAlreadyOptimized) return false;
+  const probe = await probeJpeg(file, file.name);
+  if (!probe) return false;
+  return probe.width <= maxDimension && probe.height <= maxDimension;
 }
 
 async function compressImageToJpeg(
   file: File,
   maxDimension: number = 1920,
   quality: number = 0.80,
-  forceRecompress: boolean = false
+  forceRecompress: boolean = false,
+  preserveDirect: boolean = false
 ): Promise<Uint8Array> {
-  // Fast-path: pages snapped via camera are already compressed & EXIF-baked to ~200 KB JPEGs
-  if (
-    !forceRecompress &&
-    file.type === "image/jpeg" &&
-    file.size > 0 &&
-    file.size <= PRECOMPRESSED_JPEG_BYTES
-  ) {
+  // Fast-path: canonical JPEGs produced by our capture/crop pipeline are embedded untouched.
+  if (!forceRecompress && preserveDirect) {
     return new Uint8Array(await file.arrayBuffer());
   }
   const result = await downscaleImageFile(file, { maxDimension, quality });
@@ -249,7 +559,7 @@ function fallbackCanvasCompress(
   file: File,
   maxDimension: number,
   quality: number
-): Promise<{ bytes: Uint8Array; dhash: string }> {
+): Promise<{ bytes: Uint8Array; dhash: string; thumbnailBlob: Blob | null }> {
   return new Promise((resolve, reject) => {
     const objectUrl = URL.createObjectURL(file);
     const img = new Image();
@@ -259,13 +569,9 @@ function fallbackCanvasCompress(
         let height = img.naturalHeight || img.height;
 
         if (width > maxDimension || height > maxDimension) {
-          if (width > height) {
-            height = Math.round((height * maxDimension) / width);
-            width = maxDimension;
-          } else {
-            width = Math.round((width * maxDimension) / height);
-            height = maxDimension;
-          }
+          const fitted = fitWithin(width, height, maxDimension, maxDimension);
+          width = fitted.width;
+          height = fitted.height;
         }
 
         const canvas = document.createElement("canvas");
@@ -282,6 +588,7 @@ function fallbackCanvasCompress(
         ctx.fillRect(0, 0, width, height);
         ctx.drawImage(img, 0, 0, width, height);
         const dhash = computeDHashFromSource(canvas, width, height);
+        const thumbnailPromise = createThumbnailBlob(canvas, width, height).catch(() => null);
         URL.revokeObjectURL(objectUrl);
 
         canvas.toBlob(
@@ -293,8 +600,15 @@ function fallbackCanvasCompress(
               reject(new Error("Failed to render canvas to JPEG blob."));
               return;
             }
-            const buffer = await blob.arrayBuffer();
-            resolve({ bytes: new Uint8Array(buffer), dhash });
+            try {
+              const [buffer, thumbnailBlob] = await Promise.all([
+                blob.arrayBuffer(),
+                thumbnailPromise,
+              ]);
+              resolve({ bytes: new Uint8Array(buffer), dhash, thumbnailBlob });
+            } catch (err) {
+              reject(err);
+            }
           },
           "image/jpeg",
           quality
@@ -314,21 +628,28 @@ function fallbackCanvasCompress(
 
 async function assembleWithWorker(
   files: File[],
-  options?: AssembleOptions
+  options: InternalAssembleOptions
 ): Promise<File> {
   const outputFilename = options?.outputFilename || `answersheet_${Date.now()}.pdf`;
   const maxPageDimension = options?.maxPageDimension ?? 1920;
   const jpegQuality = options?.jpegQuality ?? 0.80;
 
-  const filePayloads: Array<{ name: string; type: string; buffer: ArrayBuffer }> = [];
+  const filePayloads: Array<{
+    name: string;
+    type: string;
+    buffer: ArrayBuffer;
+    preserveJpeg: boolean;
+  }> = [];
   const transferables: ArrayBuffer[] = [];
 
-  for (const f of files) {
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i];
     const buf = await f.arrayBuffer();
     filePayloads.push({
       name: f.name,
       type: f.type,
       buffer: buf,
+      preserveJpeg: Boolean(options.preserveJpegFlags?.[i]),
     });
     transferables.push(buf);
   }
@@ -399,7 +720,7 @@ async function assembleWithWorker(
  */
 async function assembleOnMainThread(
   files: File[],
-  options?: AssembleOptions & { forceRecompress?: boolean }
+  options: InternalAssembleOptions
 ): Promise<File> {
   const total = files.length;
   if (total === 0) {
@@ -441,11 +762,13 @@ async function assembleOnMainThread(
       );
       copiedPages.forEach((page) => pdfDoc.addPage(page));
     } else {
+      const preserveDirect = Boolean(options?.preserveJpegFlags?.[idx]) && !forceRecompress;
       const jpegBytes = await compressImageToJpeg(
         file,
         maxDimension,
         quality,
-        forceRecompress
+        forceRecompress,
+        preserveDirect
       );
 
       if (onProgress) {
@@ -489,6 +812,63 @@ async function assembleOnMainThread(
 }
 
 /**
+ * Estimates the resulting canonical PDF size before doing any pixel work.
+ * Embedded canonical JPEGs are copied verbatim, so input bytes dominate; add a
+ * small margin for PDF object/xref overhead.
+ */
+export function estimateCanonicalPdfBytes(files: Array<Pick<File, "size">>): number {
+  const inputBytes = files.reduce((sum, f) => sum + Math.max(0, f.size || 0), 0);
+  const overhead = 16 * 1024 + Math.ceil(inputBytes * 0.005);
+  return inputBytes + overhead;
+}
+
+interface AssemblyProfile {
+  maxPageDimension: number;
+  jpegQuality: number;
+  forceRecompress: boolean;
+}
+
+function resolveAssemblyProfiles(
+  requestedMax: number,
+  requestedQuality: number,
+  startedCompact: boolean
+): AssemblyProfile[] {
+  const compactProfile: AssemblyProfile = {
+    maxPageDimension: Math.min(requestedMax, 1500),
+    jpegQuality: Math.min(requestedQuality, 0.62),
+    forceRecompress: true,
+  };
+  const emergencyProfile: AssemblyProfile = {
+    maxPageDimension: Math.min(requestedMax, 1280),
+    jpegQuality: Math.min(requestedQuality, 0.5),
+    forceRecompress: true,
+  };
+  const defaultProfile: AssemblyProfile = {
+    maxPageDimension: requestedMax,
+    jpegQuality: requestedQuality,
+    forceRecompress: false,
+  };
+
+  return startedCompact
+    ? [compactProfile, emergencyProfile]
+    : [defaultProfile, compactProfile, emergencyProfile];
+}
+
+async function buildPreserveJpegFlags(
+  files: File[],
+  maxDimension: number,
+  allowLargeAlreadyOptimized: boolean,
+  forceRecompress: boolean
+): Promise<boolean[]> {
+  const flags: boolean[] = [];
+  if (forceRecompress) return files.map(() => false);
+  for (const f of files) {
+    flags.push(await canEmbedJpegDirectly(f, maxDimension, allowLargeAlreadyOptimized));
+  }
+  return flags;
+}
+
+/**
  * Compiles captured camera images into a single upright, compressed PDF on the
  * student's device, guaranteeing <= 6.5 MB output across Chrome & iOS Safari.
  */
@@ -501,45 +881,68 @@ export async function assembleFilesToCanonicalPdf(
     throw new Error("No files provided for PDF assembly.");
   }
 
-  const allAlreadyCompressed = files.every(
-    (f) => f.type === "image/jpeg" && f.size > 0 && f.size <= PRECOMPRESSED_JPEG_BYTES
+  const requestedMax = options?.maxPageDimension ?? 1920;
+  const requestedQuality = options?.jpegQuality ?? 0.80;
+  const alreadyOptimized = Boolean(options?.alreadyOptimized);
+  const estimatedBytes = estimateCanonicalPdfBytes(files);
+  const startedCompact = estimatedBytes > MAX_TARGET_PDF_BYTES;
+
+  const profiles = resolveAssemblyProfiles(
+    requestedMax,
+    requestedQuality,
+    startedCompact
   );
 
-  let assembled: File;
+  const runAssembly = async (profile: AssemblyProfile): Promise<File> => {
+    const preserveFlags = await buildPreserveJpegFlags(
+      files,
+      profile.maxPageDimension,
+      alreadyOptimized,
+      profile.forceRecompress
+    );
+    const runOptions: InternalAssembleOptions = {
+      ...options,
+      maxPageDimension: profile.maxPageDimension,
+      jpegQuality: profile.jpegQuality,
+      forceRecompress: profile.forceRecompress,
+      preserveJpegFlags: preserveFlags,
+    };
 
-  // On iOS Safari or when pages are already downscaled on capture, sequential
-  // main-thread assembly uses <25 MB RAM and avoids Safari OffscreenCanvas issues.
-  if (
-    isIOSDevice() ||
-    allAlreadyCompressed ||
-    typeof Worker === "undefined" ||
-    typeof window === "undefined"
-  ) {
-    assembled = await assembleOnMainThread(files, options);
-  } else {
+    const allDirect = !profile.forceRecompress && preserveFlags.every(Boolean);
+
+    // Sequential main-thread assembly keeps peak memory lowest when pages need no pixel work.
+    if (
+      isIOSDevice() ||
+      allDirect ||
+      profile.forceRecompress ||
+      typeof Worker === "undefined" ||
+      typeof window === "undefined"
+    ) {
+      return assembleOnMainThread(files, runOptions);
+    }
+
     try {
-      assembled = await assembleWithWorker(files, options);
+      return await assembleWithWorker(files, runOptions);
     } catch (workerErr) {
       console.warn("Web Worker PDF assembly failed, falling back to main thread:", workerErr);
-      assembled = await assembleOnMainThread(files, options);
+      return assembleOnMainThread(files, runOptions);
     }
-  }
+  };
 
-  // Size-budget safeguard: auto-step down quality if a dense 15-page paper exceeds 6.5 MB
-  if (assembled.size > MAX_TARGET_PDF_BYTES) {
-    options?.onProgress?.({
-      currentPage: total,
-      totalPages: total,
-      percent: 88,
-      stage: "optimizing",
-      statusMessage: "Compressing large multi-page PDF...",
-    });
-    assembled = await assembleOnMainThread(files, {
-      ...options,
-      maxPageDimension: 1500,
-      jpegQuality: 0.62,
-      forceRecompress: true,
-    });
+  let assembled: File | null = null;
+  for (let index = 0; index < profiles.length; index++) {
+    assembled = await runAssembly(profiles[index]);
+    if (assembled.size <= MAX_TARGET_PDF_BYTES) break;
+
+    if (index < profiles.length - 1) {
+      options?.onProgress?.({
+        currentPage: total,
+        totalPages: total,
+        percent: 88,
+        stage: "optimizing",
+        statusMessage: "Compressing large multi-page PDF...",
+      });
+    }
   }
 
   options?.onProgress?.({
@@ -550,7 +953,7 @@ export async function assembleFilesToCanonicalPdf(
     statusMessage: "Document ready for upload!",
   });
 
-  return assembled;
+  return assembled!;
 }
 
 export async function getPdfPageCount(file: File): Promise<number> {
@@ -576,87 +979,130 @@ export async function assembleMixedItemsToPdf(
     throw new Error("No files provided for PDF assembly.");
   }
 
-  const mergedPdf = await PDFDocument.create();
-  const pageHashes: string[] = [];
   const totalItems = files.length;
+  const requestedMax = options?.maxPageDimension ?? 1800;
+  const requestedQuality = options?.jpegQuality ?? 0.80;
+  const alreadyOptimized = Boolean(options?.alreadyOptimized);
+  const startedCompact =
+    estimateCanonicalPdfBytes(files) > MAX_TARGET_PDF_BYTES;
+  const profiles = resolveAssemblyProfiles(
+    requestedMax,
+    requestedQuality,
+    startedCompact
+  );
 
-  for (let idx = 0; idx < totalItems; idx++) {
-    const file = files[idx];
-    const isPdf =
-      file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+  const runAssembly = async (profile: AssemblyProfile): Promise<MixedAssembleResult> => {
+    const preserveFlags = await buildPreserveJpegFlags(
+      files,
+      profile.maxPageDimension,
+      alreadyOptimized,
+      profile.forceRecompress
+    );
+    const mergedPdf = await PDFDocument.create();
+    const pageHashes: string[] = [];
 
-    options?.onProgress?.({
-      currentPage: idx + 1,
-      totalPages: totalItems,
-      percent: Math.round(((idx + 0.5) / totalItems) * 85),
-      stage: isPdf ? "embedding" : "optimizing",
-      statusMessage: isPdf
-        ? `Merging PDF ${idx + 1} of ${totalItems}...`
-        : `Optimizing image ${idx + 1} of ${totalItems}...`,
-    });
+    for (let idx = 0; idx < totalItems; idx++) {
+      const file = files[idx];
+      const isPdf =
+        file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
 
-    if (isPdf) {
-      const buf = await file.arrayBuffer();
-      const srcDoc = await PDFDocument.load(buf, { ignoreEncryption: true });
-      const copied = await mergedPdf.copyPages(srcDoc, srcDoc.getPageIndices());
-      copied.forEach((p) => mergedPdf.addPage(p));
-    } else if (
-      file.type === "image/jpeg" &&
-      file.size > 0 &&
-      file.size <= PRECOMPRESSED_JPEG_BYTES
-    ) {
-      // Zero-reencode fast path for already cropped/downscaled JPEGs
-      const dhash = options?.precomputedHashes?.[idx] || (await computeFileDHash(file));
-      if (dhash) {
-        pageHashes.push(dhash);
-      }
-      const bytes = await file.arrayBuffer();
-      const embedded = await mergedPdf.embedJpg(bytes);
-      const { width, height } = embedded.scale(1);
-      const page = mergedPdf.addPage([width, height]);
-      page.drawImage(embedded, { x: 0, y: 0, width, height });
-    } else {
-      const downscaled = await downscaleImageFile(file, {
-        maxDimension: options?.maxPageDimension ?? 1800,
-        quality: options?.jpegQuality ?? 0.80,
+      options?.onProgress?.({
+        currentPage: idx + 1,
+        totalPages: totalItems,
+        percent: Math.round(((idx + 0.5) / totalItems) * 85),
+        stage: isPdf ? "embedding" : "optimizing",
+        statusMessage: isPdf
+          ? `Merging PDF ${idx + 1} of ${totalItems}...`
+          : `Optimizing image ${idx + 1} of ${totalItems}...`,
       });
-      if (downscaled.dhash) {
-        pageHashes.push(downscaled.dhash);
+
+      if (isPdf) {
+        const buf = await file.arrayBuffer();
+        const srcDoc = await PDFDocument.load(buf, { ignoreEncryption: true });
+        const copied = await mergedPdf.copyPages(srcDoc, srcDoc.getPageIndices());
+        copied.forEach((p) => mergedPdf.addPage(p));
+      } else if (preserveFlags[idx]) {
+        // Canonical JPEGs are embedded untouched: no decode and no re-encode.
+        const dhash = options?.precomputedHashes?.[idx] || (await computeFileDHash(file));
+        if (dhash) {
+          pageHashes.push(dhash);
+        }
+        const bytes = await file.arrayBuffer();
+        const embedded = await mergedPdf.embedJpg(bytes);
+        const { width, height } = embedded.scale(1);
+        const page = mergedPdf.addPage([width, height]);
+        page.drawImage(embedded, { x: 0, y: 0, width, height });
+      } else {
+        const downscaled = await downscaleImageFile(file, {
+          maxDimension: profile.maxPageDimension,
+          quality: profile.jpegQuality,
+        });
+        const dhash = downscaled.dhash || options?.precomputedHashes?.[idx];
+        if (dhash) {
+          pageHashes.push(dhash);
+        }
+        const bytes = await downscaled.file.arrayBuffer();
+        const isPng = downscaled.file.type === "image/png";
+        const embedded = isPng
+          ? await mergedPdf.embedPng(bytes)
+          : await mergedPdf.embedJpg(bytes);
+        const { width, height } = embedded.scale(1);
+        const page = mergedPdf.addPage([width, height]);
+        page.drawImage(embedded, { x: 0, y: 0, width, height });
       }
-      const bytes = await downscaled.file.arrayBuffer();
-      const isPng = downscaled.file.type === "image/png";
-      const embedded = isPng
-        ? await mergedPdf.embedPng(bytes)
-        : await mergedPdf.embedJpg(bytes);
-      const { width, height } = embedded.scale(1);
-      const page = mergedPdf.addPage([width, height]);
-      page.drawImage(embedded, { x: 0, y: 0, width, height });
+
+      // Yield a macrotask between pages so mobile UI/progress paints cleanly
+      await new Promise((r) => setTimeout(r, 0));
     }
 
-    // Yield a macrotask between pages so mobile UI/progress paints cleanly
-    await new Promise((r) => setTimeout(r, 0));
+    options?.onProgress?.({
+      currentPage: totalItems,
+      totalPages: totalItems,
+      percent: 94,
+      stage: "finalizing",
+      statusMessage: "Finalizing canonical PDF...",
+    });
+
+    const pdfBytes = await mergedPdf.save({ useObjectStreams: true });
+    const outName = options?.outputFilename || `submission_${Date.now()}.pdf`;
+    const pdfFile = new File([pdfBytes as unknown as BlobPart], outName, {
+      type: "application/pdf",
+    });
+    return {
+      file: pdfFile,
+      pageCount: mergedPdf.getPageCount(),
+      pageHashes,
+    };
+  };
+
+  let assembled: MixedAssembleResult | null = null;
+  for (let index = 0; index < profiles.length; index++) {
+    const result = await runAssembly(profiles[index]);
+    assembled = result;
+    if (result.file.size <= MAX_TARGET_PDF_BYTES) break;
+
+    if (index < profiles.length - 1) {
+      options?.onProgress?.({
+        currentPage: totalItems,
+        totalPages: totalItems,
+        percent: 88,
+        stage: "optimizing",
+        statusMessage: "Compressing large multi-page PDF...",
+      });
+    }
   }
 
-  options?.onProgress?.({
-    currentPage: totalItems,
-    totalPages: totalItems,
-    percent: 94,
-    stage: "finalizing",
-    statusMessage: "Finalizing canonical PDF...",
-  });
+  if (!assembled) {
+    throw new Error("Failed to assemble PDF.");
+  }
 
-  const pdfBytes = await mergedPdf.save({ useObjectStreams: true });
-  if (pdfBytes.byteLength > MAX_TARGET_PDF_BYTES) {
+  if (assembled.file.size > MAX_TARGET_PDF_BYTES) {
     throw new Error(
-      `Combined PDF (${(pdfBytes.byteLength / (1024 * 1024)).toFixed(1)} MB) exceeds the ${(
+      `Combined PDF (${(assembled.file.size / (1024 * 1024)).toFixed(1)} MB) exceeds the ${(
         MAX_TARGET_PDF_BYTES / (1024 * 1024)
       ).toFixed(1)} MB upload budget. Please reduce page count or image size.`
     );
   }
-  const outName = options?.outputFilename || `submission_${Date.now()}.pdf`;
-  const pdfFile = new File([pdfBytes as unknown as BlobPart], outName, {
-    type: "application/pdf",
-  });
 
   options?.onProgress?.({
     currentPage: totalItems,
@@ -666,9 +1112,5 @@ export async function assembleMixedItemsToPdf(
     statusMessage: "Document ready for upload!",
   });
 
-  return {
-    file: pdfFile,
-    pageCount: mergedPdf.getPageCount(),
-    pageHashes,
-  };
+  return assembled;
 }

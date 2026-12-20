@@ -20,10 +20,12 @@ import { ImageCropRotateModal, type CropRect } from "@/components/ui/ImageCropRo
 import { api } from "@/lib/api";
 import {
   assembleMixedItemsToPdf,
+  createThumbnailFromFile,
   downscaleImageFile,
   getPdfPageCount,
   type AssemblyProgress,
 } from "@/lib/pdfAssembler";
+import { clearRegisteredPdfCaches } from "@/lib/pdfCacheRegistry";
 import { useToast } from "@/lib/ToastContext";
 
 interface SeedCandidate {
@@ -45,6 +47,8 @@ interface SeedFileItem {
   cropRect?: CropRect;
   dhash?: string;
   kind: "image" | "pdf";
+  thumbnailBlob?: Blob;
+  /** Object URL for thumbnailBlob (never a full-resolution page URL). */
   previewUrl?: string;
   pageCount?: number;
 }
@@ -275,6 +279,7 @@ export function AdminSeedPaperModal({
         let pageCount = 1;
         let preparedFile = file;
         let dhash: string | undefined;
+        let thumbnailBlob: Blob | undefined;
         if (isPdf) {
           try {
             pageCount = await getPdfPageCount(file);
@@ -290,8 +295,13 @@ export function AdminSeedPaperModal({
             });
             preparedFile = downscaled.file;
             dhash = downscaled.dhash || undefined;
+            thumbnailBlob = downscaled.thumbnailBlob || undefined;
           } catch {
             // Fall back to raw file if pre-downscale fails
+          }
+          if (!thumbnailBlob) {
+            thumbnailBlob =
+              (await createThumbnailFromFile(preparedFile).catch(() => null)) || undefined;
           }
         }
         added.push({
@@ -299,7 +309,9 @@ export function AdminSeedPaperModal({
           file: preparedFile,
           dhash,
           kind: isPdf ? "pdf" : "image",
-          previewUrl: isImg ? URL.createObjectURL(preparedFile) : undefined,
+          thumbnailBlob,
+          previewUrl:
+            isImg && thumbnailBlob ? URL.createObjectURL(thumbnailBlob) : undefined,
           pageCount,
         });
       }
@@ -452,12 +464,18 @@ export function AdminSeedPaperModal({
 
     setIsSubmitting(true);
     try {
+      // Release cached question-paper / answer-key PDFs before allocating memory for seeding.
+      clearRegisteredPdfCaches();
+
       setStageText("Assembling canonical PDF...");
       setProgressPct(10);
       const assembled = await assembleMixedItemsToPdf(
         items.map((it) => it.file),
         {
           outputFilename: `${selectedCandidate.roll_number}_seeded.pdf`,
+          maxPageDimension: 1800,
+          jpegQuality: 0.8,
+          alreadyOptimized: true,
           precomputedHashes: items.map((it) => it.dhash),
           onProgress: (p: AssemblyProgress) => {
             setStageText(p.statusMessage);
@@ -847,15 +865,20 @@ export function AdminSeedPaperModal({
         onClose={() => setEditingItemId(null)}
         onSave={(editedFile, state) => {
           if (!editingItem) return;
-          const nextPreview = URL.createObjectURL(editedFile);
+          const targetId = editingItem.id;
+          const nextThumbnailBlob = state.thumbnailBlob;
+          const nextPreview = nextThumbnailBlob
+            ? URL.createObjectURL(nextThumbnailBlob)
+            : undefined;
           setItems((prev) =>
             prev.map((it) => {
-              if (it.id !== editingItem.id) return it;
+              if (it.id !== targetId) return it;
               if (it.previewUrl) URL.revokeObjectURL(it.previewUrl);
               return {
                 ...it,
                 originalFile: it.originalFile || it.file,
                 file: editedFile,
+                thumbnailBlob: nextThumbnailBlob,
                 previewUrl: nextPreview,
                 dhash: state.dhash || it.dhash,
                 cropRotation: state.rotation,
@@ -864,6 +887,26 @@ export function AdminSeedPaperModal({
             })
           );
           setEditingItemId(null);
+          if (!nextThumbnailBlob) {
+            createThumbnailFromFile(editedFile)
+              .then((thumbBlob) => {
+                if (!thumbBlob) return;
+                const url = URL.createObjectURL(thumbBlob);
+                let applied = false;
+                setItems((prev) => {
+                  const next = prev.map((it) => {
+                    if (it.id === targetId && !it.previewUrl) {
+                      applied = true;
+                      return { ...it, thumbnailBlob: thumbBlob, previewUrl: url };
+                    }
+                    return it;
+                  });
+                  if (!applied) URL.revokeObjectURL(url);
+                  return applied ? next : prev;
+                });
+              })
+              .catch(() => {});
+          }
         }}
       />
     </>

@@ -9,11 +9,14 @@ export interface PersistedScanPage {
   size: number;
   dhash: string;
   mimeType?: string;
-  bytes?: ArrayBuffer;
+  /** Prefer blob/originalBlob/thumbnailBlob (structured-cloned by IndexedDB without ArrayBuffer copies). */
   blob?: Blob;
+  thumbnailBlob?: Blob;
   originalMimeType?: string;
-  originalBytes?: ArrayBuffer;
   originalBlob?: Blob;
+  /** Legacy ArrayBuffer fields kept for restoring drafts saved by older builds. */
+  bytes?: ArrayBuffer;
+  originalBytes?: ArrayBuffer;
   cropRotation?: number;
   cropRect?: { x: number; y: number; w: number; h: number };
 }

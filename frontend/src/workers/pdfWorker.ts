@@ -4,6 +4,8 @@ export interface WorkerFilePayload {
   name: string;
   type: string;
   buffer: ArrayBuffer;
+  /** Canonical JPEG from the capture pipeline: embed as-is without decoding/re-encoding. */
+  preserveJpeg?: boolean;
 }
 
 export interface WorkerAssembleOptions {
@@ -125,14 +127,22 @@ ctx.onmessage = async (event: MessageEvent<WorkerInputMessage>) => {
         );
         copiedPages.forEach((page) => pdfDoc.addPage(page));
       } else {
-        // Compress and downscale image
-        const { bytes: imgBytes, isPng } = await compressImageInWorker(
-          fileData.buffer,
-          fileData.type,
-          fileData.name,
-          maxDimension,
-          quality
-        );
+        let imgBytes: Uint8Array;
+        let isPng = false;
+        if (fileData.preserveJpeg && fileData.type === "image/jpeg" && fileData.buffer.byteLength > 0) {
+          // Already normalized to <=1920px / q0.80 by the capture canvas: embed untouched.
+          imgBytes = new Uint8Array(fileData.buffer);
+        } else {
+          const compressed = await compressImageInWorker(
+            fileData.buffer,
+            fileData.type,
+            fileData.name,
+            maxDimension,
+            quality
+          );
+          imgBytes = compressed.bytes;
+          isPng = compressed.isPng;
+        }
 
         ctx.postMessage({
           type: "PROGRESS",

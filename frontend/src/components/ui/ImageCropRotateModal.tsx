@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useState, useCallback } from "react";
 import { RotateCcw, RotateCw, Check, X, Maximize2 } from "lucide-react";
 import { ModalCard } from "@/components/ui";
-import { computeDHashFromSource } from "@/lib/pdfAssembler";
+import { computeDHashFromSource, createThumbnailBlob } from "@/lib/pdfAssembler";
 
 export interface CropRect {
   x: number; // 0..1
@@ -16,6 +16,8 @@ export interface CropRotateState {
   rotation: number;
   crop: CropRect;
   dhash?: string;
+  /** Small list thumbnail rendered from the same crop/rotate output canvas. */
+  thumbnailBlob?: Blob;
 }
 
 type DragMode = "move" | "nw" | "ne" | "sw" | "se" | "n" | "s" | "w" | "e" | null;
@@ -362,19 +364,27 @@ export function ImageCropRotateModal({
 
       const dhash = computeDHashFromSource(outCanvas, sw, sh);
 
-      const blob = await new Promise<Blob>((resolve, reject) => {
-        outCanvas.toBlob(
-          (b) => (b ? resolve(b) : reject(new Error("Failed to encode cropped image"))),
-          "image/jpeg",
-          0.8
-        );
-      });
+      const [blob, thumbnailBlob] = await Promise.all([
+        new Promise<Blob>((resolve, reject) => {
+          outCanvas.toBlob(
+            (b) => (b ? resolve(b) : reject(new Error("Failed to encode cropped image"))),
+            "image/jpeg",
+            0.8
+          );
+        }),
+        createThumbnailBlob(outCanvas, sw, sh).catch(() => null),
+      ]);
       outCanvas.width = 0;
       outCanvas.height = 0;
 
       const baseName = file.name.replace(/\.[^/.]+$/, "");
       const editedFile = new File([blob], `${baseName}.jpg`, { type: "image/jpeg" });
-      onSave(editedFile, { rotation, crop: activeCrop, dhash });
+      onSave(editedFile, {
+        rotation,
+        crop: activeCrop,
+        dhash,
+        thumbnailBlob: thumbnailBlob || undefined,
+      });
     } finally {
       setIsSaving(false);
     }

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useCallback } from "react";
 import Link from "next/link";
 import {
   Clock,
@@ -27,13 +27,33 @@ import { API_BASE, api, getAuthToken } from "@/lib/api";
 import { formatExamDate, resolveExamDate } from "@/lib/dateFormat";
 import { useToast } from "@/lib/ToastContext";
 import { useWindowCountdown } from "@/hooks/useWindowCountdown";
-import { downscaleImageFile, type AssemblyProgress } from "@/lib/pdfAssembler";
+import {
+  downscaleImageFile,
+  createThumbnailFromFile,
+  type AssemblyProgress,
+} from "@/lib/pdfAssembler";
+import { clearRegisteredPdfCaches } from "@/lib/pdfCacheRegistry";
 import {
   makeDraftKey,
   saveDraftPages,
   loadDraftPages,
   clearDraftPages,
 } from "@/lib/scanDraftStore";
+
+interface ScannedPage {
+  id: string;
+  file: File;
+  originalFile?: File;
+  cropRotation?: number;
+  cropRect?: CropRect;
+  name: string;
+  size: number;
+  /** Small JPEG blob rendered from the capture/crop canvas for the page list. */
+  thumbnailBlob?: Blob;
+  /** Object URL for thumbnailBlob (never a full-resolution page URL). */
+  thumbnailUrl?: string;
+  dhash: string;
+}
 
 async function retryWithBackoff<T>(
   fn: () => Promise<T>,
@@ -182,19 +202,7 @@ export function ActiveExamSubmissionCard({
   const showActiveWindowToStudent = Boolean(windowStatus?.is_active && !isLockedForSubmittedStudent);
 
   // Multi-page Scanning & Upload state
-  const [scannedPages, setScannedPages] = useState<
-    Array<{
-      id: string;
-      file: File;
-      originalFile?: File;
-      cropRotation?: number;
-      cropRect?: CropRect;
-      name: string;
-      size: number;
-      previewUrl?: string;
-      dhash: string;
-    }>
-  >([]);
+  const [scannedPages, setScannedPages] = useState<ScannedPage[]>([]);
   const [processingCamera, setProcessingCamera] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [assemblyProgress, setAssemblyProgress] = useState<AssemblyProgress | null>(null);
@@ -211,6 +219,7 @@ export function ActiveExamSubmissionCard({
   const sortableInstanceRef = useRef<any>(null);
   const isSubmittingRef = useRef<boolean>(false);
   const scannedPagesRef = useRef(scannedPages);
+  const isMountedRef = useRef(true);
   const [postCloseTick, setPostCloseTick] = useState<number>(() => Date.now());
 
   useEffect(() => {
@@ -218,13 +227,40 @@ export function ActiveExamSubmissionCard({
   }, [scannedPages]);
 
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
       scannedPagesRef.current.forEach((item) => {
-        if (item.previewUrl) {
-          URL.revokeObjectURL(item.previewUrl);
+        if (item.thumbnailUrl) {
+          URL.revokeObjectURL(item.thumbnailUrl);
         }
       });
     };
+  }, []);
+
+  /**
+   * Attaches an asynchronously rebuilt thumbnail to a page that still exists
+   * without a thumbnail. Revokes the object URL if the page was removed or
+   * already got a newer thumbnail in the meantime.
+   */
+  const applyRebuiltThumbnail = useCallback((pageId: string, thumbBlob: Blob) => {
+    if (!isMountedRef.current) return;
+    const url = URL.createObjectURL(thumbBlob);
+    setScannedPages((prev) => {
+      let applied = false;
+      const next = prev.map((p) => {
+        if (p.id === pageId && !p.thumbnailUrl) {
+          applied = true;
+          return { ...p, thumbnailBlob: thumbBlob, thumbnailUrl: url };
+        }
+        return p;
+      });
+      if (!applied) {
+        URL.revokeObjectURL(url);
+        return prev;
+      }
+      return next;
+    });
   }, []);
 
   // Restore persisted IndexedDB camera scan draft if the OS evicted the tab between snaps
@@ -242,18 +278,28 @@ export function ActiveExamSubmissionCard({
 
         const restored = saved
           .slice(0, 15)
-          .filter((item) => (item?.bytes && item.bytes.byteLength > 0) || (item?.blob && item.blob.size > 0))
+          .filter(
+            (item) =>
+              (item?.blob && item.blob.size > 0) ||
+              (item?.bytes && item.bytes.byteLength > 0)
+          )
           .map((item) => {
             const mime = item.mimeType || item.blob?.type || "image/jpeg";
-            const file = item.bytes
-              ? new File([item.bytes], item.name || "scan.jpg", { type: mime })
-              : new File([item.blob!], item.name || "scan.jpg", { type: mime });
+            const file =
+              item.blob && item.blob.size > 0
+                ? new File([item.blob], item.name || "scan.jpg", { type: mime })
+                : new File([item.bytes!], item.name || "scan.jpg", { type: mime });
             const origMime = item.originalMimeType || item.originalBlob?.type || "image/jpeg";
-            const originalFile = item.originalBytes
-              ? new File([item.originalBytes], item.name || "scan_orig.jpg", { type: origMime })
-              : item.originalBlob && item.originalBlob.size > 0
-              ? new File([item.originalBlob], item.name || "scan_orig.jpg", { type: origMime })
-              : undefined;
+            const originalFile =
+              item.originalBlob && item.originalBlob.size > 0
+                ? new File([item.originalBlob], item.name || "scan_orig.jpg", { type: origMime })
+                : item.originalBytes
+                ? new File([item.originalBytes], item.name || "scan_orig.jpg", { type: origMime })
+                : undefined;
+            const thumbnailBlob =
+              item.thumbnailBlob && item.thumbnailBlob.size > 0
+                ? item.thumbnailBlob
+                : undefined;
             return {
               id: item.id,
               file,
@@ -262,7 +308,8 @@ export function ActiveExamSubmissionCard({
               cropRect: item.cropRect,
               name: file.name,
               size: file.size,
-              previewUrl: URL.createObjectURL(file),
+              thumbnailBlob,
+              thumbnailUrl: thumbnailBlob ? URL.createObjectURL(thumbnailBlob) : undefined,
               dhash: item.dhash || "",
             };
           });
@@ -273,13 +320,26 @@ export function ActiveExamSubmissionCard({
         setScannedPages((prev) => {
           if (prev.length > 0) {
             restored.forEach((r) => {
-              if (r.previewUrl) URL.revokeObjectURL(r.previewUrl);
+              if (r.thumbnailUrl) URL.revokeObjectURL(r.thumbnailUrl);
             });
             return prev;
           }
           toast.info(`Restored ${restored.length} captured page(s) from draft.`);
           return restored;
         });
+
+        // Legacy drafts saved before thumbnailBlob existed: rebuild tiny previews
+        // asynchronously without ever decoding them into the visible <img> tags.
+        restored
+          .filter((page) => !page.thumbnailUrl)
+          .forEach((page) => {
+            createThumbnailFromFile(page.file)
+              .then((thumbBlob) => {
+                if (!thumbBlob) return;
+                applyRebuiltThumbnail(page.id, thumbBlob);
+              })
+              .catch(() => {});
+          });
       })
       .catch(() => {
         draftHydratedKeyRef.current = draftKey;
@@ -288,41 +348,38 @@ export function ActiveExamSubmissionCard({
     return () => {
       cancelled = true;
     };
-  }, [activeExam?.id, windowStatus?.is_active, activeExamSubmission, isReplacingUpload, draftKey, toast]);
+  }, [
+    activeExam?.id,
+    windowStatus?.is_active,
+    activeExamSubmission,
+    isReplacingUpload,
+    draftKey,
+    toast,
+    applyRebuiltThumbnail,
+  ]);
 
-  // Keep IndexedDB draft in sync after hydration so adds, reorders, deletes, and resets survive tab reloads
+  // Keep IndexedDB draft in sync after hydration so adds, reorders, deletes, and resets survive tab reloads.
+  // Blob/File objects are passed straight to IndexedDB (no Promise.all arrayBuffer copies).
   useEffect(() => {
     if (draftHydratedKeyRef.current !== draftKey) return;
     if (scannedPages.length === 0) {
       clearDraftPages(draftKey).catch(() => {});
       return;
     }
-    let cancelled = false;
-    Promise.all(
-      scannedPages.map(async (p) => {
-        const bytes = await p.file.arrayBuffer();
-        const originalBytes = p.originalFile ? await p.originalFile.arrayBuffer() : undefined;
-        return {
-          id: p.id,
-          name: p.name,
-          size: p.size,
-          mimeType: p.file.type || "image/jpeg",
-          bytes,
-          originalMimeType: p.originalFile ? p.originalFile.type || "image/jpeg" : undefined,
-          originalBytes,
-          cropRotation: p.cropRotation,
-          cropRect: p.cropRect,
-          dhash: p.dhash,
-        };
-      })
-    )
-      .then((serialized) => {
-        if (!cancelled) return saveDraftPages(draftKey, serialized);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
+    const serialized = scannedPages.map((p) => ({
+      id: p.id,
+      name: p.name,
+      size: p.size,
+      mimeType: p.file.type || "image/jpeg",
+      blob: p.file,
+      thumbnailBlob: p.thumbnailBlob,
+      originalMimeType: p.originalFile ? p.originalFile.type || "image/jpeg" : undefined,
+      originalBlob: p.originalFile,
+      cropRotation: p.cropRotation,
+      cropRect: p.cropRect,
+      dhash: p.dhash,
+    }));
+    saveDraftPages(draftKey, serialized).catch(() => {});
   }, [scannedPages, draftKey]);
 
   // Localized post-close notice countdown ticker (only ticks when window is closed)
@@ -410,10 +467,10 @@ export function ActiveExamSubmissionCard({
     };
   }, [scannedPages.length]);
 
-  const cleanupPreviews = (items: typeof scannedPages) => {
+  const cleanupThumbnails = (items: ScannedPage[]) => {
     items.forEach((item) => {
-      if (item.previewUrl) {
-        URL.revokeObjectURL(item.previewUrl);
+      if (item.thumbnailUrl) {
+        URL.revokeObjectURL(item.thumbnailUrl);
       }
     });
   };
@@ -456,20 +513,24 @@ export function ActiveExamSubmissionCard({
 
     setProcessingCamera(true);
     try {
-      const processed: typeof scannedPages = [];
+      const processed: ScannedPage[] = [];
       for (const rawFile of filesToProcess) {
         try {
           const downscaled = await downscaleImageFile(rawFile, {
             maxDimension: 1920,
             quality: 0.8,
           });
-          const previewUrl = URL.createObjectURL(downscaled.file);
+          let thumbnailBlob = downscaled.thumbnailBlob;
+          if (!thumbnailBlob) {
+            thumbnailBlob = await createThumbnailFromFile(downscaled.file).catch(() => null);
+          }
           processed.push({
             id: `page_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
             file: downscaled.file,
             name: downscaled.file.name,
             size: downscaled.file.size,
-            previewUrl,
+            thumbnailBlob: thumbnailBlob || undefined,
+            thumbnailUrl: thumbnailBlob ? URL.createObjectURL(thumbnailBlob) : undefined,
             dhash: downscaled.dhash,
           });
         } catch (err: any) {
@@ -483,7 +544,7 @@ export function ActiveExamSubmissionCard({
           const available = Math.max(0, 15 - prev.length);
           const accepted = processed.slice(0, available);
           processed.slice(available).forEach((unused) => {
-            if (unused.previewUrl) URL.revokeObjectURL(unused.previewUrl);
+            if (unused.thumbnailUrl) URL.revokeObjectURL(unused.thumbnailUrl);
           });
           return [...prev, ...accepted];
         });
@@ -504,8 +565,8 @@ export function ActiveExamSubmissionCard({
     if (!ok) return;
     setScannedPages((prev) => {
       const target = prev[index];
-      if (target?.previewUrl) {
-        URL.revokeObjectURL(target.previewUrl);
+      if (target?.thumbnailUrl) {
+        URL.revokeObjectURL(target.thumbnailUrl);
       }
       return prev.filter((_, i) => i !== index);
     });
@@ -525,7 +586,7 @@ export function ActiveExamSubmissionCard({
   };
 
   const clearAllPagesSilent = () => {
-    cleanupPreviews(scannedPages);
+    cleanupThumbnails(scannedPages);
     setScannedPages([]);
     setUploadError(null);
     clearDraftPages(draftKey).catch(() => {});
@@ -582,6 +643,10 @@ export function ActiveExamSubmissionCard({
     setAssemblyProgress(null);
 
     try {
+      // Release any cached question-paper / answer-key PDF documents and rendered
+      // page canvases before allocating memory for scan assembly.
+      clearRegisteredPdfCaches();
+
       const roll = user?.roll_number || user?.student?.roll_number || "ROLL-101";
       const studentName = user?.full_name || "Enrolled Student";
 
@@ -600,6 +665,7 @@ export function ActiveExamSubmissionCard({
           outputFilename: `answersheet_${roll.replace(/[^a-zA-Z0-9]/g, "_")}.pdf`,
           maxPageDimension: 1920,
           jpegQuality: 0.8,
+          alreadyOptimized: true,
           onProgress: (p) => setAssemblyProgress(p),
         }
       );
@@ -1051,9 +1117,9 @@ export function ActiveExamSubmissionCard({
                               <GripVertical className="h-4 w-4" />
                             </div>
 
-                            {page.previewUrl ? (
+                            {page.thumbnailUrl ? (
                               <img
-                                src={page.previewUrl}
+                                src={page.thumbnailUrl}
                                 alt={`Page ${idx + 1}`}
                                 className="h-12 w-9 rounded object-cover border border-hairline shrink-0 shadow-2xs pointer-events-none"
                               />
@@ -1215,24 +1281,35 @@ export function ActiveExamSubmissionCard({
           const targetId = editingPageId;
           setEditingPageId(null);
           if (!targetId) return;
-          const nextPreview = URL.createObjectURL(editedFile);
+          const nextThumbnailBlob = state.thumbnailBlob;
+          const nextThumbnailUrl = nextThumbnailBlob
+            ? URL.createObjectURL(nextThumbnailBlob)
+            : undefined;
           setScannedPages((prev) =>
             prev.map((p) => {
               if (p.id !== targetId) return p;
-              if (p.previewUrl) URL.revokeObjectURL(p.previewUrl);
+              if (p.thumbnailUrl) URL.revokeObjectURL(p.thumbnailUrl);
               return {
                 ...p,
                 originalFile: p.originalFile || p.file,
                 file: editedFile,
                 name: editedFile.name,
                 size: editedFile.size,
-                previewUrl: nextPreview,
+                thumbnailBlob: nextThumbnailBlob,
+                thumbnailUrl: nextThumbnailUrl,
                 dhash: state.dhash || p.dhash,
                 cropRotation: state.rotation,
                 cropRect: state.crop,
               };
             })
           );
+          if (!nextThumbnailBlob) {
+            createThumbnailFromFile(editedFile)
+              .then((thumbBlob) => {
+                if (thumbBlob) applyRebuiltThumbnail(targetId, thumbBlob);
+              })
+              .catch(() => {});
+          }
         }}
       />
     </FeatureCard>
