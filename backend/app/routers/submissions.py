@@ -1052,14 +1052,30 @@ def _do_confirm_presigned_upload(
 
     # P0-5: Verify ownership of storage_key BEFORE any DB check or delete_file()
     if current_user.get("role") == "STUDENT":
-        key_leaf = req.storage_key.rsplit("/", 1)[-1].upper()
-        stu_id_token = (req.student_id or current_user.get("student_id") or "").strip().upper()
+        # Key layout: submissions/{exam_id}/{student_tag}/original_{session}.pdf
+        # The owner tag is the DIRECTORY segment (index 2), never the filename leaf.
+        key_parts = req.storage_key.split("/")
+        key_owner_tag = (key_parts[2] if len(key_parts) >= 4 else "").strip().upper()
         roll_token = clean_roll.strip().upper()
-        roll_sanitized = roll_token.replace("/", "_").replace(" ", "_")
-        owns_key = (
-            (roll_token and (roll_token in key_leaf or roll_sanitized in key_leaf))
-            or (stu_id_token and stu_id_token in key_leaf)
-        )
+        allowed_tags = {
+            roll_token,
+            roll_token.replace("/", "_").replace(" ", "_"),
+            (req.student_id or "").strip().upper(),
+            (current_user.get("student_id") or "").strip().upper(),
+        }
+        allowed_tags.discard("")
+        if key_owner_tag and key_owner_tag not in allowed_tags:
+            # Fallback: resolve the caller's own Student row by user id (never trust client fields alone)
+            with get_session() as _own_db:
+                own_row = _own_db.execute(
+                    select(Student.id, Student.roll_number).where(
+                        Student.user_id == current_user.get("sub")
+                    ).limit(1)
+                ).first()
+            if own_row:
+                allowed_tags.add((own_row[0] or "").strip().upper())
+                allowed_tags.add((own_row[1] or "").strip().upper())
+        owns_key = bool(key_owner_tag) and key_owner_tag in allowed_tags
         if not owns_key:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
