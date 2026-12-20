@@ -17,8 +17,14 @@ import type { CropRect } from "@/components/ui/ImageCropRotateModal";
 
 export interface SafeCameraShot {
   id: number;
+  /** Original uncropped camera capture (preserved for non-destructive re-crop/reset). */
+  originalFile: File;
+  /** Current baked output file (equals originalFile when uncropped & unrotated). */
   file: File;
+  /** Lightweight ~112px JPEG data URL for filmstrip & camera stack. */
   thumbDataUrl: string;
+  cropRect?: CropRect;
+  cropRotation?: number;
 }
 
 interface DecodedSource {
@@ -41,7 +47,14 @@ interface SafeCameraCropViewProps {
   shots: SafeCameraShot[];
   initialIndex?: number;
   slotsLeft: number;
-  onUpdateShot: (shotId: number, file: File, thumbDataUrl: string) => void;
+  onUpdateShot: (
+    shotId: number,
+    file: File,
+    thumbDataUrl: string,
+    cropRect: CropRect,
+    cropRotation: number
+  ) => void;
+  onReorderShots: (orderedIds: number[]) => void;
   onDeleteShot: (shotId: number) => void;
   onBackToCamera: () => void;
   onDone: () => void;
@@ -51,27 +64,38 @@ function isFullCrop(c: CropRect): boolean {
   return c.x <= 0.005 && c.y <= 0.005 && c.w >= 0.99 && c.h >= 0.99;
 }
 
+function cropsEqual(a: CropRect, b: CropRect): boolean {
+  return (
+    Math.abs(a.x - b.x) < 0.002 &&
+    Math.abs(a.y - b.y) < 0.002 &&
+    Math.abs(a.w - b.w) < 0.002 &&
+    Math.abs(a.h - b.h) < 0.002
+  );
+}
+
 /**
- * WhatsApp-style multi-photo crop/rotate/delete editor rendered directly inside
- * the Safe Camera 75dvh bottom drawer (zero nested modal, zero live camera overlap).
+ * WhatsApp-style multi-photo non-destructive crop/rotate/reorder/delete editor
+ * rendered directly inside the Safe Camera 75dvh drawer.
  *
- * Performance & low-RAM invariants:
- * - Decodes ONLY the active shot, bounded immediately to 1800px (raw bitmap closed).
- * - Crop dragging mutates DOM refs directly inside rAF (0 React re-renders per pixel).
- * - Commits crop/rotate onto a single canvas only when switching photos or tapping Done.
+ * - Always decodes `shot.originalFile` so crops/rotations stay 100% revertible.
+ * - Matches app light & dark Notion theme tokens.
+ * - Uses dynamic SortableJS for touch drag-and-drop filmstrip reordering.
+ * - Right-edge gradient fade smoothly tucks overflowing thumbnails under the Done button.
  */
 export function SafeCameraCropView({
   shots,
   initialIndex = 0,
   slotsLeft,
   onUpdateShot,
+  onReorderShots,
   onDeleteShot,
   onBackToCamera,
   onDone,
 }: SafeCameraCropViewProps) {
-  const [activeIndex, setActiveIndex] = useState(() =>
-    Math.max(0, Math.min(shots.length - 1, initialIndex))
-  );
+  const [activeShotId, setActiveShotId] = useState<number | null>(() => {
+    const idx = Math.max(0, Math.min(shots.length - 1, initialIndex));
+    return shots[idx]?.id ?? null;
+  });
   const [imgEl, setImgEl] = useState<DecodedSource | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [rotation, setRotation] = useState(0);
@@ -81,11 +105,6 @@ export function SafeCameraCropView({
   const [isDirty, setIsDirty] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [justSaved, setJustSaved] = useState(false);
-  const savedBadgeTimerRef = useRef<number | null>(null);
-  const mountedRef = useRef(true);
-  const rotationRef = useRef(0);
-  rotationRef.current = rotation;
-  const activeShotRef = useRef<SafeCameraShot | null>(null);
 
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const overlayRef = useRef<HTMLDivElement | null>(null);
@@ -95,8 +114,16 @@ export function SafeCameraCropView({
   const scrimLeftRef = useRef<HTMLDivElement | null>(null);
   const scrimRightRef = useRef<HTMLDivElement | null>(null);
   const gridLinesRef = useRef<HTMLDivElement | null>(null);
+  const filmstripRef = useRef<HTMLDivElement | null>(null);
+  const sortableRef = useRef<any>(null);
+
   const cropRef = useRef<CropRect>(FULL_CROP);
+  const rotationRef = useRef(0);
+  rotationRef.current = rotation;
   const rafIdRef = useRef<number | null>(null);
+  const savedBadgeTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+  const activeShotRef = useRef<SafeCameraShot | null>(null);
   const dragRef = useRef<{
     mode: DragMode;
     startX: number;
@@ -105,17 +132,20 @@ export function SafeCameraCropView({
     rectHeight: number;
     startCrop: CropRect;
   } | null>(null);
+  const onReorderRef = useRef(onReorderShots);
+  onReorderRef.current = onReorderShots;
 
-  // Keep activeIndex in bounds when shots are deleted
-  const safeIndex = Math.max(0, Math.min(shots.length - 1, activeIndex));
+  // Derive active index from stable shot ID so drag-reordering keeps the same photo selected
+  const foundIndex = shots.findIndex((s) => s.id === activeShotId);
+  const safeIndex = foundIndex >= 0 ? foundIndex : Math.max(0, Math.min(shots.length - 1, shots.length - 1));
   const activeShot = shots[safeIndex] ?? null;
   activeShotRef.current = activeShot;
 
   useEffect(() => {
-    if (safeIndex !== activeIndex) {
-      setActiveIndex(safeIndex);
+    if (activeShot && activeShot.id !== activeShotId) {
+      setActiveShotId(activeShot.id);
     }
-  }, [activeIndex, safeIndex]);
+  }, [activeShot, activeShotId]);
 
   const applyCropToDom = useCallback((c: CropRect) => {
     const leftPct = `${c.x * 100}%`;
@@ -148,8 +178,8 @@ export function SafeCameraCropView({
     }
   }, []);
 
-  // Decode ONLY the active shot when switching IDs (never re-decode/reset on in-place save),
-  // bounded immediately to MAX_OUTPUT_DIMENSION.
+  // Decode ONLY the active shot's ORIGINAL uncropped file when switching IDs.
+  // Initializes crop/rotation state from the shot's saved metadata so every edit is revertible.
   useEffect(() => {
     const shot = activeShotRef.current;
     if (!shot) {
@@ -157,20 +187,24 @@ export function SafeCameraCropView({
       return;
     }
 
+    const initRot = shot.cropRotation || 0;
+    const initCrop = shot.cropRect ? { ...shot.cropRect } : { ...FULL_CROP };
+
     setLoadError(null);
-    setRotation(0);
-    rotationRef.current = 0;
+    setRotation(initRot);
+    rotationRef.current = initRot;
     setSpinOffset(0);
     setIsAnimatingSpin(false);
     setIsDirty(false);
     setJustSaved(false);
-    cropRef.current = { ...FULL_CROP };
-    setCrop({ ...FULL_CROP });
-    requestAnimationFrame(() => applyCropToDom(FULL_CROP));
+    cropRef.current = initCrop;
+    setCrop(initCrop);
+    requestAnimationFrame(() => applyCropToDom(initCrop));
 
     let cancelled = false;
     let activeDecoded: DecodedSource | null = null;
     let objectUrl: string | null = null;
+    const sourceFile = shot.originalFile || shot.file;
 
     const boundBitmap = (raw: ImageBitmap): DecodedSource => {
       const rw = raw.width;
@@ -205,7 +239,7 @@ export function SafeCameraCropView({
     };
 
     const loadViaImgTag = () => {
-      objectUrl = URL.createObjectURL(shot.file);
+      objectUrl = URL.createObjectURL(sourceFile);
       const img = new Image();
       img.onload = () => {
         if (cancelled) return;
@@ -224,7 +258,7 @@ export function SafeCameraCropView({
     };
 
     if (typeof createImageBitmap === "function") {
-      createImageBitmap(shot.file, { imageOrientation: "from-image" })
+      createImageBitmap(sourceFile, { imageOrientation: "from-image" })
         .then((bmp) => {
           if (cancelled) {
             bmp.close();
@@ -254,7 +288,7 @@ export function SafeCameraCropView({
     };
   }, [activeShot?.id, applyCropToDom]);
 
-  // Draw rotated preview to bounded canvas
+  // Draw rotated preview to bounded canvas (from originalFile so re-crop always shows full image)
   const drawPreview = useCallback(() => {
     const canvas = previewCanvasRef.current;
     if (!canvas || !imgEl) return;
@@ -310,17 +344,67 @@ export function SafeCameraCropView({
     };
   }, []);
 
-  // Commit pending crop/rotation edits onto the active shot using a single bounded canvas.
-  // When `refreshPreview` is true (explicit Save tap), also replaces `imgEl` with the baked
-  // image and resets the crop box to full so the user sees the cropped photo immediately.
+  // Touch drag-and-drop filmstrip reordering using dynamic SortableJS (matches ActiveExamSubmissionCard)
+  useEffect(() => {
+    const container = filmstripRef.current;
+    if (!container || shots.length <= 1) return;
+
+    let cancelled = false;
+    import("sortablejs").then(({ default: Sortable }) => {
+      if (cancelled || !filmstripRef.current) return;
+      if (sortableRef.current) {
+        sortableRef.current.destroy();
+        sortableRef.current = null;
+      }
+      sortableRef.current = new Sortable(filmstripRef.current, {
+        animation: 180,
+        easing: "cubic-bezier(0.2, 0, 0, 1)",
+        delay: 150,
+        delayOnTouchOnly: true,
+        touchStartThreshold: 4,
+        draggable: ".safe-cam-thumb-item",
+        ghostClass: "opacity-35",
+        forceFallback: true,
+        fallbackOnBody: true,
+        onChoose: () => {
+          try {
+            navigator.vibrate?.(15);
+          } catch {}
+        },
+        onEnd: () => {
+          const el = filmstripRef.current;
+          if (!el) return;
+          const orderedIds = Array.from(el.querySelectorAll<HTMLElement>(".safe-cam-thumb-item"))
+            .map((node) => Number(node.dataset.shotId))
+            .filter((n) => Number.isFinite(n));
+          if (orderedIds.length > 0) {
+            onReorderRef.current(orderedIds);
+          }
+        },
+      });
+    });
+
+    return () => {
+      cancelled = true;
+      if (sortableRef.current) {
+        sortableRef.current.destroy();
+        sortableRef.current = null;
+      }
+    };
+  }, [shots.length]);
+
+  // Bake crop/rotation NON-DESTRUCTIVELY from originalFile (preserves originalFile & metadata)
   const commitActiveEdits = useCallback(
-    async (refreshPreview = false): Promise<boolean> => {
+    async (showSavedToast = false): Promise<boolean> => {
       const shot = activeShotRef.current;
       if (!shot || !imgEl) return true;
       const curCrop = cropRef.current;
       const curRot = rotationRef.current;
-      const hasEdits = isDirty || curRot !== 0 || !isFullCrop(curCrop);
-      if (!hasEdits) return true;
+      const prevCrop = shot.cropRect || FULL_CROP;
+      const prevRot = shot.cropRotation || 0;
+
+      const changed = isDirty || curRot !== prevRot || !cropsEqual(curCrop, prevCrop);
+      if (!changed) return true;
 
       setIsSaving(true);
       const outCanvas = document.createElement("canvas");
@@ -360,7 +444,7 @@ export function SafeCameraCropView({
         );
         octx.restore();
 
-        // Tiny thumbnail data URL (~2–3 KB) for filmstrip & camera stack
+        // Tiny thumbnail data URL (~2–3 KB) reflects the cropped/rotated result in filmstrip
         const tScale = Math.min(1, THUMB_MAX_DIM / Math.max(sw, sh));
         thumbCanvas.width = Math.max(1, Math.round(sw * tScale));
         thumbCanvas.height = Math.max(1, Math.round(sh * tScale));
@@ -371,53 +455,33 @@ export function SafeCameraCropView({
           nextThumb = thumbCanvas.toDataURL("image/jpeg", THUMB_JPEG_QUALITY);
         }
 
-        const blob = await new Promise<Blob | null>((resolve) =>
-          outCanvas.toBlob((b) => resolve(b), "image/jpeg", 0.85)
-        );
-        if (!blob || blob.size === 0 || !mountedRef.current) return false;
+        // If fully reset to uncropped & unrotated, hand back originalFile directly (zero quality loss!)
+        let nextFile: File;
+        if (curRot === 0 && isFullCrop(curCrop)) {
+          nextFile = shot.originalFile || shot.file;
+        } else {
+          const blob = await new Promise<Blob | null>((resolve) =>
+            outCanvas.toBlob((b) => resolve(b), "image/jpeg", 0.85)
+          );
+          if (!blob || blob.size === 0 || !mountedRef.current) return false;
+          nextFile = new File([blob], shot.originalFile.name, {
+            type: "image/jpeg",
+          });
+        }
 
-        const nextFile = new File([blob], shot.file.name, {
-          type: "image/jpeg",
-        });
-        onUpdateShot(shot.id, nextFile, nextThumb);
+        if (!mountedRef.current) return false;
+        onUpdateShot(shot.id, nextFile, nextThumb, { ...curCrop }, curRot);
         setIsDirty(false);
 
-        if (refreshPreview && typeof createImageBitmap === "function") {
-          try {
-            const newBmp = await createImageBitmap(blob);
-            if (!mountedRef.current) {
-              newBmp.close();
-              return true;
-            }
-            if (imgEl.close) {
-              try {
-                imgEl.close();
-              } catch {}
-            }
-            setRotation(0);
-            rotationRef.current = 0;
-            cropRef.current = { ...FULL_CROP };
-            setCrop({ ...FULL_CROP });
-            setImgEl({
-              source: newBmp,
-              width: newBmp.width,
-              height: newBmp.height,
-              close: () => newBmp.close(),
-            });
-            requestAnimationFrame(() => applyCropToDom(FULL_CROP));
-          } catch {
-            // Fallback: edit is still safely persisted in shots[]
+        if (showSavedToast && mountedRef.current) {
+          setJustSaved(true);
+          if (savedBadgeTimerRef.current !== null) {
+            window.clearTimeout(savedBadgeTimerRef.current);
           }
-          if (mountedRef.current) {
-            setJustSaved(true);
-            if (savedBadgeTimerRef.current !== null) {
-              window.clearTimeout(savedBadgeTimerRef.current);
-            }
-            savedBadgeTimerRef.current = window.setTimeout(() => {
-              savedBadgeTimerRef.current = null;
-              if (mountedRef.current) setJustSaved(false);
-            }, 1200);
-          }
+          savedBadgeTimerRef.current = window.setTimeout(() => {
+            savedBadgeTimerRef.current = null;
+            if (mountedRef.current) setJustSaved(false);
+          }, 1200);
         }
 
         return true;
@@ -431,7 +495,7 @@ export function SafeCameraCropView({
         }
       }
     },
-    [imgEl, isDirty, onUpdateShot, applyCropToDom]
+    [imgEl, isDirty, onUpdateShot]
   );
 
   const switchToIndex = useCallback(
@@ -439,27 +503,27 @@ export function SafeCameraCropView({
       if (nextIdx === safeIndex || nextIdx < 0 || nextIdx >= shots.length || isSaving) {
         return;
       }
-      await commitActiveEdits();
-      setActiveIndex(nextIdx);
+      await commitActiveEdits(false);
+      const nextShot = shots[nextIdx];
+      if (nextShot) setActiveShotId(nextShot.id);
     },
-    [safeIndex, shots.length, isSaving, commitActiveEdits]
+    [safeIndex, shots, isSaving, commitActiveEdits]
   );
 
   const handleBack = useCallback(async () => {
     if (isSaving) return;
-    await commitActiveEdits();
+    await commitActiveEdits(false);
     onBackToCamera();
   }, [isSaving, commitActiveEdits, onBackToCamera]);
 
   const handleDoneClick = useCallback(async () => {
     if (isSaving) return;
-    await commitActiveEdits();
+    await commitActiveEdits(false);
     onDone();
   }, [isSaving, commitActiveEdits, onDone]);
 
   const handleRotate = (delta: number) => {
     if (!imgEl || isSaving) return;
-    // Lightweight GPU-composited spin animation matching ImageCropRotateModal
     setIsAnimatingSpin(false);
     setSpinOffset(-delta);
     setRotation((prev) => {
@@ -483,8 +547,14 @@ export function SafeCameraCropView({
   const handleResetCrop = () => {
     cropRef.current = { ...FULL_CROP };
     setCrop({ ...FULL_CROP });
+    setRotation(0);
+    rotationRef.current = 0;
     applyCropToDom(FULL_CROP);
-    if (rotation === 0) setIsDirty(false);
+    const shot = activeShotRef.current;
+    const hadSavedEdit =
+      Boolean(shot && ((shot.cropRotation || 0) !== 0 || (shot.cropRect && !isFullCrop(shot.cropRect))));
+    setIsDirty(hadSavedEdit);
+    setJustSaved(false);
   };
 
   const startDrag = (mode: DragMode, e: React.PointerEvent) => {
@@ -497,6 +567,7 @@ export function SafeCameraCropView({
 
     (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
     if (gridLinesRef.current) gridLinesRef.current.style.opacity = "1";
+    setJustSaved(false);
     dragRef.current = {
       mode,
       startX: e.clientX,
@@ -571,12 +642,14 @@ export function SafeCameraCropView({
     applyCropToDom(cropRef.current);
     if (gridLinesRef.current) gridLinesRef.current.style.opacity = "0.5";
     setCrop({ ...cropRef.current });
-    if (!isFullCrop(cropRef.current) || rotationRef.current !== 0) {
+    const shot = activeShotRef.current;
+    const prevCrop = shot?.cropRect || FULL_CROP;
+    const prevRot = shot?.cropRotation || 0;
+    if (!cropsEqual(cropRef.current, prevCrop) || rotationRef.current !== prevRot) {
       setIsDirty(true);
     }
   }, [applyCropToDom]);
 
-  // Safety net: always release crop drag even if mobile browser drops pointer capture
   useEffect(() => {
     const handleGlobalUp = () => endDrag();
     window.addEventListener("pointerup", handleGlobalUp);
@@ -589,26 +662,28 @@ export function SafeCameraCropView({
 
   if (!activeShot) return null;
 
+  const hasSavedOrCurrentEdit = rotation !== 0 || !isFullCrop(crop);
+
   return (
     <div
-      className="flex flex-col h-full w-full bg-zinc-950 text-white select-none"
+      className="flex flex-col h-full w-full bg-surface text-ink select-none"
       data-testid="safe-cam-crop-view"
     >
-      {/* Top Toolbar */}
-      <div className="shrink-0 px-3 pt-2.5 pb-2 flex items-center justify-between gap-2 border-b border-white/10 bg-zinc-950">
+      {/* Top Toolbar (Light & Dark Notion theme) */}
+      <div className="shrink-0 px-3 pt-2.5 pb-2 flex items-center justify-between gap-2 border-b border-hairline bg-surface">
         <button
           type="button"
           onClick={handleBack}
           disabled={isSaving}
           aria-label="Back to camera"
-          className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-full bg-white/10 hover:bg-white/20 text-xs font-medium text-white cursor-pointer transition-colors disabled:opacity-40"
+          className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-full bg-canvas-soft hover:bg-canvas-hover border border-hairline text-xs font-medium text-ink cursor-pointer transition-colors disabled:opacity-40"
         >
           <Camera className="h-3.5 w-3.5" />
           <span>Camera</span>
         </button>
 
         <span
-          className="text-xs font-semibold text-zinc-200 tabular-nums"
+          className="text-xs font-semibold text-ink tabular-nums"
           data-testid="safe-cam-crop-counter"
         >
           {safeIndex + 1} / {shots.length}
@@ -620,7 +695,7 @@ export function SafeCameraCropView({
             onClick={() => handleRotate(-90)}
             disabled={!imgEl || isSaving}
             aria-label="Rotate left"
-            className="h-8 w-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer disabled:opacity-40"
+            className="h-8 w-8 rounded-full bg-canvas-soft hover:bg-canvas-hover border border-hairline text-ink flex items-center justify-center cursor-pointer disabled:opacity-40"
           >
             <RotateCcw className="h-3.5 w-3.5" />
           </button>
@@ -629,7 +704,7 @@ export function SafeCameraCropView({
             onClick={() => handleRotate(90)}
             disabled={!imgEl || isSaving}
             aria-label="Rotate right"
-            className="h-8 w-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer disabled:opacity-40"
+            className="h-8 w-8 rounded-full bg-canvas-soft hover:bg-canvas-hover border border-hairline text-ink flex items-center justify-center cursor-pointer disabled:opacity-40"
           >
             <RotateCw className="h-3.5 w-3.5" />
           </button>
@@ -638,7 +713,7 @@ export function SafeCameraCropView({
             onClick={() => onDeleteShot(activeShot.id)}
             disabled={isSaving}
             aria-label="Delete photo"
-            className="h-8 w-8 rounded-full bg-red-500/15 hover:bg-red-500/30 text-red-300 flex items-center justify-center cursor-pointer disabled:opacity-40"
+            className="h-8 w-8 rounded-full bg-red-500/10 hover:bg-red-500/20 border border-red-500/25 text-red-600 dark:text-red-400 flex items-center justify-center cursor-pointer disabled:opacity-40"
           >
             <Trash2 className="h-3.5 w-3.5" />
           </button>
@@ -646,11 +721,11 @@ export function SafeCameraCropView({
       </div>
 
       {/* Main Crop Canvas Area */}
-      <div className="relative flex-1 min-h-0 flex items-center justify-center bg-black p-4 overflow-hidden">
+      <div className="relative flex-1 min-h-0 flex items-center justify-center bg-canvas-soft dark:bg-zinc-950 p-4 overflow-hidden">
         {loadError ? (
-          <p className="text-xs text-amber-300 text-center px-4">{loadError}</p>
+          <p className="text-xs text-amber-600 dark:text-amber-300 text-center px-4">{loadError}</p>
         ) : !imgEl ? (
-          <Loader2 className="h-6 w-6 animate-spin text-white/75" />
+          <Loader2 className="h-6 w-6 animate-spin text-ink-muted" />
         ) : (
           <div
             className="relative inline-flex items-center justify-center max-w-full max-h-full will-change-transform"
@@ -663,7 +738,7 @@ export function SafeCameraCropView({
           >
             <canvas
               ref={previewCanvasRef}
-              className="block max-w-full max-h-[calc(75dvh-160px)] w-auto h-auto rounded-sm"
+              className="block max-w-full max-h-[calc(75dvh-160px)] w-auto h-auto rounded-sm shadow-md"
             />
 
             {/* Interactive 8-handle Crop Overlay */}
@@ -678,36 +753,36 @@ export function SafeCameraCropView({
               {/* Dim scrims */}
               <div
                 ref={scrimTopRef}
-                className="absolute inset-x-0 top-0 bg-black/55 pointer-events-none"
+                className="absolute inset-x-0 top-0 bg-black/50 pointer-events-none"
               />
               <div
                 ref={scrimBottomRef}
-                className="absolute inset-x-0 bottom-0 bg-black/55 pointer-events-none"
+                className="absolute inset-x-0 bottom-0 bg-black/50 pointer-events-none"
               />
               <div
                 ref={scrimLeftRef}
-                className="absolute left-0 bg-black/55 pointer-events-none"
+                className="absolute left-0 bg-black/50 pointer-events-none"
               />
               <div
                 ref={scrimRightRef}
-                className="absolute right-0 bg-black/55 pointer-events-none"
+                className="absolute right-0 bg-black/50 pointer-events-none"
               />
 
               {/* Crop Box */}
               <div
                 ref={cropBoxRef}
                 onPointerDown={(e) => startDrag("move", e)}
-                className="absolute border-2 border-white shadow-[0_0_0_1px_rgba(0,0,0,0.4)] cursor-move"
+                className="absolute border-2 border-white shadow-[0_0_0_1px_rgba(0,0,0,0.45)] cursor-move"
               >
                 {/* Rule-of-thirds grid */}
                 <div
                   ref={gridLinesRef}
                   className="absolute inset-0 pointer-events-none opacity-50 transition-opacity"
                 >
-                  <div className="absolute inset-y-0 left-1/3 w-px bg-white/60" />
-                  <div className="absolute inset-y-0 left-2/3 w-px bg-white/60" />
-                  <div className="absolute inset-x-0 top-1/3 h-px bg-white/60" />
-                  <div className="absolute inset-x-0 top-2/3 h-px bg-white/60" />
+                  <div className="absolute inset-y-0 left-1/3 w-px bg-white/70" />
+                  <div className="absolute inset-y-0 left-2/3 w-px bg-white/70" />
+                  <div className="absolute inset-x-0 top-1/3 h-px bg-white/70" />
+                  <div className="absolute inset-x-0 top-2/3 h-px bg-white/70" />
                 </div>
 
                 {/* Corner Handles */}
@@ -717,7 +792,7 @@ export function SafeCameraCropView({
                   onPointerDown={(e) => startDrag("nw", e)}
                   className="absolute -top-2.5 -left-2.5 h-6 w-6 flex items-start justify-start cursor-nwse-resize"
                 >
-                  <span className="h-3.5 w-3.5 border-t-[3px] border-l-[3px] border-white rounded-tl-sm" />
+                  <span className="h-3.5 w-3.5 border-t-[3px] border-l-[3px] border-white rounded-tl-sm drop-shadow" />
                 </button>
                 <button
                   type="button"
@@ -725,7 +800,7 @@ export function SafeCameraCropView({
                   onPointerDown={(e) => startDrag("ne", e)}
                   className="absolute -top-2.5 -right-2.5 h-6 w-6 flex items-start justify-end cursor-nesw-resize"
                 >
-                  <span className="h-3.5 w-3.5 border-t-[3px] border-r-[3px] border-white rounded-tr-sm" />
+                  <span className="h-3.5 w-3.5 border-t-[3px] border-r-[3px] border-white rounded-tr-sm drop-shadow" />
                 </button>
                 <button
                   type="button"
@@ -733,7 +808,7 @@ export function SafeCameraCropView({
                   onPointerDown={(e) => startDrag("sw", e)}
                   className="absolute -bottom-2.5 -left-2.5 h-6 w-6 flex items-end justify-start cursor-nesw-resize"
                 >
-                  <span className="h-3.5 w-3.5 border-b-[3px] border-l-[3px] border-white rounded-bl-sm" />
+                  <span className="h-3.5 w-3.5 border-b-[3px] border-l-[3px] border-white rounded-bl-sm drop-shadow" />
                 </button>
                 <button
                   type="button"
@@ -741,7 +816,7 @@ export function SafeCameraCropView({
                   onPointerDown={(e) => startDrag("se", e)}
                   className="absolute -bottom-2.5 -right-2.5 h-6 w-6 flex items-end justify-end cursor-nwse-resize"
                 >
-                  <span className="h-3.5 w-3.5 border-b-[3px] border-r-[3px] border-white rounded-br-sm" />
+                  <span className="h-3.5 w-3.5 border-b-[3px] border-r-[3px] border-white rounded-br-sm drop-shadow" />
                 </button>
 
                 {/* Edge Midpoint Handles */}
@@ -751,7 +826,7 @@ export function SafeCameraCropView({
                   onPointerDown={(e) => startDrag("n", e)}
                   className="absolute -top-2 left-1/2 -translate-x-1/2 h-4 w-8 flex items-center justify-center cursor-ns-resize"
                 >
-                  <span className="h-1 w-5 rounded-full bg-white" />
+                  <span className="h-1 w-5 rounded-full bg-white drop-shadow" />
                 </button>
                 <button
                   type="button"
@@ -759,7 +834,7 @@ export function SafeCameraCropView({
                   onPointerDown={(e) => startDrag("s", e)}
                   className="absolute -bottom-2 left-1/2 -translate-x-1/2 h-4 w-8 flex items-center justify-center cursor-ns-resize"
                 >
-                  <span className="h-1 w-5 rounded-full bg-white" />
+                  <span className="h-1 w-5 rounded-full bg-white drop-shadow" />
                 </button>
                 <button
                   type="button"
@@ -767,7 +842,7 @@ export function SafeCameraCropView({
                   onPointerDown={(e) => startDrag("w", e)}
                   className="absolute top-1/2 -left-2 -translate-y-1/2 h-8 w-4 flex items-center justify-center cursor-ew-resize"
                 >
-                  <span className="w-1 h-5 rounded-full bg-white" />
+                  <span className="w-1 h-5 rounded-full bg-white drop-shadow" />
                 </button>
                 <button
                   type="button"
@@ -775,20 +850,20 @@ export function SafeCameraCropView({
                   onPointerDown={(e) => startDrag("e", e)}
                   className="absolute top-1/2 -right-2 -translate-y-1/2 h-8 w-4 flex items-center justify-center cursor-ew-resize"
                 >
-                  <span className="w-1 h-5 rounded-full bg-white" />
+                  <span className="w-1 h-5 rounded-full bg-white drop-shadow" />
                 </button>
               </div>
             </div>
           </div>
         )}
 
-        {/* Quick Prev / Next chevrons (separate from crop handles so swipes never conflict) */}
+        {/* Quick Prev / Next chevrons */}
         {shots.length > 1 && safeIndex > 0 && (
           <button
             type="button"
             onClick={() => void switchToIndex(safeIndex - 1)}
             aria-label="Previous photo"
-            className="absolute left-2 top-1/2 -translate-y-1/2 h-9 w-9 rounded-full bg-black/55 hover:bg-black/75 border border-white/20 text-white flex items-center justify-center cursor-pointer z-10"
+            className="absolute left-2 top-1/2 -translate-y-1/2 h-9 w-9 rounded-full bg-surface/90 hover:bg-surface border border-hairline text-ink shadow-md flex items-center justify-center cursor-pointer z-10"
           >
             <ChevronLeft className="h-5 w-5" />
           </button>
@@ -798,27 +873,27 @@ export function SafeCameraCropView({
             type="button"
             onClick={() => void switchToIndex(safeIndex + 1)}
             aria-label="Next photo"
-            className="absolute right-2 top-1/2 -translate-y-1/2 h-9 w-9 rounded-full bg-black/55 hover:bg-black/75 border border-white/20 text-white flex items-center justify-center cursor-pointer z-10"
+            className="absolute right-2 top-1/2 -translate-y-1/2 h-9 w-9 rounded-full bg-surface/90 hover:bg-surface border border-hairline text-ink shadow-md flex items-center justify-center cursor-pointer z-10"
           >
             <ChevronRight className="h-5 w-5" />
           </button>
         )}
 
-        {/* Floating Reset + Save Crop action pills */}
-        {(isDirty || !isFullCrop(crop) || justSaved) && (
+        {/* Floating Reset + Save Crop / Saved pills */}
+        {(isDirty || hasSavedOrCurrentEdit || justSaved) && (
           <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 flex items-center gap-2 z-10">
-            {!isFullCrop(crop) && (
+            {hasSavedOrCurrentEdit && (
               <button
                 type="button"
                 onClick={handleResetCrop}
                 disabled={isSaving}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/75 border border-white/25 text-[11px] font-medium text-white cursor-pointer disabled:opacity-40"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface/95 hover:bg-surface border border-hairline text-[11px] font-medium text-ink shadow-md cursor-pointer disabled:opacity-40"
               >
                 <Maximize2 className="h-3 w-3" />
                 <span>Reset</span>
               </button>
             )}
-            {(isDirty || rotation !== 0 || !isFullCrop(crop)) && (
+            {isDirty && (
               <button
                 type="button"
                 onClick={() => void commitActiveEdits(true)}
@@ -834,8 +909,8 @@ export function SafeCameraCropView({
                 <span>Save Crop</span>
               </button>
             )}
-            {justSaved && !isDirty && rotation === 0 && isFullCrop(crop) && (
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-600/90 text-[11px] font-semibold text-white shadow-md">
+            {justSaved && !isDirty && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-600/95 text-[11px] font-semibold text-white shadow-md">
                 <Check className="h-3 w-3" strokeWidth={2.5} />
                 <span>Saved</span>
               </span>
@@ -844,47 +919,60 @@ export function SafeCameraCropView({
         )}
       </div>
 
-      {/* WhatsApp-style Bottom Filmstrip + Done (✓) */}
-      <div className="shrink-0 px-3 pt-2.5 pb-[max(0.85rem,env(safe-area-inset-bottom))] bg-zinc-950 border-t border-white/10 flex items-center gap-2.5">
-        <div className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto py-0.5">
-          {shots.map((s, idx) => {
-            const active = idx === safeIndex;
-            return (
-              <button
-                key={s.id}
-                type="button"
-                onClick={() => void switchToIndex(idx)}
-                aria-label={`Select photo ${idx + 1}`}
-                aria-pressed={active}
-                className={`relative shrink-0 h-12 w-10 rounded-md overflow-hidden border-2 cursor-pointer transition-transform ${
-                  active
-                    ? "border-emerald-400 scale-105"
-                    : "border-white/25 opacity-70 hover:opacity-100"
-                }`}
-              >
-                <img
-                  src={s.thumbDataUrl}
-                  alt=""
-                  className="h-full w-full object-cover"
-                />
-                <span className="absolute bottom-0 right-0 px-1 text-[9px] font-bold bg-black/65 text-white leading-tight rounded-tl">
-                  {idx + 1}
-                </span>
-              </button>
-            );
-          })}
+      {/* WhatsApp-style Drag-Reorderable Filmstrip + Right Fade + Done (✓) */}
+      <div className="shrink-0 px-3 pt-2.5 pb-[max(0.85rem,env(safe-area-inset-bottom))] bg-surface border-t border-hairline flex items-center gap-2">
+        <div className="relative flex-1 min-w-0">
+          <div
+            ref={filmstripRef}
+            className="flex items-center gap-1.5 overflow-x-auto py-0.5 pr-6 scrollbar-none"
+          >
+            {shots.map((s, idx) => {
+              const active = idx === safeIndex;
+              return (
+                <button
+                  key={s.id}
+                  data-shot-id={s.id}
+                  type="button"
+                  onClick={() => void switchToIndex(idx)}
+                  aria-label={`Select photo ${idx + 1}`}
+                  aria-pressed={active}
+                  className={`safe-cam-thumb-item relative shrink-0 h-12 w-10 rounded-md overflow-hidden border-2 cursor-grab active:cursor-grabbing select-none transition-transform ${
+                    active
+                      ? "border-emerald-500 scale-105 shadow-sm"
+                      : "border-hairline opacity-80 hover:opacity-100"
+                  }`}
+                >
+                  <img
+                    src={s.thumbDataUrl}
+                    alt=""
+                    draggable={false}
+                    className="h-full w-full object-cover pointer-events-none"
+                  />
+                  <span className="absolute bottom-0 right-0 px-1 text-[9px] font-bold bg-black/65 text-white leading-tight rounded-tl pointer-events-none">
+                    {idx + 1}
+                  </span>
+                </button>
+              );
+            })}
 
-          {slotsLeft > 0 && (
-            <button
-              type="button"
-              onClick={handleBack}
-              disabled={isSaving}
-              aria-label="Add more photos"
-              className="shrink-0 h-12 w-10 rounded-md border border-dashed border-white/35 bg-white/5 hover:bg-white/15 flex items-center justify-center text-white/80 cursor-pointer disabled:opacity-40"
-            >
-              <Plus className="h-4 w-4" />
-            </button>
-          )}
+            {slotsLeft > 0 && (
+              <button
+                type="button"
+                onClick={handleBack}
+                disabled={isSaving}
+                aria-label="Add more photos"
+                className="shrink-0 h-12 w-10 rounded-md border border-dashed border-hairline bg-canvas-soft hover:bg-canvas-hover flex items-center justify-center text-ink-muted cursor-pointer disabled:opacity-40"
+              >
+                <Plus className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+
+          {/* Soft right-edge fade shadow so thumbnails tuck smoothly under the Tick button */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-surface via-surface/85 to-transparent"
+          />
         </div>
 
         <button
@@ -892,7 +980,7 @@ export function SafeCameraCropView({
           onClick={handleDoneClick}
           disabled={isSaving}
           aria-label="Done capturing"
-          className="shrink-0 h-11 w-11 rounded-full bg-emerald-500 hover:bg-emerald-400 text-white flex items-center justify-center shadow-lg active:scale-95 transition-transform cursor-pointer disabled:opacity-60"
+          className="relative z-10 shrink-0 h-11 w-11 rounded-full bg-emerald-500 hover:bg-emerald-400 text-white flex items-center justify-center shadow-lg active:scale-95 transition-transform cursor-pointer disabled:opacity-60"
         >
           {isSaving ? (
             <Loader2 className="h-4 w-4 animate-spin" />

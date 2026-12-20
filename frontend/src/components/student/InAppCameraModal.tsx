@@ -4,11 +4,18 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AlertCircle, Check, Loader2, X } from "lucide-react";
 import { SafeCameraCropView, type SafeCameraShot } from "./SafeCameraCropView";
+import type { CropRect } from "@/components/ui/ImageCropRotateModal";
+
+export interface SafeCameraCaptureMeta {
+  originalFile: File;
+  cropRect?: CropRect;
+  cropRotation?: number;
+}
 
 interface InAppCameraModalProps {
   isOpen: boolean;
   remainingSlots: number;
-  onCapture: (file: File) => void;
+  onCapture: (file: File, meta?: SafeCameraCaptureMeta) => void;
   onDone: () => void;
   onClose: () => void;
 }
@@ -193,7 +200,11 @@ export function InAppCameraModal({
         closingRef.current = false;
         if (kind === "done") {
           for (const shot of finalShots) {
-            onCaptureRef.current(shot.file);
+            onCaptureRef.current(shot.file, {
+              originalFile: shot.originalFile,
+              cropRect: shot.cropRect,
+              cropRotation: shot.cropRotation,
+            });
           }
           onDoneRef.current();
         } else {
@@ -629,8 +640,11 @@ export function InAppCameraModal({
 
       const nextShot: SafeCameraShot = {
         id: seqId,
+        originalFile: file,
         file,
         thumbDataUrl: thumbDataUrl || "",
+        cropRect: { x: 0, y: 0, w: 1, h: 1 },
+        cropRotation: 0,
       };
       const updatedShots = [...shotsRef.current, nextShot];
       shotsRef.current = updatedShots;
@@ -653,9 +667,15 @@ export function InAppCameraModal({
   };
 
   const handleUpdateShot = useCallback(
-    (shotId: number, file: File, thumbDataUrl: string) => {
+    (
+      shotId: number,
+      file: File,
+      thumbDataUrl: string,
+      cropRect: CropRect,
+      cropRotation: number
+    ) => {
       const updatedShots = shotsRef.current.map((s) =>
-        s.id === shotId ? { ...s, file, thumbDataUrl } : s
+        s.id === shotId ? { ...s, file, thumbDataUrl, cropRect, cropRotation } : s
       );
       shotsRef.current = updatedShots;
       setShots(updatedShots);
@@ -669,6 +689,28 @@ export function InAppCameraModal({
     },
     []
   );
+
+  const handleReorderShots = useCallback((orderedIds: number[]) => {
+    const byId = new Map(shotsRef.current.map((s) => [s.id, s]));
+    const reordered: SafeCameraShot[] = [];
+    for (const id of orderedIds) {
+      const item = byId.get(id);
+      if (item) {
+        reordered.push(item);
+        byId.delete(id);
+      }
+    }
+    byId.forEach((item) => reordered.push(item));
+    shotsRef.current = reordered;
+    setShots(reordered);
+    const nextThumbs = reordered
+      .slice()
+      .reverse()
+      .slice(0, MAX_STACK_THUMBS)
+      .map((s) => ({ id: s.id, url: s.thumbDataUrl }));
+    thumbUrlsRef.current = nextThumbs;
+    setThumbs(nextThumbs);
+  }, []);
 
   const handleDeleteShot = useCallback((shotId: number) => {
     const updatedShots = shotsRef.current.filter((s) => s.id !== shotId);
@@ -709,9 +751,9 @@ export function InAppCameraModal({
       {/* Full-bleed Gemini-style Rounded-Top Drawer (75dvh) — morphs between Camera & WhatsApp-style Crop Review */}
       <div
         ref={drawerRef}
-        className={`relative w-full max-w-lg h-[75dvh] max-h-[760px] rounded-t-3xl bg-black text-white shadow-2xl overflow-hidden transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform ${
-          isEntered ? "translate-y-0" : "translate-y-full"
-        }`}
+        className={`relative w-full max-w-lg h-[75dvh] max-h-[760px] rounded-t-3xl shadow-2xl overflow-hidden transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform ${
+          mode === "review" ? "bg-surface text-ink" : "bg-black text-white"
+        } ${isEntered ? "translate-y-0" : "translate-y-full"}`}
       >
         {mode === "review" ? (
           <SafeCameraCropView
@@ -719,6 +761,7 @@ export function InAppCameraModal({
             initialIndex={Math.max(0, shots.length - 1)}
             slotsLeft={slotsLeft}
             onUpdateShot={handleUpdateShot}
+            onReorderShots={handleReorderShots}
             onDeleteShot={handleDeleteShot}
             onBackToCamera={() => setMode("camera")}
             onDone={() => beginAnimatedClose("done")}
@@ -878,13 +921,13 @@ export function InAppCameraModal({
             </button>
           </div>
 
-          {/* Right: Tick / Finalize Button */}
+          {/* Right: Green Tick opens Crop/Review drawer BEFORE attaching to submission */}
           <div className="flex items-center justify-end">
             <button
               type="button"
-              onClick={() => beginAnimatedClose("done")}
+              onClick={handleOpenReview}
               disabled={capturedCount === 0 && !errorMsg}
-              aria-label="Done capturing"
+              aria-label="Review and crop captured pages"
               className={`h-12 w-12 rounded-full flex items-center justify-center transition-transform active:scale-95 cursor-pointer border ${
                 capturedCount > 0
                   ? "bg-emerald-500 border-emerald-300/60 text-white shadow-lg"

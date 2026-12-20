@@ -23,7 +23,7 @@ import {
 } from "lucide-react";
 import { FeatureCard, BadgePill, ButtonPrimary, useConfirm } from "@/components/ui";
 import { ImageCropRotateModal, type CropRect } from "@/components/ui/ImageCropRotateModal";
-import { InAppCameraModal } from "@/components/student/InAppCameraModal";
+import { InAppCameraModal, type SafeCameraCaptureMeta } from "@/components/student/InAppCameraModal";
 import { API_BASE, api, getAuthToken } from "@/lib/api";
 import { formatExamDate, resolveExamDate } from "@/lib/dateFormat";
 import { useToast } from "@/lib/ToastContext";
@@ -216,7 +216,7 @@ export function ActiveExamSubmissionCard({
 
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const captureSourceRef = useRef<"NATIVE_CAMERA" | "IN_APP_CAMERA">("NATIVE_CAMERA");
-  const safeQueueRef = useRef<File[]>([]);
+  const safeQueueRef = useRef<Array<{ file: File; meta?: SafeCameraCaptureMeta }>>([]);
   const safeQueueRunningRef = useRef(false);
   const draftHydratedKeyRef = useRef<string | null>(null);
   const draftKey = makeDraftKey(
@@ -302,7 +302,9 @@ export function ActiveExamSubmissionCard({
     setProcessingCamera(true);
     try {
       while (safeQueueRef.current.length > 0 && isMountedRef.current) {
-        const rawFile = safeQueueRef.current.shift()!;
+        const queued = safeQueueRef.current.shift()!;
+        const rawFile = queued.file;
+        const meta = queued.meta;
         if (scannedPagesRef.current.length >= 15) {
           toast.warning("Maximum 15 pages allowed per answer sheet.");
           safeQueueRef.current = [];
@@ -320,6 +322,9 @@ export function ActiveExamSubmissionCard({
           const newPage: ScannedPage = {
             id: `page_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
             file: downscaled.file,
+            originalFile: meta?.originalFile || downscaled.file,
+            cropRect: meta?.cropRect,
+            cropRotation: meta?.cropRotation,
             name: downscaled.file.name,
             size: downscaled.file.size,
             thumbnailBlob: thumbnailBlob || undefined,
@@ -358,11 +363,11 @@ export function ActiveExamSubmissionCard({
   const closeSafeCamera = useCallback(() => setSafeCameraOpen(false), []);
 
   const handleSafeCameraCapture = useCallback(
-    (file: File) => {
+    (file: File, meta?: SafeCameraCaptureMeta) => {
       captureSourceRef.current = "IN_APP_CAMERA";
       setShowLowMemoryBanner(false);
       setUploadError(null);
-      safeQueueRef.current.push(file);
+      safeQueueRef.current.push({ file, meta });
       void drainSafeCameraQueue();
     },
     [drainSafeCameraQueue]

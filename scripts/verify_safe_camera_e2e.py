@@ -348,8 +348,8 @@ def run_all():
             assert 1 <= thumb_imgs <= 3, f"Expected 1..3 stacked thumbnails, got {thumb_imgs}"
             assert dialog.is_visible(), "Camera drawer closed prematurely before Tick"
 
-            # Tap stacked thumbnail to transform SAME drawer into WhatsApp-style crop review
-            dialog.get_by_test_id("safe-cam-thumb-stack").click()
+            # Tap green tick in camera mode — must open inline crop/review drawer FIRST (not submit directly)
+            dialog.get_by_role("button", name="Review and crop captured pages").click()
             crop_view = dialog.get_by_test_id("safe-cam-crop-view")
             crop_view.wait_for(timeout=5000)
             page_safe.wait_for_function(
