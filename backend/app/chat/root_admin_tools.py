@@ -907,8 +907,10 @@ def _tool_run_sql(args: Dict[str, Any]) -> Dict[str, Any]:
         try:
             dialect = db.bind.dialect.name if db.bind is not None else ""
             if dialect == "postgresql":
-                db.execute(text("SET LOCAL TRANSACTION READ ONLY"))
+                # Keep session strictly transaction-scoped and reset in finally so a
+                # PgBouncer (:6543) backend connection can NEVER stay stuck read-only.
                 db.execute(text("SET LOCAL statement_timeout = '3000ms'"))
+                db.execute(text("SET LOCAL transaction_read_only = on"))
             result = db.execute(text(validated_sql))
             col_names = list(result.keys())
             raw_rows = result.fetchmany(101)
@@ -940,6 +942,16 @@ def _tool_run_sql(args: Dict[str, Any]) -> Dict[str, Any]:
                 db.rollback()
             except Exception:
                 pass
+            if dialect == "postgresql":
+                try:
+                    db.execute(text("SET default_transaction_read_only = off"))
+                    db.execute(text("RESET statement_timeout"))
+                    db.commit()
+                except Exception:
+                    try:
+                        db.rollback()
+                    except Exception:
+                        pass
 
 
 def _pool_stats(eng) -> Dict[str, Any]:
