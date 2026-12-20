@@ -105,7 +105,6 @@ export function InAppCameraModal({
   const [cameraAspectRatio, setCameraAspectRatio] = useState<string | null>(null);
   const [torchSupported, setTorchSupported] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
-  const [diagText, setDiagText] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [capturedCount, setCapturedCount] = useState(0);
   const [capturing, setCapturing] = useState(false);
@@ -521,18 +520,6 @@ export function InAppCameraModal({
           await video.play().catch(() => {});
           if (video.videoWidth > 0 && video.videoHeight > 0 && !cancelled) {
             setCameraAspectRatio(`${video.videoWidth} / ${video.videoHeight}`);
-          }
-          if (!cancelled && videoTrack) {
-            const st = (typeof videoTrack.getSettings === "function" ? videoTrack.getSettings() : {}) as MediaTrackSettings & {
-              zoom?: number;
-              resizeMode?: string;
-            };
-            const zc = zoomCapsRef.current;
-            const zStr = zc.hardware ? `hw:${zc.min.toFixed(1)}-${zc.max.toFixed(1)}` : "no-hw-zoom";
-            const rm = st.resizeMode || "n/a";
-            const w = video.videoWidth || st.width || 0;
-            const h = video.videoHeight || st.height || 0;
-            setDiagText(`${w}x${h} | z:${(st.zoom ?? zoomLevelRef.current).toFixed(2)} (${zStr}) | rm:${rm}`);
           }
         }
         if (!cancelled) {
@@ -1050,15 +1037,10 @@ export function InAppCameraModal({
           onPointerUp={handleDragPointerEnd}
           onPointerCancel={handleDragPointerEnd}
           style={{ touchAction: "none" }}
-          className="absolute inset-x-0 top-0 h-11 z-20 flex flex-col items-center justify-start pt-2.5 cursor-grab active:cursor-grabbing"
+          className="absolute inset-x-0 top-0 h-11 z-20 flex items-start justify-center pt-2.5 cursor-grab active:cursor-grabbing"
           aria-label="Drag down to close Safe Camera"
         >
           <div className="h-1 w-10 rounded-full bg-white/65 shadow-sm" aria-hidden="true" />
-          {diagText && (
-            <span className="mt-1.5 px-2 py-0.5 rounded bg-black/70 text-[9px] font-mono text-emerald-300 border border-white/15 pointer-events-none select-all">
-              {diagText}
-            </span>
-          )}
         </div>
 
         {/* Working floating top-left zoom toggle button (cycles 1× → 1.5× → 2×) */}
