@@ -25,8 +25,19 @@ const THUMB_JPEG_QUALITY = 0.55;
 
 const STACK_TRANSFORMS = [
   "rotate(0deg) translate3d(0px, 0px, 0)",
-  "rotate(-8deg) translate3d(-6px, -2px, 0)",
-  "rotate(6deg) translate3d(-11px, -5px, 0)",
+  "rotate(7deg) translate3d(6px, -2px, 0)",
+  "rotate(-6deg) translate3d(11px, -5px, 0)",
+];
+
+const FLY_KEYFRAMES = [
+  {
+    transform: "translate3d(-50%, -50%, 0) scale(1) rotate(0deg)",
+    opacity: 0.95,
+  },
+  {
+    transform: "translate3d(calc(-50vw + 48px), calc(37.5dvh - 56px), 0) scale(0.32) rotate(-6deg)",
+    opacity: 0.85,
+  },
 ];
 
 /**
@@ -57,6 +68,7 @@ export function InAppCameraModal({
   const closeTimerRef = useRef<number | null>(null);
   const flashTimerRef = useRef<number | null>(null);
   const flyTimerRef = useRef<number | null>(null);
+  const flyingImgRef = useRef<HTMLImageElement | null>(null);
   const thumbUrlsRef = useRef<ThumbItem[]>([]);
 
   // Drag gesture state stored strictly in refs (zero re-renders while dragging)
@@ -93,18 +105,9 @@ export function InAppCameraModal({
   const [flyingThumb, setFlyingThumb] = useState<{
     id: number;
     url: string;
-    active: boolean;
   } | null>(null);
 
   const revokeAllThumbs = useCallback(() => {
-    const items = thumbUrlsRef.current;
-    for (const item of items) {
-      try {
-        URL.revokeObjectURL(item.url);
-      } catch {
-        // Ignore revoke errors
-      }
-    }
     thumbUrlsRef.current = [];
     if (mountedRef.current) {
       setThumbs([]);
@@ -441,53 +444,50 @@ export function InAppCameraModal({
 
   const slotsLeft = Math.max(0, remainingSlots - capturedCount);
 
-  const pushThumbnailAndAnimate = useCallback((thumbBlob: Blob | null, seqId: number) => {
-    if (!thumbBlob || thumbBlob.size === 0 || !mountedRef.current) return;
-    const url = URL.createObjectURL(thumbBlob);
+  const pushThumbnailAndAnimate = useCallback((thumbDataUrl: string | null, seqId: number) => {
+    if (!thumbDataUrl || !mountedRef.current) return;
 
-    // Trigger lightweight GPU flying thumbnail from center -> bottom-right stack
+    // Immediately add to state so the flying <img> mounts and starts its
+    // GPU-composited Web Animation on the next frame (never blocked by 1080p encode).
     if (flyTimerRef.current !== null) {
       window.clearTimeout(flyTimerRef.current);
     }
-    setFlyingThumb({ id: seqId, url, active: false });
+    setFlyingThumb({ id: seqId, url: thumbDataUrl });
+
     window.requestAnimationFrame(() => {
-      window.requestAnimationFrame(() => {
-        if (mountedRef.current) {
-          setFlyingThumb((curr) =>
-            curr && curr.id === seqId ? { ...curr, active: true } : curr
-          );
-        }
-      });
+      const el = flyingImgRef.current;
+      if (el && typeof el.animate === "function") {
+        // Derive target offset inside the drawer without any getBoundingClientRect() reflow
+        el.animate(FLY_KEYFRAMES, {
+          duration: 280,
+          easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+          fill: "forwards",
+        });
+      }
     });
 
     flyTimerRef.current = window.setTimeout(() => {
       flyTimerRef.current = null;
-      if (!mountedRef.current) {
-        URL.revokeObjectURL(url);
-        return;
-      }
+      if (!mountedRef.current) return;
       setFlyingThumb((curr) => (curr && curr.id === seqId ? null : curr));
 
-      // Keep at most MAX_STACK_THUMBS tiny URLs alive; revoke evicted ones immediately
-      const next = [{ id: seqId, url }, ...thumbUrlsRef.current];
-      const kept = next.slice(0, MAX_STACK_THUMBS);
-      const evicted = next.slice(MAX_STACK_THUMBS);
-      for (const item of evicted) {
-        try {
-          URL.revokeObjectURL(item.url);
-        } catch {
-          // Ignore revoke errors
-        }
-      }
+      // Keep at most MAX_STACK_THUMBS tiny data URLs (~2–3 KB each, <10 KB total)
+      const kept = [{ id: seqId, url: thumbDataUrl }, ...thumbUrlsRef.current].slice(
+        0,
+        MAX_STACK_THUMBS
+      );
       thumbUrlsRef.current = kept;
       setThumbs(kept);
-    }, 260);
+    }, 290);
   }, []);
 
   const handleShutter = async () => {
     if (!streamReady || capturing || slotsLeft <= 0 || closingRef.current) return;
     const video = videoRef.current;
     if (!video || !video.videoWidth || !video.videoHeight) return;
+
+    captureSeqRef.current += 1;
+    const seqId = captureSeqRef.current;
 
     setCapturing(true);
     setFlash(true);
@@ -497,7 +497,7 @@ export function InAppCameraModal({
     flashTimerRef.current = window.setTimeout(() => {
       flashTimerRef.current = null;
       if (mountedRef.current) setFlash(false);
-    }, 110);
+    }, 100);
 
     try {
       navigator.vibrate?.(20);
@@ -505,8 +505,10 @@ export function InAppCameraModal({
       // Ignore vibration failures
     }
 
-    // 1. Capture tiny lightweight thumbnail (~2–4 KB) for the flying stack animation
-    let thumbBlob: Blob | null = null;
+    // 1. Grab tiny ~112px data URL synchronously (~1–2ms, ~2–3 KB) so the flying
+    // thumbnail animation launches IMMEDIATELY with the flash instead of waiting
+    // 150–400ms for the full-resolution JPEG encoder.
+    let thumbDataUrl: string | null = null;
     const thumbCanvas = document.createElement("canvas");
     try {
       const vw = video.videoWidth;
@@ -517,14 +519,19 @@ export function InAppCameraModal({
       const tCtx = thumbCanvas.getContext("2d");
       if (tCtx) {
         tCtx.drawImage(video, 0, 0, thumbCanvas.width, thumbCanvas.height);
-        thumbBlob = await new Promise<Blob | null>((resolve) =>
-          thumbCanvas.toBlob((b) => resolve(b), "image/jpeg", THUMB_JPEG_QUALITY)
-        );
+        thumbDataUrl = thumbCanvas.toDataURL("image/jpeg", THUMB_JPEG_QUALITY);
       }
     } finally {
       thumbCanvas.width = 0;
       thumbCanvas.height = 0;
     }
+
+    setCapturedCount((c) => c + 1);
+    pushThumbnailAndAnimate(thumbDataUrl, seqId);
+
+    // Yield one frame so the flash + GPU flying animation begin smoothly before
+    // full-resolution JPEG encoding touches the main thread.
+    await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
 
     // 2. Capture full-resolution JPEG for upload pipeline and release canvas immediately
     const canvas = document.createElement("canvas");
@@ -541,14 +548,10 @@ export function InAppCameraModal({
       );
       if (!blob || blob.size === 0) return;
 
-      captureSeqRef.current += 1;
-      const seqId = captureSeqRef.current;
       const file = new File([blob], `safe_scan_${Date.now()}_${seqId}.jpg`, {
         type: "image/jpeg",
       });
 
-      setCapturedCount((c) => c + 1);
-      pushThumbnailAndAnimate(thumbBlob, seqId);
       onCapture(file);
     } finally {
       canvas.width = 0;
@@ -653,25 +656,19 @@ export function InAppCameraModal({
           <X className="h-4 w-4" />
         </button>
 
-        {/* Flying lightweight thumbnail (center -> bottom-right stack, GPU-only transform) */}
+        {/* Flying lightweight thumbnail (center -> bottom-left stack, GPU-only WAAPI) */}
         {flyingThumb && (
-          <div
+          <img
+            ref={flyingImgRef}
+            key={flyingThumb.id}
+            src={flyingThumb.url}
+            alt=""
             aria-hidden="true"
-            className="absolute inset-0 z-20 flex items-center justify-center pointer-events-none"
-          >
-            <img
-              src={flyingThumb.url}
-              alt=""
-              className="h-28 w-20 object-cover rounded-lg border-2 border-white shadow-xl will-change-transform"
-              style={{
-                transition: "transform 250ms cubic-bezier(0.22, 1, 0.36, 1), opacity 250ms ease-out",
-                transform: flyingThumb.active
-                  ? "translate3d(118px, 210px, 0) scale(0.36) rotate(4deg)"
-                  : "translate3d(0px, -12px, 0) scale(1) rotate(0deg)",
-                opacity: flyingThumb.active ? 0.85 : 1,
-              }}
-            />
-          </div>
+            className="absolute top-1/2 left-1/2 z-20 h-32 w-24 object-cover rounded-xl border-2 border-white shadow-xl pointer-events-none will-change-transform"
+            style={{
+              transform: "translate3d(-50%, -50%, 0) scale(1) rotate(0deg)",
+            }}
+          />
         )}
 
         {/* Subtle bottom gradient scrim for floating controls */}
@@ -680,40 +677,10 @@ export function InAppCameraModal({
           aria-hidden="true"
         />
 
-        {/* Floating Bottom Controls: Tick (Left) · Shutter (Center) · Stacked Thumbnail (Right) */}
+        {/* Floating Bottom Controls: Stacked Thumbnail (Left) · Shutter (Center) · Tick (Right) */}
         <div className="absolute inset-x-0 bottom-0 z-30 px-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-4 grid grid-cols-3 items-center">
-          {/* Left: Tick / Finalize Button */}
+          {/* Left: Stacked Lightweight Thumbnail + Numeric Count Badge */}
           <div className="flex items-center justify-start">
-            <button
-              type="button"
-              onClick={() => beginAnimatedClose("done")}
-              disabled={capturedCount === 0 && !errorMsg}
-              aria-label="Done capturing"
-              className={`h-12 w-12 rounded-full flex items-center justify-center transition-transform active:scale-95 cursor-pointer border ${
-                capturedCount > 0
-                  ? "bg-emerald-500 border-emerald-300/60 text-white shadow-lg"
-                  : "bg-black/35 border-white/20 text-white/45 cursor-not-allowed pointer-events-none"
-              }`}
-            >
-              <Check className="h-5 w-5" strokeWidth={2.5} />
-            </button>
-          </div>
-
-          {/* Center: Shutter Button */}
-          <div className="flex items-center justify-center">
-            <button
-              type="button"
-              disabled={!streamReady || capturing || slotsLeft <= 0 || Boolean(errorMsg)}
-              onClick={handleShutter}
-              aria-label="Capture page"
-              className="h-[72px] w-[72px] rounded-full border-[3px] border-white flex items-center justify-center active:scale-95 transition-transform disabled:opacity-35 disabled:pointer-events-none cursor-pointer shadow-lg bg-black/15"
-            >
-              <span className="h-14 w-14 rounded-full bg-white block" />
-            </button>
-          </div>
-
-          {/* Right: Stacked Lightweight Thumbnail + Numeric Count Badge */}
-          <div className="flex items-center justify-end">
             {capturedCount === 0 ? (
               <div
                 aria-label={`${slotsLeft} slots left`}
@@ -759,6 +726,36 @@ export function InAppCameraModal({
                 </span>
               </div>
             )}
+          </div>
+
+          {/* Center: Shutter Button */}
+          <div className="flex items-center justify-center">
+            <button
+              type="button"
+              disabled={!streamReady || capturing || slotsLeft <= 0 || Boolean(errorMsg)}
+              onClick={handleShutter}
+              aria-label="Capture page"
+              className="h-[72px] w-[72px] rounded-full border-[3px] border-white flex items-center justify-center active:scale-95 transition-transform disabled:opacity-35 disabled:pointer-events-none cursor-pointer shadow-lg bg-black/15"
+            >
+              <span className="h-14 w-14 rounded-full bg-white block" />
+            </button>
+          </div>
+
+          {/* Right: Tick / Finalize Button */}
+          <div className="flex items-center justify-end">
+            <button
+              type="button"
+              onClick={() => beginAnimatedClose("done")}
+              disabled={capturedCount === 0 && !errorMsg}
+              aria-label="Done capturing"
+              className={`h-12 w-12 rounded-full flex items-center justify-center transition-transform active:scale-95 cursor-pointer border ${
+                capturedCount > 0
+                  ? "bg-emerald-500 border-emerald-300/60 text-white shadow-lg"
+                  : "bg-black/35 border-white/20 text-white/45 cursor-not-allowed pointer-events-none"
+              }`}
+            >
+              <Check className="h-5 w-5" strokeWidth={2.5} />
+            </button>
           </div>
         </div>
       </div>
