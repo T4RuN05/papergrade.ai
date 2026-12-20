@@ -3,7 +3,18 @@
 import React, { useEffect, useRef, useState, useCallback } from "react";
 import { RotateCcw, RotateCw, Check, X, Maximize2 } from "lucide-react";
 import { ModalCard } from "@/components/ui";
-import { computeDHashFromSource, createThumbnailBlob } from "@/lib/pdfAssembler";
+import { computeDHashFromSource } from "@/lib/pdfAssembler";
+
+const MAX_OUTPUT_DIMENSION = 1800;
+const THUMB_MAX_W = 144;
+const THUMB_MAX_H = 192;
+
+interface DecodedSource {
+  source: CanvasImageSource;
+  width: number;
+  height: number;
+  close?: () => void;
+}
 
 export interface CropRect {
   x: number; // 0..1
@@ -43,7 +54,7 @@ export function ImageCropRotateModal({
   onClose,
   onSave,
 }: ImageCropRotateModalProps) {
-  const [imgEl, setImgEl] = useState<HTMLImageElement | null>(null);
+  const [imgEl, setImgEl] = useState<DecodedSource | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [rotation, setRotation] = useState<number>(0); // 0, 90, 180, 270
   const [spinOffset, setSpinOffset] = useState<number>(0);
@@ -144,34 +155,111 @@ export function ImageCropRotateModal({
     requestAnimationFrame(() => applyCropToDom(cropRef.current));
 
     let cancelled = false;
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      if (!cancelled) setImgEl(img);
-    };
-    img.onerror = () => {
-      // Fallback to FileReader DataURL if Blob URL fails (e.g., after IndexedDB restore)
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (cancelled || typeof reader.result !== "string") return;
-        const fallbackImg = new Image();
-        fallbackImg.onload = () => {
-          if (!cancelled) setImgEl(fallbackImg);
-        };
-        fallbackImg.onerror = () => {
-          if (!cancelled) setLoadError("Could not decode image for cropping.");
-        };
-        fallbackImg.src = reader.result;
+    let activeDecoded: DecodedSource | null = null;
+    let objectUrl: string | null = null;
+
+    const boundBitmap = (raw: ImageBitmap): DecodedSource => {
+      const rw = raw.width;
+      const rh = raw.height;
+      const maxDim = Math.max(rw, rh);
+      if (maxDim <= MAX_OUTPUT_DIMENSION) {
+        return { source: raw, width: rw, height: rh, close: () => raw.close() };
+      }
+      const scale = MAX_OUTPUT_DIMENSION / maxDim;
+      const bw = Math.max(1, Math.round(rw * scale));
+      const bh = Math.max(1, Math.round(rh * scale));
+      const c = document.createElement("canvas");
+      c.width = bw;
+      c.height = bh;
+      const ctx = c.getContext("2d");
+      if (!ctx) {
+        return { source: raw, width: rw, height: rh, close: () => raw.close() };
+      }
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "medium";
+      ctx.drawImage(raw, 0, 0, bw, bh);
+      // Immediately release the giant raw 12–50 MP bitmap!
+      raw.close();
+      return {
+        source: c,
+        width: bw,
+        height: bh,
+        close: () => {
+          c.width = 0;
+          c.height = 0;
+        },
       };
-      reader.onerror = () => {
-        if (!cancelled) setLoadError("Could not read image file.");
-      };
-      reader.readAsDataURL(file);
     };
-    img.src = url;
+
+    const loadViaImgTag = () => {
+      objectUrl = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        if (cancelled) return;
+        const decoded: DecodedSource = {
+          source: img,
+          width: img.naturalWidth || img.width,
+          height: img.naturalHeight || img.height,
+        };
+        activeDecoded = decoded;
+        setImgEl(decoded);
+      };
+      img.onerror = () => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (cancelled || typeof reader.result !== "string") return;
+          const fallbackImg = new Image();
+          fallbackImg.onload = () => {
+            if (cancelled) return;
+            const decoded: DecodedSource = {
+              source: fallbackImg,
+              width: fallbackImg.naturalWidth || fallbackImg.width,
+              height: fallbackImg.naturalHeight || fallbackImg.height,
+            };
+            activeDecoded = decoded;
+            setImgEl(decoded);
+          };
+          fallbackImg.onerror = () => {
+            if (!cancelled) setLoadError("Could not decode image for cropping.");
+          };
+          fallbackImg.src = reader.result;
+        };
+        reader.onerror = () => {
+          if (!cancelled) setLoadError("Could not read image file.");
+        };
+        reader.readAsDataURL(file);
+      };
+      img.src = objectUrl;
+    };
+
+    if (typeof createImageBitmap === "function") {
+      createImageBitmap(file, { imageOrientation: "from-image" })
+        .then((bmp) => {
+          if (cancelled) {
+            bmp.close();
+            return;
+          }
+          const decoded = boundBitmap(bmp);
+          activeDecoded = decoded;
+          setImgEl(decoded);
+        })
+        .catch(() => {
+          if (!cancelled) loadViaImgTag();
+        });
+    } else {
+      loadViaImgTag();
+    }
+
     return () => {
       cancelled = true;
-      URL.revokeObjectURL(url);
+      if (activeDecoded?.close) {
+        try {
+          activeDecoded.close();
+        } catch {}
+      }
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+      }
     };
   }, [isOpen, file]);
 
@@ -179,8 +267,8 @@ export function ImageCropRotateModal({
     const canvas = previewCanvasRef.current;
     if (!canvas || !imgEl) return;
 
-    const naturalW = imgEl.naturalWidth || imgEl.width;
-    const naturalH = imgEl.naturalHeight || imgEl.height;
+    const naturalW = imgEl.width;
+    const naturalH = imgEl.height;
     const swapped = rotation === 90 || rotation === 270;
     const rotW = swapped ? naturalH : naturalW;
     const rotH = swapped ? naturalW : naturalH;
@@ -198,7 +286,7 @@ export function ImageCropRotateModal({
     ctx.translate(canvas.width / 2, canvas.height / 2);
     ctx.rotate((rotation * Math.PI) / 180);
     ctx.drawImage(
-      imgEl,
+      imgEl.source,
       (-naturalW * scale) / 2,
       (-naturalH * scale) / 2,
       naturalW * scale,
@@ -324,14 +412,14 @@ export function ImageCropRotateModal({
     if (!imgEl || !file) return;
     setIsSaving(true);
     try {
-      const naturalW = imgEl.naturalWidth || imgEl.width;
-      const naturalH = imgEl.naturalHeight || imgEl.height;
+      const naturalW = imgEl.width;
+      const naturalH = imgEl.height;
       const swapped = rotation === 90 || rotation === 270;
       const rotW = swapped ? naturalH : naturalW;
       const rotH = swapped ? naturalW : naturalH;
 
       // Render rotated + cropped image onto a single canvas at 1800px / q=0.80 so callers embed directly without re-encoding
-      const maxOut = 1800;
+      const maxOut = MAX_OUTPUT_DIMENSION;
       const scale = Math.min(1, maxOut / Math.max(rotW, rotH));
       const fullW = Math.max(1, Math.round(rotW * scale));
       const fullH = Math.max(1, Math.round(rotH * scale));
@@ -343,39 +431,72 @@ export function ImageCropRotateModal({
       const sh = Math.max(1, Math.min(fullH - sy, Math.round(activeCrop.h * fullH)));
 
       const outCanvas = document.createElement("canvas");
-      outCanvas.width = sw;
-      outCanvas.height = sh;
-      const octx = outCanvas.getContext("2d");
-      if (!octx) throw new Error("Output canvas context unavailable");
+      const thumbCanvas = document.createElement("canvas");
+      let blob: Blob;
+      let thumbnailBlob: Blob | null = null;
+      let dhash = "";
 
-      octx.fillStyle = "#ffffff";
-      octx.fillRect(0, 0, sw, sh);
-      octx.save();
-      octx.translate(fullW / 2 - sx, fullH / 2 - sy);
-      octx.rotate((rotation * Math.PI) / 180);
-      octx.drawImage(
-        imgEl,
-        (-naturalW * scale) / 2,
-        (-naturalH * scale) / 2,
-        naturalW * scale,
-        naturalH * scale
-      );
-      octx.restore();
+      try {
+        outCanvas.width = sw;
+        outCanvas.height = sh;
+        const octx = outCanvas.getContext("2d");
+        if (!octx) throw new Error("Output canvas context unavailable");
 
-      const dhash = computeDHashFromSource(outCanvas, sw, sh);
+        octx.fillStyle = "#ffffff";
+        octx.fillRect(0, 0, sw, sh);
+        octx.save();
+        octx.translate(fullW / 2 - sx, fullH / 2 - sy);
+        octx.rotate((rotation * Math.PI) / 180);
+        octx.drawImage(
+          imgEl.source,
+          (-naturalW * scale) / 2,
+          (-naturalH * scale) / 2,
+          naturalW * scale,
+          naturalH * scale
+        );
+        octx.restore();
 
-      const [blob, thumbnailBlob] = await Promise.all([
-        new Promise<Blob>((resolve, reject) => {
+        // 1. Copy once into tiny 144x192 thumbCanvas (medium smoothing) BEFORE encoding outCanvas.
+        const tScale = Math.min(1, THUMB_MAX_W / sw, THUMB_MAX_H / sh);
+        const tw = Math.max(1, Math.round(sw * tScale));
+        const th = Math.max(1, Math.round(sh * tScale));
+        thumbCanvas.width = tw;
+        thumbCanvas.height = th;
+        const tctx = thumbCanvas.getContext("2d");
+        if (tctx) {
+          tctx.fillStyle = "#ffffff";
+          tctx.fillRect(0, 0, tw, th);
+          tctx.imageSmoothingEnabled = true;
+          tctx.imageSmoothingQuality = "medium";
+          tctx.drawImage(outCanvas, 0, 0, tw, th);
+          // 2. Compute dHash from the tiny thumbnail canvas (27 KB) instead of 1800px outCanvas (17 MB).
+          dhash = computeDHashFromSource(thumbCanvas, tw, th);
+        }
+
+        // 3. Encode full cropped JPEG alone (zero GPU/CPU contention on outCanvas) and release immediately.
+        blob = await new Promise<Blob>((resolve, reject) => {
           outCanvas.toBlob(
             (b) => (b ? resolve(b) : reject(new Error("Failed to encode cropped image"))),
             "image/jpeg",
             0.8
           );
-        }),
-        createThumbnailBlob(outCanvas, sw, sh).catch(() => null),
-      ]);
-      outCanvas.width = 0;
-      outCanvas.height = 0;
+        });
+      } finally {
+        outCanvas.width = 0;
+        outCanvas.height = 0;
+      }
+
+      // 4. Encode thumbnail JPEG from the tiny canvas after outCanvas is already freed.
+      try {
+        if (thumbCanvas.width > 0 && thumbCanvas.height > 0) {
+          thumbnailBlob = await new Promise<Blob | null>((resolve) =>
+            thumbCanvas.toBlob(resolve, "image/jpeg", 0.72)
+          );
+        }
+      } finally {
+        thumbCanvas.width = 0;
+        thumbCanvas.height = 0;
+      }
 
       const baseName = file.name.replace(/\.[^/.]+$/, "");
       const editedFile = new File([blob], `${baseName}.jpg`, { type: "image/jpeg" });

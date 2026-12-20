@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { AlertCircle, Camera, Check, Loader2, X } from "lucide-react";
 
 interface InAppCameraModalProps {
@@ -31,6 +32,7 @@ export function InAppCameraModal({
   const streamRef = useRef<MediaStream | null>(null);
   const captureSeqRef = useRef(0);
   const mountedRef = useRef(true);
+  const awaitingPermissionRef = useRef(false);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
@@ -104,6 +106,7 @@ export function InAppCameraModal({
       }
 
       try {
+        awaitingPermissionRef.current = true;
         const stream = await navigator.mediaDevices.getUserMedia({
           video: {
             facingMode: { ideal: "environment" },
@@ -112,6 +115,7 @@ export function InAppCameraModal({
           },
           audio: false,
         });
+        awaitingPermissionRef.current = false;
 
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());
@@ -150,6 +154,7 @@ export function InAppCameraModal({
           setStreamReady(true);
         }
       } catch (err: any) {
+        awaitingPermissionRef.current = false;
         if (cancelled) return;
         const name = err?.name || "";
         if (name === "NotAllowedError" || name === "PermissionDeniedError") {
@@ -169,7 +174,10 @@ export function InAppCameraModal({
     void startCamera();
 
     const handleVisibility = () => {
-      if (document.visibilityState === "hidden") {
+      // Android Chrome briefly marks the page hidden during the OS camera permission prompt;
+      // do NOT tear down the modal while waiting for the user to tap Allow/Deny.
+      if (awaitingPermissionRef.current) return;
+      if (document.visibilityState === "hidden" && streamRef.current) {
         stopStream();
         onCloseRef.current();
       }
@@ -255,11 +263,11 @@ export function InAppCameraModal({
     onClose();
   };
 
-  if (!isOpen) return null;
+  if (!isOpen || typeof document === "undefined") return null;
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-[100] bg-black/65 backdrop-blur-[2px] flex items-end justify-center"
+      className="fixed inset-0 z-[9999] bg-black/75 flex items-end justify-center"
       role="dialog"
       aria-modal="true"
       aria-label="Safe Camera"
@@ -376,6 +384,7 @@ export function InAppCameraModal({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
