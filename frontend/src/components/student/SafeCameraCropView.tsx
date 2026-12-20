@@ -75,9 +75,17 @@ export function SafeCameraCropView({
   const [imgEl, setImgEl] = useState<DecodedSource | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [rotation, setRotation] = useState(0);
+  const [spinOffset, setSpinOffset] = useState(0);
+  const [isAnimatingSpin, setIsAnimatingSpin] = useState(false);
   const [crop, setCrop] = useState<CropRect>(FULL_CROP);
   const [isDirty, setIsDirty] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [justSaved, setJustSaved] = useState(false);
+  const savedBadgeTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+  const rotationRef = useRef(0);
+  rotationRef.current = rotation;
+  const activeShotRef = useRef<SafeCameraShot | null>(null);
 
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const overlayRef = useRef<HTMLDivElement | null>(null);
@@ -101,6 +109,7 @@ export function SafeCameraCropView({
   // Keep activeIndex in bounds when shots are deleted
   const safeIndex = Math.max(0, Math.min(shots.length - 1, activeIndex));
   const activeShot = shots[safeIndex] ?? null;
+  activeShotRef.current = activeShot;
 
   useEffect(() => {
     if (safeIndex !== activeIndex) {
@@ -139,16 +148,22 @@ export function SafeCameraCropView({
     }
   }, []);
 
-  // Decode ONLY the active shot, bounded to MAX_OUTPUT_DIMENSION
+  // Decode ONLY the active shot when switching IDs (never re-decode/reset on in-place save),
+  // bounded immediately to MAX_OUTPUT_DIMENSION.
   useEffect(() => {
-    if (!activeShot) {
+    const shot = activeShotRef.current;
+    if (!shot) {
       setImgEl(null);
       return;
     }
 
     setLoadError(null);
     setRotation(0);
+    rotationRef.current = 0;
+    setSpinOffset(0);
+    setIsAnimatingSpin(false);
     setIsDirty(false);
+    setJustSaved(false);
     cropRef.current = { ...FULL_CROP };
     setCrop({ ...FULL_CROP });
     requestAnimationFrame(() => applyCropToDom(FULL_CROP));
@@ -190,7 +205,7 @@ export function SafeCameraCropView({
     };
 
     const loadViaImgTag = () => {
-      objectUrl = URL.createObjectURL(activeShot.file);
+      objectUrl = URL.createObjectURL(shot.file);
       const img = new Image();
       img.onload = () => {
         if (cancelled) return;
@@ -209,7 +224,7 @@ export function SafeCameraCropView({
     };
 
     if (typeof createImageBitmap === "function") {
-      createImageBitmap(activeShot.file, { imageOrientation: "from-image" })
+      createImageBitmap(shot.file, { imageOrientation: "from-image" })
         .then((bmp) => {
           if (cancelled) {
             bmp.close();
@@ -237,7 +252,7 @@ export function SafeCameraCropView({
         URL.revokeObjectURL(objectUrl);
       }
     };
-  }, [activeShot?.id, activeShot?.file, applyCropToDom]);
+  }, [activeShot?.id, applyCropToDom]);
 
   // Draw rotated preview to bounded canvas
   const drawPreview = useCallback(() => {
@@ -280,9 +295,14 @@ export function SafeCameraCropView({
   }, [imgEl, rotation, drawPreview, applyCropToDom]);
 
   useEffect(() => {
+    mountedRef.current = true;
     const canvas = previewCanvasRef.current;
     return () => {
+      mountedRef.current = false;
       if (rafIdRef.current !== null) cancelAnimationFrame(rafIdRef.current);
+      if (savedBadgeTimerRef.current !== null) {
+        window.clearTimeout(savedBadgeTimerRef.current);
+      }
       if (canvas) {
         canvas.width = 0;
         canvas.height = 0;
@@ -290,81 +310,129 @@ export function SafeCameraCropView({
     };
   }, []);
 
-  // Commit pending crop/rotation edits onto the active shot using a single bounded canvas
-  const commitActiveEdits = useCallback(async (): Promise<boolean> => {
-    if (!activeShot || !imgEl) return true;
-    const curCrop = cropRef.current;
-    const hasEdits = isDirty || rotation !== 0 || !isFullCrop(curCrop);
-    if (!hasEdits) return true;
+  // Commit pending crop/rotation edits onto the active shot using a single bounded canvas.
+  // When `refreshPreview` is true (explicit Save tap), also replaces `imgEl` with the baked
+  // image and resets the crop box to full so the user sees the cropped photo immediately.
+  const commitActiveEdits = useCallback(
+    async (refreshPreview = false): Promise<boolean> => {
+      const shot = activeShotRef.current;
+      if (!shot || !imgEl) return true;
+      const curCrop = cropRef.current;
+      const curRot = rotationRef.current;
+      const hasEdits = isDirty || curRot !== 0 || !isFullCrop(curCrop);
+      if (!hasEdits) return true;
 
-    setIsSaving(true);
-    const outCanvas = document.createElement("canvas");
-    const thumbCanvas = document.createElement("canvas");
-    try {
-      const naturalW = imgEl.width;
-      const naturalH = imgEl.height;
-      const swapped = rotation === 90 || rotation === 270;
-      const rotW = swapped ? naturalH : naturalW;
-      const rotH = swapped ? naturalW : naturalH;
+      setIsSaving(true);
+      const outCanvas = document.createElement("canvas");
+      const thumbCanvas = document.createElement("canvas");
+      try {
+        const naturalW = imgEl.width;
+        const naturalH = imgEl.height;
+        const swapped = curRot === 90 || curRot === 270;
+        const rotW = swapped ? naturalH : naturalW;
+        const rotH = swapped ? naturalW : naturalH;
 
-      const scale = Math.min(1, MAX_OUTPUT_DIMENSION / Math.max(rotW, rotH));
-      const fullW = Math.max(1, Math.round(rotW * scale));
-      const fullH = Math.max(1, Math.round(rotH * scale));
+        const scale = Math.min(1, MAX_OUTPUT_DIMENSION / Math.max(rotW, rotH));
+        const fullW = Math.max(1, Math.round(rotW * scale));
+        const fullH = Math.max(1, Math.round(rotH * scale));
 
-      const sx = Math.max(0, Math.round(curCrop.x * fullW));
-      const sy = Math.max(0, Math.round(curCrop.y * fullH));
-      const sw = Math.max(1, Math.min(fullW - sx, Math.round(curCrop.w * fullW)));
-      const sh = Math.max(1, Math.min(fullH - sy, Math.round(curCrop.h * fullH)));
+        const sx = Math.max(0, Math.round(curCrop.x * fullW));
+        const sy = Math.max(0, Math.round(curCrop.y * fullH));
+        const sw = Math.max(1, Math.min(fullW - sx, Math.round(curCrop.w * fullW)));
+        const sh = Math.max(1, Math.min(fullH - sy, Math.round(curCrop.h * fullH)));
 
-      outCanvas.width = sw;
-      outCanvas.height = sh;
-      const octx = outCanvas.getContext("2d");
-      if (!octx) return false;
+        outCanvas.width = sw;
+        outCanvas.height = sh;
+        const octx = outCanvas.getContext("2d");
+        if (!octx) return false;
 
-      octx.fillStyle = "#ffffff";
-      octx.fillRect(0, 0, sw, sh);
-      octx.save();
-      octx.translate(fullW / 2 - sx, fullH / 2 - sy);
-      octx.rotate((rotation * Math.PI) / 180);
-      octx.drawImage(
-        imgEl.source,
-        (-naturalW * scale) / 2,
-        (-naturalH * scale) / 2,
-        naturalW * scale,
-        naturalH * scale
-      );
-      octx.restore();
+        octx.fillStyle = "#ffffff";
+        octx.fillRect(0, 0, sw, sh);
+        octx.save();
+        octx.translate(fullW / 2 - sx, fullH / 2 - sy);
+        octx.rotate((curRot * Math.PI) / 180);
+        octx.drawImage(
+          imgEl.source,
+          (-naturalW * scale) / 2,
+          (-naturalH * scale) / 2,
+          naturalW * scale,
+          naturalH * scale
+        );
+        octx.restore();
 
-      // Tiny thumbnail data URL (~2–3 KB) for filmstrip & camera stack
-      const tScale = Math.min(1, THUMB_MAX_DIM / Math.max(sw, sh));
-      thumbCanvas.width = Math.max(1, Math.round(sw * tScale));
-      thumbCanvas.height = Math.max(1, Math.round(sh * tScale));
-      let nextThumb = activeShot.thumbDataUrl;
-      const tctx = thumbCanvas.getContext("2d");
-      if (tctx) {
-        tctx.drawImage(outCanvas, 0, 0, thumbCanvas.width, thumbCanvas.height);
-        nextThumb = thumbCanvas.toDataURL("image/jpeg", THUMB_JPEG_QUALITY);
+        // Tiny thumbnail data URL (~2–3 KB) for filmstrip & camera stack
+        const tScale = Math.min(1, THUMB_MAX_DIM / Math.max(sw, sh));
+        thumbCanvas.width = Math.max(1, Math.round(sw * tScale));
+        thumbCanvas.height = Math.max(1, Math.round(sh * tScale));
+        let nextThumb = shot.thumbDataUrl;
+        const tctx = thumbCanvas.getContext("2d");
+        if (tctx) {
+          tctx.drawImage(outCanvas, 0, 0, thumbCanvas.width, thumbCanvas.height);
+          nextThumb = thumbCanvas.toDataURL("image/jpeg", THUMB_JPEG_QUALITY);
+        }
+
+        const blob = await new Promise<Blob | null>((resolve) =>
+          outCanvas.toBlob((b) => resolve(b), "image/jpeg", 0.85)
+        );
+        if (!blob || blob.size === 0 || !mountedRef.current) return false;
+
+        const nextFile = new File([blob], shot.file.name, {
+          type: "image/jpeg",
+        });
+        onUpdateShot(shot.id, nextFile, nextThumb);
+        setIsDirty(false);
+
+        if (refreshPreview && typeof createImageBitmap === "function") {
+          try {
+            const newBmp = await createImageBitmap(blob);
+            if (!mountedRef.current) {
+              newBmp.close();
+              return true;
+            }
+            if (imgEl.close) {
+              try {
+                imgEl.close();
+              } catch {}
+            }
+            setRotation(0);
+            rotationRef.current = 0;
+            cropRef.current = { ...FULL_CROP };
+            setCrop({ ...FULL_CROP });
+            setImgEl({
+              source: newBmp,
+              width: newBmp.width,
+              height: newBmp.height,
+              close: () => newBmp.close(),
+            });
+            requestAnimationFrame(() => applyCropToDom(FULL_CROP));
+          } catch {
+            // Fallback: edit is still safely persisted in shots[]
+          }
+          if (mountedRef.current) {
+            setJustSaved(true);
+            if (savedBadgeTimerRef.current !== null) {
+              window.clearTimeout(savedBadgeTimerRef.current);
+            }
+            savedBadgeTimerRef.current = window.setTimeout(() => {
+              savedBadgeTimerRef.current = null;
+              if (mountedRef.current) setJustSaved(false);
+            }, 1200);
+          }
+        }
+
+        return true;
+      } finally {
+        outCanvas.width = 0;
+        outCanvas.height = 0;
+        thumbCanvas.width = 0;
+        thumbCanvas.height = 0;
+        if (mountedRef.current) {
+          setIsSaving(false);
+        }
       }
-
-      const blob = await new Promise<Blob | null>((resolve) =>
-        outCanvas.toBlob((b) => resolve(b), "image/jpeg", 0.85)
-      );
-      if (!blob || blob.size === 0) return false;
-
-      const nextFile = new File([blob], activeShot.file.name, {
-        type: "image/jpeg",
-      });
-      onUpdateShot(activeShot.id, nextFile, nextThumb);
-      setIsDirty(false);
-      return true;
-    } finally {
-      outCanvas.width = 0;
-      outCanvas.height = 0;
-      thumbCanvas.width = 0;
-      thumbCanvas.height = 0;
-      setIsSaving(false);
-    }
-  }, [activeShot, imgEl, isDirty, rotation, onUpdateShot]);
+    },
+    [imgEl, isDirty, onUpdateShot, applyCropToDom]
+  );
 
   const switchToIndex = useCallback(
     async (nextIdx: number) => {
@@ -391,11 +459,25 @@ export function SafeCameraCropView({
 
   const handleRotate = (delta: number) => {
     if (!imgEl || isSaving) return;
-    setRotation((prev) => (prev + delta + 360) % 360);
+    // Lightweight GPU-composited spin animation matching ImageCropRotateModal
+    setIsAnimatingSpin(false);
+    setSpinOffset(-delta);
+    setRotation((prev) => {
+      const next = (prev + delta + 360) % 360;
+      rotationRef.current = next;
+      return next;
+    });
     cropRef.current = { ...FULL_CROP };
     setCrop({ ...FULL_CROP });
-    requestAnimationFrame(() => applyCropToDom(FULL_CROP));
+    requestAnimationFrame(() => {
+      applyCropToDom(FULL_CROP);
+      requestAnimationFrame(() => {
+        setIsAnimatingSpin(true);
+        setSpinOffset(0);
+      });
+    });
     setIsDirty(true);
+    setJustSaved(false);
   };
 
   const handleResetCrop = () => {
@@ -479,7 +561,7 @@ export function SafeCameraCropView({
     }
   };
 
-  const endDrag = () => {
+  const endDrag = useCallback(() => {
     if (!dragRef.current) return;
     dragRef.current = null;
     if (rafIdRef.current !== null) {
@@ -489,10 +571,21 @@ export function SafeCameraCropView({
     applyCropToDom(cropRef.current);
     if (gridLinesRef.current) gridLinesRef.current.style.opacity = "0.5";
     setCrop({ ...cropRef.current });
-    if (!isFullCrop(cropRef.current) || rotation !== 0) {
+    if (!isFullCrop(cropRef.current) || rotationRef.current !== 0) {
       setIsDirty(true);
     }
-  };
+  }, [applyCropToDom]);
+
+  // Safety net: always release crop drag even if mobile browser drops pointer capture
+  useEffect(() => {
+    const handleGlobalUp = () => endDrag();
+    window.addEventListener("pointerup", handleGlobalUp);
+    window.addEventListener("pointercancel", handleGlobalUp);
+    return () => {
+      window.removeEventListener("pointerup", handleGlobalUp);
+      window.removeEventListener("pointercancel", handleGlobalUp);
+    };
+  }, [endDrag]);
 
   if (!activeShot) return null;
 
@@ -559,7 +652,15 @@ export function SafeCameraCropView({
         ) : !imgEl ? (
           <Loader2 className="h-6 w-6 animate-spin text-white/75" />
         ) : (
-          <div className="relative inline-flex items-center justify-center max-w-full max-h-full">
+          <div
+            className="relative inline-flex items-center justify-center max-w-full max-h-full will-change-transform"
+            style={{
+              transform: `rotate(${spinOffset}deg)`,
+              transition: isAnimatingSpin
+                ? "transform 220ms cubic-bezier(0.22, 1, 0.36, 1)"
+                : "none",
+            }}
+          >
             <canvas
               ref={previewCanvasRef}
               className="block max-w-full max-h-[calc(75dvh-160px)] w-auto h-auto rounded-sm"
@@ -703,16 +804,43 @@ export function SafeCameraCropView({
           </button>
         )}
 
-        {/* Reset Crop pill (shown only when cropped) */}
-        {!isFullCrop(crop) && (
-          <button
-            type="button"
-            onClick={handleResetCrop}
-            className="absolute bottom-2 left-1/2 -translate-x-1/2 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/70 border border-white/25 text-[11px] font-medium text-white cursor-pointer z-10"
-          >
-            <Maximize2 className="h-3 w-3" />
-            <span>Reset</span>
-          </button>
+        {/* Floating Reset + Save Crop action pills */}
+        {(isDirty || !isFullCrop(crop) || justSaved) && (
+          <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 flex items-center gap-2 z-10">
+            {!isFullCrop(crop) && (
+              <button
+                type="button"
+                onClick={handleResetCrop}
+                disabled={isSaving}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/75 border border-white/25 text-[11px] font-medium text-white cursor-pointer disabled:opacity-40"
+              >
+                <Maximize2 className="h-3 w-3" />
+                <span>Reset</span>
+              </button>
+            )}
+            {(isDirty || rotation !== 0 || !isFullCrop(crop)) && (
+              <button
+                type="button"
+                onClick={() => void commitActiveEdits(true)}
+                disabled={isSaving}
+                data-testid="safe-cam-crop-save"
+                className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-emerald-500 hover:bg-emerald-400 text-[11px] font-semibold text-white shadow-lg active:scale-95 transition-transform cursor-pointer disabled:opacity-60"
+              >
+                {isSaving ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <Check className="h-3 w-3" strokeWidth={2.5} />
+                )}
+                <span>Save Crop</span>
+              </button>
+            )}
+            {justSaved && !isDirty && rotation === 0 && isFullCrop(crop) && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-600/90 text-[11px] font-semibold text-white shadow-md">
+                <Check className="h-3 w-3" strokeWidth={2.5} />
+                <span>Saved</span>
+              </span>
+            )}
+          </div>
         )}
       </div>
 

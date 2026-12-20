@@ -30,7 +30,7 @@ const STACK_TRANSFORMS = [
   "rotate(-6deg) translate3d(11px, -5px, 0)",
 ];
 
-const FLY_DURATION_MS = 270;
+const FLY_DURATION_MS = 390;
 
 /**
  * Gemini-style full-bleed bottom drawer (75dvh) in-app camera for low-RAM Android
@@ -99,6 +99,7 @@ export function InAppCameraModal({
   const [capturing, setCapturing] = useState(false);
   const [flash, setFlash] = useState(false);
   const [zoomLockedLabel, setZoomLockedLabel] = useState<string | null>(null);
+  const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
   const [thumbs, setThumbs] = useState<ThumbItem[]>([]);
   const [flyingThumb, setFlyingThumb] = useState<{
     id: number;
@@ -175,6 +176,7 @@ export function InAppCameraModal({
 
       if (mountedRef.current) {
         setIsEntered(false);
+        setShowDiscardConfirm(false);
       }
 
       if (closeTimerRef.current !== null) {
@@ -248,6 +250,23 @@ export function InAppCameraModal({
     }
   }, [isOpen, isRendered, revokeAllThumbs, stopStream]);
 
+  const requestDismiss = useCallback(() => {
+    if (closingRef.current) return;
+    if (drawerRef.current) {
+      drawerRef.current.style.transition = "";
+      drawerRef.current.style.transform = "";
+    }
+    if (backdropRef.current) {
+      backdropRef.current.style.transition = "";
+      backdropRef.current.style.opacity = "";
+    }
+    if (shotsRef.current.length > 0) {
+      setShowDiscardConfirm(true);
+    } else {
+      beginAnimatedClose("close");
+    }
+  }, [beginAnimatedClose]);
+
   // Reset session state cleanly when drawer opens/closes
   useEffect(() => {
     if (!isOpen) {
@@ -258,12 +277,14 @@ export function InAppCameraModal({
       setCapturing(false);
       setFlash(false);
       setZoomLockedLabel(null);
+      setShowDiscardConfirm(false);
       revokeAllThumbs();
     } else {
       setMode("camera");
       setCapturedCount(0);
       setErrorMsg(null);
       setZoomLockedLabel(null);
+      setShowDiscardConfirm(false);
       revokeAllThumbs();
     }
   }, [isOpen, revokeAllThumbs, stopStream]);
@@ -365,16 +386,22 @@ export function InAppCameraModal({
       // Android Chrome briefly marks the page hidden during the OS camera permission prompt;
       // do NOT tear down the modal while waiting for the user to tap Allow/Deny.
       if (awaitingPermissionRef.current) return;
-      if (document.visibilityState === "hidden" && streamRef.current) {
+      if (document.visibilityState === "hidden") {
+        // Always release the live camera stream immediately to free video buffer RAM.
         stopStream();
-        revokeAllThumbs();
-        onCloseRef.current();
+        if (shotsRef.current.length > 0) {
+          // Preserve captured shots in-memory with zero canvas burst while backgrounded.
+          setMode("review");
+        } else {
+          revokeAllThumbs();
+          onCloseRef.current();
+        }
       }
     };
 
     const handleKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === "Escape") {
-        beginAnimatedClose("close");
+        requestDismiss();
       }
     };
 
@@ -387,7 +414,7 @@ export function InAppCameraModal({
       document.removeEventListener("keydown", handleKeyDown);
       stopStream();
     };
-  }, [isOpen, mode, beginAnimatedClose, revokeAllThumbs, stopStream]);
+  }, [isOpen, mode, requestDismiss, revokeAllThumbs, stopStream]);
 
   // Lightweight pointer drag-down-to-dismiss handlers (direct DOM transform, 0 re-renders)
   const handleDragPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -447,7 +474,7 @@ export function InAppCameraModal({
     const shouldDismiss = dy > DISMISS_DRAG_PX || (state.velocity > 0.65 && dy > 45);
 
     if (shouldDismiss) {
-      beginAnimatedClose("close");
+      requestDismiss();
     } else {
       if (drawerRef.current) {
         drawerRef.current.style.transition = "";
@@ -672,7 +699,7 @@ export function InAppCameraModal({
       {/* Lightweight backdrop fade (no backdrop-blur for low-RAM Android perf) */}
       <div
         ref={backdropRef}
-        onClick={() => beginAnimatedClose("close")}
+        onClick={requestDismiss}
         aria-hidden="true"
         className={`absolute inset-0 bg-black/75 transition-opacity duration-250 ease-out will-change-[opacity] ${
           isEntered ? "opacity-100" : "opacity-0"
@@ -759,7 +786,7 @@ export function InAppCameraModal({
         {/* Minimal floating top-right Close button */}
         <button
           type="button"
-          onClick={() => beginAnimatedClose("close")}
+          onClick={requestDismiss}
           aria-label="Close Safe Camera"
           className="absolute top-3.5 right-4 z-30 h-9 w-9 rounded-full bg-black/40 text-white/95 hover:bg-black/60 active:scale-95 flex items-center justify-center transition-transform cursor-pointer border border-white/15"
         >
@@ -868,6 +895,29 @@ export function InAppCameraModal({
             </button>
           </div>
         </div>
+        {showDiscardConfirm && (
+          <div className="absolute inset-x-4 bottom-24 z-50 rounded-2xl bg-zinc-900/95 border border-white/15 shadow-2xl px-4 py-3 flex items-center justify-between gap-3">
+            <span className="text-xs font-medium text-white">
+              Discard {shots.length} photo{shots.length === 1 ? "" : "s"}?
+            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowDiscardConfirm(false)}
+                className="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs font-semibold text-white cursor-pointer"
+              >
+                Keep
+              </button>
+              <button
+                type="button"
+                onClick={() => beginAnimatedClose("close")}
+                className="px-3 py-1.5 rounded-full bg-red-500 hover:bg-red-400 text-xs font-semibold text-white cursor-pointer"
+              >
+                Discard
+              </button>
+            </div>
+          </div>
+        )}
           </>
         )}
       </div>

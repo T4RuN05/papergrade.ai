@@ -342,8 +342,8 @@ def run_all():
                 "() => document.querySelector('[data-testid=safe-cam-thumb-count]')?.textContent?.trim() === '3'",
                 timeout=5000,
             )
-            # Wait briefly for flying thumbnail animation to land on the stack
-            page_safe.wait_for_timeout(350)
+            # Wait briefly for flying thumbnail animation (~390ms) to land on the stack
+            page_safe.wait_for_timeout(480)
             thumb_imgs = dialog.get_by_test_id("safe-cam-thumb-stack").locator("img").count()
             assert 1 <= thumb_imgs <= 3, f"Expected 1..3 stacked thumbnails, got {thumb_imgs}"
             assert dialog.is_visible(), "Camera drawer closed prematurely before Tick"
@@ -369,7 +369,9 @@ def run_all():
                 timeout=5000,
             )
             crop_view.get_by_role("button", name="Rotate right").click()
-            page_safe.wait_for_timeout(150)
+            crop_view.get_by_test_id("safe-cam-crop-save").wait_for(timeout=5000)
+            crop_view.get_by_test_id("safe-cam-crop-save").click()
+            crop_view.get_by_text("Saved", exact=True).wait_for(timeout=5000)
 
             # Tap Tick button to finalize all 3 photos (including edited photo 2)
             crop_view.get_by_role("button", name="Done capturing").click()
