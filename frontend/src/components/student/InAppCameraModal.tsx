@@ -471,7 +471,8 @@ export function InAppCameraModal({
             width: { ideal: 1600 },
             height: { ideal: 1200 },
             aspectRatio: { ideal: 4 / 3 },
-          },
+            resizeMode: { ideal: "none" },
+          } as MediaTrackConstraints,
           audio: false,
         });
         awaitingPermissionRef.current = false;
