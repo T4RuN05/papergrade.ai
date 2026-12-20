@@ -22,7 +22,7 @@ import {
   Crop,
 } from "lucide-react";
 import { FeatureCard, BadgePill, ButtonPrimary, useConfirm } from "@/components/ui";
-import { ImageCropRotateModal, type CropRect } from "@/components/ui/ImageCropRotateModal";
+import { SafeCropDrawerModal, type CropRect } from "@/components/student/SafeCropDrawerModal";
 import { InAppCameraModal, type SafeCameraCaptureMeta } from "@/components/student/InAppCameraModal";
 import { API_BASE, api, getAuthToken } from "@/lib/api";
 import { formatExamDate, resolveExamDate } from "@/lib/dateFormat";
@@ -1456,7 +1456,7 @@ export function ActiveExamSubmissionCard({
         onClose={closeSafeCamera}
       />
 
-      <ImageCropRotateModal
+      <SafeCropDrawerModal
         isOpen={Boolean(editingPageId)}
         file={
           (() => {

@@ -3,8 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AlertCircle, Check, Loader2, X } from "lucide-react";
-import { SafeCameraCropView, type SafeCameraShot } from "./SafeCameraCropView";
-import type { CropRect } from "@/components/ui/ImageCropRotateModal";
+import { SafeCameraCropView, type CropRect, type SafeCameraShot } from "./SafeCameraCropView";
 
 export interface SafeCameraCaptureMeta {
   originalFile: File;

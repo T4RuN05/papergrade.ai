@@ -15,7 +15,7 @@ import {
   Crop,
 } from "lucide-react";
 import { ModalCard } from "@/components/ui";
-import { ImageCropRotateModal, type CropRect } from "@/components/ui/ImageCropRotateModal";
+import { SafeCropDrawerModal, type CropRect } from "@/components/student/SafeCropDrawerModal";
 
 export type AnswerKeyUploadStage = "idle" | "uploading" | "generating";
 
@@ -522,7 +522,7 @@ export function ExamUploadAkModal({
       </form>
     </ModalCard>
 
-      <ImageCropRotateModal
+      <SafeCropDrawerModal
         isOpen={Boolean(editingPage)}
         file={editingPage ? editingPage.originalFile || editingPage.file : null}
         initialRotation={editingPage?.cropRotation}

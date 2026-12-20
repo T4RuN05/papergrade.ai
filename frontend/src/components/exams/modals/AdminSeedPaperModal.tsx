@@ -16,7 +16,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { ModalCard } from "@/components/ui";
-import { ImageCropRotateModal, type CropRect } from "@/components/ui/ImageCropRotateModal";
+import { SafeCropDrawerModal, type CropRect } from "@/components/student/SafeCropDrawerModal";
 import { api } from "@/lib/api";
 import {
   assembleMixedItemsToPdf,
@@ -856,7 +856,7 @@ export function AdminSeedPaperModal({
         </form>
       </ModalCard>
 
-      <ImageCropRotateModal
+      <SafeCropDrawerModal
         isOpen={Boolean(editingItem)}
         file={editingItem ? editingItem.originalFile || editingItem.file : null}
         initialRotation={editingItem?.cropRotation}

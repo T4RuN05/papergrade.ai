@@ -13,7 +13,20 @@ import {
   RotateCw,
   Trash2,
 } from "lucide-react";
-import type { CropRect } from "@/components/ui/ImageCropRotateModal";
+export interface CropRect {
+  x: number; // 0..1
+  y: number; // 0..1
+  w: number; // 0..1
+  h: number; // 0..1
+}
+
+export interface CropRotateState {
+  rotation: number;
+  crop: CropRect;
+  dhash?: string;
+  /** Small list thumbnail rendered from the cropped/rotated output. */
+  thumbnailBlob?: Blob;
+}
 
 export interface SafeCameraShot {
   id: number;

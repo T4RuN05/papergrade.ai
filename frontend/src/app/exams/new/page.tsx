@@ -26,7 +26,7 @@ import {
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { AppleSelect, PageBackBar } from "@/components/ui";
-import { ImageCropRotateModal, type CropRect } from "@/components/ui/ImageCropRotateModal";
+import { SafeCropDrawerModal, type CropRect } from "@/components/student/SafeCropDrawerModal";
 import { useToast, queueToast } from "@/lib/ToastContext";
 import LogoLoader from "@/components/LogoLoader/LogoLoader";
 import { useTenant } from "@/lib/TenantContext";
@@ -1452,7 +1452,7 @@ export default function NewExamPage() {
         </div>
       </div>
 
-      <ImageCropRotateModal
+      <SafeCropDrawerModal
         isOpen={Boolean(editingTarget && editingItem)}
         file={editingItem ? editingItem.originalFile || editingItem.file : null}
         initialRotation={editingItem?.cropRotation}
