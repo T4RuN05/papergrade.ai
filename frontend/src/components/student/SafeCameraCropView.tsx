@@ -709,7 +709,7 @@ export function SafeCameraCropView({
           onClick={() => void handleApply()}
           disabled={isSaving || !imgEl}
           data-testid="safe-cam-crop-save"
-          className="inline-flex items-center gap-1.5 h-10 px-5 rounded-full bg-emerald-500 hover:bg-emerald-400 text-xs font-semibold text-white shadow-lg active:scale-95 transition-transform cursor-pointer disabled:opacity-60"
+          className="inline-flex items-center gap-1.5 h-10 px-5 rounded-full bg-primary hover:bg-primary-hover text-xs font-semibold text-white shadow-lg active:scale-95 transition-transform cursor-pointer disabled:opacity-60"
         >
           {isSaving ? (
             <Loader2 className="h-4 w-4 animate-spin" />

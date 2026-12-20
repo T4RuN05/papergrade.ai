@@ -1148,7 +1148,7 @@ export function InAppCameraModal({
                 {/* Numeric count badge pill */}
                 <span
                   data-testid="safe-cam-thumb-count"
-                  className="absolute -top-2 -right-1 z-20 min-w-[22px] h-[22px] px-1.5 rounded-full bg-emerald-500 text-white text-[11px] font-bold flex items-center justify-center shadow-md border border-white/80"
+                  className="absolute -top-2 -right-1 z-20 min-w-[22px] h-[22px] px-1.5 rounded-full bg-primary text-white text-[11px] font-bold flex items-center justify-center shadow-md border border-white/80"
                 >
                   {capturedCount}
                 </span>
@@ -1178,7 +1178,7 @@ export function InAppCameraModal({
               aria-label="Review and crop captured pages"
               className={`h-12 w-12 rounded-full flex items-center justify-center transition-transform active:scale-95 cursor-pointer border ${
                 capturedCount > 0
-                  ? "bg-emerald-500 border-emerald-300/60 text-white shadow-lg"
+                  ? "bg-primary border-primary/80 text-white shadow-lg"
                   : "bg-black/35 border-white/20 text-white/45 cursor-not-allowed pointer-events-none"
               }`}
             >

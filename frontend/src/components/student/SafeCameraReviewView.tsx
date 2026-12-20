@@ -407,7 +407,7 @@ export function SafeCameraReviewView({
                   aria-pressed={active}
                   className={`safe-cam-thumb-item relative shrink-0 h-12 w-10 rounded-md overflow-hidden border-2 cursor-grab active:cursor-grabbing select-none transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform ${
                     active
-                      ? "border-emerald-500 scale-105 shadow-sm"
+                      ? "border-primary scale-105 shadow-sm"
                       : "border-hairline opacity-80 hover:opacity-100"
                   }`}
                 >
@@ -449,7 +449,7 @@ export function SafeCameraReviewView({
           type="button"
           onClick={onDone}
           aria-label="Done capturing"
-          className="relative z-10 shrink-0 h-11 w-11 rounded-full bg-emerald-500 hover:bg-emerald-400 text-white flex items-center justify-center shadow-lg active:scale-95 transition-transform cursor-pointer"
+          className="relative z-10 shrink-0 h-11 w-11 rounded-full bg-primary hover:bg-primary-hover text-white flex items-center justify-center shadow-lg active:scale-95 transition-transform cursor-pointer"
         >
           <Check className="h-5 w-5" strokeWidth={2.5} />
         </button>
