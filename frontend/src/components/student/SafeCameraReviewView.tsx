@@ -118,14 +118,17 @@ export function SafeCameraReviewView({
     }
   }, [safeIndex, shots.length]);
 
-  const scrollToIndex = useCallback((idx: number, smooth = true) => {
+  const scrollToIndex = useCallback((idx: number, allowSmooth = false) => {
     const el = carouselRef.current;
     const target = shotsRef.current[idx];
     if (!el || !target) return;
     const w = el.clientWidth;
     if (w <= 0) return;
 
-    // Highlight thumbnail IMMEDIATELY (before scroll finishes)
+    const currentIdx = Math.round(el.scrollLeft / w);
+    const shouldSmooth = allowSmooth && Math.abs(idx - currentIdx) === 1;
+
+    // Highlight thumbnail IMMEDIATELY
     onSelectRef.current(target.id);
 
     programmaticScrollRef.current = true;
@@ -133,11 +136,11 @@ export function SafeCameraReviewView({
     programmaticTimerRef.current = window.setTimeout(() => {
       programmaticTimerRef.current = null;
       programmaticScrollRef.current = false;
-    }, smooth ? 360 : 80);
+    }, shouldSmooth ? 260 : 60);
 
     el.scrollTo({
       left: idx * w,
-      behavior: smooth ? "smooth" : "auto",
+      behavior: shouldSmooth ? "smooth" : "auto",
     });
   }, []);
 
@@ -356,7 +359,7 @@ export function SafeCameraReviewView({
                       src={shot.thumbDataUrl}
                       alt=""
                       draggable={false}
-                      className="max-w-full max-h-full w-auto h-auto object-contain rounded-lg opacity-60 pointer-events-none"
+                      className="w-full h-full max-w-full max-h-full object-contain rounded-lg opacity-45 pointer-events-none"
                     />
                   )
                 )}
@@ -368,7 +371,7 @@ export function SafeCameraReviewView({
         {safeIndex > 0 && (
           <button
             type="button"
-            onClick={() => scrollToIndex(safeIndex - 1)}
+            onClick={() => scrollToIndex(safeIndex - 1, true)}
             aria-label="Previous photo"
             className="absolute left-2 top-1/2 -translate-y-1/2 h-9 w-9 rounded-full bg-surface/90 hover:bg-surface border border-hairline text-ink shadow-md flex items-center justify-center cursor-pointer z-10"
           >
@@ -378,7 +381,7 @@ export function SafeCameraReviewView({
         {safeIndex < shots.length - 1 && (
           <button
             type="button"
-            onClick={() => scrollToIndex(safeIndex + 1)}
+            onClick={() => scrollToIndex(safeIndex + 1, true)}
             aria-label="Next photo"
             className="absolute right-2 top-1/2 -translate-y-1/2 h-9 w-9 rounded-full bg-surface/90 hover:bg-surface border border-hairline text-ink shadow-md flex items-center justify-center cursor-pointer z-10"
           >
