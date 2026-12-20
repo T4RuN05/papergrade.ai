@@ -310,10 +310,9 @@ def run_all():
             obj_fit = video.evaluate("el => getComputedStyle(el).objectFit")
             assert obj_fit == "cover", f"Expected object-cover, got {obj_fit}"
 
-            # Verify drawer height is ~75% of 800px viewport (600px)
-            # Note: > div nth(0) is backdrop scrim, nth(1) is the rounded-top drawer
+            # Verify drawer height adapts cleanly within [45dvh, 89dvh] for camera aspect ratio
             drawer_box = dialog.locator("> div").nth(1).bounding_box()
-            assert drawer_box and 540 <= drawer_box["height"] <= 660, f"Unexpected drawer height: {drawer_box}"
+            assert drawer_box and 360 <= drawer_box["height"] <= 710, f"Unexpected drawer height: {drawer_box}"
 
             # Wait for video to be ready with fake stream dimensions
             page_safe.wait_for_function(

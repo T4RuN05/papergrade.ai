@@ -101,11 +101,26 @@ export function InAppCameraModal({
   const [mode, setMode] = useState<"camera" | "review">("camera");
   const [shots, setShots] = useState<SafeCameraShot[]>([]);
   const [streamReady, setStreamReady] = useState(false);
+  const [cameraAspectRatio, setCameraAspectRatio] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [capturedCount, setCapturedCount] = useState(0);
   const [capturing, setCapturing] = useState(false);
   const [flash, setFlash] = useState(false);
-  const [zoomLockedLabel, setZoomLockedLabel] = useState<string | null>(null);
+  const [zoomLevel, setZoomLevel] = useState(1);
+  const [zoomCaps, setZoomCaps] = useState<{ min: number; max: number; hardware: boolean }>({
+    min: 1,
+    max: 3,
+    hardware: false,
+  });
+  const zoomLevelRef = useRef(1);
+  const zoomCapsRef = useRef<{ min: number; max: number; hardware: boolean }>({
+    min: 1,
+    max: 3,
+    hardware: false,
+  });
+  const lastZoomApplyTsRef = useRef(0);
+  const pinchPointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchStartRef = useRef<{ dist: number; zoom: number } | null>(null);
   const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
   const [thumbs, setThumbs] = useState<ThumbItem[]>([]);
   const [flyingThumb, setFlyingThumb] = useState<{
@@ -278,8 +293,77 @@ export function InAppCameraModal({
     }
   }, [beginAnimatedClose]);
 
+  const applyCameraZoom = useCallback((nextRaw: number) => {
+    const caps = zoomCapsRef.current;
+    const clamped = Math.max(caps.min, Math.min(caps.max, Math.round(nextRaw * 20) / 20));
+    zoomLevelRef.current = clamped;
+    setZoomLevel(clamped);
+
+    if (caps.hardware) {
+      const now = performance.now();
+      if (now - lastZoomApplyTsRef.current < 35) return;
+      lastZoomApplyTsRef.current = now;
+      const track = streamRef.current?.getVideoTracks()[0];
+      if (track) {
+        void track
+          .applyConstraints({
+            advanced: [{ zoom: clamped } as MediaTrackConstraintSet],
+          })
+          .catch(() => {});
+      }
+    }
+  }, []);
+
+  const cycleZoomPreset = useCallback(() => {
+    const caps = zoomCapsRef.current;
+    const presets = [1, 1.5, 2].filter((z) => z >= caps.min && z <= caps.max);
+    if (presets.length === 0) {
+      presets.push(caps.min, Math.min(caps.max, Math.max(caps.min + 0.5, 2)));
+    }
+    const curr = zoomLevelRef.current;
+    const next = presets.find((p) => p > curr + 0.08) ?? presets[0];
+    lastZoomApplyTsRef.current = 0; // force immediate hardware apply on tap
+    applyCameraZoom(next);
+  }, [applyCameraZoom]);
+
+  const handleViewfinderPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    pinchPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinchPointersRef.current.size === 2) {
+      const pts = Array.from(pinchPointersRef.current.values());
+      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      pinchStartRef.current = { dist: Math.max(10, dist), zoom: zoomLevelRef.current };
+    }
+  };
+
+  const handleViewfinderPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!pinchPointersRef.current.has(e.pointerId)) return;
+    pinchPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinchPointersRef.current.size === 2 && pinchStartRef.current) {
+      const pts = Array.from(pinchPointersRef.current.values());
+      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      const scale = dist / pinchStartRef.current.dist;
+      applyCameraZoom(pinchStartRef.current.zoom * scale);
+    }
+  };
+
+  const handleViewfinderPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    pinchPointersRef.current.delete(e.pointerId);
+    if (pinchPointersRef.current.size < 2) {
+      pinchStartRef.current = null;
+    }
+  };
+
   // Reset session state cleanly when drawer opens/closes
   useEffect(() => {
+    const resetZoom = () => {
+      const defaultCaps = { min: 1, max: 3, hardware: false };
+      zoomCapsRef.current = defaultCaps;
+      setZoomCaps(defaultCaps);
+      zoomLevelRef.current = 1;
+      setZoomLevel(1);
+      pinchPointersRef.current.clear();
+      pinchStartRef.current = null;
+    };
     if (!isOpen) {
       stopStream();
       setMode("camera");
@@ -287,14 +371,14 @@ export function InAppCameraModal({
       setErrorMsg(null);
       setCapturing(false);
       setFlash(false);
-      setZoomLockedLabel(null);
+      resetZoom();
       setShowDiscardConfirm(false);
       revokeAllThumbs();
     } else {
       setMode("camera");
       setCapturedCount(0);
       setErrorMsg(null);
-      setZoomLockedLabel(null);
+      resetZoom();
       setShowDiscardConfirm(false);
       revokeAllThumbs();
     }
@@ -310,7 +394,9 @@ export function InAppCameraModal({
     let cancelled = false;
     setErrorMsg(null);
     setStreamReady(false);
-    setZoomLockedLabel(null);
+    setCameraAspectRatio(null);
+    pinchPointersRef.current.clear();
+    pinchStartRef.current = null;
 
     const startCamera = async () => {
       if (
@@ -351,13 +437,18 @@ export function InAppCameraModal({
               zoom?: { min?: number; max?: number };
             };
             if (caps.zoom && typeof caps.zoom.min === "number") {
-              const targetZoom =
-                caps.zoom.min <= 1 && (caps.zoom.max ?? 1) >= 1 ? 1 : caps.zoom.min;
+              const minZ = caps.zoom.min;
+              const maxZ = Math.min(caps.zoom.max ?? 4, 4);
+              const targetZoom = minZ <= 1 && maxZ >= 1 ? 1 : minZ;
               await videoTrack.applyConstraints({
                 advanced: [{ zoom: targetZoom } as MediaTrackConstraintSet],
               });
               if (!cancelled) {
-                setZoomLockedLabel("1×");
+                const hwCaps = { min: minZ, max: Math.max(minZ, maxZ), hardware: true };
+                zoomCapsRef.current = hwCaps;
+                setZoomCaps(hwCaps);
+                zoomLevelRef.current = targetZoom;
+                setZoomLevel(targetZoom);
               }
             }
           } catch {
@@ -369,6 +460,9 @@ export function InAppCameraModal({
         if (video) {
           video.srcObject = stream;
           await video.play().catch(() => {});
+          if (video.videoWidth > 0 && video.videoHeight > 0 && !cancelled) {
+            setCameraAspectRatio(`${video.videoWidth} / ${video.videoHeight}`);
+          }
         }
         if (!cancelled) {
           setStreamReady(true);
@@ -604,7 +698,14 @@ export function InAppCameraModal({
       thumbCanvas.height = Math.max(1, Math.round(vh * scale));
       const tCtx = thumbCanvas.getContext("2d");
       if (tCtx) {
-        tCtx.drawImage(video, 0, 0, thumbCanvas.width, thumbCanvas.height);
+        if (!zoomCapsRef.current.hardware && zoomLevelRef.current > 1.01) {
+          const z = zoomLevelRef.current;
+          const sw = vw / z;
+          const sh = vh / z;
+          tCtx.drawImage(video, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, thumbCanvas.width, thumbCanvas.height);
+        } else {
+          tCtx.drawImage(video, 0, 0, thumbCanvas.width, thumbCanvas.height);
+        }
         thumbDataUrl = thumbCanvas.toDataURL("image/jpeg", THUMB_JPEG_QUALITY);
       }
     } finally {
@@ -627,7 +728,24 @@ export function InAppCameraModal({
     try {
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      if (!zoomCapsRef.current.hardware && zoomLevelRef.current > 1.01) {
+        const z = zoomLevelRef.current;
+        const sw = video.videoWidth / z;
+        const sh = video.videoHeight / z;
+        ctx.drawImage(
+          video,
+          (video.videoWidth - sw) / 2,
+          (video.videoHeight - sh) / 2,
+          sw,
+          sh,
+          0,
+          0,
+          canvas.width,
+          canvas.height
+        );
+      } else {
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      }
 
       const blob = await new Promise<Blob | null>((resolve) =>
         canvas.toBlob((b) => resolve(b), "image/jpeg", 0.85)
@@ -748,11 +866,20 @@ export function InAppCameraModal({
         }`}
       />
 
-      {/* Full-bleed Gemini-style Rounded-Top Drawer (75dvh) — morphs between Camera & WhatsApp-style Crop Review */}
+      {/* Gemini-style Rounded-Top Drawer: dynamically sized to the camera's natural aspect ratio in camera mode */}
       <div
         ref={drawerRef}
-        className={`relative w-full max-w-lg h-[75dvh] max-h-[760px] rounded-t-3xl shadow-2xl overflow-hidden transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform ${
-          mode === "review" ? "bg-surface text-ink" : "bg-black text-white"
+        style={
+          mode === "camera" && cameraAspectRatio
+            ? { aspectRatio: cameraAspectRatio }
+            : undefined
+        }
+        className={`relative w-full max-w-lg rounded-t-3xl shadow-2xl overflow-hidden transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform ${
+          mode === "review"
+            ? "h-[75dvh] max-h-[760px] bg-surface text-ink"
+            : cameraAspectRatio
+            ? "min-h-[48dvh] max-h-[88dvh] bg-black text-white"
+            : "h-[62dvh] max-h-[760px] bg-black text-white"
         } ${isEntered ? "translate-y-0" : "translate-y-full"}`}
       >
         {mode === "review" ? (
@@ -768,20 +895,38 @@ export function InAppCameraModal({
           />
         ) : (
           <>
-        {/* Edge-to-edge live camera feed */}
+        {/* Edge-to-edge live camera feed with isolated pinch-to-zoom (blocks PWA viewport zoom) */}
         {errorMsg ? (
           <div className="absolute inset-0 flex flex-col items-center justify-center px-6 text-center gap-2 bg-zinc-950">
             <AlertCircle className="h-7 w-7 text-amber-400" />
             <p className="text-xs text-zinc-200 leading-relaxed max-w-xs">{errorMsg}</p>
           </div>
         ) : (
-          <>
+          <div
+            onPointerDown={handleViewfinderPointerDown}
+            onPointerMove={handleViewfinderPointerMove}
+            onPointerUp={handleViewfinderPointerUp}
+            onPointerCancel={handleViewfinderPointerUp}
+            style={{ touchAction: "none" }}
+            className="absolute inset-0 overflow-hidden"
+          >
             <video
               ref={videoRef}
               autoPlay
               playsInline
               muted
-              className="absolute inset-0 w-full h-full object-cover bg-black"
+              onLoadedMetadata={(e) => {
+                const v = e.currentTarget;
+                if (v.videoWidth > 0 && v.videoHeight > 0) {
+                  setCameraAspectRatio(`${v.videoWidth} / ${v.videoHeight}`);
+                }
+              }}
+              style={
+                !zoomCaps.hardware && zoomLevel > 1.01
+                  ? { transform: `scale(${zoomLevel})` }
+                  : undefined
+              }
+              className="absolute inset-0 w-full h-full object-cover bg-black transition-transform duration-75 ease-out"
             />
             {!streamReady && (
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-zinc-950/90">
@@ -795,7 +940,7 @@ export function InAppCameraModal({
                 aria-hidden="true"
               />
             )}
-          </>
+          </div>
         )}
 
         {/* Subtle top gradient scrim for floating handle & buttons */}
@@ -817,13 +962,17 @@ export function InAppCameraModal({
           <div className="h-1 w-10 rounded-full bg-white/65 shadow-sm" aria-hidden="true" />
         </div>
 
-        {/* Minimal floating top-left zoom pill (when supported) */}
-        {zoomLockedLabel && !errorMsg && (
-          <div className="absolute top-4 left-4 z-30 pointer-events-none">
-            <span className="inline-flex items-center text-[11px] font-semibold px-2 py-0.5 rounded-full bg-black/40 text-white/95 border border-white/15">
-              {zoomLockedLabel}
-            </span>
-          </div>
+        {/* Working floating top-left zoom toggle button (cycles 1× → 1.5× → 2×) */}
+        {streamReady && !errorMsg && (
+          <button
+            type="button"
+            onClick={cycleZoomPreset}
+            aria-label={`Zoom ${zoomLevel.toFixed(1)}x. Tap to cycle zoom`}
+            data-testid="safe-cam-zoom-btn"
+            className="absolute top-3.5 left-4 z-30 h-9 min-w-[44px] px-2.5 rounded-full bg-black/45 hover:bg-black/65 active:scale-95 text-[11px] font-semibold text-white/95 border border-white/20 flex items-center justify-center transition-transform cursor-pointer tabular-nums"
+          >
+            {Number.isInteger(zoomLevel) ? `${zoomLevel}×` : `${zoomLevel.toFixed(1)}×`}
+          </button>
         )}
 
         {/* Minimal floating top-right Close button */}

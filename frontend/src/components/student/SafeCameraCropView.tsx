@@ -74,6 +74,29 @@ function cropsEqual(a: CropRect, b: CropRect): boolean {
 }
 
 /**
+ * Rotate a normalized [0..1] crop rect by +90° (CW) or -90° (CCW) so the crop
+ * stays pinned to the exact same region of the handwritten page when rotating.
+ */
+function rotateCropRect(c: CropRect, delta: number): CropRect {
+  const norm = ((delta % 360) + 360) % 360;
+  if (norm === 90) {
+    return { x: Math.max(0, 1 - (c.y + c.h)), y: c.x, w: c.h, h: c.w };
+  }
+  if (norm === 270) {
+    return { x: c.y, y: Math.max(0, 1 - (c.x + c.w)), w: c.h, h: c.w };
+  }
+  if (norm === 180) {
+    return {
+      x: Math.max(0, 1 - (c.x + c.w)),
+      y: Math.max(0, 1 - (c.y + c.h)),
+      w: c.w,
+      h: c.h,
+    };
+  }
+  return { ...c };
+}
+
+/**
  * WhatsApp-style multi-photo non-destructive crop/rotate/reorder/delete editor
  * rendered directly inside the Safe Camera 75dvh drawer.
  *
@@ -344,12 +367,48 @@ export function SafeCameraCropView({
     };
   }, []);
 
-  // Touch drag-and-drop filmstrip reordering using dynamic SortableJS (matches ActiveExamSubmissionCard)
+  // Touch drag-and-drop horizontal filmstrip reordering using dynamic SortableJS
+  // with subtle dock-like curve magnification centered on the dragged slot (zero React re-renders).
   useEffect(() => {
     const container = filmstripRef.current;
     if (!container || shots.length <= 1) return;
 
+    const getItems = () =>
+      Array.from(
+        filmstripRef.current?.querySelectorAll<HTMLElement>(".safe-cam-thumb-item") ?? []
+      );
+
+    const clearDockCurve = () => {
+      for (const node of getItems()) {
+        node.style.transform = "";
+        node.style.zIndex = "";
+        const badge = node.querySelector<HTMLElement>(".safe-cam-thumb-num");
+        if (badge) badge.style.transform = "";
+      }
+    };
+
+    const applyDockCurve = (peakIdx: number) => {
+      const items = getItems();
+      items.forEach((node, idx) => {
+        if (node.classList.contains("safe-cam-thumb-ghost")) {
+          node.style.transform = "";
+          return;
+        }
+        const dist = Math.abs(idx - peakIdx);
+        // Very subtle horizontal arch: peak slightly taller & larger, tapering gently
+        const scale = dist === 0 ? 1.12 : dist === 1 ? 1.07 : dist === 2 ? 0.99 : 0.93;
+        const liftY = dist === 0 ? -7 : dist === 1 ? -4 : dist === 2 ? -1 : 0;
+        node.style.transform = `translate3d(0, ${liftY}px, 0) scale(${scale})`;
+        node.style.zIndex = String(Math.max(1, 10 - dist));
+        const badge = node.querySelector<HTMLElement>(".safe-cam-thumb-num");
+        if (badge) {
+          badge.textContent = String(idx + 1);
+        }
+      });
+    };
+
     let cancelled = false;
+    let curveRaf: number | null = null;
     import("sortablejs").then(({ default: Sortable }) => {
       if (cancelled || !filmstripRef.current) return;
       if (sortableRef.current) {
@@ -357,21 +416,51 @@ export function SafeCameraCropView({
         sortableRef.current = null;
       }
       sortableRef.current = new Sortable(filmstripRef.current, {
-        animation: 180,
+        animation: 200,
         easing: "cubic-bezier(0.2, 0, 0, 1)",
         delay: 150,
         delayOnTouchOnly: true,
         touchStartThreshold: 4,
+        preventOnFilter: false,
         draggable: ".safe-cam-thumb-item",
-        ghostClass: "opacity-35",
+        ghostClass: "safe-cam-thumb-ghost",
+        chosenClass: "safe-cam-thumb-chosen",
+        dragClass: "safe-cam-thumb-drag",
         forceFallback: true,
+        fallbackClass: "safe-cam-thumb-fallback",
         fallbackOnBody: true,
-        onChoose: () => {
+        swapThreshold: 0.65,
+        invertSwap: false,
+        onChoose: (evt) => {
           try {
             navigator.vibrate?.(15);
           } catch {}
+          if (typeof evt.oldIndex === "number") {
+            applyDockCurve(evt.oldIndex);
+          }
+        },
+        onChange: (evt) => {
+          if (typeof evt.newIndex !== "number") return;
+          if (curveRaf !== null) cancelAnimationFrame(curveRaf);
+          const idx = evt.newIndex;
+          curveRaf = requestAnimationFrame(() => {
+            curveRaf = null;
+            applyDockCurve(idx);
+          });
+        },
+        onUnchoose: () => {
+          if (curveRaf !== null) {
+            cancelAnimationFrame(curveRaf);
+            curveRaf = null;
+          }
+          clearDockCurve();
         },
         onEnd: () => {
+          if (curveRaf !== null) {
+            cancelAnimationFrame(curveRaf);
+            curveRaf = null;
+          }
+          clearDockCurve();
           const el = filmstripRef.current;
           if (!el) return;
           const orderedIds = Array.from(el.querySelectorAll<HTMLElement>(".safe-cam-thumb-item"))
@@ -386,6 +475,8 @@ export function SafeCameraCropView({
 
     return () => {
       cancelled = true;
+      if (curveRaf !== null) cancelAnimationFrame(curveRaf);
+      clearDockCurve();
       if (sortableRef.current) {
         sortableRef.current.destroy();
         sortableRef.current = null;
@@ -524,6 +615,8 @@ export function SafeCameraCropView({
 
   const handleRotate = (delta: number) => {
     if (!imgEl || isSaving) return;
+    // Transform the crop box WITH the rotation so cropped region persists accurately
+    const rotatedCrop = rotateCropRect(cropRef.current, delta);
     setIsAnimatingSpin(false);
     setSpinOffset(-delta);
     setRotation((prev) => {
@@ -531,10 +624,10 @@ export function SafeCameraCropView({
       rotationRef.current = next;
       return next;
     });
-    cropRef.current = { ...FULL_CROP };
-    setCrop({ ...FULL_CROP });
+    cropRef.current = rotatedCrop;
+    setCrop(rotatedCrop);
     requestAnimationFrame(() => {
-      applyCropToDom(FULL_CROP);
+      applyCropToDom(rotatedCrop);
       requestAnimationFrame(() => {
         setIsAnimatingSpin(true);
         setSpinOffset(0);
@@ -741,13 +834,13 @@ export function SafeCameraCropView({
               className="block max-w-full max-h-[calc(75dvh-160px)] w-auto h-auto rounded-sm shadow-md"
             />
 
-            {/* Interactive 8-handle Crop Overlay */}
+            {/* Interactive 8-handle Crop Overlay (isolated containment to eliminate mobile layout lag) */}
             <div
               ref={overlayRef}
               onPointerMove={handlePointerMove}
               onPointerUp={endDrag}
               onPointerCancel={endDrag}
-              style={{ touchAction: "none" }}
+              style={{ touchAction: "none", contain: "layout style" }}
               className="absolute inset-0"
             >
               {/* Dim scrims */}
@@ -777,7 +870,7 @@ export function SafeCameraCropView({
                 {/* Rule-of-thirds grid */}
                 <div
                   ref={gridLinesRef}
-                  className="absolute inset-0 pointer-events-none opacity-50 transition-opacity"
+                  className="absolute inset-0 pointer-events-none opacity-50"
                 >
                   <div className="absolute inset-y-0 left-1/3 w-px bg-white/70" />
                   <div className="absolute inset-y-0 left-2/3 w-px bg-white/70" />
@@ -785,14 +878,14 @@ export function SafeCameraCropView({
                   <div className="absolute inset-x-0 top-2/3 h-px bg-white/70" />
                 </div>
 
-                {/* Corner Handles */}
+                {/* Corner Handles (no CSS drop-shadow filter for silky budget-Android GPU perf) */}
                 <button
                   type="button"
                   aria-label="Crop top left"
                   onPointerDown={(e) => startDrag("nw", e)}
                   className="absolute -top-2.5 -left-2.5 h-6 w-6 flex items-start justify-start cursor-nwse-resize"
                 >
-                  <span className="h-3.5 w-3.5 border-t-[3px] border-l-[3px] border-white rounded-tl-sm drop-shadow" />
+                  <span className="h-3.5 w-3.5 border-t-[3px] border-l-[3px] border-white rounded-tl-sm" />
                 </button>
                 <button
                   type="button"
@@ -800,7 +893,7 @@ export function SafeCameraCropView({
                   onPointerDown={(e) => startDrag("ne", e)}
                   className="absolute -top-2.5 -right-2.5 h-6 w-6 flex items-start justify-end cursor-nesw-resize"
                 >
-                  <span className="h-3.5 w-3.5 border-t-[3px] border-r-[3px] border-white rounded-tr-sm drop-shadow" />
+                  <span className="h-3.5 w-3.5 border-t-[3px] border-r-[3px] border-white rounded-tr-sm" />
                 </button>
                 <button
                   type="button"
@@ -808,7 +901,7 @@ export function SafeCameraCropView({
                   onPointerDown={(e) => startDrag("sw", e)}
                   className="absolute -bottom-2.5 -left-2.5 h-6 w-6 flex items-end justify-start cursor-nesw-resize"
                 >
-                  <span className="h-3.5 w-3.5 border-b-[3px] border-l-[3px] border-white rounded-bl-sm drop-shadow" />
+                  <span className="h-3.5 w-3.5 border-b-[3px] border-l-[3px] border-white rounded-bl-sm" />
                 </button>
                 <button
                   type="button"
@@ -816,7 +909,7 @@ export function SafeCameraCropView({
                   onPointerDown={(e) => startDrag("se", e)}
                   className="absolute -bottom-2.5 -right-2.5 h-6 w-6 flex items-end justify-end cursor-nwse-resize"
                 >
-                  <span className="h-3.5 w-3.5 border-b-[3px] border-r-[3px] border-white rounded-br-sm drop-shadow" />
+                  <span className="h-3.5 w-3.5 border-b-[3px] border-r-[3px] border-white rounded-br-sm" />
                 </button>
 
                 {/* Edge Midpoint Handles */}
@@ -826,7 +919,7 @@ export function SafeCameraCropView({
                   onPointerDown={(e) => startDrag("n", e)}
                   className="absolute -top-2 left-1/2 -translate-x-1/2 h-4 w-8 flex items-center justify-center cursor-ns-resize"
                 >
-                  <span className="h-1 w-5 rounded-full bg-white drop-shadow" />
+                  <span className="h-1 w-5 rounded-full bg-white" />
                 </button>
                 <button
                   type="button"
@@ -834,7 +927,7 @@ export function SafeCameraCropView({
                   onPointerDown={(e) => startDrag("s", e)}
                   className="absolute -bottom-2 left-1/2 -translate-x-1/2 h-4 w-8 flex items-center justify-center cursor-ns-resize"
                 >
-                  <span className="h-1 w-5 rounded-full bg-white drop-shadow" />
+                  <span className="h-1 w-5 rounded-full bg-white" />
                 </button>
                 <button
                   type="button"
@@ -842,7 +935,7 @@ export function SafeCameraCropView({
                   onPointerDown={(e) => startDrag("w", e)}
                   className="absolute top-1/2 -left-2 -translate-y-1/2 h-8 w-4 flex items-center justify-center cursor-ew-resize"
                 >
-                  <span className="w-1 h-5 rounded-full bg-white drop-shadow" />
+                  <span className="w-1 h-5 rounded-full bg-white" />
                 </button>
                 <button
                   type="button"
@@ -850,7 +943,7 @@ export function SafeCameraCropView({
                   onPointerDown={(e) => startDrag("e", e)}
                   className="absolute top-1/2 -right-2 -translate-y-1/2 h-8 w-4 flex items-center justify-center cursor-ew-resize"
                 >
-                  <span className="w-1 h-5 rounded-full bg-white drop-shadow" />
+                  <span className="w-1 h-5 rounded-full bg-white" />
                 </button>
               </div>
             </div>
@@ -924,7 +1017,7 @@ export function SafeCameraCropView({
         <div className="relative flex-1 min-w-0">
           <div
             ref={filmstripRef}
-            className="flex items-center gap-1.5 overflow-x-auto py-0.5 pr-6 scrollbar-none"
+            className="flex items-end gap-1.5 overflow-x-auto overflow-y-visible pt-2 pb-1 pr-6 scrollbar-none"
           >
             {shots.map((s, idx) => {
               const active = idx === safeIndex;
@@ -936,7 +1029,7 @@ export function SafeCameraCropView({
                   onClick={() => void switchToIndex(idx)}
                   aria-label={`Select photo ${idx + 1}`}
                   aria-pressed={active}
-                  className={`safe-cam-thumb-item relative shrink-0 h-12 w-10 rounded-md overflow-hidden border-2 cursor-grab active:cursor-grabbing select-none transition-transform ${
+                  className={`safe-cam-thumb-item relative shrink-0 h-12 w-10 rounded-md overflow-hidden border-2 cursor-grab active:cursor-grabbing select-none transition-transform duration-150 ease-out will-change-transform ${
                     active
                       ? "border-emerald-500 scale-105 shadow-sm"
                       : "border-hairline opacity-80 hover:opacity-100"
@@ -948,7 +1041,7 @@ export function SafeCameraCropView({
                     draggable={false}
                     className="h-full w-full object-cover pointer-events-none"
                   />
-                  <span className="absolute bottom-0 right-0 px-1 text-[9px] font-bold bg-black/65 text-white leading-tight rounded-tl pointer-events-none">
+                  <span className="safe-cam-thumb-num absolute bottom-0 right-0 px-1 text-[9px] font-bold bg-black/70 text-white leading-tight rounded-tl pointer-events-none tabular-nums">
                     {idx + 1}
                   </span>
                 </button>

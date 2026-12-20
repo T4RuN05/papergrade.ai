@@ -1583,6 +1583,36 @@ input[type="number"] {
   will-change: transform;
 }
 
+/* Safe Camera Horizontal Filmstrip Sortable Drag & Drop */
+.safe-cam-thumb-ghost,
+.safe-cam-thumb-item.safe-cam-thumb-ghost {
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+.safe-cam-thumb-chosen {
+  border-color: #10b981 !important;
+}
+
+.safe-cam-thumb-drag {
+  cursor: grabbing !important;
+  z-index: 10050 !important;
+}
+
+/* Pop dragged thumbnail above the thumb so it stays clearly visible on small screens */
+.safe-cam-thumb-fallback {
+  opacity: 1 !important;
+  z-index: 10050 !important;
+  border: 2px solid #10b981 !important;
+  border-radius: 0.5rem !important;
+  box-shadow: 0 16px 30px -6px rgba(0, 0, 0, 0.45), 0 6px 12px -4px rgba(0, 0, 0, 0.3) !important;
+  transform: translate3d(0, -34px, 0) scale(1.24) !important;
+  cursor: grabbing !important;
+  pointer-events: none !important;
+  transition: none !important;
+}
+
 /* ==========================================================================
    Landing Page Studio Spotlighting & Microcomponent Motion Primitives
    ========================================================================== */
