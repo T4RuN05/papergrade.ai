@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Camera,
   Check,
@@ -24,12 +24,13 @@ interface SafeCameraReviewViewProps {
   onDone: () => void;
 }
 
+const SLIDE_MS = 230;
+
 /**
  * WhatsApp-style Stage 2 Review view inside the Safe Camera 75dvh drawer.
- * - Clean photo viewer with NO crop grid active — zero scroll/swipe friction.
- * - Supports horizontal touch drag/swipe between pages (+ Prev/Next buttons).
+ * - True 3-panel carousel sliding animation (prev | active | next) with NO crop grid.
  * - Explicit Crop button opens Stage 3 (focused single-image Crop & Rotate).
- * - Curved horizontal SortableJS drag-and-drop filmstrip with smooth easing & right fade.
+ * - Curved horizontal SortableJS drag-and-drop filmstrip with smooth gliding clone & right fade.
  */
 export function SafeCameraReviewView({
   shots,
@@ -42,11 +43,18 @@ export function SafeCameraReviewView({
   onBackToCamera,
   onDone,
 }: SafeCameraReviewViewProps) {
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [swipeDx, setSwipeDx] = useState(0);
-  const [isSwiping, setIsSwiping] = useState(false);
+  const [urls, setUrls] = useState<{ prev: string | null; active: string | null; next: string | null }>({
+    prev: null,
+    active: null,
+    next: null,
+  });
+  const [trackOffsetPct, setTrackOffsetPct] = useState(-100);
+  const [dragDx, setDragDx] = useState(0);
+  const [animating, setAnimating] = useState(false);
 
-  const swipeStartRef = useRef<{ x: number; y: number; active: boolean } | null>(null);
+  const swipeRef = useRef<{ x: number; y: number; active: boolean; lockedX: boolean } | null>(null);
+  const slideTimerRef = useRef<number | null>(null);
+  const slidingRef = useRef(false);
   const filmstripRef = useRef<HTMLDivElement | null>(null);
   const sortableRef = useRef<any>(null);
   const onReorderRef = useRef(onReorderShots);
@@ -54,20 +62,53 @@ export function SafeCameraReviewView({
 
   const foundIndex = shots.findIndex((s) => s.id === activeShotId);
   const safeIndex = foundIndex >= 0 ? foundIndex : Math.max(0, shots.length - 1);
+  const prevShot = safeIndex > 0 ? shots[safeIndex - 1] : null;
   const activeShot = shots[safeIndex] ?? null;
+  const nextShot = safeIndex < shots.length - 1 ? shots[safeIndex + 1] : null;
 
-  // Manage single object URL for the currently viewed full photo (revoked on switch/unmount)
+  // Create object URLs for ONLY prev/active/next (max 3 panels) and revoke on change/unmount
   useEffect(() => {
-    if (!activeShot) {
-      setPreviewUrl(null);
-      return;
-    }
-    const url = URL.createObjectURL(activeShot.file);
-    setPreviewUrl(url);
+    const prevUrl = prevShot ? URL.createObjectURL(prevShot.file) : null;
+    const activeUrl = activeShot ? URL.createObjectURL(activeShot.file) : null;
+    const nextUrl = nextShot ? URL.createObjectURL(nextShot.file) : null;
+    setUrls({ prev: prevUrl, active: activeUrl, next: nextUrl });
+    setTrackOffsetPct(-100);
+    setDragDx(0);
+    setAnimating(false);
+    slidingRef.current = false;
+
     return () => {
-      URL.revokeObjectURL(url);
+      if (prevUrl) URL.revokeObjectURL(prevUrl);
+      if (activeUrl) URL.revokeObjectURL(activeUrl);
+      if (nextUrl) URL.revokeObjectURL(nextUrl);
     };
-  }, [activeShot]);
+  }, [prevShot?.id, prevShot?.file, activeShot?.id, activeShot?.file, nextShot?.id, nextShot?.file]);
+
+  useEffect(() => {
+    return () => {
+      if (slideTimerRef.current !== null) window.clearTimeout(slideTimerRef.current);
+    };
+  }, []);
+
+  const triggerSlideTo = useCallback(
+    (direction: "prev" | "next") => {
+      if (slidingRef.current) return;
+      const targetShot = direction === "next" ? nextShot : prevShot;
+      if (!targetShot) return;
+
+      slidingRef.current = true;
+      setAnimating(true);
+      setDragDx(0);
+      setTrackOffsetPct(direction === "next" ? -200 : 0);
+
+      if (slideTimerRef.current !== null) window.clearTimeout(slideTimerRef.current);
+      slideTimerRef.current = window.setTimeout(() => {
+        slideTimerRef.current = null;
+        onSelectShot(targetShot.id);
+      }, SLIDE_MS);
+    },
+    [nextShot, prevShot, onSelectShot]
+  );
 
   // Smooth horizontal drag-and-drop filmstrip reordering with subtle dock curve
   useEffect(() => {
@@ -94,14 +135,12 @@ export function SafeCameraReviewView({
           return;
         }
         const dist = Math.abs(idx - peakIdx);
-        const scale = dist === 0 ? 1.11 : dist === 1 ? 1.06 : dist === 2 ? 0.99 : 0.94;
-        const liftY = dist === 0 ? -6 : dist === 1 ? -3 : dist === 2 ? -1 : 0;
+        const scale = dist === 0 ? 1.1 : dist === 1 ? 1.05 : dist === 2 ? 0.99 : 0.94;
+        const liftY = dist === 0 ? -5 : dist === 1 ? -3 : dist === 2 ? -1 : 0;
         node.style.transform = `translate3d(0, ${liftY}px, 0) scale(${scale})`;
         node.style.zIndex = String(Math.max(1, 10 - dist));
         const badge = node.querySelector<HTMLElement>(".safe-cam-thumb-num");
-        if (badge) {
-          badge.textContent = String(idx + 1);
-        }
+        if (badge) badge.textContent = String(idx + 1);
       });
     };
 
@@ -181,46 +220,50 @@ export function SafeCameraReviewView({
   }, [shots.length]);
 
   const handleSwipeStart = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (shots.length <= 1) return;
-    swipeStartRef.current = { x: e.clientX, y: e.clientY, active: true };
-    setIsSwiping(true);
+    if (shots.length <= 1 || slidingRef.current) return;
+    swipeRef.current = { x: e.clientX, y: e.clientY, active: true, lockedX: false };
+    setAnimating(false);
   };
 
   const handleSwipeMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const s = swipeStartRef.current;
+    const s = swipeRef.current;
     if (!s || !s.active) return;
     const dx = e.clientX - s.x;
     const dy = e.clientY - s.y;
-    if (Math.abs(dx) > Math.abs(dy)) {
-      // Gentle rubber-band resistance at the first/last page
-      const atStart = safeIndex === 0 && dx > 0;
-      const atEnd = safeIndex === shots.length - 1 && dx < 0;
-      setSwipeDx(atStart || atEnd ? dx * 0.25 : dx);
+    if (!s.lockedX && Math.abs(dx) > 6 && Math.abs(dx) > Math.abs(dy)) {
+      s.lockedX = true;
+    }
+    if (s.lockedX) {
+      const atStart = !prevShot && dx > 0;
+      const atEnd = !nextShot && dx < 0;
+      setDragDx(atStart || atEnd ? dx * 0.25 : dx);
     }
   };
 
   const handleSwipeEnd = () => {
-    const s = swipeStartRef.current;
+    const s = swipeRef.current;
     if (!s || !s.active) return;
-    swipeStartRef.current = null;
-    setIsSwiping(false);
+    swipeRef.current = null;
 
-    if (swipeDx < -55 && safeIndex < shots.length - 1) {
-      onSelectShot(shots[safeIndex + 1].id);
-    } else if (swipeDx > 55 && safeIndex > 0) {
-      onSelectShot(shots[safeIndex - 1].id);
+    if (dragDx < -55 && nextShot) {
+      triggerSlideTo("next");
+    } else if (dragDx > 55 && prevShot) {
+      triggerSlideTo("prev");
+    } else {
+      setAnimating(true);
+      setDragDx(0);
+      setTrackOffsetPct(-100);
     }
-    setSwipeDx(0);
   };
 
   if (!activeShot) return null;
 
   return (
     <div
-      className="flex flex-col h-full w-full bg-surface text-ink select-none"
+      className="flex flex-col h-full w-full bg-surface text-ink select-none overscroll-contain"
       data-testid="safe-cam-review-view"
     >
-      {/* Clean WhatsApp-style Top Bar: Camera · Counter · Crop · Delete */}
+      {/* Clean WhatsApp-style Top Bar */}
       <div className="shrink-0 px-3 pt-2.5 pb-2 flex items-center justify-between gap-2 border-b border-hairline bg-surface">
         <button
           type="button"
@@ -261,42 +304,73 @@ export function SafeCameraReviewView({
         </div>
       </div>
 
-      {/* Main Clean Swipeable Photo Viewer (NO crop grid) */}
+      {/* True 3-Panel Carousel Viewer (prev | active | next) — NO crop grid */}
       <div
         onPointerDown={handleSwipeStart}
         onPointerMove={handleSwipeMove}
         onPointerUp={handleSwipeEnd}
         onPointerCancel={handleSwipeEnd}
-        style={{ touchAction: "pan-y" }}
-        className="relative flex-1 min-h-0 flex items-center justify-center bg-canvas-soft dark:bg-zinc-950 p-3 overflow-hidden"
+        style={{ touchAction: "none" }}
+        className="relative flex-1 min-h-0 bg-canvas-soft dark:bg-zinc-950 overflow-hidden"
       >
-        {previewUrl && (
-          <img
-            src={previewUrl}
-            alt={`Page ${safeIndex + 1}`}
-            draggable={false}
-            style={{
-              transform: `translate3d(${swipeDx}px, 0, 0)`,
-              transition: isSwiping ? "none" : "transform 220ms cubic-bezier(0.22, 1, 0.36, 1)",
-            }}
-            className="max-w-full max-h-full w-auto h-auto object-contain rounded-lg shadow-md will-change-transform pointer-events-none"
-          />
-        )}
+        <div
+          className="flex h-full w-full will-change-transform"
+          style={{
+            transform: `translate3d(calc(${trackOffsetPct}% + ${dragDx}px), 0, 0)`,
+            transition: animating
+              ? `transform ${SLIDE_MS}ms cubic-bezier(0.22, 1, 0.36, 1)`
+              : "none",
+          }}
+        >
+          {/* Previous slide */}
+          <div className="w-full h-full shrink-0 flex items-center justify-center p-3">
+            {urls.prev && (
+              <img
+                src={urls.prev}
+                alt=""
+                draggable={false}
+                className="max-w-full max-h-full w-auto h-auto object-contain rounded-lg shadow-md pointer-events-none"
+              />
+            )}
+          </div>
+          {/* Active slide */}
+          <div className="w-full h-full shrink-0 flex items-center justify-center p-3">
+            {urls.active && (
+              <img
+                src={urls.active}
+                alt={`Page ${safeIndex + 1}`}
+                draggable={false}
+                className="max-w-full max-h-full w-auto h-auto object-contain rounded-lg shadow-md pointer-events-none"
+              />
+            )}
+          </div>
+          {/* Next slide */}
+          <div className="w-full h-full shrink-0 flex items-center justify-center p-3">
+            {urls.next && (
+              <img
+                src={urls.next}
+                alt=""
+                draggable={false}
+                className="max-w-full max-h-full w-auto h-auto object-contain rounded-lg shadow-md pointer-events-none"
+              />
+            )}
+          </div>
+        </div>
 
-        {shots.length > 1 && safeIndex > 0 && (
+        {prevShot && (
           <button
             type="button"
-            onClick={() => onSelectShot(shots[safeIndex - 1].id)}
+            onClick={() => triggerSlideTo("prev")}
             aria-label="Previous photo"
             className="absolute left-2 top-1/2 -translate-y-1/2 h-9 w-9 rounded-full bg-surface/90 hover:bg-surface border border-hairline text-ink shadow-md flex items-center justify-center cursor-pointer z-10"
           >
             <ChevronLeft className="h-5 w-5" />
           </button>
         )}
-        {shots.length > 1 && safeIndex < shots.length - 1 && (
+        {nextShot && (
           <button
             type="button"
-            onClick={() => onSelectShot(shots[safeIndex + 1].id)}
+            onClick={() => triggerSlideTo("next")}
             aria-label="Next photo"
             className="absolute right-2 top-1/2 -translate-y-1/2 h-9 w-9 rounded-full bg-surface/90 hover:bg-surface border border-hairline text-ink shadow-md flex items-center justify-center cursor-pointer z-10"
           >
@@ -310,7 +384,8 @@ export function SafeCameraReviewView({
         <div className="relative flex-1 min-w-0">
           <div
             ref={filmstripRef}
-            className="flex items-end gap-1.5 overflow-x-auto overflow-y-visible pt-2 pb-1 pr-6 scrollbar-none"
+            style={{ touchAction: "pan-x" }}
+            className="flex items-end gap-1.5 overflow-x-auto overflow-y-visible pt-2 pb-1 pr-6 scrollbar-none overscroll-x-contain"
           >
             {shots.map((s, idx) => {
               const active = idx === safeIndex;

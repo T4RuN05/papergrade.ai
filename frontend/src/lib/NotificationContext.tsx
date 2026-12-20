@@ -105,10 +105,13 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
       if (!payload || (payload.type !== "WEBPUSH_RECEIVED" && payload.type !== "WEBPUSH_CLICKED")) {
         return;
       }
-      if (payload.id) {
+      if (payload.type === "WEBPUSH_CLICKED" && payload.id) {
         knownIdsRef.current.add(String(payload.id));
       }
       if (payload.shownInOs !== false) {
+        if (payload.id) {
+          knownIdsRef.current.add(String(payload.id));
+        }
         const sig = `${(payload.title || "").trim()}::${(payload.body || "").trim()}`;
         if (sig !== "::") {
           recentWebPushRef.current.set(sig, Date.now());

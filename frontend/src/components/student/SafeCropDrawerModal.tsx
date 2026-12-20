@@ -61,6 +61,22 @@ export function SafeCropDrawerModal({
     };
   }, []);
 
+  // Lock background dashboard scrolling while the crop drawer is open
+  useEffect(() => {
+    if (!isRendered || typeof document === "undefined") return;
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevDocOverflow = document.documentElement.style.overflow;
+    const prevOverscroll = document.body.style.overscrollBehavior;
+    document.body.style.overflow = "hidden";
+    document.documentElement.style.overflow = "hidden";
+    document.body.style.overscrollBehavior = "none";
+    return () => {
+      document.body.style.overflow = prevBodyOverflow;
+      document.documentElement.style.overflow = prevDocOverflow;
+      document.body.style.overscrollBehavior = prevOverscroll;
+    };
+  }, [isRendered]);
+
   useEffect(() => {
     if (isOpen && file) {
       if (closeTimerRef.current !== null) {

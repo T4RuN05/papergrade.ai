@@ -268,6 +268,22 @@ export function InAppCameraModal({
     };
   }, [clearTimers, revokeAllThumbs, stopStream]);
 
+  // Lock background dashboard scrolling while the drawer is open
+  useEffect(() => {
+    if (!isRendered || typeof document === "undefined") return;
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevDocOverflow = document.documentElement.style.overflow;
+    const prevOverscroll = document.body.style.overscrollBehavior;
+    document.body.style.overflow = "hidden";
+    document.documentElement.style.overflow = "hidden";
+    document.body.style.overscrollBehavior = "none";
+    return () => {
+      document.body.style.overflow = prevBodyOverflow;
+      document.documentElement.style.overflow = prevDocOverflow;
+      document.body.style.overscrollBehavior = prevOverscroll;
+    };
+  }, [isRendered]);
+
   // Coordinate smooth mount/enter and exit animation with `isOpen`
   useEffect(() => {
     if (isOpen) {
@@ -449,8 +465,11 @@ export function InAppCameraModal({
         const stream = await navigator.mediaDevices.getUserMedia({
           video: {
             facingMode: { ideal: "environment" },
-            width: { ideal: 1920 },
-            height: { ideal: 1080 },
+            // Request 4:3 (native phone camera sensor ratio) instead of 16:9 (1920x1080),
+            // which silently crops ~25% of the FOV on Android and forces a taller drawer.
+            width: { ideal: 1600 },
+            height: { ideal: 1200 },
+            aspectRatio: { ideal: 4 / 3 },
           },
           audio: false,
         });
