@@ -70,6 +70,24 @@ function resolvePostLoginDest(
   return !redirectParam.startsWith("/student") ? redirectParam : roleDefault;
 }
 
+// Persist the in-flight forgot-password binding per browser tab so a refresh or
+// double submit does not lose the session_secret required to unlock approval.
+const PWD_RESET_SESSION_KEY = "pg_pending_password_reset";
+function saveResetSession(requestId: string | null, sessionSecret: string | null) {
+  try {
+    if (requestId && sessionSecret) {
+      window.sessionStorage.setItem(
+        PWD_RESET_SESSION_KEY,
+        JSON.stringify({ requestId, sessionSecret })
+      );
+    } else {
+      window.sessionStorage.removeItem(PWD_RESET_SESSION_KEY);
+    }
+  } catch {
+    /* storage unavailable: in-memory state still works for this tab */
+  }
+}
+
 function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -593,15 +611,69 @@ function LoginForm() {
     };
   }, [toast]);
 
+  // Restore an in-flight forgot-password request after a refresh/double submit
+  useEffect(() => {
+    let cancelled = false;
+    try {
+      const raw = window.sessionStorage.getItem(PWD_RESET_SESSION_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (!parsed?.requestId || !parsed?.sessionSecret) {
+        saveResetSession(null, null);
+        return;
+      }
+      void (async () => {
+        try {
+          const st = await api.getPasswordResetStatus(parsed.requestId, parsed.sessionSecret);
+          if (cancelled) return;
+          if (st.status === "EXPIRED" || st.status === "COMPLETED" || st.status === "REJECTED") {
+            saveResetSession(null, null);
+            return;
+          }
+          setActiveRequestId(parsed.requestId);
+          setSessionSecret(parsed.sessionSecret);
+          setStudentInfo({ name: st.student_name, roll: st.roll_number });
+          setEmailHint(st.email_hint || null);
+          if (st.status === "APPROVED" && st.reset_token) {
+            setResetToken(st.reset_token);
+            setViewMode("RESET_PASSWORD");
+          } else if (st.status === "PENDING_OTP") {
+            setCanEscalate(Boolean(st.can_escalate));
+            setViewMode("VERIFY_OTP");
+          } else if (st.status === "PENDING") {
+            setViewMode("AWAITING_APPROVAL");
+          } else {
+            saveResetSession(null, null);
+          }
+        } catch {
+          if (!cancelled) saveResetSession(null, null);
+        }
+      })();
+    } catch {
+      saveResetSession(null, null);
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // Live polling for Branch Manager approval while awaiting (paused when hidden, 15m cap)
   useEffect(() => {
-    if (viewMode !== "AWAITING_APPROVAL" || !activeRequestId || !sessionSecret) return;
+    if (viewMode !== "AWAITING_APPROVAL" || !activeRequestId) return;
+    if (!sessionSecret) {
+      setForgotError(
+        "This reset session can no longer be verified in this browser. Please submit a new request."
+      );
+      setViewMode("FORGOT_REQUEST");
+      return;
+    }
 
     let isMounted = true;
     const deadline = Date.now() + 15 * 60 * 1000;
     const pollStatus = async () => {
       if (!isMounted || document.visibilityState !== "visible") return;
       if (Date.now() > deadline) {
+        saveResetSession(null, null);
         toast.error("Reset approval polling timed out. Please submit a new request or refresh.", {
           title: "Request Expired",
         });
@@ -614,14 +686,23 @@ function LoginForm() {
         if (!isMounted) return;
 
         if (res.status === "APPROVED") {
+          if (!res.reset_token) {
+            saveResetSession(null, null);
+            setForgotError(
+              "This reset approval is bound to a different browser session. Please submit a new request."
+            );
+            setViewMode("FORGOT_REQUEST");
+            return;
+          }
           const approver = res.is_staff || loginRole === "STAFF" ? "Root Administrator" : "Branch Manager";
           toast.success(
             `${approver} authorized your request! You can now set your new password.`,
             { title: "Request Approved", duration: 6000 }
           );
-          setResetToken(res.reset_token || null);
+          setResetToken(res.reset_token);
           setViewMode("RESET_PASSWORD");
         } else if (res.status === "REJECTED") {
+          saveResetSession(null, null);
           const approver = res.is_staff || loginRole === "STAFF" ? "Root Administrator" : "Branch Manager";
           toast.error(`Your password reset request was declined by ${approver}.`, {
             title: "Request Declined",
@@ -629,6 +710,7 @@ function LoginForm() {
           setForgotError(`Request was declined by ${approver}. Please contact administration.`);
           setViewMode("FORGOT_REQUEST");
         } else if (res.status === "EXPIRED") {
+          saveResetSession(null, null);
           toast.error("Your reset authorization expired. Please submit a new request.", {
             title: "Request Expired",
           });
@@ -857,15 +939,19 @@ function LoginForm() {
     setForgotError(null);
 
     try {
-      const res = await api.requestPasswordReset(forgotIdentifier.trim());
+      const res = await api.requestPasswordReset(forgotIdentifier.trim(), sessionSecret);
+      // Keep an already-held secret if the server resumes/reuses an active request.
+      const effectiveSecret = res.session_secret || sessionSecret;
       setActiveRequestId(res.request_id);
-      setSessionSecret(res.session_secret || null);
+      if (res.session_secret) setSessionSecret(res.session_secret);
+      saveResetSession(res.request_id, effectiveSecret || null);
+      setResetToken(null);
       setStudentInfo({ name: res.student_name, roll: res.roll_number });
       setEmailHint(res.email_hint || null);
       setCanEscalate(Boolean(res.can_escalate));
 
       if (res.request_status === "APPROVED") {
-        const statusResp = await api.getPasswordResetStatus(res.request_id, res.session_secret);
+        const statusResp = await api.getPasswordResetStatus(res.request_id, effectiveSecret);
         if (statusResp.reset_token) {
           setResetToken(statusResp.reset_token);
           setViewMode("RESET_PASSWORD");
@@ -874,6 +960,12 @@ function LoginForm() {
           });
           return;
         }
+        saveResetSession(null, null);
+        setForgotError(
+          "An approved reset exists for this account, but it is bound to a session this browser does not hold. Please submit a new request to start a fresh approval."
+        );
+        setViewMode("FORGOT_REQUEST");
+        return;
       }
 
       if (res.request_status === "PENDING_OTP") {
@@ -883,6 +975,13 @@ function LoginForm() {
           title: "Verification Code Sent",
           duration: 5000,
         });
+        return;
+      }
+
+      if (!effectiveSecret) {
+        saveResetSession(null, null);
+        setForgotError("Could not establish a reset session. Please try again.");
+        setViewMode("FORGOT_REQUEST");
         return;
       }
 
@@ -994,6 +1093,7 @@ function LoginForm() {
       });
 
       // Switch back to login with identifier prefilled
+      saveResetSession(null, null);
       setEmail(studentInfo?.roll || forgotIdentifier.trim());
       setPassword("");
       setNewPassword("");
@@ -1512,7 +1612,10 @@ function LoginForm() {
                 <button
                   type="button"
                   onClick={() => {
+                    saveResetSession(null, null);
                     setActiveRequestId(null);
+                    setSessionSecret(null);
+                    setResetToken(null);
                     setViewMode("LOGIN");
                   }}
                   className="notion-btn-utility w-full justify-center text-xs"

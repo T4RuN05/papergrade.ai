@@ -57,6 +57,7 @@ _FORGOT_PWD_MAX_ATTEMPTS = 5
 
 class ForgotPasswordRequest(BaseModel):
     identifier: str
+    session_secret: Optional[str] = None
 
 
 class ResetPasswordSubmission(BaseModel):
@@ -962,33 +963,59 @@ def request_password_reset(
         .limit(1)
     )
     if existing:
-        if existing.status == "PENDING_OTP" and existing.otp_expires_at and existing.otp_expires_at > now:
-            # P0-3: Never leak existing.reset_token (session_secret) to unauthenticated callers
-            return {
-                "status": "success",
-                "request_id": existing.id,
-                "request_status": "PENDING_OTP",
-                "verification_method": "EMAIL_OTP",
-                "email_hint": _obfuscate_email(existing.student_email),
-                "message": f"A verification code was recently sent to {_obfuscate_email(existing.student_email)}. Please enter it from the original tab or wait for it to expire.",
-                "student_name": target_name,
-                "roll_number": target_roll,
-                "is_staff": is_staff,
-                "can_escalate": False,
-            }
-        elif existing.status in ["PENDING", "APPROVED"]:
-            msg = "A reset request is already active. Please wait for authorization."
-            return {
-                "status": "success",
-                "request_id": existing.id,
-                "request_status": existing.status,
-                "verification_method": existing.verification_method or "ADMIN_APPROVAL",
-                "message": msg,
-                "student_name": target_name,
-                "roll_number": target_roll,
-                "is_staff": is_staff,
-                "can_escalate": False,
-            }
+        stored = existing.reset_token or ""
+        stored_secret = stored.split(":", 1)[0] if ":" in stored else stored
+        presented_secret = (req.session_secret or "").strip()
+        owns_existing = bool(
+            presented_secret
+            and stored_secret
+            and hmac.compare_digest(stored_secret, presented_secret)
+        )
+
+        if owns_existing:
+            # Same browser session retried: resume the existing request without
+            # rotating its OTP/token or losing the session binding. A PENDING_OTP
+            # whose code already lapsed falls through and is superseded below.
+            if existing.status == "PENDING_OTP":
+                if existing.otp_expires_at and existing.otp_expires_at > now:
+                    # P0-3: only re-return the bound secret after proof of possession
+                    return {
+                        "status": "success",
+                        "request_id": existing.id,
+                        "session_secret": presented_secret,
+                        "request_status": "PENDING_OTP",
+                        "verification_method": "EMAIL_OTP",
+                        "email_hint": _obfuscate_email(existing.student_email),
+                        "message": f"A verification code was recently sent to {_obfuscate_email(existing.student_email)}. Please enter it below.",
+                        "student_name": existing.student_name,
+                        "roll_number": existing.roll_number,
+                        "is_staff": is_staff,
+                        "can_escalate": True,
+                    }
+            else:
+                return {
+                    "status": "success",
+                    "request_id": existing.id,
+                    "session_secret": presented_secret,
+                    "request_status": existing.status,
+                    "verification_method": existing.verification_method or "ADMIN_APPROVAL",
+                    "message": (
+                        "Your password reset was already approved. Please set your new password."
+                        if existing.status == "APPROVED"
+                        else "A reset request is already active. Please wait for authorization."
+                    ),
+                    "student_name": existing.student_name,
+                    "roll_number": existing.roll_number,
+                    "is_staff": is_staff,
+                    "can_escalate": False,
+                }
+
+        # A retry from a new tab/browser (or one that lost its session secret) can
+        # never resume the old request: its secret/reset token are cryptographically
+        # bound to the original session. Expire it and mint a fresh request below.
+        # The old secret and any approved reset token are discarded, never returned.
+        existing.status = "EXPIRED"
+        existing.reset_token = None
 
     session_secret = f"sec_{uuid.uuid4().hex}"
     req_id = f"pr_{uuid.uuid4().hex[:12]}"
@@ -1267,7 +1294,7 @@ def get_password_reset_status(
         stored = req.reset_token or ""
         if ":" in stored:
             init_sec, actual_token = stored.split(":", 1)
-            if session_secret and init_sec and session_secret == init_sec:
+            if session_secret and init_sec and hmac.compare_digest(session_secret, init_sec):
                 resp["reset_token"] = actual_token
             else:
                 resp["reset_token"] = None

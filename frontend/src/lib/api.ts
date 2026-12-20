@@ -581,7 +581,7 @@ export const api = {
   // -------------------------------------------------------------
   // Password Reset & Email OTP Flow
   // -------------------------------------------------------------
-  async requestPasswordReset(identifier: string): Promise<{
+  async requestPasswordReset(identifier: string, sessionSecret?: string | null): Promise<{
     status: string;
     request_id: string;
     session_secret?: string;
@@ -598,7 +598,9 @@ export const api = {
     const res = await fetch(`${API_BASE}/api/auth/forgot-password/request`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ identifier }),
+      body: JSON.stringify(
+        sessionSecret ? { identifier, session_secret: sessionSecret } : { identifier }
+      ),
     });
     return safeJson(res, "Failed to submit reset request");
   },

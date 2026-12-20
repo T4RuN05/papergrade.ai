@@ -15,8 +15,10 @@ from backend.app.routers.auth import (
     complete_password_reset,
     ResetPasswordSubmission,
     get_password_reset_status,
+    approve_password_reset,
 )
 from fastapi import HTTPException
+from starlette.requests import Request
 
 
 def test_email_otp_lifecycle_and_verification():
@@ -143,6 +145,173 @@ def test_email_otp_lifecycle_and_verification():
                 session.execute(delete(PasswordResetRequest).where(PasswordResetRequest.id == request_id))
             session.execute(delete(Student).where(Student.user_id == test_user_id))
             session.execute(delete(User).where(User.id == test_user_id))
+            session.commit()
+
+
+def _fake_reset_request(ip_key: str) -> Request:
+    return Request(
+        {
+            "type": "http",
+            "method": "POST",
+            "path": "/api/auth/forgot-password/request",
+            "headers": [(b"cf-connecting-ip", ip_key.encode())],
+            "client": (ip_key, 12345),
+        }
+    )
+
+
+def test_forgot_password_retry_resumes_or_supersedes_safely():
+    """Same-tab retry with matching secret resumes; a fresh client supersedes the old request."""
+    now_str = "2026-11-25T12:00:00Z"
+    suffix = uuid.uuid4().hex[:8]
+    test_user_id = f"usr_stu_{suffix}"
+    test_email = f"student_retry_{suffix}@papergrade-otp-mock.in"
+    test_roll = f"ROLL_RTY_{suffix[:4].upper()}"
+    fake_req = _fake_reset_request(f"10.9.{int(suffix[:2], 16)}.{int(suffix[2:4], 16)}")
+    created_admin_id = None
+    request_ids = []
+
+    with get_session() as session:
+        batch_id = session.scalar(select(Batch.id).limit(1))
+        if not batch_id:
+            pytest.skip("No batches found in database to link student.")
+
+        user = User(
+            id=test_user_id,
+            email=test_email,
+            role="STUDENT",
+            password_hash=hash_password("InitialPass123!"),
+            full_name="Retry Student",
+            is_active=1,
+            created_at=now_str,
+        )
+        student = Student(
+            id=f"stu_{suffix}",
+            batch_id=batch_id,
+            user_id=test_user_id,
+            roll_number=test_roll,
+            student_id_num=f"STU_{test_roll}",
+            full_name="Retry Student",
+            email=test_email,
+            account_claimed=1,
+            claimed_at=now_str,
+            created_at=now_str,
+        )
+        session.add(user)
+        session.add(student)
+        session.commit()
+
+        admin = session.scalar(select(User).where(User.role == "ROOT_ADMIN").limit(1))
+        if admin is None:
+            created_admin_id = f"usr_admin_{suffix}"
+            admin = User(
+                id=created_admin_id,
+                email=f"admin_retry_{suffix}@test.edu",
+                role="ROOT_ADMIN",
+                password_hash=hash_password("AdminPass123!"),
+                full_name="Retry Root Admin",
+                is_active=1,
+                created_at=now_str,
+            )
+            session.add(admin)
+            session.commit()
+        root_admin_id = admin.id
+
+    try:
+        with get_session() as session:
+            # 1. Initial request
+            first = request_password_reset(
+                ForgotPasswordRequest(identifier=test_roll),
+                request=fake_req,
+                db=session,
+            )
+            request_ids.append(first["request_id"])
+            first_id = first["request_id"]
+            first_secret = first["session_secret"]
+            assert first_secret
+
+            # 2. Same-tab retry with the matching secret resumes the exact same request
+            resumed = request_password_reset(
+                ForgotPasswordRequest(identifier=test_roll, session_secret=first_secret),
+                request=fake_req,
+                db=session,
+            )
+            assert resumed["request_id"] == first_id
+            assert resumed["session_secret"] == first_secret
+
+            # Move to admin approval queue, then approve as Root Admin
+            if resumed["request_status"] == "PENDING_OTP":
+                escalated = escalate_password_reset_to_admin(
+                    EscalateResetRequest(request_id=first_id, session_secret=first_secret),
+                    db=session,
+                )
+                assert escalated["request_status"] == "PENDING"
+
+            approve_password_reset(
+                request_id=first_id,
+                current_user={"sub": root_admin_id, "role": "ROOT_ADMIN"},
+                db=session,
+            )
+            approved = get_password_reset_status(
+                request_id=first_id,
+                session_secret=first_secret,
+                db=session,
+            )
+            assert approved["status"] == "APPROVED"
+            old_reset_token = approved["reset_token"]
+            assert old_reset_token
+
+            # 3. A new browser/tab (no secret) must not receive the old approval; it
+            # gets a fresh request while the old approved token is discarded.
+            fresh = request_password_reset(
+                ForgotPasswordRequest(identifier=test_roll),
+                request=fake_req,
+                db=session,
+            )
+            request_ids.append(fresh["request_id"])
+            assert fresh["request_id"] != first_id
+            assert fresh["session_secret"] and fresh["session_secret"] != first_secret
+            assert fresh["request_status"] in ("PENDING_OTP", "PENDING")
+
+            old_row = session.scalar(select(PasswordResetRequest).where(PasswordResetRequest.id == first_id))
+            assert old_row.status == "EXPIRED"
+            assert old_row.reset_token is None
+
+            old_status = get_password_reset_status(
+                request_id=first_id,
+                session_secret=first_secret,
+                db=session,
+            )
+            assert old_status["status"] == "EXPIRED"
+            assert old_status.get("reset_token") is None
+
+            with pytest.raises(HTTPException) as exc_old_token:
+                complete_password_reset(
+                    ResetPasswordSubmission(
+                        request_id=first_id,
+                        reset_token=old_reset_token,
+                        new_password="ShouldNotWork123!",
+                    ),
+                    db=session,
+                )
+            assert exc_old_token.value.status_code == 400
+
+            # 4. The new request is resumable with its own secret
+            fresh_resumed = request_password_reset(
+                ForgotPasswordRequest(identifier=test_roll, session_secret=fresh["session_secret"]),
+                request=fake_req,
+                db=session,
+            )
+            assert fresh_resumed["request_id"] == fresh["request_id"]
+            assert fresh_resumed["session_secret"] == fresh["session_secret"]
+    finally:
+        with get_session() as session:
+            for rid in request_ids:
+                session.execute(delete(PasswordResetRequest).where(PasswordResetRequest.id == rid))
+            session.execute(delete(Student).where(Student.user_id == test_user_id))
+            session.execute(delete(User).where(User.id == test_user_id))
+            if created_admin_id:
+                session.execute(delete(User).where(User.id == created_admin_id))
             session.commit()
 
 
