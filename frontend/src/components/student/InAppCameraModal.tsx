@@ -29,16 +29,7 @@ const STACK_TRANSFORMS = [
   "rotate(-6deg) translate3d(11px, -5px, 0)",
 ];
 
-const FLY_KEYFRAMES = [
-  {
-    transform: "translate3d(-50%, -50%, 0) scale(1) rotate(0deg)",
-    opacity: 0.95,
-  },
-  {
-    transform: "translate3d(calc(-50vw + 48px), calc(37.5dvh - 56px), 0) scale(0.32) rotate(-6deg)",
-    opacity: 0.85,
-  },
-];
+const FLY_DURATION_MS = 270;
 
 /**
  * Gemini-style full-bleed bottom drawer (75dvh) in-app camera for low-RAM Android
@@ -69,6 +60,7 @@ export function InAppCameraModal({
   const flashTimerRef = useRef<number | null>(null);
   const flyTimerRef = useRef<number | null>(null);
   const flyingImgRef = useRef<HTMLImageElement | null>(null);
+  const thumbTargetRef = useRef<HTMLDivElement | null>(null);
   const thumbUrlsRef = useRef<ThumbItem[]>([]);
 
   // Drag gesture state stored strictly in refs (zero re-renders while dragging)
@@ -447,22 +439,52 @@ export function InAppCameraModal({
   const pushThumbnailAndAnimate = useCallback((thumbDataUrl: string | null, seqId: number) => {
     if (!thumbDataUrl || !mountedRef.current) return;
 
-    // Immediately add to state so the flying <img> mounts and starts its
-    // GPU-composited Web Animation on the next frame (never blocked by 1080p encode).
+    // Immediately mount flying <img> and start GPU-composited Web Animation
+    // on the next frame (never blocked by 1080p encode).
     if (flyTimerRef.current !== null) {
       window.clearTimeout(flyTimerRef.current);
     }
+
+    // Compute exact pixel delta once per shutter tap so the thumbnail lands
+    // dead-center on the bottom-left stack at every viewport width & safe-area inset.
+    let endDx = -134;
+    let endDy = 240;
+    const drawerEl = drawerRef.current;
+    const targetEl = thumbTargetRef.current;
+    if (drawerEl && targetEl) {
+      const dRect = drawerEl.getBoundingClientRect();
+      const tRect = targetEl.getBoundingClientRect();
+      // Top card in the stack is w-11 (44px) x h-14 (56px) anchored at left edge of slot
+      const targetCenterX = tRect.left - dRect.left + 22;
+      const targetCenterY = tRect.top - dRect.top + tRect.height / 2;
+      endDx = targetCenterX - dRect.width / 2;
+      endDy = targetCenterY - dRect.height / 2;
+    }
+
     setFlyingThumb({ id: seqId, url: thumbDataUrl });
 
     window.requestAnimationFrame(() => {
       const el = flyingImgRef.current;
       if (el && typeof el.animate === "function") {
-        // Derive target offset inside the drawer without any getBoundingClientRect() reflow
-        el.animate(FLY_KEYFRAMES, {
-          duration: 280,
-          easing: "cubic-bezier(0.22, 1, 0.36, 1)",
-          fill: "forwards",
-        });
+        // Flying img is h-32 (128px) x w-24 (96px), anchored dead-center via -ml-12 -mt-16;
+        // scale 44/96 ≈ 0.458 matches the landed w-11 (44px) x h-14 (56px) card size exactly.
+        el.animate(
+          [
+            {
+              transform: "translate3d(0px, 0px, 0) scale(1) rotate(0deg)",
+              opacity: 0.96,
+            },
+            {
+              transform: `translate3d(${endDx}px, ${endDy}px, 0) scale(0.458) rotate(0deg)`,
+              opacity: 1,
+            },
+          ],
+          {
+            duration: FLY_DURATION_MS,
+            easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+            fill: "forwards",
+          }
+        );
       }
     });
 
@@ -478,7 +500,7 @@ export function InAppCameraModal({
       );
       thumbUrlsRef.current = kept;
       setThumbs(kept);
-    }, 290);
+    }, FLY_DURATION_MS + 10);
   }, []);
 
   const handleShutter = async () => {
@@ -664,10 +686,7 @@ export function InAppCameraModal({
             src={flyingThumb.url}
             alt=""
             aria-hidden="true"
-            className="absolute top-1/2 left-1/2 z-20 h-32 w-24 object-cover rounded-xl border-2 border-white shadow-xl pointer-events-none will-change-transform"
-            style={{
-              transform: "translate3d(-50%, -50%, 0) scale(1) rotate(0deg)",
-            }}
+            className="absolute top-1/2 left-1/2 -ml-12 -mt-16 z-20 h-32 w-24 object-cover rounded-xl border-2 border-white shadow-xl pointer-events-none will-change-transform"
           />
         )}
 
@@ -680,7 +699,7 @@ export function InAppCameraModal({
         {/* Floating Bottom Controls: Stacked Thumbnail (Left) · Shutter (Center) · Tick (Right) */}
         <div className="absolute inset-x-0 bottom-0 z-30 px-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-4 grid grid-cols-3 items-center">
           {/* Left: Stacked Lightweight Thumbnail + Numeric Count Badge */}
-          <div className="flex items-center justify-start">
+          <div ref={thumbTargetRef} className="flex items-center justify-start">
             {capturedCount === 0 ? (
               <div
                 aria-label={`${slotsLeft} slots left`}
