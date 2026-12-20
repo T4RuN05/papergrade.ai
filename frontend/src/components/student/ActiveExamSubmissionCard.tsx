@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { FeatureCard, BadgePill, ButtonPrimary, useConfirm } from "@/components/ui";
 import { ImageCropRotateModal, type CropRect } from "@/components/ui/ImageCropRotateModal";
+import { InAppCameraModal } from "@/components/student/InAppCameraModal";
 import { API_BASE, api, getAuthToken } from "@/lib/api";
 import { formatExamDate, resolveExamDate } from "@/lib/dateFormat";
 import { useToast } from "@/lib/ToastContext";
@@ -208,8 +209,15 @@ export function ActiveExamSubmissionCard({
   const [assemblyProgress, setAssemblyProgress] = useState<AssemblyProgress | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [editingPageId, setEditingPageId] = useState<string | null>(null);
+  const [isAndroidDevice, setIsAndroidDevice] = useState(false);
+  const [safeCameraOpen, setSafeCameraOpen] = useState(false);
+  const [safeCameraStartSlots, setSafeCameraStartSlots] = useState(15);
+  const [showLowMemoryBanner, setShowLowMemoryBanner] = useState(false);
 
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const captureSourceRef = useRef<"NATIVE_CAMERA" | "IN_APP_CAMERA">("NATIVE_CAMERA");
+  const safeQueueRef = useRef<File[]>([]);
+  const safeQueueRunningRef = useRef(false);
   const draftHydratedKeyRef = useRef<string | null>(null);
   const draftKey = makeDraftKey(
     user?.student_id || user?.student?.student_id || user?.id,
@@ -228,6 +236,27 @@ export function ActiveExamSubmissionCard({
 
   useEffect(() => {
     isMountedRef.current = true;
+    const isAndroid =
+      typeof navigator !== "undefined" && /android/i.test(navigator.userAgent || "");
+    setIsAndroidDevice(isAndroid);
+
+    // Detect Android LMK browser restart while external camera app was open
+    if (isAndroid && activeExam?.id && typeof window !== "undefined") {
+      try {
+        const raw = window.localStorage.getItem("pg_native_cam_pending");
+        if (raw) {
+          const parsed = JSON.parse(raw) as { examId?: string; ts?: number };
+          const isRecent = typeof parsed.ts === "number" && Date.now() - parsed.ts < 5 * 60 * 1000;
+          if (isRecent && (!parsed.examId || parsed.examId === activeExam.id)) {
+            setShowLowMemoryBanner(true);
+          }
+          window.localStorage.removeItem("pg_native_cam_pending");
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    }
+
     return () => {
       isMountedRef.current = false;
       scannedPagesRef.current.forEach((item) => {
@@ -236,7 +265,108 @@ export function ActiveExamSubmissionCard({
         }
       });
     };
-  }, []);
+  }, [activeExam?.id]);
+
+  // Clear pending native camera flag if user backs out (cancels) without taking a photo
+  useEffect(() => {
+    const input = cameraInputRef.current;
+    if (!input) return;
+    const handleCancel = () => {
+      try {
+        window.localStorage.removeItem("pg_native_cam_pending");
+      } catch {
+        // Ignore
+      }
+    };
+    input.addEventListener("cancel", handleCancel);
+    return () => input.removeEventListener("cancel", handleCancel);
+  }, [showActiveWindowToStudent, isReplacingUpload]);
+
+  const openNativeCamera = () => {
+    if (isAndroidDevice && activeExam?.id && typeof window !== "undefined") {
+      try {
+        window.localStorage.setItem(
+          "pg_native_cam_pending",
+          JSON.stringify({ examId: activeExam.id, ts: Date.now() })
+        );
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    cameraInputRef.current?.click();
+  };
+
+  const drainSafeCameraQueue = useCallback(async () => {
+    if (safeQueueRunningRef.current) return;
+    safeQueueRunningRef.current = true;
+    setProcessingCamera(true);
+    try {
+      while (safeQueueRef.current.length > 0 && isMountedRef.current) {
+        const rawFile = safeQueueRef.current.shift()!;
+        if (scannedPagesRef.current.length >= 15) {
+          toast.warning("Maximum 15 pages allowed per answer sheet.");
+          safeQueueRef.current = [];
+          break;
+        }
+        try {
+          const downscaled = await downscaleImageFile(rawFile, {
+            maxDimension: 1920,
+            quality: 0.8,
+          });
+          let thumbnailBlob = downscaled.thumbnailBlob;
+          if (!thumbnailBlob) {
+            thumbnailBlob = await createThumbnailFromFile(downscaled.file).catch(() => null);
+          }
+          const newPage: ScannedPage = {
+            id: `page_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+            file: downscaled.file,
+            name: downscaled.file.name,
+            size: downscaled.file.size,
+            thumbnailBlob: thumbnailBlob || undefined,
+            thumbnailUrl: thumbnailBlob ? URL.createObjectURL(thumbnailBlob) : undefined,
+            dhash: downscaled.dhash,
+          };
+          if (!isMountedRef.current) {
+            if (newPage.thumbnailUrl) URL.revokeObjectURL(newPage.thumbnailUrl);
+            break;
+          }
+          draftHydratedKeyRef.current = draftKey;
+          setScannedPages((prev) => {
+            if (prev.length >= 15) {
+              if (newPage.thumbnailUrl) URL.revokeObjectURL(newPage.thumbnailUrl);
+              return prev;
+            }
+            return [...prev, newPage];
+          });
+        } catch (err: any) {
+          toast.error(err?.message || `Failed to process captured page ${rawFile.name}.`);
+        }
+      }
+    } finally {
+      safeQueueRunningRef.current = false;
+      if (isMountedRef.current) {
+        setProcessingCamera(false);
+      }
+    }
+  }, [draftKey, toast]);
+
+  const openSafeCamera = () => {
+    setSafeCameraStartSlots(Math.max(0, 15 - scannedPagesRef.current.length));
+    setSafeCameraOpen(true);
+  };
+
+  const closeSafeCamera = useCallback(() => setSafeCameraOpen(false), []);
+
+  const handleSafeCameraCapture = useCallback(
+    (file: File) => {
+      captureSourceRef.current = "IN_APP_CAMERA";
+      setShowLowMemoryBanner(false);
+      setUploadError(null);
+      safeQueueRef.current.push(file);
+      void drainSafeCameraQueue();
+    },
+    [drainSafeCameraQueue]
+  );
 
   /**
    * Attaches an asynchronously rebuilt thumbnail to a page that still exists
@@ -589,6 +719,7 @@ export function ActiveExamSubmissionCard({
     cleanupThumbnails(scannedPages);
     setScannedPages([]);
     setUploadError(null);
+    captureSourceRef.current = "NATIVE_CAMERA";
     clearDraftPages(draftKey).catch(() => {});
   };
 
@@ -774,7 +905,7 @@ export function ActiveExamSubmissionCard({
               page_count: verifiedPageCount,
               file_size_bytes: finalPdfFile.size,
               sha256_hash: sha256Hex,
-              capture_source: "NATIVE_CAMERA",
+              capture_source: captureSourceRef.current,
               page_hashes: pageHashes,
             }),
           5,
@@ -801,7 +932,7 @@ export function ActiveExamSubmissionCard({
         formData.append("file", finalPdfFile);
         formData.append("roll_number", roll);
         formData.append("student_name", studentName);
-        formData.append("capture_source", "NATIVE_CAMERA");
+        formData.append("capture_source", captureSourceRef.current);
         if (pageHashes.length > 0) {
           formData.append("page_hashes", JSON.stringify(pageHashes));
         }
@@ -1033,10 +1164,37 @@ export function ActiveExamSubmissionCard({
               capture="environment"
               className="hidden"
               onChange={(e) => {
+                try {
+                  window.localStorage.removeItem("pg_native_cam_pending");
+                } catch {
+                  // Ignore
+                }
                 if (e.target.files) handleAddFiles(e.target.files);
                 e.target.value = "";
               }}
             />
+
+            {showLowMemoryBanner && isAndroidDevice && (
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 rounded-lg bg-[#faf4ec] text-[#7a4e18] border border-[#e8dac5] dark:bg-[#241a10] dark:text-[#e5ad68] dark:border-[#422c17] text-xs">
+                <div className="flex items-start gap-2 min-w-0">
+                  <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                  <span className="leading-relaxed">
+                    Your phone closed the camera due to low memory. Use <strong>Safe Camera</strong> to scan multiple pages without leaving this screen.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={uploading}
+                  onClick={() => {
+                    setShowLowMemoryBanner(false);
+                    openSafeCamera();
+                  }}
+                  className="w-full sm:w-auto px-3 py-1.5 rounded-md bg-primary text-white text-xs font-semibold hover:bg-primary-hover shrink-0 cursor-pointer transition-colors"
+                >
+                  Open Safe Camera
+                </button>
+              </div>
+            )}
 
             {scannedPages.length === 0 ? (
               <div className="rounded-xl border-2 border-dashed border-hairline hover:border-primary/50 bg-canvas-soft/40 p-6 sm:p-8 text-center transition-all">
@@ -1048,11 +1206,11 @@ export function ActiveExamSubmissionCard({
                   Snap pages sequentially with your phone camera (Max 15 pages, 7 MB). Direct file or gallery uploads are disabled.
                 </p>
 
-                <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
+                <div className="flex flex-col items-center justify-center gap-2.5">
                   <button
                     type="button"
                     disabled={processingCamera || uploading}
-                    onClick={() => cameraInputRef.current?.click()}
+                    onClick={openNativeCamera}
                     className={`w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-primary text-white text-xs font-semibold hover:bg-primary-hover shadow-xs active:scale-[0.98] transition-all cursor-pointer ${
                       processingCamera || uploading ? "opacity-60 pointer-events-none" : ""
                     }`}
@@ -1060,6 +1218,16 @@ export function ActiveExamSubmissionCard({
                     <Camera className="h-4 w-4" />
                     <span>{processingCamera ? "Processing Photo..." : "Scan Page (Camera)"}</span>
                   </button>
+                  {isAndroidDevice && (
+                    <button
+                      type="button"
+                      disabled={uploading}
+                      onClick={openSafeCamera}
+                      className="text-[11px] font-medium text-ink-muted hover:text-primary underline underline-offset-2 transition-colors cursor-pointer disabled:opacity-40"
+                    >
+                      Camera closing app? Use Safe Camera
+                    </button>
+                  )}
                 </div>
               </div>
             ) : (
@@ -1192,11 +1360,11 @@ export function ActiveExamSubmissionCard({
                     </div>
 
                     {scannedPages.length < 15 && (
-                      <div className="pt-1">
+                      <div className="pt-1 flex flex-col items-center gap-2">
                         <button
                           type="button"
                           disabled={uploading || processingCamera}
-                          onClick={() => cameraInputRef.current?.click()}
+                          onClick={openNativeCamera}
                           className={`notion-btn-utility w-full justify-center px-4 py-2.5 text-xs font-medium ${
                             uploading || processingCamera ? "opacity-40 cursor-not-allowed pointer-events-none" : ""
                           }`}
@@ -1204,6 +1372,16 @@ export function ActiveExamSubmissionCard({
                           <Camera className="h-4 w-4 text-ink-secondary" />
                           <span>{processingCamera ? "Processing Photo..." : "Scan Next Page"}</span>
                         </button>
+                        {isAndroidDevice && (
+                          <button
+                            type="button"
+                            disabled={uploading}
+                            onClick={openSafeCamera}
+                            className="text-[11px] font-medium text-ink-muted hover:text-primary underline underline-offset-2 transition-colors cursor-pointer disabled:opacity-40"
+                          >
+                            Camera closing app? Use Safe Camera
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1264,6 +1442,14 @@ export function ActiveExamSubmissionCard({
           </div>
         )}
       </div>
+
+      <InAppCameraModal
+        isOpen={safeCameraOpen}
+        remainingSlots={safeCameraStartSlots}
+        onCapture={handleSafeCameraCapture}
+        onDone={closeSafeCamera}
+        onClose={closeSafeCamera}
+      />
 
       <ImageCropRotateModal
         isOpen={Boolean(editingPageId)}
