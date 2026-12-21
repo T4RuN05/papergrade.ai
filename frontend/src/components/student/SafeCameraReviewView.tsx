@@ -48,6 +48,7 @@ export function SafeCameraReviewView({
 
   const carouselRef = useRef<HTMLDivElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
+  const lastAnimatedIndexRef = useRef<number>(-1);
   const dragRef = useRef<{
     active: boolean;
     pointerId: number;
@@ -142,32 +143,45 @@ export function SafeCameraReviewView({
       const clamped = Math.max(0, Math.min(shotsRef.current.length - 1, idx));
       const target = shotsRef.current[clamped];
       const w = carouselRef.current?.clientWidth || 0;
-      if (target) {
-        onSelectRef.current(target.id);
-      }
+      // Record before calling onSelect so the safeIndex effect does NOT kill the active transition
+      lastAnimatedIndexRef.current = clamped;
       if (w > 0) {
         applyTrackTransform(-clamped * w, durationMs);
+      }
+      if (target) {
+        onSelectRef.current(target.id);
       }
     },
     [applyTrackTransform]
   );
 
-  // Sync track position cleanly when active index changes or container resizes
+  // Sync track position ONLY on initial mount, external index change (delete/reorder), or resize.
+  // Never overwrite an in-flight goToIndex() slide transition with transition: none!
   useEffect(() => {
     const el = carouselRef.current;
     if (!el || dragRef.current.active) return;
-    const sync = () => {
+
+    if (lastAnimatedIndexRef.current !== safeIndex) {
       const w = el.clientWidth;
-      if (w > 0 && !dragRef.current.active) {
+      if (w > 0) {
+        lastAnimatedIndexRef.current = safeIndex;
+        applyTrackTransform(-safeIndex * w, 0);
+      }
+    }
+
+    let lastWidth = el.clientWidth;
+    const onResize = () => {
+      const w = el.clientWidth;
+      if (w > 0 && w !== lastWidth && !dragRef.current.active) {
+        lastWidth = w;
         applyTrackTransform(-safeIndex * w, 0);
       }
     };
-    sync();
     if (typeof ResizeObserver === "undefined") {
-      window.addEventListener("resize", sync);
-      return () => window.removeEventListener("resize", sync);
+      window.addEventListener("resize", onResize);
+      return () => window.removeEventListener("resize", onResize);
     }
-    const ro = new ResizeObserver(sync);
+    const ro = new ResizeObserver(onResize);
     ro.observe(el);
     return () => ro.disconnect();
   }, [safeIndex, applyTrackTransform]);
@@ -253,10 +267,10 @@ export function SafeCameraReviewView({
       targetIdx = Math.max(0, startIndex - 1);
     }
 
-    // Scale remaining animation duration by real finger velocity (fast flick = 90–140ms, gentle = ~200ms)
+    // Smooth velocity-responsive settle: never flash (<130ms), never sluggish (>260ms)
     const remainingPx = Math.abs(-targetIdx * width - (-startIndex * width + dx));
-    const speedPxPerMs = Math.max(0.85, Math.min(3.5, absV * 1.15));
-    const durationMs = Math.round(Math.max(85, Math.min(210, remainingPx / speedPxPerMs)));
+    const speedPxPerMs = Math.max(1.1, Math.min(2.6, absV * 0.95));
+    const durationMs = Math.round(Math.max(130, Math.min(250, remainingPx / speedPxPerMs)));
 
     drag.horizontal = false;
     drag.dx = 0;
