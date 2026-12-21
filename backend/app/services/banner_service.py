@@ -148,6 +148,7 @@ def resolve_state_banners(db: Session, user_id: str) -> List[Dict[str, Any]]:
                 "No parent mobile is on file yet. Add it so your parent can sign "
                 "in to the read-only Parent Portal."
             ),
+            link_url=PARENT_MANUAL_PATH,
             actions=_parent_phone_actions(),
         )
     ]
@@ -186,6 +187,7 @@ def resolve_campaign_banners(db: Session, user_id: str) -> List[Dict[str, Any]]:
             CampaignRecipient.user_id == user_id,
             CampaignRecipient.status != "SKIPPED",
             CampaignRecipient.banner_dismissed_at.is_(None),
+            NotificationCampaign.id != "cmp_parent_phone_missing",
             NotificationCampaign.surface.in_(("BANNER", "BOTH")),
             NotificationCampaign.status.in_(CAMPAIGN_STATUSES),
         )

@@ -371,3 +371,44 @@ def test_live_student_banners_audit_surfaces_state_and_notifications(db_session)
     assert len(page_1["banners"]) == 1
     assert page_2["total"] == 1
     assert len(page_2["banners"]) == 0
+
+
+def test_duplicate_parent_phone_campaign_banner_excluded_when_missing(db_session):
+    _seed(db_session, parent_phone=None)
+    _campaign(
+        db_session,
+        surface="BANNER",
+        cmp_id="cmp_parent_phone_missing",
+    )
+    banners = list_banners(db_session, "usr_x")
+    assert len(banners) == 1
+    assert banners[0]["source"] == "STATE"
+    assert banners[0]["id"] == "state:parent_phone_missing:stu_x"
+    assert banners[0]["link_url"] == "/help/parent/parent-sign-in-and-linking"
+
+
+def test_duplicate_parent_phone_campaign_banner_hidden_when_phone_or_link_present(db_session):
+    _seed(db_session, parent_phone="9876543210")
+    _campaign(
+        db_session,
+        surface="BANNER",
+        cmp_id="cmp_parent_phone_missing",
+    )
+    assert list_banners(db_session, "usr_x") == []
+
+
+def test_custom_campaign_with_parent_manual_link_deduped_behind_state_banner(db_session):
+    _seed(db_session, parent_phone=None)
+    _campaign(
+        db_session,
+        surface="BANNER",
+        cmp_id="cmp_custom_parent_help",
+    )
+    row = db_session.get(NotificationCampaign, "cmp_custom_parent_help")
+    row.link_url = "/help/parent/parent-sign-in-and-linking"
+    db_session.commit()
+
+    banners = list_banners(db_session, "usr_x")
+    assert len(banners) == 1
+    assert banners[0]["source"] == "STATE"
+    assert banners[0]["id"] == "state:parent_phone_missing:stu_x"
