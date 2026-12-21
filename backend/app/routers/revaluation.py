@@ -293,7 +293,7 @@ def get_my_revaluation_requests(
 
     stmt = (
         select(RevaluationRequest, Submission, Exam)
-        .options(defer(Submission.stage1_extraction_json), defer(Exam.rubric_data))
+        .options(defer(Submission.stage1_extraction_json))
         .join(Submission, RevaluationRequest.submission_id == Submission.id)
         .join(Exam, Submission.exam_id == Exam.id)
         .where(*where_clauses)
@@ -357,7 +357,7 @@ def list_revaluation_requests(
     """
     stmt = (
         select(RevaluationRequest, Submission, Exam)
-        .options(defer(Submission.stage1_extraction_json), defer(Exam.rubric_data))
+        .options(defer(Submission.stage1_extraction_json))
         .join(Submission, RevaluationRequest.submission_id == Submission.id)
         .join(Exam, Submission.exam_id == Exam.id)
     )
