@@ -108,7 +108,10 @@ const isWindowLifecycleAlert = (
   return text.includes("submission window");
 };
 
-  // Listen for Service Worker WebPush events so OS-delivered notifications are never re-toasted in-app
+  // Listen for Service Worker WebPush events so:
+  // - Window lifecycle events immediately invalidate studentPortalState
+  // - Foreground pushes (shownInOs === false) show an in-app toast even if Realtime lags/drops
+  // - Both OS-shown and foreground-toasted pushes are deduplicated against Realtime/polling
   useEffect(() => {
     if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
     const handleSwMessage = (event: MessageEvent) => {
@@ -122,21 +125,27 @@ const isWindowLifecycleAlert = (
       if (payload.type === "WEBPUSH_CLICKED" && payload.id) {
         knownIdsRef.current.add(String(payload.id));
       }
-      if (payload.shownInOs !== false) {
-        if (payload.id) {
-          knownIdsRef.current.add(String(payload.id));
-        }
-        const sig = `${(payload.title || "").trim()}::${(payload.body || "").trim()}`;
+      if (payload.id) {
+        knownIdsRef.current.add(String(payload.id));
+      }
+      const sig = `${(payload.title || "").trim()}::${(payload.body || "").trim()}`;
+      if (payload.shownInOs === false && payload.type === "WEBPUSH_RECEIVED") {
         if (sig !== "::") {
-          recentWebPushRef.current.set(sig, Date.now());
+          const prevAt = recentWebPushRef.current.get(sig);
+          if (!prevAt || Date.now() - prevAt >= 90000) {
+            recentWebPushRef.current.set(sig, Date.now());
+            toast.info(payload.body || "", { title: payload.title || "PaperGrade AI" });
+          }
         }
+      } else if (payload.shownInOs !== false && sig !== "::") {
+        recentWebPushRef.current.set(sig, Date.now());
       }
     };
     navigator.serviceWorker.addEventListener("message", handleSwMessage);
     return () => {
       navigator.serviceWorker.removeEventListener("message", handleSwMessage);
     };
-  }, [queryClient]);
+  }, [queryClient, toast]);
 
   // Synchronize device Web Push subscription token with backend (enables closed-app delivery)
   const syncWebPushSubscription = useCallback(async () => {
@@ -363,6 +372,9 @@ const isWindowLifecycleAlert = (
                 recentWebPushRef.current.delete(sig);
                 return;
               }
+              if (sig !== "::") {
+                recentWebPushRef.current.set(sig, nowMs);
+              }
               toast.info(n.message, { title: n.title });
             });
           }
@@ -438,6 +450,9 @@ const isWindowLifecycleAlert = (
           if (alreadyShownInOs) {
             recentWebPushRef.current.delete(sig);
           } else if (typeof document !== "undefined" && !document.hidden) {
+            if (sig !== "::") {
+              recentWebPushRef.current.set(sig, Date.now());
+            }
             toast.info(newNotif.message, { title: newNotif.title });
           }
         }

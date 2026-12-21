@@ -109,9 +109,11 @@ class Settings:
     VERTEX_BATCH_UNKNOWN_GRACE_HOURS: int = int(
         os.getenv("VERTEX_BATCH_UNKNOWN_GRACE_HOURS", "24")
     )
-    # Test-institute pilot runs must never notify production CATCH 25 users.
+    # Optional pilot guard: set true in env to suppress TEST INSTITUTE notifications.
+    # Defaults to false so live testing on TEST INSTITUTE delivers real WebPush/Realtime alerts.
+    # Production CATCH 25 remains strictly isolated from pytest/test runs via _is_prod_c25_scope_in_test().
     SUPPRESS_TEST_INSTITUTE_NOTIFICATIONS: bool = os.getenv(
-        "SUPPRESS_TEST_INSTITUTE_NOTIFICATIONS", "true"
+        "SUPPRESS_TEST_INSTITUTE_NOTIFICATIONS", "false"
     ).strip().lower() in ("true", "1", "yes")
     # Low-frequency safety net for the on-demand workers. This is not a grading poller.
     WORKER_SAFETY_HEARTBEAT_SECONDS: int = int(
