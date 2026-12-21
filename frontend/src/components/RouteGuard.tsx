@@ -11,7 +11,6 @@ import { AdminSidebar } from "@/components/AdminSidebar";
 import { AdminHeader } from "@/components/AdminHeader";
 import { Navbar } from "@/components/Navbar";
 import { NotificationDrawer } from "@/components/NotificationDrawer";
-import { StudentSubmissionDock } from "@/components/student/StudentSubmissionDock";
 
 interface RouteGuardProps {
   children: React.ReactNode;
@@ -369,7 +368,6 @@ export function RouteGuard({ children }: RouteGuardProps) {
       )}
 
       <NotificationDrawer />
-      {isStudentRoute && role === "STUDENT" && <StudentSubmissionDock />}
     </div>
   );
 }

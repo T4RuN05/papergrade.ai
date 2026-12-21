@@ -1123,14 +1123,7 @@ export function InAppCameraModal({
         <div className="absolute inset-x-0 bottom-0 z-30 px-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-4 grid grid-cols-3 items-center">
           {/* Left: Stacked Lightweight Thumbnail + Numeric Count Badge */}
           <div ref={thumbTargetRef} className="flex items-center justify-start">
-            {capturedCount === 0 ? (
-              <div
-                aria-label={`${slotsLeft} slots left`}
-                className="h-12 px-3 rounded-full bg-black/35 border border-white/20 flex items-center justify-center text-[11px] font-medium text-white/85"
-              >
-                {slotsLeft} left
-              </div>
-            ) : (
+            {capturedCount > 0 && (
               <button
                 type="button"
                 onClick={handleOpenReview}
