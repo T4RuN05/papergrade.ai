@@ -289,14 +289,19 @@ function ToastCard({
   toast,
   depth,
   totalCount,
+  frontHeight,
+  onFrontResize,
   onDismiss,
 }: {
   toast: ToastItem;
   depth: number;
   totalCount: number;
+  frontHeight: number;
+  onFrontResize: (height: number) => void;
   onDismiss: (id: string) => void;
 }) {
   const isFront = depth === 0;
+  const cardRef = useRef<HTMLDivElement | null>(null);
   const [isHovered, setIsHovered] = useState(false);
   const [isExiting, setIsExiting] = useState(false);
   const [exitDir, setExitDir] = useState<-1 | 0 | 1>(0);
@@ -321,6 +326,20 @@ function ToastCard({
     const raf = requestAnimationFrame(() => setHasEntered(true));
     return () => cancelAnimationFrame(raf);
   }, []);
+
+  // Measure the front toast height so behind cards always match its silhouette
+  // and can never hide completely behind a taller front toast.
+  useEffect(() => {
+    if (!isFront) return;
+    const el = cardRef.current;
+    if (!el) return;
+    const measure = () => onFrontResize(Math.ceil(el.getBoundingClientRect().height));
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [isFront, onFrontResize, toast.message, toast.title]);
 
   const isPaused = !isFront || isHovered || isDragging;
 
@@ -477,11 +496,12 @@ function ToastCard({
   const isReverse = toast.reverse !== false;
   const originClass = toast.origin === "right" ? "origin-right" : "origin-left";
 
-  // Visual stacking metrics (depth 0 = front, depth 1/2 peek upward behind)
+  // Visual stacking metrics (depth 0 = front, depth 1/2 fan cleanly downward below it,
+  // matching UpdateBannerHost's card-deck direction and iOS/Sonner stacks).
   const clampedDepth = Math.min(depth, 3);
-  const stackOffsetY = clampedDepth === 0 ? 0 : clampedDepth === 1 ? -10 : clampedDepth === 2 ? -20 : -28;
+  const stackOffsetY = clampedDepth === 0 ? 0 : clampedDepth === 1 ? 10 : clampedDepth === 2 ? 20 : 28;
   const stackScale = clampedDepth === 0 ? 1 : clampedDepth === 1 ? 0.95 : clampedDepth === 2 ? 0.9 : 0.86;
-  const stackOpacity = clampedDepth === 0 ? 1 : clampedDepth === 1 ? 0.92 : clampedDepth === 2 ? 0.72 : 0;
+  const stackOpacity = clampedDepth === 0 ? 1 : clampedDepth === 1 ? 0.94 : clampedDepth === 2 ? 0.78 : 0;
 
   let transform: string;
   let opacity: number;
@@ -507,6 +527,7 @@ function ToastCard({
 
   return (
     <div
+      ref={cardRef}
       onMouseEnter={() => isFront && setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
       onPointerDown={handlePointerDown}
@@ -522,8 +543,9 @@ function ToastCard({
         bottom: 0,
         left: 0,
         right: 0,
+        height: !isFront && frontHeight > 0 ? `${frontHeight}px` : undefined,
         zIndex: Math.max(0, 30 - depth * 10),
-        transformOrigin: "center top",
+        transformOrigin: "center bottom",
         transform,
         opacity,
         transition: isDragging
@@ -645,16 +667,25 @@ function ToastContainer({
   toasts: ToastItem[];
   onDismiss: (id: string) => void;
 }) {
+  const [frontHeight, setFrontHeight] = useState(0);
+  const handleFrontResize = useCallback((h: number) => {
+    setFrontHeight((prev) => (prev === h ? prev : h));
+  }, []);
+
   if (toasts.length === 0) return null;
+
+  // Lift container bottom slightly when cards peek downward so they stay above safe-area
+  const peekPx = Math.min(2, toasts.length - 1) * 10;
 
   return (
     <div
       aria-live="polite"
       aria-atomic="false"
-      className="fixed z-[99999] pointer-events-none left-0 right-0 sm:left-auto sm:right-4 mx-auto sm:mx-0 px-4 sm:px-0 w-full max-w-md"
+      className="fixed z-[99999] pointer-events-none left-0 right-0 sm:left-auto sm:right-4 mx-auto sm:mx-0 px-4 sm:px-0 w-full max-w-md transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
       style={{
         zIndex: 99999,
         bottom: "max(1rem, calc(0.75rem + env(safe-area-inset-bottom, 0px)))",
+        transform: peekPx > 0 ? `translate3d(0, -${peekPx}px, 0)` : undefined,
       }}
     >
       <div className="relative w-full h-0 overflow-visible">
@@ -664,6 +695,8 @@ function ToastContainer({
             toast={t}
             depth={index}
             totalCount={toasts.length}
+            frontHeight={frontHeight}
+            onFrontResize={handleFrontResize}
             onDismiss={onDismiss}
           />
         ))}
