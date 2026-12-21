@@ -1017,6 +1017,13 @@ def background_dispatch_window_event(
                 manager_title = "Submission Window Reopened"
                 manager_msg = f"Submission window for '{exam_title}' was reopened by Root Admin ({duration} min).{reason_part}"
                 manager_link = f"/exams/{exam_id}"
+            elif action == "EXTEND":
+                notif_type = "WINDOW_EXTENDED"
+                title = "Submission Window Extended"
+                student_msg = f"The submission window for '{exam_title}' has been extended by {duration} min.{reason_part}"
+                manager_title = "Submission Window Extended"
+                manager_msg = f"Submission window for '{exam_title}' was extended by Root Admin (+{duration} min).{reason_part}"
+                manager_link = f"/exams/{exam_id}"
             elif action == "CLOSE":
                 notif_type = "WINDOW_CLOSED"
                 title = "Submission Window Closed"

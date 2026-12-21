@@ -410,6 +410,7 @@ def reopen_submission_window(
 @router.post("/{exam_id}/extend")
 def extend_submission_window(
     exam_id: str,
+    background_tasks: BackgroundTasks,
     req: ExtendWindowRequest = ExtendWindowRequest(),
     current_user: Dict[str, Any] = Depends(require_branch_manager),
     db: Session = Depends(get_db)
@@ -476,6 +477,19 @@ def extend_submission_window(
     _window_status_cache.invalidate(exam_id)
     PortalStateEpochManager.bump_branch(exam.branch_id)
     invalidate_branch_lock_cache(exam.branch_id)
+
+    # Dispatch extend notifications asynchronously
+    background_tasks.add_task(
+        background_dispatch_window_event,
+        exam_id=exam_id,
+        exam_title=exam.title,
+        branch_id=exam.branch_id,
+        duration=add_mins,
+        opened_by_role=current_user.get("role", ""),
+        opened_by_id=current_user["sub"],
+        action="EXTEND",
+        reason=req.reason,
+    )
 
     return {
         "status": "success",
