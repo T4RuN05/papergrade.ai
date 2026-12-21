@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
-import { Archive } from "lucide-react";
+import { Archive, Check, Loader2, RotateCcw, Trash2, X } from "lucide-react";
 import { GradedAnswer, AnswerRegion } from "@/lib/types";
 import { api } from "@/lib/api";
 import { pdfCache } from "@/lib/pdfCache";
@@ -183,6 +183,8 @@ export function DocumentViewer({
   const touchStartXRef = useRef<number | null>(null);
   const touchStartYRef = useRef<number | null>(null);
   const touchAxisRef = useRef<"x" | "y" | null>(null);
+  const isAnyBoxEditingRef = useRef(false);
+  isAnyBoxEditingRef.current = Boolean(editingRegionId || propEditingAnswerId);
   const touchStartTimeRef = useRef<number>(0);
   const lastTapTimeRef = useRef<number>(0);
   const isPinchingRef = useRef<boolean>(false);
@@ -328,6 +330,7 @@ export function DocumentViewer({
       const target = e.target as HTMLElement;
       if (
         target.closest("[data-handle]") ||
+        target.closest("[data-box-editing]") ||
         target.closest("button") ||
         target.closest("input") ||
         target.closest("[data-prevent-swipe]") ||
@@ -351,6 +354,11 @@ export function DocumentViewer({
           e.touches[0].clientY - e.touches[1].clientY
         );
         initialZoomRef.current = zoomScaleRef.current;
+        return;
+      }
+
+      // Lock single-finger page swipe/pan while adjusting any bounding box
+      if (e.touches.length === 1 && isAnyBoxEditingRef.current) {
         return;
       }
 
@@ -1121,6 +1129,103 @@ export function DocumentViewer({
           })}
         </div>
       </div>
+
+      {/* Mobile-only Docked Box Action Bar (never clipped by narrow canvas or box edges) */}
+      {!readOnly &&
+        (() => {
+          const activeEditingId = editingRegionId || propEditingAnswerId;
+          if (!activeEditingId) return null;
+          const match = pageRegions.find(
+            ({ region, answer }) =>
+              (region.id || answer.id) === activeEditingId ||
+              (Boolean(propEditingAnswerId) && propEditingAnswerId === answer.id)
+          );
+          if (!match) return null;
+          const { region, answer } = match;
+          const regId = region.id || answer.id;
+          const coords: RegionCoords = draftCoords[regId] || {
+            x: region.x,
+            y: region.y,
+            width: region.width,
+            height: region.height,
+          };
+          const isModified = Boolean(draftCoords[regId]?.isModified);
+          const isSaving = savingRegionId === regId;
+          const canDelete = Boolean(
+            onDeleteRegion && region.id && !region.id.startsWith("draft-")
+          );
+
+          return (
+            <div
+              data-prevent-swipe="true"
+              className="sm:hidden shrink-0 px-2.5 py-2 bg-surface border-t border-hairline flex items-center justify-between gap-2 z-50"
+            >
+              <span className="text-[11px] font-semibold text-ink truncate">
+                {answer.question_id}
+                {isModified ? " • Adjusted" : " • Drag box"}
+              </span>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                {isModified && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleRevertRegion(regId)}
+                      disabled={isSaving}
+                      className="notion-btn-utility min-h-0 h-8 px-2 text-[11px]"
+                      aria-label="Revert box"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSaveRegion(regId, coords, answer.id)}
+                      disabled={isSaving}
+                      className="notion-btn-primary min-h-0 h-8 px-2.5 text-[11px] disabled:opacity-50"
+                    >
+                      {isSaving ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Check className="h-3.5 w-3.5" />
+                      )}
+                      <span>Save</span>
+                    </button>
+                  </>
+                )}
+
+                {canDelete && onDeleteRegion && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (
+                        confirm(
+                          `Remove this bounding box region for ${answer.question_id}?`
+                        )
+                      ) {
+                        await onDeleteRegion(region.id!);
+                        handleExitEditMode();
+                      }
+                    }}
+                    disabled={isSaving}
+                    className="notion-btn-danger min-h-0 h-8 px-2 text-[11px]"
+                    aria-label="Delete box"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => handleExitEditMode()}
+                  className="notion-btn-utility min-h-0 h-8 px-2 text-[11px]"
+                  aria-label="Exit box edit mode"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          );
+        })()}
     </div>
   );
 }

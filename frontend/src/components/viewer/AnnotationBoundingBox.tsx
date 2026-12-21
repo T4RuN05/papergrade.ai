@@ -166,13 +166,20 @@ export function AnnotationBoundingBox({
         width: `${coords.width * 100}%`,
         height: `${coords.height * 100}%`,
         borderWidth: `${Math.max(1, Number((2 * invScale).toFixed(2)))}px`,
+        touchAction: isEditing ? "none" : undefined,
         boxShadow: isEditing
           ? `0 0 0 ${Math.max(1, Number((2 * invScale).toFixed(2)))}px #2563eb`
           : isSelected && !isDimmed
           ? `0 0 0 ${Math.max(1, Number((1.5 * invScale).toFixed(2)))}px rgba(37, 99, 235, 0.6)`
           : undefined,
       }}
+      data-box-editing={isEditing ? "true" : undefined}
       onMouseDown={(e) => {
+        if (isEditing) {
+          onStartDrag(e, "move");
+        }
+      }}
+      onTouchStart={(e) => {
         if (isEditing) {
           onStartDrag(e, "move");
         }
@@ -331,34 +338,36 @@ export function AnnotationBoundingBox({
         <ResizeHandles invScale={invScale} onStartDrag={onStartDrag} />
       )}
 
-      {/* Floating Save / Revert / Exit Action Bar */}
+      {/* Floating Save / Revert / Exit Action Bar (Desktop only; mobile uses docked viewport bar) */}
       {!readOnly && (isModified || isEditing) && (
-        <FloatingBoxActionBar
-          isModified={isModified}
-          isNearBottom={isNearBottom}
-          invScale={invScale}
-          saving={savingRegionId === (region.id || answer.id)}
-          deleting={isDeleting}
-          canDelete={Boolean(onDeleteRegion && region.id && !region.id.startsWith("draft-"))}
-          onSave={() => onSaveRegion(region.id || answer.id, coords, answer.id)}
-          onRevert={() => onRevertRegion(regId)}
-          onDelete={
-            onDeleteRegion && region.id && !region.id.startsWith("draft-")
-              ? async () => {
-                  if (confirm(`Remove this bounding box region for ${answer.question_id}?`)) {
-                    setIsDeleting(true);
-                    try {
-                      await onDeleteRegion(region.id!);
-                      onExitEditMode();
-                    } finally {
-                      setIsDeleting(false);
+        <div className="hidden sm:block">
+          <FloatingBoxActionBar
+            isModified={isModified}
+            isNearBottom={isNearBottom}
+            invScale={invScale}
+            saving={savingRegionId === (region.id || answer.id)}
+            deleting={isDeleting}
+            canDelete={Boolean(onDeleteRegion && region.id && !region.id.startsWith("draft-"))}
+            onSave={() => onSaveRegion(region.id || answer.id, coords, answer.id)}
+            onRevert={() => onRevertRegion(regId)}
+            onDelete={
+              onDeleteRegion && region.id && !region.id.startsWith("draft-")
+                ? async () => {
+                    if (confirm(`Remove this bounding box region for ${answer.question_id}?`)) {
+                      setIsDeleting(true);
+                      try {
+                        await onDeleteRegion(region.id!);
+                        onExitEditMode();
+                      } finally {
+                        setIsDeleting(false);
+                      }
                     }
                   }
-                }
-              : undefined
-          }
-          onExit={(e) => onExitEditMode(e)}
-        />
+                : undefined
+            }
+            onExit={(e) => onExitEditMode(e)}
+          />
+        </div>
       )}
     </div>
   );
