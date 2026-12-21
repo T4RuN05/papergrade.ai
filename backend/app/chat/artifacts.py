@@ -332,7 +332,21 @@ def _trend_shape(values: List[float]) -> Dict[str, Any]:
     }
 
 
-def _student_trend(traj: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+_STUDENT_AUTOPSY_RE = re.compile(
+    r"\b(autopsy|lost marks?|los(?:e|es|ing|t) (?:marks?|points?)|concept gaps?|calculation slips?|"
+    r"execution slips?|silly mistakes?|mistakes?|skipped|unattempted|presentation|root cause|"
+    r"where .*(?:lose|losing|lost|drop)|kam|kami|chuki|chook)\b|"
+    r"(?:कमी|कम|चूक|गुण)"
+)
+_STUDENT_SUBJECT_CMP_RE = re.compile(
+    r"\b(subjects?|physics|chem(?:istry)?|math(?:s|ematics)?|bio(?:logy)?)\b"
+)
+_STUDENT_EXAM_CMP_RE = re.compile(
+    r"\b(compare|comparison|versus|vs\.?|across (?:exams?|tests?)|between (?:exams?|tests?))\b"
+)
+
+
+def _student_trend(traj: List[Dict[str, Any]], focus: Optional[str] = None) -> Optional[Dict[str, Any]]:
     points = [t for t in traj if t.get("percentage") is not None]
     if len(points) < 2:
         return None
@@ -346,6 +360,7 @@ def _student_trend(traj: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
             "spread) and did not move in one direction; never describe the trend from the "
             "first and last points alone."
         )
+    scope_prefix = f"{focus.strip()} • " if focus and str(focus).strip() else ""
     return _card(
         "trend_line_chart",
         "Your score trend",
@@ -362,10 +377,65 @@ def _student_trend(traj: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
             ],
         ),
         subtitle=(
-            f"{len(points)} most recent published exams • "
+            f"{scope_prefix}{len(points)} most recent published exams • "
             f"range {shape['min']:g}%–{shape['max']:g}%"
         ),
         meta=ArtifactMeta(source="snapshot", caveat=caveat),
+    )
+
+
+def _student_exam_comparison(ctx: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    subs = [
+        s for s in (ctx.get("recent_published_submissions") or [])
+        if isinstance(s, dict) and s.get("percentage") is not None
+    ]
+    if len(subs) < 2:
+        return None
+    bars = [
+        BarItem(
+            label=_short(s.get("exam_title") or s.get("subject") or "Exam", 20),
+            value=_num(s.get("percentage")),
+            tone="positive" if _num(s.get("percentage")) >= 60 else ("warning" if _num(s.get("percentage")) >= 40 else "alert"),
+        )
+        for s in subs[:6]
+    ]
+    return _card(
+        "comparison_bar_chart",
+        "Exam score comparison",
+        BarData(orientation="horizontal", unit="%", bars=bars),
+        subtitle=f"{len(bars)} recent published exams",
+        meta=ArtifactMeta(source="sql"),
+    )
+
+
+def _student_subject_comparison(ctx: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    subs = [
+        s for s in (ctx.get("recent_published_submissions") or [])
+        if isinstance(s, dict) and s.get("percentage") is not None and s.get("subject")
+    ]
+    buckets: Dict[str, List[float]] = {}
+    for s in subs:
+        subj = str(s.get("subject")).strip()
+        if subj:
+            buckets.setdefault(subj, []).append(_num(s.get("percentage")))
+    if len(buckets) < 2:
+        return None
+    bars = []
+    for subj, vals in list(buckets.items())[:8]:
+        avg = round(sum(vals) / len(vals), 1)
+        bars.append(
+            BarItem(
+                label=_short(subj, 20),
+                value=avg,
+                tone="positive" if avg >= 60 else ("warning" if avg >= 40 else "alert"),
+            )
+        )
+    return _card(
+        "comparison_bar_chart",
+        "Subject average comparison",
+        BarData(orientation="horizontal", unit="%", bars=bars),
+        subtitle=f"Average % across {len(subs)} published exams",
+        meta=ArtifactMeta(source="sql"),
     )
 
 
@@ -573,9 +643,20 @@ def _student_actions(ctx: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 def _student_cards(ctx: Dict[str, Any], q: str, focus: Optional[str]) -> Dict[str, Optional[Dict[str, Any]]]:
     analytics = ctx.get("analytics") or {}
     traj = analytics.get("trajectory") or []
+    wants_autopsy = bool(_STUDENT_AUTOPSY_RE.search(q))
+    wants_subject_cmp = bool(_STUDENT_SUBJECT_CMP_RE.search(q)) and bool(_STUDENT_EXAM_CMP_RE.search(q))
+    wants_exam_cmp = bool(_STUDENT_EXAM_CMP_RE.search(q))
+    if wants_autopsy:
+        comparison = _student_autopsy(analytics)
+    elif wants_subject_cmp:
+        comparison = _student_subject_comparison(ctx) or _student_exam_comparison(ctx) or _student_autopsy(analytics)
+    elif wants_exam_cmp:
+        comparison = _student_exam_comparison(ctx) or _student_subject_comparison(ctx) or _student_autopsy(analytics)
+    else:
+        comparison = _student_autopsy(analytics) or _student_exam_comparison(ctx)
     return {
-        "trend_line_chart": _student_trend(traj),
-        "comparison_bar_chart": _student_autopsy(analytics),
+        "trend_line_chart": _student_trend(traj, focus=focus),
+        "comparison_bar_chart": comparison,
         "structured_data_table": _student_question_table(ctx, focus),
         "kpi_summary_strip": _student_kpi(analytics, ctx),
         "printable_brief_card": _student_brief(ctx),
@@ -671,6 +752,7 @@ def _parent_comparison(ctx: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 
 def _parent_table(ctx: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     rows: List[Dict[str, Any]] = []
+    row_titles: List[str] = []
     for sub in ctx.get("recent_published_submissions") or []:
         rows.append(
             {
@@ -681,6 +763,7 @@ def _parent_table(ctx: Dict[str, Any]) -> Optional[Dict[str, Any]]:
                 "batch_avg": "—",
             }
         )
+        row_titles.append(str(sub.get("exam_title") or "").strip().lower())
     for exam in ctx.get("missed_or_upcoming_exams") or []:
         status = str(exam.get("status") or "").upper()
         rows.append(
@@ -692,15 +775,20 @@ def _parent_table(ctx: Dict[str, Any]) -> Optional[Dict[str, Any]]:
                 "batch_avg": "—",
             }
         )
+        row_titles.append(str(exam.get("title") or exam.get("exam_title") or "").strip().lower())
     if not rows:
         return None
 
     # Fill the anonymized batch average only where the snapshot had n >= 10.
     traj_by_title = {
-        str(t.get("exam_title") or ""): t for t in ((ctx.get("analytics") or {}).get("trajectory") or [])
+        str(t.get("exam_title") or "").strip().lower(): t
+        for t in ((ctx.get("analytics") or {}).get("trajectory") or [])
+        if t.get("exam_title")
     }
-    for row in rows:
-        match = next((t for title, t in traj_by_title.items() if title and title in str(row.get("subject"))), None)
+    for row, exam_title in zip(rows, row_titles):
+        match = traj_by_title.get(exam_title) if exam_title else None
+        if not match and exam_title:
+            match = next((t for title, t in traj_by_title.items() if title in exam_title or exam_title in title), None)
         if not match:
             continue
         n = int(_num(match.get("batch_sample_n"), 0))
@@ -1165,7 +1253,7 @@ def _director_comparison(ctx: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     ]
     return _card(
         "comparison_bar_chart",
-        "Cross-branch subject averages",
+        "Cross-branch overall averages",
         BarData(orientation="horizontal", unit="%", bars=bars),
         subtitle="Mean percentage per branch across published exams",
         meta=ArtifactMeta(source="snapshot"),
@@ -1438,7 +1526,18 @@ def build_artifacts(
     else:
         return []
 
-    prefs = requested_types if requested_types is not None else _preferences(q)
+    prefs = list(requested_types) if requested_types is not None else _preferences(q)
+    # Guard against the classic student mismatch where a trend prompt accidentally
+    # requests comparison_bar_chart (lost-marks autopsy) instead of trend_line_chart.
+    if (
+        normalized_role == "STUDENT"
+        and "comparison_bar_chart" in prefs
+        and "trend_line_chart" not in prefs
+        and _TREND_RE.search(q)
+        and not _STUDENT_AUTOPSY_RE.search(q)
+        and not _STUDENT_EXAM_CMP_RE.search(q)
+    ):
+        prefs = ["trend_line_chart" if p == "comparison_bar_chart" else p for p in prefs]
     if _HOWTO_RE.search(q) or not _academic_intent(q):
         prefs = [p for p in prefs if p not in _HOWTO_BLOCKED]
     return _select(available, prefs)

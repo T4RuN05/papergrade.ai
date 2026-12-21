@@ -956,12 +956,14 @@ _ARTIFACT_TOOL = types.Tool(
         types.FunctionDeclaration(
             name="request_artifact",
             description=(
-                "Request a verified, server-hydrated visual UI card ONLY when a chart, table, KPI strip, "
-                "brief, or action link genuinely adds clarity: use comparison_bar_chart ONLY when comparing "
-                "two or more exams, batches, branches, or subjects, or when the user explicitly asks to see a "
-                "chart/graph of score-band or category counts; use structured_data_table for question-level "
-                "breakdowns, at-risk student tables, pending queues, or exam lists. Do NOT call for greetings, "
-                "syllabus/textbook questions, where-to-find / how-to-open navigation questions, or simple advice. "
+                "Request a verified, server-hydrated visual UI card ONLY when a visual genuinely adds clarity:\n"
+                "- trend_line_chart: student or parent score trajectory, trend, progress, or score chart across recent tests/exams.\n"
+                "- comparison_bar_chart: for students, use for lost-marks autopsy (concept gaps vs execution slips vs skipped/unattempted vs presentation — even when the user says 'break down' without saying 'chart'), OR comparing subjects/exams; for parents, root-cause lost marks; for branch managers/directors, batch/branch comparisons, score bands, difficulty, or rubric failure rates.\n"
+                "- structured_data_table: question-level breakdowns, at-risk student tables, pending queues, or recent exam lists.\n"
+                "- kpi_summary_strip: high-level performance snapshot (average, pass rate, accuracy, rank, pulse).\n"
+                "- printable_brief_card: action plan, study brief, PTM brief, or weekly executive brief.\n"
+                "- action_link_card: direct links to checked papers, revaluation, or analytics workspaces.\n"
+                "Do NOT call for greetings, syllabus/textbook questions, where-to-find / how-to-open navigation questions, or simple policy/status Q&A. "
                 "After a call, the server attaches the card and asks you once more for a short prose answer; "
                 "the call itself is never the final reply."
             ),
