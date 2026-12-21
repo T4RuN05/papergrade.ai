@@ -22,8 +22,8 @@
   * **Automated CI/CD**: Pushes to `main` deploy directly to the GigaNodes VPS via GitHub Actions SSH (`.github/workflows/deploy.yml`).
 
 ## 3. Pre-Authenticated Conduction Protocol
-* **7-Day Session Persistence**:
-  * JWT tokens are valid for 7 full days (`ACCESS_TOKEN_EXPIRE_MINUTES = 10080`) and persisted in `localStorage`.
+* **14-Day Sliding Session Persistence**:
+  * JWT tokens are valid for 14 full days (`ACCESS_TOKEN_EXPIRE_MINUTES = 20160`) and persisted in `localStorage`, with silent background renewal when remaining TTL drops below 10 days (`POST /api/auth/refresh`).
   * Operational policy requires students to be pre-logged in before the exam window opens (at home or upon entering the classroom).
   * Eliminates concurrent `bcrypt` CPU hashing storms during exam submission time. When the window opens, requests only perform microsecond JWT signature verifications.
 

@@ -189,7 +189,7 @@ class Settings:
     # Authentication & Security
     JWT_SECRET: str = os.getenv("JWT_SECRET", "pg_dev_jwt_secret_change_in_production").strip()
     JWT_ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", str(60 * 24 * 7))) # 7 days
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", str(60 * 24 * 14))) # 14 days (sliding refresh on app open)
     # Parents stay signed in for 90 days; they have no password to re-enter.
     PARENT_ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("PARENT_ACCESS_TOKEN_EXPIRE_MINUTES", "129600"))
 

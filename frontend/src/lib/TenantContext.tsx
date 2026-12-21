@@ -103,6 +103,8 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
       setLoading(false);
       return;
     }
+    // Silently roll valid tokens forward to a fresh 14-day window (non-blocking)
+    void api.refreshSessionToken();
 
     setLoading(true);
 

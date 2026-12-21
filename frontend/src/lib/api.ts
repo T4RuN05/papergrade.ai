@@ -465,6 +465,39 @@ export const api = {
     return `${API_BASE}/api/exports/parent-invites-pdf/${batchId}${qs}`;
   },
 
+  /**
+   * Silently extends valid non-parent JWT tokens back to a full 14-day window
+   * whenever remaining lifetime drops below 10 days (including existing 7-day tokens).
+   */
+  async refreshSessionToken(): Promise<void> {
+    if (typeof window === "undefined") return;
+    const token = getAuthToken();
+    if (!token) return;
+    try {
+      const parts = token.split(".");
+      if (parts.length !== 3) return;
+      const b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+      const pad = b64.length % 4 ? "=".repeat(4 - (b64.length % 4)) : "";
+      const payload = JSON.parse(atob(b64 + pad));
+      if (!payload?.exp || payload?.role === "PARENT") return;
+      const remainingMs = payload.exp * 1000 - Date.now();
+      const TEN_DAYS_MS = 10 * 24 * 60 * 60 * 1000;
+      if (remainingMs <= 0 || remainingMs >= TEN_DAYS_MS) return;
+
+      const res = await fetch(`${API_BASE}/api/auth/refresh`, {
+        method: "POST",
+        headers: { ...getAuthHeaders() },
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data?.access_token) {
+        setAuthToken(data.access_token);
+      }
+    } catch {
+      // Non-fatal: keep existing valid token
+    }
+  },
+
   async getMe(forceRefresh: boolean = false): Promise<{
     id: string;
     email: string;

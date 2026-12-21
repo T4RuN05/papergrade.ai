@@ -1619,6 +1619,49 @@ def list_active_sessions(
     }
 
 
+@router.post("/refresh")
+def refresh_access_token(
+    current_user: Dict[str, Any] = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Sliding session renewal: re-issues a fresh JWT (14d for students/staff, 90d for parents)
+    without requiring a password/bcrypt roundtrip when the user already has a valid active token."""
+    role = current_user.get("role")
+    ttl_minutes = (
+        settings.PARENT_ACCESS_TOKEN_EXPIRE_MINUTES
+        if role == "PARENT"
+        else settings.ACCESS_TOKEN_EXPIRE_MINUTES
+    )
+    token_payload = {
+        k: v
+        for k, v in current_user.items()
+        if k not in ("exp", "iat", "nbf") and v is not None
+    }
+    new_token = create_access_token(token_payload, expires_delta=timedelta(minutes=ttl_minutes))
+
+    current_sid = current_user.get("sid")
+    if current_sid:
+        now_dt = datetime.now(timezone.utc)
+        now_iso = now_dt.isoformat()
+        new_exp_iso = (now_dt + timedelta(minutes=ttl_minutes)).isoformat()
+        sess = db.scalar(
+            select(UserSession).where(
+                UserSession.id == str(current_sid),
+                UserSession.user_id == str(current_user["sub"]),
+            )
+        )
+        if sess is not None and not getattr(sess, "revoked_at", None):
+            sess.expires_at = new_exp_iso
+            sess.last_seen_at = now_iso
+            db.commit()
+
+    return {
+        "access_token": new_token,
+        "token_type": "bearer",
+        "expires_in_minutes": ttl_minutes,
+    }
+
+
 @router.post("/logout")
 def logout_current_session(
     current_user: Dict[str, Any] = Depends(get_current_user),

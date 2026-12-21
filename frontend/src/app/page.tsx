@@ -28,7 +28,7 @@ import {
 export default function LandingPage() {
   const router = useRouter();
   const [currentUser, setCurrentUser] = useState<any>(null);
-  const [isRedirectingStudent, setIsRedirectingStudent] = useState(false);
+  const [isRedirectingRole, setIsRedirectingRole] = useState<string | null>(null);
 
   const footerRef = useRef<HTMLElement>(null);
   const [footerHeight, setFooterHeight] = useState<number>(480);
@@ -72,14 +72,10 @@ export default function LandingPage() {
     const token = getAuthToken();
     const storedUser = getStoredUser();
 
-    if (token && storedUser?.role === "STUDENT") {
-      setIsRedirectingStudent(true);
-      router.replace("/student/portal");
-      return;
-    }
-
-    if (storedUser) {
-      setCurrentUser(storedUser);
+    if (token && storedUser?.role) {
+      const target = getRoleHomePath(storedUser.role);
+      setIsRedirectingRole(storedUser.role);
+      router.replace(target);
       return;
     }
 
@@ -88,21 +84,23 @@ export default function LandingPage() {
         .getMe()
         .then((user) => {
           setCurrentUser(user);
-          if (user?.role === "STUDENT") {
-            setIsRedirectingStudent(true);
-            router.replace("/student/portal");
+          if (user?.role) {
+            const target = getRoleHomePath(user.role);
+            setIsRedirectingRole(user.role);
+            router.replace(target);
           }
         })
         .catch(() => setCurrentUser(null));
     }
   }, [router]);
 
-  if (isRedirectingStudent) {
+  if (isRedirectingRole) {
+    const label = `Opening ${getRoleHomeLabel(isRedirectingRole)}`;
     return (
       <div className="flex flex-col items-center justify-center min-h-[75vh] space-y-3 bg-canvas-soft">
-        <LogoLoader size={46} duration={1.3} label="Opening Student Portal" />
+        <LogoLoader size={46} duration={1.3} label={label} />
         <p className="text-xs font-semibold tracking-wide text-ink-muted">
-          Opening Student Portal...
+          {label}...
         </p>
       </div>
     );
