@@ -18,14 +18,16 @@ export interface WindowCountdownResult {
  */
 export function useWindowCountdown(
   windowStatus: WindowStatus | null | undefined,
-  onExpire?: () => void
+  onExpire?: () => void,
+  enabled = true
 ): WindowCountdownResult {
   const targetIso = useMemo(() => {
-    if (!windowStatus?.is_active) return null;
+    if (!enabled || !windowStatus?.is_active) return null;
     return windowStatus.is_in_grace && windowStatus.grace_deadline_at
       ? windowStatus.grace_deadline_at
       : windowStatus.deadline_at;
   }, [
+    enabled,
     windowStatus?.is_active,
     windowStatus?.is_in_grace,
     windowStatus?.deadline_at,
@@ -33,11 +35,12 @@ export function useWindowCountdown(
   ]);
 
   const serverSeconds = useMemo(() => {
-    if (!windowStatus?.is_active) return 0;
+    if (!enabled || !windowStatus?.is_active) return 0;
     return windowStatus.is_in_grace
       ? windowStatus.grace_seconds_remaining ?? windowStatus.seconds_remaining ?? 0
       : windowStatus.seconds_remaining ?? 0;
   }, [
+    enabled,
     windowStatus?.is_active,
     windowStatus?.is_in_grace,
     windowStatus?.seconds_remaining,

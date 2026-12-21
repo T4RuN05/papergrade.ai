@@ -47,6 +47,13 @@ import { StudentSupportCard } from "@/components/student/StudentSupportCard";
 import { StudentQuestionBreakdownModal } from "@/components/student/modals/StudentQuestionBreakdownModal";
 import { StudentRankingsModal } from "@/components/student/modals/StudentRankingsModal";
 import { StudentRevaluationModal } from "@/components/student/modals/StudentRevaluationModal";
+import {
+  SUBMISSION_WINDOW_FOCUS_EVENT,
+  SUBMISSION_WINDOW_SECTION_ID,
+  consumeSubmissionWindowFocus,
+  hasPendingSubmissionWindowFocus,
+  notifySubmissionWindowVisibility,
+} from "@/lib/submissionWindowFocus";
 
 // Heavy secondary modals chunked on-demand
 const ReportIssueModal = dynamic(
@@ -221,6 +228,61 @@ export default function StudentPortalPage() {
           return diffMs >= 0 && diffMs <= twoHoursMs;
         })())
   );
+
+  const submissionWindowSectionRef = useRef<HTMLElement | null>(null);
+
+  // Tell the floating dock when the live examination section is on screen so it can pop down.
+  useEffect(() => {
+    const node = submissionWindowSectionRef.current;
+    if (!node || activeTab !== "dashboard" || !shouldShowExamWindowCard) {
+      notifySubmissionWindowVisibility(false);
+      return;
+    }
+    if (typeof IntersectionObserver === "undefined") return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        notifySubmissionWindowVisibility(Boolean(entries[0]?.isIntersecting));
+      },
+      { threshold: 0.08 }
+    );
+    observer.observe(node);
+
+    return () => {
+      observer.disconnect();
+      notifySubmissionWindowVisibility(false);
+    };
+  }, [activeTab, shouldShowExamWindowCard, activeExam?.id]);
+
+  // Dock clicks either land here with a pending focus flag (cross-page navigation)
+  // or arrive via the event (same-page click), then switch tabs and scroll smoothly.
+  useEffect(() => {
+    const handleFocusRequest = () => {
+      if (!hasPendingSubmissionWindowFocus()) return;
+      if (activeTab !== "dashboard") {
+        handleTabSwitch("dashboard", false);
+        return;
+      }
+      if (!shouldShowExamWindowCard) return;
+      const node = submissionWindowSectionRef.current;
+      if (!node) return;
+      consumeSubmissionWindowFocus();
+      const reduceMotion =
+        typeof window !== "undefined" &&
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      window.requestAnimationFrame(() => {
+        node.scrollIntoView({
+          behavior: reduceMotion ? "auto" : "smooth",
+          block: "center",
+        });
+      });
+    };
+
+    window.addEventListener(SUBMISSION_WINDOW_FOCUS_EVENT, handleFocusRequest);
+    handleFocusRequest();
+    return () => window.removeEventListener(SUBMISSION_WINDOW_FOCUS_EVENT, handleFocusRequest);
+  }, [activeTab, shouldShowExamWindowCard, handleTabSwitch]);
 
   const pastSubmissionsList = useMemo(() => {
     let list = localSubmissions.filter((s) => s.submission_status !== "SUPERSEDED");
@@ -694,7 +756,11 @@ export default function StudentPortalPage() {
 
             {/* Live Examination Window */}
             {shouldShowExamWindowCard && activeExam && (
-              <section className="space-y-3">
+              <section
+                id={SUBMISSION_WINDOW_SECTION_ID}
+                ref={submissionWindowSectionRef}
+                className="space-y-3 scroll-mt-24"
+              >
                 <StudentSectionHeader
                   title="Live Examination"
                   subtitle="Active submission window and answer sheet upload."
