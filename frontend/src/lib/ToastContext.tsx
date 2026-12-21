@@ -498,10 +498,13 @@ function ToastCard({
 
   // Visual stacking metrics (depth 0 = front, depth 1/2 fan cleanly downward below it,
   // matching UpdateBannerHost's card-deck direction and iOS/Sonner stacks).
+  // Keep opacity at 1 on visible cards so they never bleed through; darken via a lightweight
+  // black scrim overlay instead of CSS filter (stays fast on low-end Android).
   const clampedDepth = Math.min(depth, 3);
   const stackOffsetY = clampedDepth === 0 ? 0 : clampedDepth === 1 ? 10 : clampedDepth === 2 ? 20 : 28;
   const stackScale = clampedDepth === 0 ? 1 : clampedDepth === 1 ? 0.95 : clampedDepth === 2 ? 0.9 : 0.86;
-  const stackOpacity = clampedDepth === 0 ? 1 : clampedDepth === 1 ? 0.94 : clampedDepth === 2 ? 0.78 : 0;
+  const stackOpacity = clampedDepth >= 3 ? 0 : 1;
+  const stackScrimOpacity = clampedDepth === 0 ? 0 : clampedDepth === 1 ? 0.09 : clampedDepth === 2 ? 0.18 : 0.24;
 
   let transform: string;
   let opacity: number;
@@ -652,6 +655,13 @@ function ToastCard({
           />
         </div>
       ) : null}
+
+      {/* Depth-shading overlay: darkens cards further back while keeping them 100% opaque */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 rounded-xl bg-black transition-opacity duration-240 ease-out"
+        style={{ opacity: stackScrimOpacity }}
+      />
     </div>
   );
 }
