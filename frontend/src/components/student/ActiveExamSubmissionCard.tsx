@@ -26,6 +26,8 @@ import { SafeCropDrawerModal, type CropRect } from "@/components/student/SafeCro
 import { InAppCameraModal, type SafeCameraCaptureMeta } from "@/components/student/InAppCameraModal";
 import { API_BASE, api, getAuthToken } from "@/lib/api";
 import { formatExamDate, resolveExamDate } from "@/lib/dateFormat";
+import { useQueryClient } from "@tanstack/react-query";
+import { queryKeys } from "@/lib/queryKeys";
 import { useToast } from "@/lib/ToastContext";
 import { useWindowCountdown } from "@/hooks/useWindowCountdown";
 import {
@@ -181,8 +183,12 @@ export function ActiveExamSubmissionCard({
 }: ActiveExamSubmissionCardProps) {
   const { toast } = useToast();
   const { confirm } = useConfirm();
+  const queryClient = useQueryClient();
   const [isReplacingUpload, setIsReplacingUpload] = useState(false);
-  const countdown = useWindowCountdown(windowStatus as any);
+  const handleWindowExpire = useCallback(() => {
+    queryClient.invalidateQueries({ queryKey: queryKeys.submissions.studentPortalState() });
+  }, [queryClient]);
+  const countdown = useWindowCountdown(windowStatus as any, handleWindowExpire);
   const isUnsubmittedOnlyReopen = Boolean(
     windowStatus?.reopen_scope === "UNSUBMITTED_ONLY" &&
       ((windowStatus?.window_number ?? 1) > 1 || Boolean(windowStatus?.reopen_reason))

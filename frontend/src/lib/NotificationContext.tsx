@@ -97,6 +97,17 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     }
   }, [activeUserId, queryClient]);
 
+const isWindowLifecycleAlert = (
+  type?: string | null,
+  title?: string | null,
+  body?: string | null
+): boolean => {
+  const t = (type || "").toUpperCase();
+  if (t.startsWith("WINDOW_")) return true;
+  const text = `${title || ""} ${body || ""}`.toLowerCase();
+  return text.includes("submission window");
+};
+
   // Listen for Service Worker WebPush events so OS-delivered notifications are never re-toasted in-app
   useEffect(() => {
     if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
@@ -104,6 +115,9 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
       const payload = event.data;
       if (!payload || (payload.type !== "WEBPUSH_RECEIVED" && payload.type !== "WEBPUSH_CLICKED")) {
         return;
+      }
+      if (isWindowLifecycleAlert(payload.notifType || payload.event_type, payload.title, payload.body)) {
+        queryClient.invalidateQueries({ queryKey: queryKeys.submissions.studentPortalState() });
       }
       if (payload.type === "WEBPUSH_CLICKED" && payload.id) {
         knownIdsRef.current.add(String(payload.id));
@@ -122,7 +136,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     return () => {
       navigator.serviceWorker.removeEventListener("message", handleSwMessage);
     };
-  }, []);
+  }, [queryClient]);
 
   // Synchronize device Web Push subscription token with backend (enables closed-app delivery)
   const syncWebPushSubscription = useCallback(async () => {
@@ -413,6 +427,10 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
             queryClient.setQueryData(queryKeys.notifications.list(), next);
             return next;
           });
+
+          if (isWindowLifecycleAlert(newNotif.type, newNotif.title, newNotif.message)) {
+            queryClient.invalidateQueries({ queryKey: queryKeys.submissions.studentPortalState() });
+          }
 
           const sig = `${(newNotif.title || "").trim()}::${(newNotif.message || "").trim()}`;
           const pushAt = recentWebPushRef.current.get(sig);

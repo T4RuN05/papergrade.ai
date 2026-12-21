@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import type { WindowStatus } from "@/lib/api";
 
 export interface WindowCountdownResult {
@@ -9,18 +9,28 @@ export interface WindowCountdownResult {
 }
 
 /**
- * Zero-Drift Monotonic Window Countdown Hook (0 Network Overhead)
- * Derives fluid 1-second countdown ticking entirely from the authoritative server ISO timestamp.
- * Seamlessly handles transition into 2-minute grace period by targeting grace_deadline_at.
- * Isolates re-renders to the countdown display without churning React Query caches or triggering network requests.
+ * Zero-Drift Monotonic Window Countdown Hook (0 Idle Network Overhead)
+ * - Derives fluid 1-second ticking from the authoritative server ISO deadline.
+ * - Pins server clock offset ONCE per distinct target deadline ISO so 304 cached
+ *   responses carrying an older `seconds_remaining` never jump the timer backwards.
+ * - Fires `onExpire` at most once per distinct deadline ISO when hitting 00:00 so
+ *   the portal immediately refetches grace-period / close transitions.
  */
-export function useWindowCountdown(windowStatus: WindowStatus | null | undefined): WindowCountdownResult {
+export function useWindowCountdown(
+  windowStatus: WindowStatus | null | undefined,
+  onExpire?: () => void
+): WindowCountdownResult {
   const targetIso = useMemo(() => {
     if (!windowStatus?.is_active) return null;
-    return (windowStatus.is_in_grace && windowStatus.grace_deadline_at)
+    return windowStatus.is_in_grace && windowStatus.grace_deadline_at
       ? windowStatus.grace_deadline_at
       : windowStatus.deadline_at;
-  }, [windowStatus?.is_active, windowStatus?.is_in_grace, windowStatus?.deadline_at, windowStatus?.grace_deadline_at]);
+  }, [
+    windowStatus?.is_active,
+    windowStatus?.is_in_grace,
+    windowStatus?.deadline_at,
+    windowStatus?.grace_deadline_at,
+  ]);
 
   const serverSeconds = useMemo(() => {
     if (!windowStatus?.is_active) return 0;
@@ -39,27 +49,62 @@ export function useWindowCountdown(windowStatus: WindowStatus | null | undefined
     return Math.max(0, serverSeconds);
   });
 
+  const onExpireRef = useRef(onExpire);
+  onExpireRef.current = onExpire;
+  // Track clock offset ONCE per distinct targetIso so stale 304 snapshots never drift backwards
+  const offsetCacheRef = useRef<{ iso: string; offsetMs: number } | null>(null);
+  // Guarantee onExpire fires at most once per distinct targetIso
+  const expiredFiredForRef = useRef<string | null>(null);
+
   useEffect(() => {
     if (!targetIso) {
+      offsetCacheRef.current = null;
+      expiredFiredForRef.current = null;
       setRemainingSeconds(0);
       return;
     }
 
     const deadlineMs = new Date(targetIso).getTime();
-    // Compensate for client device clock skew using authoritative server seconds_remaining
-    const expectedServerNowMs = deadlineMs - serverSeconds * 1000;
-    const serverOffsetMs = expectedServerNowMs - Date.now();
+    if (!Number.isFinite(deadlineMs)) {
+      setRemainingSeconds(0);
+      return;
+    }
+
+    // Lock offset only when targetIso changes (open, reopen, extend, or grace transition)
+    if (!offsetCacheRef.current || offsetCacheRef.current.iso !== targetIso) {
+      const expectedServerNowMs = deadlineMs - serverSeconds * 1000;
+      offsetCacheRef.current = {
+        iso: targetIso,
+        offsetMs: expectedServerNowMs - Date.now(),
+      };
+    }
+    const serverOffsetMs = offsetCacheRef.current.offsetMs;
 
     const calculateRemaining = () => {
       return Math.max(0, Math.floor((deadlineMs - (Date.now() + serverOffsetMs)) / 1000));
     };
 
-    setRemainingSeconds(calculateRemaining());
+    const initialRem = calculateRemaining();
+    setRemainingSeconds(initialRem);
+
+    if (initialRem <= 0) {
+      if (expiredFiredForRef.current !== targetIso) {
+        expiredFiredForRef.current = targetIso;
+        onExpireRef.current?.();
+      }
+      return;
+    }
 
     const timer = setInterval(() => {
       const rem = calculateRemaining();
       setRemainingSeconds(rem);
-      if (rem <= 0) clearInterval(timer);
+      if (rem <= 0) {
+        clearInterval(timer);
+        if (expiredFiredForRef.current !== targetIso) {
+          expiredFiredForRef.current = targetIso;
+          onExpireRef.current?.();
+        }
+      }
     }, 1000);
 
     return () => clearInterval(timer);

@@ -179,13 +179,14 @@ export function useStudentPortalState(options: { poll?: boolean } = {}) {
     queryKey: queryKeys.submissions.studentPortalState(),
     queryFn: () => api.getStudentPortalState(),
     placeholderData: keepPreviousData,
-    staleTime: 15 * 1000,
+    staleTime: 5 * 1000,
     gcTime: 5 * 60 * 1000,
     // Only the dashboard polls; analytics pages read the cached list instead of
     // hitting the API every ~17s for a snapshot they do not update live.
     refetchInterval: poll ? () => Math.round(30000 + Math.random() * 10000) : false,
     refetchIntervalInBackground: false,
-    refetchOnWindowFocus: false,
+    // Returning to the app after a window alert immediately checks the ETag fast-path (304 = 0 DB egress)
+    refetchOnWindowFocus: true,
   });
 }
 

@@ -79,6 +79,24 @@ export default function StudentPortalPage() {
     refetch: refetchPortalState,
   } = useStudentPortalState();
 
+  // Immediately re-validate via sub-ms ETag fast-path (304 = 0 DB egress) when returning to the app/tab
+  useEffect(() => {
+    let lastResumeMs = 0;
+    const handleResume = () => {
+      if (document.visibilityState !== "visible") return;
+      const now = Date.now();
+      if (now - lastResumeMs < 2000) return;
+      lastResumeMs = now;
+      queryClient.invalidateQueries({ queryKey: queryKeys.submissions.studentPortalState() });
+    };
+    document.addEventListener("visibilitychange", handleResume);
+    window.addEventListener("focus", handleResume);
+    return () => {
+      document.removeEventListener("visibilitychange", handleResume);
+      window.removeEventListener("focus", handleResume);
+    };
+  }, [queryClient]);
+
   const user = portalState?.user || null;
   const rawSubmissions = useMemo(() => {
     const raw = (portalState?.submissions || []).filter(
