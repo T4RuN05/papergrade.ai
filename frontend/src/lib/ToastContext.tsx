@@ -504,7 +504,6 @@ function ToastCard({
   const stackOffsetY = clampedDepth === 0 ? 0 : clampedDepth === 1 ? 10 : clampedDepth === 2 ? 20 : 28;
   const stackScale = clampedDepth === 0 ? 1 : clampedDepth === 1 ? 0.95 : clampedDepth === 2 ? 0.9 : 0.86;
   const stackOpacity = clampedDepth >= 3 ? 0 : 1;
-  const stackScrimOpacity = clampedDepth === 0 ? 0 : clampedDepth === 1 ? 0.09 : clampedDepth === 2 ? 0.18 : 0.24;
 
   let transform: string;
   let opacity: number;
@@ -656,11 +655,17 @@ function ToastCard({
         </div>
       ) : null}
 
-      {/* Depth-shading overlay: darkens cards further back while keeping them 100% opaque */}
+      {/* Depth-shading overlay: darkens cards further back while keeping them 100% opaque.
+          Stronger in dark mode so #202020 surfaces remain unmistakably separated. */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 rounded-xl bg-black transition-opacity duration-240 ease-out"
-        style={{ opacity: stackScrimOpacity }}
+        className={`pointer-events-none absolute inset-0 z-10 rounded-xl bg-black transition-opacity duration-200 ease-out ${
+          clampedDepth === 0
+            ? "opacity-0"
+            : clampedDepth === 1
+            ? "opacity-[0.12] dark:opacity-[0.35]"
+            : "opacity-[0.22] dark:opacity-[0.55]"
+        }`}
       />
     </div>
   );
