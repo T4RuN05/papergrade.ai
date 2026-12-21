@@ -6,6 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Clock } from "lucide-react";
 import { useStudentPortalState } from "@/lib/queries";
 import { AnimatedCountdown } from "@/components/ui/AnimatedNumber";
+import { LiquidGlass } from "@/components/ui/liquid-glass";
 import { useWindowCountdown } from "@/hooks/useWindowCountdown";
 import { useToast } from "@/lib/ToastContext";
 import { queryKeys } from "@/lib/queryKeys";
@@ -110,17 +111,22 @@ export function StudentSubmissionDock() {
 
   return (
     <div className="pointer-events-none fixed inset-x-0 bottom-0 z-[45] flex justify-center px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
-      <button
-        type="button"
+      <LiquidGlass
         onClick={handleClick}
         onAnimationEnd={() => {
           if (phase === "out") setRendered(false);
         }}
         data-phase={phase}
-        aria-label={`Submission window is open${
+        ariaLabel={`Submission window is open${
           examTitle ? ` for ${examTitle}` : ""
         }. ${countdown.formatted} remaining. Jump to submission window.`}
-        className="submission-dock-dock pointer-events-auto inline-flex max-w-[calc(100vw-2rem)] items-center gap-3 rounded-2xl px-3.5 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 sm:gap-4 sm:px-4"
+        borderRadius="16px"
+        bevel={0.17}
+        refraction={0.25}
+        frost={1.5}
+        shadowIntensity="md"
+        glowIntensity="sm"
+        className="submission-dock-dock pointer-events-auto inline-flex max-w-[calc(100vw-2rem)] items-center gap-3 px-3.5 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 sm:gap-4 sm:px-4"
       >
         <span className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
           <Clock className="h-4 w-4" strokeWidth={2.2} />
@@ -136,13 +142,13 @@ export function StudentSubmissionDock() {
           </span>
         </span>
 
-        <span className="flex shrink-0 items-center rounded-lg border border-white/55 bg-white/60 px-2.5 py-1.5 dark:border-white/10 dark:bg-white/[0.07]">
+        <span className="flex shrink-0 items-center rounded-lg border border-white/45 bg-white/40 px-2.5 py-1.5 dark:border-white/10 dark:bg-white/[0.06]">
           <AnimatedCountdown
             remainingSeconds={countdown.remainingSeconds}
             className="font-mono text-xs font-semibold tracking-tight text-ink"
           />
         </span>
-      </button>
+      </LiquidGlass>
     </div>
   );
 }

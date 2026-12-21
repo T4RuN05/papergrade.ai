@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import { AnimatedCountdown } from "@/components/ui/AnimatedNumber";
 
 export interface ActiveWindowItem {
   exam: {
@@ -31,12 +32,6 @@ export const MultiWindowSelector = React.memo(function MultiWindowSelector({
   hasStagedPages,
 }: MultiWindowSelectorProps) {
   if (activeWindows.length <= 1) return null;
-
-  const formatTimer = (totalSec: number) => {
-    const mins = Math.floor(totalSec / 60);
-    const secs = totalSec % 60;
-    return `${mins.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}`;
-  };
 
   return (
     <div className="notion-card p-3.5 sm:p-4 space-y-3">
@@ -95,7 +90,7 @@ export const MultiWindowSelector = React.memo(function MultiWindowSelector({
               </div>
               <div className="shrink-0 text-right">
                 <span className="text-xs font-mono font-medium px-2 py-0.5 rounded-xs bg-surface border border-hairline text-ink tabular-nums">
-                  {formatTimer(remaining)}
+                  <AnimatedCountdown remainingSeconds={remaining} />
                 </span>
               </div>
             </button>

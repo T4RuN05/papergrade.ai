@@ -21,6 +21,8 @@ export interface LiquidGlassProps {
   className?: string;
   style?: React.CSSProperties;
   onClick?: (e: React.MouseEvent<HTMLDivElement>) => void;
+  onAnimationEnd?: React.AnimationEventHandler<HTMLDivElement>;
+  "data-phase"?: string;
   ariaLabel?: string;
   title?: string;
 }
@@ -123,6 +125,8 @@ export function LiquidGlass({
   className = "",
   style,
   onClick,
+  onAnimationEnd,
+  "data-phase": dataPhase,
   ariaLabel,
   title,
 }: LiquidGlassProps) {
@@ -145,15 +149,18 @@ export function LiquidGlass({
     if (!node) return;
 
     function measure() {
-      const box = node!.getBoundingClientRect();
-      if (box.width <= 0 || box.height <= 0) return;
+      // offsetWidth/Height ignore CSS transforms so entrance animations that
+      // scale the host never poison the optical displacement field.
+      const boxWidth = node!.offsetWidth;
+      const boxHeight = node!.offsetHeight;
+      if (boxWidth <= 0 || boxHeight <= 0) return;
       const value = getComputedStyle(node!).borderTopLeftRadius;
       const r = value.includes("%")
-        ? (Math.min(box.width, box.height) * parseFloat(value)) / 100
+        ? (Math.min(boxWidth, boxHeight) * parseFloat(value)) / 100
         : parseFloat(value) || 0;
       const optics = displacement(
-        box.width,
-        box.height,
+        boxWidth,
+        boxHeight,
         r,
         clamp(bevel, 0.01, 0.49),
         clamp(refraction, 0, 3)
@@ -211,6 +218,8 @@ export function LiquidGlass({
         cursor: "pointer",
         ...style,
       }}
+      data-phase={dataPhase}
+      onAnimationEnd={onAnimationEnd}
     >
       {field && (
         <svg

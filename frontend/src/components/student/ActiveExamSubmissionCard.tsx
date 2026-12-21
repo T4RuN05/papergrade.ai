@@ -22,6 +22,7 @@ import {
   Crop,
 } from "lucide-react";
 import { FeatureCard, BadgePill, ButtonPrimary, ModalCard, useConfirm } from "@/components/ui";
+import { AnimatedCountdown } from "@/components/ui/AnimatedNumber";
 import { SafeCropDrawerModal, type CropRect } from "@/components/student/SafeCropDrawerModal";
 import { InAppCameraModal, type SafeCameraCaptureMeta } from "@/components/student/InAppCameraModal";
 import { API_BASE, api, getAuthToken } from "@/lib/api";
@@ -1089,7 +1090,7 @@ export function ActiveExamSubmissionCard({
                 {countdown.isInGrace ? "Grace Period" : "Time Remaining"}
               </div>
               <div className="text-sm font-mono tabular-nums font-semibold text-ink mt-0.5 leading-tight">
-                {countdown.formatted}
+                <AnimatedCountdown remainingSeconds={countdown.remainingSeconds} />
               </div>
             </div>
           </div>
