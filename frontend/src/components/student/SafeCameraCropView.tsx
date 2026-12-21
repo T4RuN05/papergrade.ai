@@ -98,7 +98,9 @@ export function SafeCameraCropView({
     shot.cropRect ? { ...shot.cropRect } : { ...FULL_CROP }
   );
   const [isSaving, setIsSaving] = useState(false);
+  const [fittedSize, setFittedSize] = useState<{ width: number; height: number } | null>(null);
 
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const cropBoxRef = useRef<HTMLDivElement | null>(null);
@@ -296,6 +298,40 @@ export function SafeCameraCropView({
       });
     }
   }, [imgEl, rotation, drawPreview, applyCropToDom]);
+
+  // Compute exact pixel-fitted box for the rotated image inside the stage so overlayRef
+  // hugs the rendered canvas with 0px gap on every aspect ratio & mobile viewport.
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage || !imgEl) {
+      setFittedSize(null);
+      return;
+    }
+    const recompute = () => {
+      const style = window.getComputedStyle(stage);
+      const padX = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+      const padY = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
+      const availW = Math.max(1, stage.clientWidth - padX);
+      const availH = Math.max(1, stage.clientHeight - padY);
+      const swapped = rotation === 90 || rotation === 270;
+      const rotW = swapped ? imgEl.height : imgEl.width;
+      const rotH = swapped ? imgEl.width : imgEl.height;
+      if (rotW <= 0 || rotH <= 0) return;
+      const scale = Math.min(availW / rotW, availH / rotH);
+      setFittedSize({
+        width: Math.max(1, Math.floor(rotW * scale)),
+        height: Math.max(1, Math.floor(rotH * scale)),
+      });
+    };
+    recompute();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", recompute);
+      return () => window.removeEventListener("resize", recompute);
+    }
+    const ro = new ResizeObserver(recompute);
+    ro.observe(stage);
+    return () => ro.disconnect();
+  }, [imgEl, rotation]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -557,7 +593,10 @@ export function SafeCameraCropView({
       </div>
 
       {/* Main Crop Stage (generous space, zero bottom thumbnail tray) */}
-      <div className="relative flex-1 min-h-0 flex items-center justify-center bg-canvas-soft dark:bg-zinc-950 p-4 overflow-hidden">
+      <div
+        ref={stageRef}
+        className="relative flex-1 min-h-0 flex items-center justify-center bg-canvas-soft dark:bg-zinc-950 p-4 overflow-hidden"
+      >
         {loadError ? (
           <p className="text-xs text-amber-600 dark:text-amber-300 text-center px-4">
             {loadError}
@@ -566,8 +605,10 @@ export function SafeCameraCropView({
           <Loader2 className="h-6 w-6 animate-spin text-ink-muted" />
         ) : (
           <div
-            className="relative inline-flex items-center justify-center max-w-full max-h-full will-change-transform"
+            className="relative shrink-0 will-change-transform"
             style={{
+              width: fittedSize ? `${fittedSize.width}px` : undefined,
+              height: fittedSize ? `${fittedSize.height}px` : undefined,
               transform: `rotate(${spinOffset}deg)`,
               transition: isAnimatingSpin
                 ? "transform 220ms cubic-bezier(0.22, 1, 0.36, 1)"
@@ -576,7 +617,7 @@ export function SafeCameraCropView({
           >
             <canvas
               ref={previewCanvasRef}
-              className="block max-w-full max-h-[calc(75dvh-140px)] w-auto h-auto rounded-sm shadow-md"
+              className="block w-full h-full rounded-sm shadow-md"
             />
 
             <div
@@ -619,12 +660,12 @@ export function SafeCameraCropView({
                   <div className="absolute inset-x-0 top-2/3 h-px bg-white/70" />
                 </div>
 
-                {/* Corner Handles */}
+                {/* Corner Handles (flush with crop frame edge) */}
                 <button
                   type="button"
                   aria-label="Crop top left"
                   onPointerDown={(e) => startDrag("nw", e)}
-                  className="absolute -top-2.5 -left-2.5 h-6 w-6 flex items-start justify-start cursor-nwse-resize"
+                  className="absolute -top-1 -left-1 h-7 w-7 flex items-start justify-start cursor-nwse-resize"
                 >
                   <span className="h-3.5 w-3.5 border-t-[3px] border-l-[3px] border-white rounded-tl-sm" />
                 </button>
@@ -632,7 +673,7 @@ export function SafeCameraCropView({
                   type="button"
                   aria-label="Crop top right"
                   onPointerDown={(e) => startDrag("ne", e)}
-                  className="absolute -top-2.5 -right-2.5 h-6 w-6 flex items-start justify-end cursor-nesw-resize"
+                  className="absolute -top-1 -right-1 h-7 w-7 flex items-start justify-end cursor-nesw-resize"
                 >
                   <span className="h-3.5 w-3.5 border-t-[3px] border-r-[3px] border-white rounded-tr-sm" />
                 </button>
@@ -640,7 +681,7 @@ export function SafeCameraCropView({
                   type="button"
                   aria-label="Crop bottom left"
                   onPointerDown={(e) => startDrag("sw", e)}
-                  className="absolute -bottom-2.5 -left-2.5 h-6 w-6 flex items-end justify-start cursor-nesw-resize"
+                  className="absolute -bottom-1 -left-1 h-7 w-7 flex items-end justify-start cursor-nesw-resize"
                 >
                   <span className="h-3.5 w-3.5 border-b-[3px] border-l-[3px] border-white rounded-bl-sm" />
                 </button>
@@ -648,7 +689,7 @@ export function SafeCameraCropView({
                   type="button"
                   aria-label="Crop bottom right"
                   onPointerDown={(e) => startDrag("se", e)}
-                  className="absolute -bottom-2.5 -right-2.5 h-6 w-6 flex items-end justify-end cursor-nwse-resize"
+                  className="absolute -bottom-1 -right-1 h-7 w-7 flex items-end justify-end cursor-nwse-resize"
                 >
                   <span className="h-3.5 w-3.5 border-b-[3px] border-r-[3px] border-white rounded-br-sm" />
                 </button>

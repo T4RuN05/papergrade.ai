@@ -373,6 +373,35 @@ body {
   animation: toastSlideOut 0.18s cubic-bezier(0.4, 0, 1, 1) forwards;
 }
 
+/* Safe Camera lightweight GPU-only stage slide transitions (no blur/layout thrash) */
+@keyframes safeCamSlideInRight {
+  from {
+    transform: translate3d(100%, 0, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes safeCamSlideInLeft {
+  from {
+    transform: translate3d(-100%, 0, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.safe-cam-slide-in-right {
+  animation: safeCamSlideInRight 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform;
+}
+
+.safe-cam-slide-in-left {
+  animation: safeCamSlideInLeft 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform;
+}
+
 /* Toast Reverse Loading Progress Countdown Animation (100% -> 0%) */
 @keyframes toastReverseProgress {
   0% {

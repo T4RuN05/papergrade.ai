@@ -47,10 +47,32 @@ export function SafeCameraReviewView({
   const urlCacheRef = useRef<Map<number, { file: File; url: string }>>(new Map());
 
   const carouselRef = useRef<HTMLDivElement | null>(null);
-  const scrollRafRef = useRef<number | null>(null);
-  const programmaticScrollRef = useRef(false);
-  const programmaticTimerRef = useRef<number | null>(null);
-  const didInitialScrollRef = useRef(false);
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const dragRef = useRef<{
+    active: boolean;
+    pointerId: number;
+    horizontal: boolean;
+    startX: number;
+    startY: number;
+    lastX: number;
+    lastTs: number;
+    velocity: number; // px/ms
+    width: number;
+    startIndex: number;
+    dx: number;
+  }>({
+    active: false,
+    pointerId: -1,
+    horizontal: false,
+    startX: 0,
+    startY: 0,
+    lastX: 0,
+    lastTs: 0,
+    velocity: 0,
+    width: 0,
+    startIndex: 0,
+    dx: 0,
+  });
 
   const filmstripRef = useRef<HTMLDivElement | null>(null);
   const sortableRef = useRef<any>(null);
@@ -98,8 +120,6 @@ export function SafeCameraReviewView({
   useEffect(() => {
     const cache = urlCacheRef.current;
     return () => {
-      if (scrollRafRef.current !== null) cancelAnimationFrame(scrollRafRef.current);
-      if (programmaticTimerRef.current !== null) window.clearTimeout(programmaticTimerRef.current);
       cache.forEach((entry) => {
         URL.revokeObjectURL(entry.url);
       });
@@ -107,60 +127,141 @@ export function SafeCameraReviewView({
     };
   }, []);
 
-  // Scroll carousel to the initial active shot ONCE on mount (zero jump animation)
-  useEffect(() => {
-    const el = carouselRef.current;
-    if (!el || didInitialScrollRef.current || shots.length === 0) return;
-    didInitialScrollRef.current = true;
-    const w = el.clientWidth;
-    if (w > 0) {
-      el.scrollLeft = safeIndex * w;
-    }
-  }, [safeIndex, shots.length]);
-
-  const scrollToIndex = useCallback((idx: number, allowSmooth = false) => {
-    const el = carouselRef.current;
-    const target = shotsRef.current[idx];
-    if (!el || !target) return;
-    const w = el.clientWidth;
-    if (w <= 0) return;
-
-    const currentIdx = Math.round(el.scrollLeft / w);
-    const shouldSmooth = allowSmooth && Math.abs(idx - currentIdx) === 1;
-
-    // Highlight thumbnail IMMEDIATELY
-    onSelectRef.current(target.id);
-
-    programmaticScrollRef.current = true;
-    if (programmaticTimerRef.current !== null) window.clearTimeout(programmaticTimerRef.current);
-    programmaticTimerRef.current = window.setTimeout(() => {
-      programmaticTimerRef.current = null;
-      programmaticScrollRef.current = false;
-    }, shouldSmooth ? 260 : 60);
-
-    el.scrollTo({
-      left: idx * w,
-      behavior: shouldSmooth ? "smooth" : "auto",
-    });
+  const applyTrackTransform = useCallback((offsetPx: number, durationMs: number) => {
+    const track = trackRef.current;
+    if (!track) return;
+    track.style.transition =
+      durationMs > 0
+        ? `transform ${durationMs}ms cubic-bezier(0.22, 1, 0.36, 1)`
+        : "none";
+    track.style.transform = `translate3d(${offsetPx}px, 0, 0)`;
   }, []);
 
-  // Update active thumbnail immediately as user swipes past the midpoint (zero lag, rAF-throttled)
-  const handleCarouselScroll = useCallback(() => {
-    if (programmaticScrollRef.current) return;
-    if (scrollRafRef.current !== null) return;
-    scrollRafRef.current = requestAnimationFrame(() => {
-      scrollRafRef.current = null;
-      const el = carouselRef.current;
-      if (!el) return;
-      const w = el.clientWidth;
-      if (w <= 0) return;
-      const idx = Math.max(0, Math.min(shotsRef.current.length - 1, Math.round(el.scrollLeft / w)));
-      const target = shotsRef.current[idx];
-      if (target && target.id !== activeShotId) {
+  const goToIndex = useCallback(
+    (idx: number, durationMs = 175) => {
+      const clamped = Math.max(0, Math.min(shotsRef.current.length - 1, idx));
+      const target = shotsRef.current[clamped];
+      const w = carouselRef.current?.clientWidth || 0;
+      if (target) {
         onSelectRef.current(target.id);
       }
-    });
-  }, [activeShotId]);
+      if (w > 0) {
+        applyTrackTransform(-clamped * w, durationMs);
+      }
+    },
+    [applyTrackTransform]
+  );
+
+  // Sync track position cleanly when active index changes or container resizes
+  useEffect(() => {
+    const el = carouselRef.current;
+    if (!el || dragRef.current.active) return;
+    const sync = () => {
+      const w = el.clientWidth;
+      if (w > 0 && !dragRef.current.active) {
+        applyTrackTransform(-safeIndex * w, 0);
+      }
+    };
+    sync();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", sync);
+      return () => window.removeEventListener("resize", sync);
+    }
+    const ro = new ResizeObserver(sync);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [safeIndex, applyTrackTransform]);
+
+  const scrollToIndex = useCallback(
+    (idx: number, allowSmooth = false) => {
+      const dist = Math.abs(idx - safeIndex);
+      // Adjacent slides glide snappily (170ms); distant filmstrip jumps snap immediately
+      const durationMs = allowSmooth && dist === 1 ? 170 : 0;
+      goToIndex(idx, durationMs);
+    },
+    [safeIndex, goToIndex]
+  );
+
+  const handleCarouselPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (shotsRef.current.length <= 1) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    const w = carouselRef.current?.clientWidth || 0;
+    if (w <= 0) return;
+    const now = performance.now();
+    dragRef.current = {
+      active: true,
+      pointerId: e.pointerId,
+      horizontal: false,
+      startX: e.clientX,
+      startY: e.clientY,
+      lastX: e.clientX,
+      lastTs: now,
+      velocity: 0,
+      width: w,
+      startIndex: safeIndex,
+      dx: 0,
+    };
+  };
+
+  const handleCarouselPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag.active || e.pointerId !== drag.pointerId) return;
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+    if (!drag.horizontal) {
+      if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 8) {
+        drag.active = false;
+        return;
+      }
+      if (Math.abs(dx) < 5) return;
+      drag.horizontal = true;
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        /* best-effort capture */
+      }
+    }
+    const now = performance.now();
+    const dt = Math.max(1, now - drag.lastTs);
+    const instantV = (e.clientX - drag.lastX) / dt;
+    drag.velocity = drag.velocity * 0.4 + instantV * 0.6;
+    drag.lastX = e.clientX;
+    drag.lastTs = now;
+    drag.dx = dx;
+
+    const maxIdx = shotsRef.current.length - 1;
+    const atEdge = (drag.startIndex === 0 && dx > 0) || (drag.startIndex === maxIdx && dx < 0);
+    const dampedDx = atEdge ? dx * 0.28 : dx;
+    applyTrackTransform(-drag.startIndex * drag.width + dampedDx, 0);
+  };
+
+  const handleCarouselPointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag.active || e.pointerId !== drag.pointerId) return;
+    drag.active = false;
+    if (!drag.horizontal) return;
+
+    const { dx, width, startIndex, velocity } = drag;
+    const maxIdx = shotsRef.current.length - 1;
+    const absV = Math.abs(velocity);
+    let targetIdx = startIndex;
+
+    // Velocity-first flick detection (WhatsApp-style): quick flick switches page even on short drag
+    if (velocity < -0.28 || dx < -width * 0.24) {
+      targetIdx = Math.min(maxIdx, startIndex + 1);
+    } else if (velocity > 0.28 || dx > width * 0.24) {
+      targetIdx = Math.max(0, startIndex - 1);
+    }
+
+    // Scale remaining animation duration by real finger velocity (fast flick = 90–140ms, gentle = ~200ms)
+    const remainingPx = Math.abs(-targetIdx * width - (-startIndex * width + dx));
+    const speedPxPerMs = Math.max(0.85, Math.min(3.5, absV * 1.15));
+    const durationMs = Math.round(Math.max(85, Math.min(210, remainingPx / speedPxPerMs)));
+
+    drag.horizontal = false;
+    drag.dx = 0;
+    goToIndex(targetIdx, durationMs);
+  };
 
   // Smooth horizontal drag-and-drop filmstrip reordering (butter-smooth 1:1 clone)
   useEffect(() => {
@@ -322,17 +423,19 @@ export function SafeCameraReviewView({
         </div>
       </div>
 
-      {/* Native GPU-composited scroll-snap carousel (zero flash, zero re-render lag) */}
-      <div className="relative flex-1 min-h-0 bg-canvas-soft dark:bg-zinc-950 overflow-hidden">
+      {/* Velocity-following GPU translate3d carousel (zero scroll-snap lag, 1:1 finger tracking) */}
+      <div
+        ref={carouselRef}
+        onPointerDown={handleCarouselPointerDown}
+        onPointerMove={handleCarouselPointerMove}
+        onPointerUp={handleCarouselPointerEnd}
+        onPointerCancel={handleCarouselPointerEnd}
+        style={{ touchAction: "pan-y" }}
+        className="relative flex-1 min-h-0 bg-canvas-soft dark:bg-zinc-950 overflow-hidden select-none"
+      >
         <div
-          ref={carouselRef}
-          onScroll={handleCarouselScroll}
-          style={{
-            scrollSnapType: "x mandatory",
-            WebkitOverflowScrolling: "touch",
-            touchAction: "pan-x",
-          }}
-          className="flex h-full w-full overflow-x-auto overflow-y-hidden scrollbar-none overscroll-x-contain"
+          ref={trackRef}
+          className="flex h-full w-full will-change-transform"
         >
           {shots.map((shot, idx) => {
             // Decode only 3-photo window (prev | active | next) to keep low-RAM Android safe;
@@ -342,7 +445,6 @@ export function SafeCameraReviewView({
             return (
               <div
                 key={shot.id}
-                style={{ scrollSnapAlign: "center", scrollSnapStop: "always" }}
                 className="w-full h-full shrink-0 flex items-center justify-center p-3"
               >
                 {nearActive && url ? (

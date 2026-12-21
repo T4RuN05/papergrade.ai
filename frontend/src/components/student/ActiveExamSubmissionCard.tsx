@@ -21,7 +21,7 @@ import {
   Calendar,
   Crop,
 } from "lucide-react";
-import { FeatureCard, BadgePill, ButtonPrimary, useConfirm } from "@/components/ui";
+import { FeatureCard, BadgePill, ButtonPrimary, ModalCard, useConfirm } from "@/components/ui";
 import { SafeCropDrawerModal, type CropRect } from "@/components/student/SafeCropDrawerModal";
 import { InAppCameraModal, type SafeCameraCaptureMeta } from "@/components/student/InAppCameraModal";
 import { API_BASE, api, getAuthToken } from "@/lib/api";
@@ -229,6 +229,11 @@ export function ActiveExamSubmissionCard({
   const [safeCameraOpen, setSafeCameraOpen] = useState(false);
   const [safeCameraStartSlots, setSafeCameraStartSlots] = useState(15);
   const [showLowMemoryBanner, setShowLowMemoryBanner] = useState(false);
+  const [windowClosedWarningOpen, setWindowClosedWarningOpen] = useState(false);
+  const prevWindowActiveRef = useRef<{ examId: string; isActive: boolean }>({
+    examId: activeExam?.id || "",
+    isActive: Boolean(windowStatus?.is_active),
+  });
 
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const captureSourceRef = useRef<"NATIVE_CAMERA" | "IN_APP_CAMERA">("NATIVE_CAMERA");
@@ -249,6 +254,32 @@ export function ActiveExamSubmissionCard({
   useEffect(() => {
     scannedPagesRef.current = scannedPages;
   }, [scannedPages]);
+
+  // If the submission window closes while an unsubmitted student is actively inside the
+  // camera/crop drawer or has staged pages, close the drawers immediately and show a
+  // targeted warning modal. Idle students who never started uploading see nothing.
+  useEffect(() => {
+    const examId = activeExam?.id || "";
+    const nowActive = Boolean(windowStatus?.is_active);
+    const prev = prevWindowActiveRef.current;
+
+    if (prev.examId !== examId) {
+      prevWindowActiveRef.current = { examId, isActive: nowActive };
+      return;
+    }
+
+    if (prev.isActive && !nowActive) {
+      const wasActivelyUploading =
+        safeCameraOpen || Boolean(editingPageId) || scannedPagesRef.current.length > 0;
+      if (!realSubmission && wasActivelyUploading) {
+        setSafeCameraOpen(false);
+        setEditingPageId(null);
+        setWindowClosedWarningOpen(true);
+      }
+    }
+
+    prevWindowActiveRef.current = { examId, isActive: nowActive };
+  }, [activeExam?.id, windowStatus?.is_active, realSubmission, safeCameraOpen, editingPageId]);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -1519,6 +1550,36 @@ export function ActiveExamSubmissionCard({
           }
         }}
       />
+
+      <ModalCard
+        isOpen={windowClosedWarningOpen}
+        onClose={() => setWindowClosedWarningOpen(false)}
+        title="Submission Window Closed"
+        maxWidth="max-w-md"
+      >
+        <div className="space-y-4 text-xs">
+          <div className="flex items-start gap-3">
+            <div className="h-9 w-9 rounded-md bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+              <AlertCircle className="h-4 w-4" />
+            </div>
+            <div className="space-y-1.5 min-w-0">
+              <p className="text-ink leading-relaxed">
+                The submission window for <strong>{activeExam.title}</strong> closed before your
+                answer sheet could be uploaded. Your camera and crop view have been closed.
+              </p>
+              <p className="text-ink-muted leading-relaxed">
+                If this window was closed early by mistake, please contact your administrator or
+                branch manager to reopen it for you.
+              </p>
+            </div>
+          </div>
+          <div className="flex justify-end">
+            <ButtonPrimary onClick={() => setWindowClosedWarningOpen(false)}>
+              Understood
+            </ButtonPrimary>
+          </div>
+        </div>
+      </ModalCard>
     </FeatureCard>
   );
 }

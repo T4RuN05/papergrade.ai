@@ -99,6 +99,16 @@ export function InAppCameraModal({
   const [isRendered, setIsRendered] = useState(false);
   const [isEntered, setIsEntered] = useState(false);
   const [mode, setMode] = useState<"camera" | "review" | "crop">("camera");
+  const prevModeRef = useRef<"camera" | "review" | "crop">("camera");
+  const modeAnimClassRef = useRef<string>("");
+  if (prevModeRef.current !== mode) {
+    const rank = { camera: 0, review: 1, crop: 2 };
+    modeAnimClassRef.current =
+      rank[mode] > rank[prevModeRef.current]
+        ? "safe-cam-slide-in-right"
+        : "safe-cam-slide-in-left";
+    prevModeRef.current = mode;
+  }
   const [activeShotId, setActiveShotId] = useState<number | null>(null);
   const [shots, setShots] = useState<SafeCameraShot[]>([]);
   const [streamReady, setStreamReady] = useState(false);
@@ -410,6 +420,8 @@ export function InAppCameraModal({
     };
     if (!isOpen) {
       stopStream();
+      prevModeRef.current = "camera";
+      modeAnimClassRef.current = "";
       setMode("camera");
       setActiveShotId(null);
       setCapturedCount(0);
@@ -949,33 +961,38 @@ export function InAppCameraModal({
             : "h-[62dvh] max-h-[760px] bg-black text-white"
         } ${isEntered ? "translate-y-0" : "translate-y-full"}`}
       >
-        {mode === "crop" ? (
+      {/* Reset slide animation class whenever drawer closes */}
+      {mode === "crop" ? (
           (() => {
             const cropShot =
               shots.find((s) => s.id === activeShotId) ?? shots[shots.length - 1] ?? null;
             if (!cropShot) return null;
             return (
-              <SafeCameraCropView
-                shot={cropShot}
-                onSave={handleSaveCrop}
-                onCancel={() => setMode("review")}
-              />
+              <div key="stage-crop" className={`w-full h-full ${modeAnimClassRef.current}`}>
+                <SafeCameraCropView
+                  shot={cropShot}
+                  onSave={handleSaveCrop}
+                  onCancel={() => setMode("review")}
+                />
+              </div>
             );
           })()
         ) : mode === "review" ? (
-          <SafeCameraReviewView
-            shots={shots}
-            activeShotId={activeShotId}
-            onSelectShot={setActiveShotId}
-            slotsLeft={slotsLeft}
-            onOpenCrop={handleOpenCrop}
-            onReorderShots={handleReorderShots}
-            onDeleteShot={handleDeleteShot}
-            onBackToCamera={() => setMode("camera")}
-            onDone={() => beginAnimatedClose("done")}
-          />
+          <div key="stage-review" className={`w-full h-full ${modeAnimClassRef.current}`}>
+            <SafeCameraReviewView
+              shots={shots}
+              activeShotId={activeShotId}
+              onSelectShot={setActiveShotId}
+              slotsLeft={slotsLeft}
+              onOpenCrop={handleOpenCrop}
+              onReorderShots={handleReorderShots}
+              onDeleteShot={handleDeleteShot}
+              onBackToCamera={() => setMode("camera")}
+              onDone={() => beginAnimatedClose("done")}
+            />
+          </div>
         ) : (
-          <>
+          <div key="stage-camera" className={`relative w-full h-full ${isEntered ? modeAnimClassRef.current : ""}`}>
         {/* Edge-to-edge live camera feed with isolated pinch-to-zoom (blocks PWA viewport zoom) */}
         {errorMsg ? (
           <div className="absolute inset-0 flex flex-col items-center justify-center px-6 text-center gap-2 bg-zinc-950">
@@ -1209,7 +1226,7 @@ export function InAppCameraModal({
             </div>
           </div>
         )}
-          </>
+          </div>
         )}
       </div>
     </div>,
