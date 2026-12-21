@@ -123,7 +123,8 @@ export function StudentSubmissionDock() {
         borderRadius="16px"
         bevel={0.17}
         refraction={0.25}
-        frost={1.5}
+        frost={8}
+        tint="var(--submission-dock-tint)"
         shadowIntensity="md"
         glowIntensity="sm"
         className="submission-dock-dock pointer-events-auto inline-flex max-w-[calc(100vw-2rem)] items-center gap-3 px-3.5 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 sm:gap-4 sm:px-4"

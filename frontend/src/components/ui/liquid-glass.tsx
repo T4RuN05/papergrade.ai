@@ -1,6 +1,9 @@
 "use client";
 
-import React, { useEffect, useId, useRef, useState } from "react";
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 type Intensity = "none" | "xs" | "sm" | "md" | "lg" | "xl" | "2xl";
 
@@ -15,6 +18,8 @@ export interface LiquidGlassProps {
   refraction?: number;
   /** Frost radius in CSS pixels. Use zero for clear glass. */
   frost?: number;
+  /** Optional fill/tint for the glass surface (e.g. for readable floating docks). */
+  tint?: string;
   blurIntensity?: "sm" | "md" | "lg" | "xl";
   glowIntensity?: Intensity;
   shadowIntensity?: Intensity;
@@ -119,6 +124,7 @@ export function LiquidGlass({
   bevel = 0.16,
   refraction = 1.15,
   frost,
+  tint,
   blurIntensity,
   shadowIntensity = "md",
   glowIntensity = "sm",
@@ -132,6 +138,7 @@ export function LiquidGlass({
 }: LiquidGlassProps) {
   const host = useRef<HTMLDivElement>(null);
   const uid = "liquid-" + useId().replace(/[^a-zA-Z0-9_-]/g, "");
+  const fieldKeyRef = useRef<string>("");
   const [field, setField] = useState<{
     url: string;
     reflection: string;
@@ -144,7 +151,9 @@ export function LiquidGlass({
     24
   );
 
-  useEffect(() => {
+  // Measure before first paint so the refractive rim and edge highlights are
+  // present from frame one and animate in together with the host.
+  useIsomorphicLayoutEffect(() => {
     const node = host.current;
     if (!node) return;
 
@@ -154,16 +163,27 @@ export function LiquidGlass({
       const boxWidth = node!.offsetWidth;
       const boxHeight = node!.offsetHeight;
       if (boxWidth <= 0 || boxHeight <= 0) return;
-      const value = getComputedStyle(node!).borderTopLeftRadius;
-      const r = value.includes("%")
-        ? (Math.min(boxWidth, boxHeight) * parseFloat(value)) / 100
-        : parseFloat(value) || 0;
+
+      // Use the declared radius rather than getComputedStyle: while the host
+      // animates its border-radius, the computed value is still mid-morph.
+      const declaredRadius = borderRadius.trim();
+      const r = declaredRadius.endsWith("%")
+        ? (Math.min(boxWidth, boxHeight) * parseFloat(declaredRadius)) / 100
+        : parseFloat(declaredRadius) || 0;
+      const safeBevel = clamp(bevel, 0.01, 0.49);
+      const safeRefraction = clamp(refraction, 0, 3);
+      const key = `${boxWidth}x${boxHeight}:${r}:${safeBevel}:${safeRefraction}`;
+      // ResizeObserver fires once right after observe(); skip redundant work
+      // so the rim assets are never regenerated after the pop has started.
+      if (fieldKeyRef.current === key) return;
+      fieldKeyRef.current = key;
+
       const optics = displacement(
         boxWidth,
         boxHeight,
         r,
-        clamp(bevel, 0.01, 0.49),
-        clamp(refraction, 0, 3)
+        safeBevel,
+        safeRefraction
       );
       setField({
         url: optics.map,
@@ -266,7 +286,7 @@ export function LiquidGlass({
           zIndex: -2,
           WebkitBackdropFilter: `saturate(1.15) blur(${frostPx}px)`,
           backdropFilter: effect,
-          background: "rgba(255,255,255,.035)",
+          background: tint || "rgba(255,255,255,.035)",
         }}
       />
       <span

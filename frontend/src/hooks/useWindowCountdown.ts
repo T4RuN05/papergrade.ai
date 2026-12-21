@@ -8,9 +8,98 @@ export interface WindowCountdownResult {
   isInGrace: boolean;
 }
 
+interface CountdownEntry {
+  iso: string;
+  deadlineMs: number;
+  offsetMs: number;
+  remainingSeconds: number;
+  expiredFired: boolean;
+  timer: ReturnType<typeof setTimeout> | null;
+  listeners: Set<() => void>;
+  expireListeners: Set<() => void>;
+}
+
+// One shared registry per deadline ISO. Every consumer (floating dock, live
+// examination card, etc.) reads the exact same remaining-seconds value from a
+// single deadline-aligned timer instead of running independent tickers/offsets.
+const countdownEntries = new Map<string, CountdownEntry>();
+
+function notify(entry: CountdownEntry) {
+  for (const listener of Array.from(entry.listeners)) listener();
+}
+
+function scheduleEntry(entry: CountdownEntry) {
+  if (entry.timer !== null) {
+    clearTimeout(entry.timer);
+    entry.timer = null;
+  }
+  if (entry.listeners.size === 0) return;
+
+  const remainingMs = entry.deadlineMs - (Date.now() + entry.offsetMs);
+  const rem = Math.max(0, Math.floor(remainingMs / 1000));
+  if (rem !== entry.remainingSeconds) {
+    entry.remainingSeconds = rem;
+    notify(entry);
+  }
+
+  if (remainingMs <= 0) {
+    if (!entry.expiredFired) {
+      entry.expiredFired = true;
+      for (const cb of Array.from(entry.expireListeners)) cb();
+    }
+    return;
+  }
+
+  // Re-arm just after the next second boundary so ticks stay phase-locked to
+  // the server deadline instead of drifting like setInterval.
+  const msToNextBoundary = remainingMs - Math.floor(remainingMs / 1000) * 1000;
+  const delay = Math.max(40, msToNextBoundary + 12);
+  entry.timer = setTimeout(() => scheduleEntry(entry), delay);
+}
+
+function getOrCreateEntry(iso: string, serverSeconds: number): CountdownEntry | null {
+  const existing = countdownEntries.get(iso);
+  if (existing) return existing;
+
+  const deadlineMs = new Date(iso).getTime();
+  if (!Number.isFinite(deadlineMs)) return null;
+
+  // Lock the server clock offset ONCE per distinct deadline ISO so stale
+  // refetches / re-mounts can never re-anchor the timer to older seconds.
+  const offsetMs = deadlineMs - Math.max(0, serverSeconds) * 1000 - Date.now();
+  const entry: CountdownEntry = {
+    iso,
+    deadlineMs,
+    offsetMs,
+    remainingSeconds: Math.max(0, serverSeconds),
+    expiredFired: false,
+    timer: null,
+    listeners: new Set(),
+    expireListeners: new Set(),
+  };
+  countdownEntries.set(iso, entry);
+
+  // Keep the shared registry small over long sessions.
+  if (countdownEntries.size > 24) {
+    const now = Date.now();
+    countdownEntries.forEach((value, key) => {
+      if (
+        value.deadlineMs - value.offsetMs < now - 10 * 60 * 1000 &&
+        value.listeners.size === 0
+      ) {
+        countdownEntries.delete(key);
+      }
+    });
+  }
+
+  return entry;
+}
+
 /**
  * Zero-Drift Monotonic Window Countdown Hook (0 Idle Network Overhead)
  * - Derives fluid 1-second ticking from the authoritative server ISO deadline.
+ * - Shares one timer, offset and remaining-seconds value across all mounted
+ *   consumers for the same deadline so every timer on screen stays in lockstep.
  * - Pins server clock offset ONCE per distinct target deadline ISO so 304 cached
  *   responses carrying an older `seconds_remaining` never jump the timer backwards.
  * - Fires `onExpire` at most once per distinct deadline ISO when hitting 00:00 so
@@ -47,92 +136,63 @@ export function useWindowCountdown(
     windowStatus?.grace_seconds_remaining,
   ]);
 
+  const serverSecondsRef = useRef(serverSeconds);
+  serverSecondsRef.current = serverSeconds;
+  const onExpireRef = useRef(onExpire);
+  onExpireRef.current = onExpire;
+
   const [remainingSeconds, setRemainingSeconds] = useState<number>(() => {
-    if (!targetIso) return 0;
+    if (!enabled || !targetIso) return 0;
+    const existing = countdownEntries.get(targetIso);
+    if (existing) return existing.remainingSeconds;
     return Math.max(0, serverSeconds);
   });
 
-  const onExpireRef = useRef(onExpire);
-  onExpireRef.current = onExpire;
-  // Track clock offset ONCE per distinct targetIso so stale 304 snapshots never drift backwards
-  const offsetCacheRef = useRef<{ iso: string; offsetMs: number } | null>(null);
-  // Guarantee onExpire fires at most once per distinct targetIso
-  const expiredFiredForRef = useRef<string | null>(null);
-
   useEffect(() => {
     if (!targetIso) {
-      offsetCacheRef.current = null;
-      expiredFiredForRef.current = null;
       setRemainingSeconds(0);
       return;
     }
 
-    const deadlineMs = new Date(targetIso).getTime();
-    if (!Number.isFinite(deadlineMs)) {
+    const entry = getOrCreateEntry(targetIso, serverSecondsRef.current);
+    if (!entry) {
       setRemainingSeconds(0);
       return;
     }
 
-    // Lock offset only when targetIso changes (open, reopen, extend, or grace transition)
-    if (!offsetCacheRef.current || offsetCacheRef.current.iso !== targetIso) {
-      const expectedServerNowMs = deadlineMs - serverSeconds * 1000;
-      offsetCacheRef.current = {
-        iso: targetIso,
-        offsetMs: expectedServerNowMs - Date.now(),
-      };
-    }
-    const serverOffsetMs = offsetCacheRef.current.offsetMs;
-
-    const fireExpired = () => {
-      if (expiredFiredForRef.current !== targetIso) {
-        expiredFiredForRef.current = targetIso;
-        onExpireRef.current?.();
-      }
+    const listener = () => {
+      setRemainingSeconds((prev) =>
+        prev === entry.remainingSeconds ? prev : entry.remainingSeconds
+      );
     };
+    const expireListener = () => onExpireRef.current?.();
 
-    let timer: number | null = null;
-    const clearTimer = () => {
-      if (timer !== null) {
-        window.clearTimeout(timer);
-        timer = null;
-      }
-    };
+    entry.listeners.add(listener);
+    entry.expireListeners.add(expireListener);
 
-    // Re-arm a single timeout for just after the next second boundary so ticks
-    // stay phase-locked to the deadline instead of drifting like setInterval.
-    const tick = () => {
-      clearTimer();
-      const remainingMs = deadlineMs - (Date.now() + serverOffsetMs);
-      const rem = Math.max(0, Math.floor(remainingMs / 1000));
-      setRemainingSeconds((prev) => (prev === rem ? prev : rem));
+    // Recompute immediately and (re)arm the one shared timer.
+    scheduleEntry(entry);
 
-      if (remainingMs <= 0) {
-        fireExpired();
-        return;
-      }
-
-      const msToNextBoundary = remainingMs - Math.floor(remainingMs / 1000) * 1000;
-      const delay = Math.max(40, msToNextBoundary + 12);
-      timer = window.setTimeout(tick, delay);
-    };
-
-    // Recompute immediately when the app returns to the foreground so a
-    // background-throttled timeout never leaves a stale reading or skips ahead.
+    // Re-sync when returning to foreground so a background-throttled timeout
+    // never leaves a stale reading on screen.
     const resync = () => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      tick();
+      scheduleEntry(entry);
     };
-
-    tick();
     document.addEventListener("visibilitychange", resync);
     window.addEventListener("focus", resync);
 
     return () => {
-      clearTimer();
+      entry.listeners.delete(listener);
+      entry.expireListeners.delete(expireListener);
       document.removeEventListener("visibilitychange", resync);
       window.removeEventListener("focus", resync);
+      if (entry.listeners.size === 0 && entry.timer !== null) {
+        clearTimeout(entry.timer);
+        entry.timer = null;
+      }
     };
-  }, [targetIso, serverSeconds]);
+  }, [targetIso]);
 
   const formatted = useMemo(() => {
     const m = Math.floor(remainingSeconds / 60);
