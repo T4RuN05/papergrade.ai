@@ -1,7 +1,7 @@
 # PaperGrade AI — Enterprise Autonomous Evaluation & Assessment Integrity Platform
 
 > **The Definitive Technical Bible & Comprehensive Architectural Specification**  
-> *Version 2.6.0-PROD | Revision 2026.11.28 | Engineering Reference Manual*
+> *Version 2.6.0-PROD | Revision 2026.12.21 | Engineering Reference Manual*
 > PaperGrade AI is an enterprise-grade, multi-tenant examination evaluation platform for coaching institutes, universities, and academic boards. It uses Google Gemini multimodal processing for handwriting transcription, question-to-answer mapping, spatial localization, rubric-based grading, and evidence extraction. The platform combines backend scoring invariants, vector-annotated PDF exports, client-side canvas streaming, signed direct-to-storage uploads, a configurable API-key pool, and an on-demand evaluation worker that stays dormant between batches.
 
 ---
@@ -74,7 +74,7 @@
     - 11.4 Complete Schema Inventory (28 Verified Database Tables) & Master ER Diagram
     - 11.5 Performance Index Inventory & N+1 Query Elimination
 12. [Backend API Router Catalog](#12-backend-api-router-catalog)
-    - Representative Contracts Across 15 Routers
+    - Representative Contracts Across 24 Routers
 13. [Frontend Architecture & Next.js 14 App Router](#13-frontend-architecture--nextjs-14-app-router)
     - 13.1 Directory Topology & Layout Hierarchy
     - 13.2 Client-Side Context Mesh
@@ -92,6 +92,7 @@
     - 15.2 Production Deployment Setup (GigaNodes VPS + Vercel + Supabase)
     - 15.3 Emergency Troubleshooting Playbooks
 16. [Appendix A: Architecture Delta Since 2026-11-17](#appendix-a-architecture-delta-since-2026-11-17)
+17. [Appendix B: Architecture Delta Since 2026-11-30](#appendix-b-architecture-delta-since-2026-11-30)
 
 ---
 
@@ -128,7 +129,7 @@ PaperGrade AI separates student ingestion from computationally intensive AI grad
 - **Deploy Verification:** GitHub Actions polls `http://127.0.0.1:8000/api/status` for up to 60 seconds after every backend deploy and fails the run if the service does not recover.
 
 ### 1.3 Invariant 3: Pre-Authenticated Conduction Protocol
-- **7-Day Persistent Sessions:** Authentication tokens utilize 7-day expiration windows (`ACCESS_TOKEN_EXPIRE_MINUTES = 10080`) persisted in client browser `localStorage`.
+- **14-Day Sliding Persistent Sessions:** Authentication tokens utilize 14-day expiration windows (`ACCESS_TOKEN_EXPIRE_MINUTES = 20160`) persisted in client browser `localStorage`, with silent background renewal when remaining TTL drops below 10 days (`POST /api/auth/refresh`). Signed-in users visiting `/` redirect directly to their role dashboard.
 - **Pre-Exam Login Policy:** Students log in prior to arriving at the examination hall or upon entering the classroom.
 - **Bcrypt Storm Elimination:** By enforcing pre-authentication, concurrent 12-round bcrypt password hashing operations are eliminated when the submission window opens. Incoming requests only perform microsecond JWT cryptographic signature verifications, preventing CPU throttling during burst uploads.
 
@@ -261,7 +262,7 @@ flowchart TB
 | **Background Daemons**| Python `threading.Thread`, on-demand state machine, watchdog timer | No continuous queue polling while dormant; explicit wake via `start-evaluation`; 30-minute safety heartbeat; 15-minute stale-job recovery. |
 | **AI Inference** | Google GenAI SDK (`google-genai`), Gemini Flash model tiers | Single-pass multimodal grading, configurable API-key pool (up to 100 keys supported; active pool defaults to 5), configured output-token limit, anti-parametric verification. |
 | **Storage Tier** | Cloudflare R2 (primary), Cloudinary, Local SSD buffer, Google Drive BYOS | Pre-signed upload/download streaming, zero-server-RAM delivery, 15-day TTL purge, flat student-owned Drive archives. |
-| **Identity & Email** | JWT, Google Identity Services, OAuth 2.0, Brevo | 7-day sessions with server-side session ledger, email-first OTP recovery, Google sign-in, Drive consent and upstream revocation. |
+| **Identity & Email** | JWT, Google Identity Services, OAuth 2.0, Brevo | 14-day sliding sessions with silent refresh and server-side session ledger, email-first OTP recovery (synthetic/test domains blocked), Google sign-in, Drive consent and upstream revocation. |
 
 ---
 
@@ -942,7 +943,7 @@ Reduces database round-trips from $N + 1$ queries down to **2 queries for $N$ su
 
 ## 12. Backend API Router Catalog
 
-The backend mounts **15 dedicated routers** plus health, status, and compatibility routes. The table below documents representative public and role-protected contracts; it is not a complete OpenAPI listing. Canonical paths use `/api/...`; legacy `/api/v1/...` requests are rewritten to the same handlers for compatibility.
+The backend mounts **24 dedicated routers** plus health, status, and compatibility routes (`banners.py`, `campaigns.py`, `campaign_media.py`, `chat.py`, `email_logs.py`, `kb.py`, `parents.py`, `parent_auth.py`, and `parent_invites.py` were added after `c3b338a` — see Appendix B). The table below documents representative public and role-protected contracts; it is not a complete OpenAPI listing. Canonical paths use `/api/...`; legacy `/api/v1/...` requests are rewritten to the same handlers for compatibility.
 
 | Router | Method | Endpoint Path | Access Level | Description & Architectural Rationale |
 | :--- | :--- | :--- | :--- | :--- |
@@ -1171,7 +1172,7 @@ The backend reads environment variables through `backend/app/config.py`; fronten
 ENVIRONMENT=production
 DEBUG=False
 JWT_SECRET=<strong-random-secret>
-ACCESS_TOKEN_EXPIRE_MINUTES=10080
+ACCESS_TOKEN_EXPIRE_MINUTES=20160
 FRONTEND_URL=https://www.papergradeai.in
 
 # ==============================================================================
@@ -1273,7 +1274,7 @@ VERTEX_BATCH_TEST_INSTITUTE_ONLY=true
 VERTEX_BATCH_ALLOWED_INSTITUTE_IDS=inst_test_institute
 VERTEX_BATCH_UNKNOWN_GRACE_HOURS=24
 VERTEX_BATCH_STORAGE_SERVICE_ACCOUNT_PATH=/etc/papergrade/vertex_batch_storage_service_account.json
-SUPPRESS_TEST_INSTITUTE_NOTIFICATIONS=true
+SUPPRESS_TEST_INSTITUTE_NOTIFICATIONS=false
 GCP_PROJECT_ID=<gcp-project-id>
 GCP_LOCATION=global
 GCP_SERVICE_ACCOUNT_PATH=/etc/papergrade/gcp_service_account.json
@@ -1352,6 +1353,32 @@ This appendix summarizes the material changes found in the 106 commits after the
 - **Search and public information:** Canonicals, structured metadata, FAQ content, sitemap scope, robots rules, `llms.txt`, favicon/alias handling, and post-deployment IndexNow submission were added. The authenticated manual is intentionally omitted from public crawl surfaces.
 
 The detailed sequence, trade-offs, and individual commit references are recorded in `ARCHITECTURAL_AUDIT_AND_DIARY.md` (local operational diary; ignored by Git).
+
+---
+
+## Appendix B: Architecture Delta Since 2026-11-30
+
+This appendix summarizes the material additions, updates, and removals across the 254 commits after `c3b338a` (2026-11-30) through `eb5b7fe` (2026-12-21).
+
+### Major Additions
+- **Read-Only Parent Portal (`PARENT` role):** Added dedicated routes (`/parent/login`, `/parent/portal`, `/parent/analytics`, `/parent/analytics/topics`, `/parent/exams`, `/parent/revaluation`, `/parent/settings`, `/parent/submissions/[id]`), 3-tab swipeable mobile layout, Google Sign-In & Drive linking, active session management, invite PDFs, and bulk Excel parent phone imports. Backend routers: `parents.py`, `parent_auth.py`, `parent_invites.py`.
+- **Mark — Multi-Role RAG AI Assistant & Root Admin SysAdmin:** Added `chat.py` and `kb.py` backed by a dedicated `4+4` bulkhead SQLAlchemy pool (`chat_engine`), SSE streaming, `halfvec` HNSW + token-coverage retrieval, textbook diagram figure cards, `smiles-drawer` 2D chemistry structures + `mhchem` KaTeX rendering, frequency-reactive voice dictation, server-hydrated artifact cards, and Root Admin SysAdmin tools (live health, activity, and read-only SQL guarded with `SET LOCAL transaction_read_only = on`).
+- **Academic Analytics & Topic Intelligence:** Added `/academic-analytics`, `/academic-analytics/topics`, `/student/analytics`, `/student/analytics/topics`, and `/telemetry` with precomputed topic snapshots, Recharts visualizations, Lost-Marks Autopsy drawers, deterministic criterion skill classification, and streamed AI briefings.
+- **Notification Campaigns, App-Open Banners & Email Logs:** Added `banners.py`, `campaigns.py`, `campaign_media.py`, and `email_logs.py` powering `/admin/campaigns`, `/admin/email-logs`, R2-backed hero/banner media, audience preview & approval gates, delivery ledgers, and swipeable app-open state/campaign banners (`UpdateBannerHost`).
+- **Android Safe Camera Drawer & Unified Crop Studio:** Added opt-in 3-stage `Camera → Review → Crop` drawer (`InAppCameraModal`, `SafeCameraReviewView`, `SafeCameraCropView`, `SafeCropDrawerModal`) with LMK crash recovery detection, `resizeMode: none` full-FOV capture, torch flash, pinch-to-zoom, curved SortableJS drag-and-drop filmstrip, velocity-following GPU `translate3d` carousel, `ResizeObserver`-fitted `0px`-gap crop grid, lightweight GPU-only stage slide transitions, and an active-flow window-close warning guard.
+- **AI Grading Extensions:** Added opt-in Vercel AI Gateway Qwen realtime engine switching per exam (`ad2fda5`, `9792305`), compact criterion/sub-question rubric keying, root-admin paper seeding with drag-and-drop/paste, JPEG standings image export, and per-question revaluation verdicts with KaTeX/markdown preview and per-exam reopen/extension overrides.
+
+### Notable Updates & Fixes
+- **Auth & Sessions:** Upgraded JWT lifetime to **14-day sliding sessions** (`ACCESS_TOKEN_EXPIRE_MINUTES = 20160`, silent refresh via `POST /api/auth/refresh` when TTL < 10 days), redirected signed-in roles from `/` directly to their dashboards, and hardened forgot-password request resume/supersede flows.
+- **Student Portal Window Sync & Toasts:** Added zero-egress `studentPortalState` invalidation on WebPush/Realtime/focus/resume, drift-free `useWindowCountdown` with one-shot `onExpire`, `WINDOW_EXTENDED` push notifications, foreground WebPush in-app toasts with symmetric deduplication, flipped opaque dark/light-scrim **bottom-fanned swipeable toast deck** (`ToastContext.tsx`) with front-only timer gating, and `SUPPRESS_TEST_INSTITUTE_NOTIFICATIONS=false` by default (CATCH 25 remains isolated in tests).
+- **Uploads, Storage & Mobile Viewer:** Routed direct R2 presigned PUT uploads through `upload.papergradeai.in`, fixed storage-key owner validation against directory segments (`252968f`), excluded synthetic `ABSENT` rows from `ActiveExamSubmissionCard` (`fcbae44`), added unclipped docked mobile bounding-box controls with locked page swipe (`57949bc`), blocked synthetic/test email domains from Brevo (`47c2e49`), and restored `backend/Dockerfile` for Render hot-standby deploys.
+- **Audit Batches A/B/C & Reliability:** Hardened tenancy, worker lifecycle, egress, DB indexes, ETag/status hygiene, canvas cleanup, PgBouncer read-only transaction resets (`1e69234`), duplicate `cmp_parent_phone_missing` banner exclusion (`cb64ac4`), and removed invalid `defer(Exam.rubric_data)` causing HTTP 500 on `/api/revaluation/requests` & `/my-requests` (`2278c83`).
+
+### Removals & Simplifications
+- Removed legacy `ImageCropRotateModal` after unifying all crop flows on `SafeCropDrawerModal` (`fe2c199`).
+- Removed the experimental floating student submission dock and camera slot badge (`eb5b7fe`).
+- Stopped auto-promoting standard inbox notifications into app-open banners (`dd1756c`).
+- Removed the legacy server-side page/crop fallback chain (`b8b2737`) in favor of cached revision rasters and Pattern B client clipping.
 
 ---
 
