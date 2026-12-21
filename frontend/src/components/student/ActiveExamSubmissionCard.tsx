@@ -189,14 +189,24 @@ export function ActiveExamSubmissionCard({
     queryClient.invalidateQueries({ queryKey: queryKeys.submissions.studentPortalState() });
   }, [queryClient]);
   const countdown = useWindowCountdown(windowStatus as any, handleWindowExpire);
+  const isSyntheticAbsent = Boolean(
+    activeExamSubmission &&
+      (activeExamSubmission.submission_status === "ABSENT" ||
+        activeExamSubmission.status === "ABSENT" ||
+        activeExamSubmission.is_absent ||
+        (typeof activeExamSubmission.id === "string" &&
+          activeExamSubmission.id.startsWith("absent_")))
+  );
+  const realSubmission = isSyntheticAbsent ? null : activeExamSubmission;
+
   const isUnsubmittedOnlyReopen = Boolean(
     windowStatus?.reopen_scope === "UNSUBMITTED_ONLY" &&
       ((windowStatus?.window_number ?? 1) > 1 || Boolean(windowStatus?.reopen_reason))
   );
   const submittedBeforeCurrentWindow = (() => {
-    if (!activeExamSubmission) return false;
+    if (!realSubmission) return false;
     if (!windowStatus?.opened_at) return true;
-    const subIso = activeExamSubmission.submitted_at || activeExamSubmission.created_at;
+    const subIso = realSubmission.submitted_at || realSubmission.created_at;
     if (!subIso) return true;
     const subMs = new Date(subIso).getTime();
     const winMs = new Date(windowStatus.opened_at).getTime();
@@ -204,7 +214,7 @@ export function ActiveExamSubmissionCard({
     return subMs < winMs;
   })();
   const isLockedForSubmittedStudent = Boolean(
-    activeExamSubmission && isUnsubmittedOnlyReopen && submittedBeforeCurrentWindow
+    realSubmission && isUnsubmittedOnlyReopen && submittedBeforeCurrentWindow
   );
   const showActiveWindowToStudent = Boolean(windowStatus?.is_active && !isLockedForSubmittedStudent);
 
@@ -1057,7 +1067,7 @@ export function ActiveExamSubmissionCard({
 
       {/* Submission Section */}
       <div className="mt-4 space-y-4">
-        {activeExamSubmission && !isReplacingUpload ? (
+        {realSubmission && !isReplacingUpload ? (
           <div className="rounded-lg border border-hairline bg-surface p-4 space-y-3.5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-hairline">
               <div className="flex items-center gap-3">

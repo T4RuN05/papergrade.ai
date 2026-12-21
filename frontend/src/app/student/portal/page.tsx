@@ -153,7 +153,13 @@ export default function StudentPortalPage() {
     if (!activeExam) return null;
     return (
       localSubmissions.find(
-        (s) => s.exam_id === activeExam.id && s.submission_status !== "SUPERSEDED"
+        (s) =>
+          s.exam_id === activeExam.id &&
+          s.submission_status !== "SUPERSEDED" &&
+          s.submission_status !== "ABSENT" &&
+          s.status !== "ABSENT" &&
+          !s.is_absent &&
+          !(typeof s.id === "string" && s.id.startsWith("absent_"))
       ) || null
     );
   }, [localSubmissions, activeExam]);
