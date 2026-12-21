@@ -274,49 +274,88 @@ export function useToast() {
   return context;
 }
 
+const SWIPE_DISMISS_PX = 72;
+const SWIPE_VELOCITY_THRESHOLD = 0.45; // px/ms
+
 /**
  * Toast item component designed according to Notion Design System:
  * - Surface #ffffff with hairline border #e6e6e6
  * - Level-1 / Level-2 layered micro-shadow
  * - NotionInter typography and Sticker palette accents
- * - Hover pauses auto-dismiss timer
+ * - Stacked deck: only the front toast (depth === 0) runs its timer and accepts swipe
+ * - Bidirectional horizontal swipe-to-dismiss on mobile/PWA
  */
 function ToastCard({
   toast,
+  depth,
+  totalCount,
   onDismiss,
 }: {
   toast: ToastItem;
+  depth: number;
+  totalCount: number;
   onDismiss: (id: string) => void;
 }) {
+  const isFront = depth === 0;
   const [isHovered, setIsHovered] = useState(false);
   const [isExiting, setIsExiting] = useState(false);
+  const [exitDir, setExitDir] = useState<-1 | 0 | 1>(0);
+  const [isDragging, setIsDragging] = useState(false);
+  const [dragX, setDragX] = useState(0);
+  const [hasEntered, setHasEntered] = useState(false);
+
   const remainingTimeRef = useRef<number>(toast.duration || 4000);
   const startTimeRef = useRef<number>(Date.now());
   const timerRef = useRef<NodeJS.Timeout | null>(null);
-
-  const handleDismiss = useCallback(() => {
-    if (isExiting) return;
-    setIsExiting(true);
-    setTimeout(() => {
-      onDismiss(toast.id);
-    }, 180);
-  }, [isExiting, onDismiss, toast.id]);
+  const dismissFiredRef = useRef(false);
+  const dragRef = useRef({
+    active: false,
+    horizontal: false,
+    startX: 0,
+    startY: 0,
+    startTime: 0,
+    dx: 0,
+  });
 
   useEffect(() => {
-    if (!toast.duration || toast.duration <= 0) return;
+    const raf = requestAnimationFrame(() => setHasEntered(true));
+    return () => cancelAnimationFrame(raf);
+  }, []);
 
-    if (!isHovered) {
-      startTimeRef.current = Date.now();
-      timerRef.current = setTimeout(() => {
-        handleDismiss();
-      }, remainingTimeRef.current + 50);
-    } else {
+  const isPaused = !isFront || isHovered || isDragging;
+
+  const triggerDismiss = useCallback(
+    (dir: -1 | 0 | 1 = 0) => {
+      if (dismissFiredRef.current) return;
+      dismissFiredRef.current = true;
+      setExitDir(dir);
+      setIsExiting(true);
       if (timerRef.current) {
         clearTimeout(timerRef.current);
         timerRef.current = null;
-        const elapsed = Date.now() - startTimeRef.current;
-        remainingTimeRef.current = Math.max(0, remainingTimeRef.current - elapsed);
       }
+      setTimeout(() => {
+        onDismiss(toast.id);
+      }, 200);
+    },
+    [onDismiss, toast.id]
+  );
+
+  // Timer runs ONLY while this toast is at the front of the stack and not hovered/dragged
+  useEffect(() => {
+    if (!toast.duration || toast.duration <= 0) return;
+    if (dismissFiredRef.current) return;
+
+    if (!isPaused) {
+      startTimeRef.current = Date.now();
+      timerRef.current = setTimeout(() => {
+        triggerDismiss(0);
+      }, remainingTimeRef.current + 40);
+    } else if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+      const elapsed = Date.now() - startTimeRef.current;
+      remainingTimeRef.current = Math.max(0, remainingTimeRef.current - elapsed);
     }
 
     return () => {
@@ -325,7 +364,67 @@ function ToastCard({
         timerRef.current = null;
       }
     };
-  }, [isHovered, toast.duration, toast.id, handleDismiss]);
+  }, [isPaused, toast.duration, toast.id, triggerDismiss]);
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isFront || isExiting) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("button, a, input, select, textarea")) return;
+    dragRef.current = {
+      active: true,
+      horizontal: false,
+      startX: e.clientX,
+      startY: e.clientY,
+      startTime: Date.now(),
+      dx: 0,
+    };
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag.active) return;
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+    if (!drag.horizontal) {
+      if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 8) {
+        drag.active = false;
+        return;
+      }
+      if (Math.abs(dx) < 6) return;
+      drag.horizontal = true;
+      setIsDragging(true);
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        /* capture is best-effort */
+      }
+    }
+    drag.dx = dx;
+    setDragX(dx);
+  };
+
+  const handlePointerEnd = () => {
+    const drag = dragRef.current;
+    if (!drag.active) return;
+    drag.active = false;
+    const dx = drag.dx;
+    const elapsed = Math.max(1, Date.now() - drag.startTime);
+    const velocity = dx / elapsed;
+    const shouldDismiss =
+      drag.horizontal &&
+      (Math.abs(dx) >= SWIPE_DISMISS_PX ||
+        (Math.abs(velocity) >= SWIPE_VELOCITY_THRESHOLD && Math.abs(dx) > 28));
+
+    setIsDragging(false);
+    if (shouldDismiss) {
+      triggerDismiss(dx > 0 ? 1 : -1);
+    } else {
+      setDragX(0);
+    }
+    drag.horizontal = false;
+    drag.dx = 0;
+  };
 
   const getIconAndColors = () => {
     switch (toast.type) {
@@ -378,14 +477,64 @@ function ToastCard({
   const isReverse = toast.reverse !== false;
   const originClass = toast.origin === "right" ? "origin-right" : "origin-left";
 
+  // Visual stacking metrics (depth 0 = front, depth 1/2 peek upward behind)
+  const clampedDepth = Math.min(depth, 3);
+  const stackOffsetY = clampedDepth === 0 ? 0 : clampedDepth === 1 ? -10 : clampedDepth === 2 ? -20 : -28;
+  const stackScale = clampedDepth === 0 ? 1 : clampedDepth === 1 ? 0.95 : clampedDepth === 2 ? 0.9 : 0.86;
+  const stackOpacity = clampedDepth === 0 ? 1 : clampedDepth === 1 ? 0.92 : clampedDepth === 2 ? 0.72 : 0;
+
+  let transform: string;
+  let opacity: number;
+
+  if (isExiting) {
+    if (exitDir !== 0) {
+      transform = `translate3d(${exitDir * 120}%, 0px, 0) rotate(${exitDir * 4}deg) scale(0.96)`;
+    } else {
+      transform = "translate3d(0px, 14px, 0) scale(0.95)";
+    }
+    opacity = 0;
+  } else if (!hasEntered) {
+    transform = `translate3d(0px, ${stackOffsetY + 18}px, 0) scale(${stackScale * 0.96})`;
+    opacity = 0;
+  } else if (isFront && dragX !== 0) {
+    const rot = Math.max(-6, Math.min(6, dragX / 45));
+    transform = `translate3d(${dragX}px, 0px, 0) rotate(${rot}deg) scale(1)`;
+    opacity = Math.max(0.35, 1 - Math.abs(dragX) / 260);
+  } else {
+    transform = `translate3d(0px, ${stackOffsetY}px, 0) scale(${stackScale})`;
+    opacity = stackOpacity;
+  }
+
   return (
     <div
-      onMouseEnter={() => setIsHovered(true)}
+      onMouseEnter={() => isFront && setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerEnd}
+      onPointerCancel={handlePointerEnd}
       role="alert"
-      className={`pointer-events-auto relative w-full overflow-hidden rounded-xl border border-hairline bg-surface p-3.5 shadow-[0_8px_24px_rgba(0,0,0,0.08),0_2px_6px_rgba(0,0,0,0.03)] transition-all duration-200 ${
-        isExiting ? "toast-slide-out" : "toast-slide-in"
-      }`}
+      aria-hidden={!isFront}
+      data-toast-depth={depth}
+      data-toast-id={toast.id}
+      style={{
+        position: "absolute",
+        bottom: 0,
+        left: 0,
+        right: 0,
+        zIndex: Math.max(0, 30 - depth * 10),
+        transformOrigin: "center top",
+        transform,
+        opacity,
+        transition: isDragging
+          ? "none"
+          : isExiting
+          ? "transform 200ms cubic-bezier(0.4, 0, 1, 1), opacity 180ms ease"
+          : "transform 280ms cubic-bezier(0.22, 1, 0.36, 1), opacity 240ms ease",
+        touchAction: isFront ? "pan-y" : "none",
+        pointerEvents: isFront && !isExiting ? "auto" : "none",
+      }}
+      className="w-full overflow-hidden rounded-xl border border-hairline bg-surface p-3.5 shadow-[0_8px_24px_rgba(0,0,0,0.08),0_2px_6px_rgba(0,0,0,0.03)] select-none will-change-transform"
     >
       <div className="flex items-start gap-3">
         {/* Notion sticker icon pill */}
@@ -398,7 +547,7 @@ function ToastCard({
         {/* Content */}
         <div className="flex-1 min-w-0 pt-0.5">
           {displayTitle && (
-            <h4 className="text-xs font-semibold text-ink tracking-tight mb-0.5">
+            <h4 className="text-xs font-semibold text-ink tracking-tight mb-0.5 truncate">
               {displayTitle}
             </h4>
           )}
@@ -410,9 +559,10 @@ function ToastCard({
             <div className="mt-2">
               <button
                 type="button"
+                tabIndex={isFront ? 0 : -1}
                 onClick={() => {
                   toast.action?.onClick();
-                  handleDismiss();
+                  triggerDismiss(0);
                 }}
                 className="text-xs font-semibold text-primary hover:text-primary-active hover:underline transition-colors"
               >
@@ -422,33 +572,52 @@ function ToastCard({
           )}
         </div>
 
-        {/* Dismiss button — hidden while a loading toast is active */}
-        {toast.type !== "loading" && (
-          <button
-            type="button"
-            onClick={handleDismiss}
-            className="shrink-0 p-1 rounded-md text-ink-faint hover:text-ink hover:bg-canvas-soft transition-colors"
-            aria-label="Dismiss toast"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        )}
+        {/* Right slot: queued count pill + dismiss button */}
+        <div className="flex items-center gap-1 shrink-0">
+          {isFront && totalCount > 1 && (
+            <span
+              className="rounded-full border border-hairline bg-canvas-soft px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-ink-muted"
+              aria-label={`${totalCount - 1} more queued`}
+            >
+              +{totalCount - 1}
+            </span>
+          )}
+          {toast.type !== "loading" && (
+            <button
+              type="button"
+              tabIndex={isFront ? 0 : -1}
+              onClick={() => triggerDismiss(0)}
+              className="shrink-0 p-1 rounded-md text-ink-faint hover:text-ink hover:bg-canvas-soft transition-colors"
+              aria-label="Dismiss toast"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
       </div>
 
-      {/* Auto-dismiss reverse loading progress track */}
+      {/* Auto-dismiss progress track — animates ONLY while this toast is at the front */}
       {toast.duration && toast.duration > 0 ? (
         <div className="absolute bottom-0 left-0 right-0 h-[3px] bg-black/[0.05] overflow-hidden rounded-b-xl">
-          <div
-            className={`h-full w-full bg-gradient-to-r ${style.barGradient} ${originClass}`}
-            style={{
-              animationName: isReverse ? "toastReverseProgress" : "toastForwardProgress",
-              animationDuration: `${toast.duration}ms`,
-              animationTimingFunction: "linear",
-              animationFillMode: "forwards",
-              animationPlayState: isHovered ? "paused" : "running",
-            }}
-            onAnimationEnd={handleDismiss}
-          />
+          {isFront ? (
+            <div
+              key={`progress-${toast.id}`}
+              className={`h-full w-full bg-gradient-to-r ${style.barGradient} ${originClass}`}
+              style={{
+                animationName: isReverse ? "toastReverseProgress" : "toastForwardProgress",
+                animationDuration: `${toast.duration}ms`,
+                animationTimingFunction: "linear",
+                animationFillMode: "forwards",
+                animationPlayState: isPaused ? "paused" : "running",
+              }}
+              onAnimationEnd={() => triggerDismiss(0)}
+            />
+          ) : (
+            <div
+              className={`h-full w-full bg-gradient-to-r ${style.barGradient} ${originClass}`}
+              style={{ transform: isReverse ? "scaleX(1)" : "scaleX(0)" }}
+            />
+          )}
         </div>
       ) : toast.type === "loading" ? (
         /* Indeterminate loading bar for active processing toasts (Continuous Dual-Pulse Loop) */
@@ -466,7 +635,7 @@ function ToastCard({
 }
 
 /**
- * Toast viewport container, horizontally centered on mobile/PWA viewports,
+ * Stacked toast viewport container, horizontally centered on mobile/PWA viewports,
  * anchored at bottom-right on desktop viewports with safe-area support.
  */
 function ToastContainer({
@@ -482,15 +651,23 @@ function ToastContainer({
     <div
       aria-live="polite"
       aria-atomic="false"
-      className="fixed z-[99999] flex flex-col-reverse items-center sm:items-end gap-2.5 pointer-events-none left-0 right-0 sm:left-auto sm:right-4 mx-auto sm:mx-0 px-4 sm:px-0 w-full max-w-md"
+      className="fixed z-[99999] pointer-events-none left-0 right-0 sm:left-auto sm:right-4 mx-auto sm:mx-0 px-4 sm:px-0 w-full max-w-md"
       style={{
         zIndex: 99999,
         bottom: "max(1rem, calc(0.75rem + env(safe-area-inset-bottom, 0px)))",
       }}
     >
-      {toasts.map((toast) => (
-        <ToastCard key={toast.id} toast={toast} onDismiss={onDismiss} />
-      ))}
+      <div className="relative w-full h-0 overflow-visible">
+        {toasts.slice(0, 4).map((t, index) => (
+          <ToastCard
+            key={t.id}
+            toast={t}
+            depth={index}
+            totalCount={toasts.length}
+            onDismiss={onDismiss}
+          />
+        ))}
+      </div>
     </div>
   );
 }
