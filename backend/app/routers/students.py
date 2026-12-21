@@ -549,13 +549,20 @@ async def get_student_portal_state(
     user_role = current_user.get("role", "STUDENT")
     branch_id = current_user.get("branch_id")
 
-    current_etag = PortalStateEpochManager.get_etag(branch_id=branch_id, user_id=user_id)
+    # Without a trusted branch scope the ETag cannot track the affected branch's
+    # window epoch. Always return a fresh payload instead of a stale 304.
+    current_etag = (
+        PortalStateEpochManager.get_etag(branch_id=branch_id, user_id=user_id)
+        if branch_id
+        else None
+    )
     if_none_match = request.headers.get("if-none-match")
-    if if_none_match and if_none_match.strip() == current_etag:
+    if current_etag and if_none_match and if_none_match.strip() == current_etag:
         return Response(status_code=status.HTTP_304_NOT_MODIFIED)
 
     data = await asyncio.to_thread(_fetch_portal_state_sync, user_id, user_role)
-    response.headers["ETag"] = current_etag
+    if current_etag:
+        response.headers["ETag"] = current_etag
     response.headers["Cache-Control"] = "no-cache, must-revalidate"
     return data
 

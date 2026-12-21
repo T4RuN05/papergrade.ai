@@ -83,34 +83,55 @@ export function useWindowCountdown(
     }
     const serverOffsetMs = offsetCacheRef.current.offsetMs;
 
-    const calculateRemaining = () => {
-      return Math.max(0, Math.floor((deadlineMs - (Date.now() + serverOffsetMs)) / 1000));
-    };
-
-    const initialRem = calculateRemaining();
-    setRemainingSeconds(initialRem);
-
-    if (initialRem <= 0) {
+    const fireExpired = () => {
       if (expiredFiredForRef.current !== targetIso) {
         expiredFiredForRef.current = targetIso;
         onExpireRef.current?.();
       }
-      return;
-    }
+    };
 
-    const timer = setInterval(() => {
-      const rem = calculateRemaining();
-      setRemainingSeconds(rem);
-      if (rem <= 0) {
-        clearInterval(timer);
-        if (expiredFiredForRef.current !== targetIso) {
-          expiredFiredForRef.current = targetIso;
-          onExpireRef.current?.();
-        }
+    let timer: number | null = null;
+    const clearTimer = () => {
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
       }
-    }, 1000);
+    };
 
-    return () => clearInterval(timer);
+    // Re-arm a single timeout for just after the next second boundary so ticks
+    // stay phase-locked to the deadline instead of drifting like setInterval.
+    const tick = () => {
+      clearTimer();
+      const remainingMs = deadlineMs - (Date.now() + serverOffsetMs);
+      const rem = Math.max(0, Math.floor(remainingMs / 1000));
+      setRemainingSeconds((prev) => (prev === rem ? prev : rem));
+
+      if (remainingMs <= 0) {
+        fireExpired();
+        return;
+      }
+
+      const msToNextBoundary = remainingMs - Math.floor(remainingMs / 1000) * 1000;
+      const delay = Math.max(40, msToNextBoundary + 12);
+      timer = window.setTimeout(tick, delay);
+    };
+
+    // Recompute immediately when the app returns to the foreground so a
+    // background-throttled timeout never leaves a stale reading or skips ahead.
+    const resync = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      tick();
+    };
+
+    tick();
+    document.addEventListener("visibilitychange", resync);
+    window.addEventListener("focus", resync);
+
+    return () => {
+      clearTimer();
+      document.removeEventListener("visibilitychange", resync);
+      window.removeEventListener("focus", resync);
+    };
   }, [targetIso, serverSeconds]);
 
   const formatted = useMemo(() => {

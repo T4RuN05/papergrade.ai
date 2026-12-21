@@ -2,7 +2,7 @@
 
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { api, getAuthToken } from "@/lib/api";
+import { api, clearPortalStateCache, getAuthToken } from "@/lib/api";
 import { queryKeys } from "@/lib/queryKeys";
 import { useToast } from "@/lib/ToastContext";
 import { getSupabaseClient } from "@/lib/supabase";
@@ -108,6 +108,16 @@ const isWindowLifecycleAlert = (
   return text.includes("submission window");
 };
 
+  // Force the next portal-state fetch to bypass the client's If-None-Match ETag
+  // (a stale 304 would otherwise keep serving the pre-window state) and refetch now.
+  const refreshPortalForWindowAlert = useCallback(() => {
+    clearPortalStateCache();
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.submissions.studentPortalState(),
+      refetchType: "active",
+    });
+  }, [queryClient]);
+
   // Listen for Service Worker WebPush events so:
   // - Window lifecycle events immediately invalidate studentPortalState
   // - Foreground pushes (shownInOs === false) show an in-app toast even if Realtime lags/drops
@@ -120,7 +130,7 @@ const isWindowLifecycleAlert = (
         return;
       }
       if (isWindowLifecycleAlert(payload.notifType || payload.event_type, payload.title, payload.body)) {
-        queryClient.invalidateQueries({ queryKey: queryKeys.submissions.studentPortalState() });
+        refreshPortalForWindowAlert();
       }
       if (payload.type === "WEBPUSH_CLICKED" && payload.id) {
         knownIdsRef.current.add(String(payload.id));
@@ -145,7 +155,7 @@ const isWindowLifecycleAlert = (
     return () => {
       navigator.serviceWorker.removeEventListener("message", handleSwMessage);
     };
-  }, [queryClient, toast]);
+  }, [queryClient, refreshPortalForWindowAlert, toast]);
 
   // Synchronize device Web Push subscription token with backend (enables closed-app delivery)
   const syncWebPushSubscription = useCallback(async () => {
@@ -364,6 +374,13 @@ const isWindowLifecycleAlert = (
           const newUnread = data.filter(
             (n) => !knownIdsRef.current.has(n.id) && (!n.is_read || n.is_read === 0)
           );
+          if (
+            newUnread.some((n) =>
+              isWindowLifecycleAlert(n.type, n.title, n.message)
+            )
+          ) {
+            refreshPortalForWindowAlert();
+          }
           if (isTabFocused) {
             newUnread.forEach((n) => {
               const sig = `${(n.title || "").trim()}::${(n.message || "").trim()}`;
@@ -390,7 +407,7 @@ const isWindowLifecycleAlert = (
     } finally {
       setLoading(false);
     }
-  }, [activeUserId, toast, sendSystemNotification, queryClient]);
+  }, [activeUserId, refreshPortalForWindowAlert, toast, sendSystemNotification, queryClient]);
 
   // Realtime WebSocket subscription scoped strictly to authenticated activeUserId
   useEffect(() => {
@@ -441,7 +458,7 @@ const isWindowLifecycleAlert = (
           });
 
           if (isWindowLifecycleAlert(newNotif.type, newNotif.title, newNotif.message)) {
-            queryClient.invalidateQueries({ queryKey: queryKeys.submissions.studentPortalState() });
+            refreshPortalForWindowAlert();
           }
 
           const sig = `${(newNotif.title || "").trim()}::${(newNotif.message || "").trim()}`;
@@ -472,7 +489,7 @@ const isWindowLifecycleAlert = (
         supabase.removeChannel(channel).catch(() => {});
       }
     };
-  }, [activeUserId, toast, sendSystemNotification, queryClient]);
+  }, [activeUserId, refreshPortalForWindowAlert, toast, sendSystemNotification, queryClient]);
 
   // Adaptive poller: runs ONLY when authenticated; reads isRealtimeActiveRef to avoid double-fetch on connect
   useEffect(() => {

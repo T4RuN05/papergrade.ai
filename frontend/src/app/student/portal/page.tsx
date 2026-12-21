@@ -231,20 +231,24 @@ export default function StudentPortalPage() {
 
   const submissionWindowSectionRef = useRef<HTMLElement | null>(null);
 
-  // Tell the floating dock when the live examination section is on screen so it can pop down.
+  // Tell the floating dock to pop down only once the live examination section
+  // reaches the top band of the viewport (not merely when it first peeks in).
   useEffect(() => {
     const node = submissionWindowSectionRef.current;
     if (!node || activeTab !== "dashboard" || !shouldShowExamWindowCard) {
       notifySubmissionWindowVisibility(false);
       return;
     }
-    if (typeof IntersectionObserver === "undefined") return;
+    if (typeof IntersectionObserver === "undefined") {
+      notifySubmissionWindowVisibility(false);
+      return;
+    }
 
     const observer = new IntersectionObserver(
       (entries) => {
         notifySubmissionWindowVisibility(Boolean(entries[0]?.isIntersecting));
       },
-      { threshold: 0.08 }
+      { rootMargin: "-56px 0px -75% 0px", threshold: 0 }
     );
     observer.observe(node);
 
@@ -274,7 +278,7 @@ export default function StudentPortalPage() {
       window.requestAnimationFrame(() => {
         node.scrollIntoView({
           behavior: reduceMotion ? "auto" : "smooth",
-          block: "center",
+          block: "start",
         });
       });
     };

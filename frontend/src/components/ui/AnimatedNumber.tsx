@@ -113,6 +113,74 @@ export function AnimatedNumber({
   );
 }
 
+export interface AnimatedCountdownProps {
+  remainingSeconds: number;
+  className?: string;
+}
+
+/**
+ * MM:SS countdown rendered with the same NumberFlow motion language as the
+ * KPI cards. Both digit groups live in a NumberFlowGroup so they stay in sync.
+ */
+export function AnimatedCountdown({
+  remainingSeconds,
+  className = "",
+}: AnimatedCountdownProps) {
+  const safeSeconds = Math.max(
+    0,
+    Math.floor(Number.isFinite(remainingSeconds) ? remainingSeconds : 0)
+  );
+  const minutes = Math.floor(safeSeconds / 60);
+  const seconds = safeSeconds % 60;
+  const prefersReducedMotion = usePrefersReducedMotion();
+  const [hasMounted, setHasMounted] = useState(false);
+
+  useEffect(() => {
+    setHasMounted(true);
+  }, []);
+
+  if (!hasMounted || prefersReducedMotion) {
+    const formatted = `${minutes.toString().padStart(2, "0")}:${seconds
+      .toString()
+      .padStart(2, "0")}`;
+    return (
+      <span className={`inline-block tabular-nums ${className}`}>{formatted}</span>
+    );
+  }
+
+  const digitFormat: Format = {
+    minimumIntegerDigits: 2,
+    maximumFractionDigits: 0,
+    useGrouping: false,
+  };
+
+  return (
+    <span className={`inline-flex items-baseline tabular-nums ${className}`}>
+      <NumberFlowGroup>
+        <NumberFlow
+          value={minutes}
+          locales="en-US"
+          format={digitFormat}
+          transformTiming={NOTION_TRANSFORM_TIMING}
+          spinTiming={NOTION_SPIN_TIMING}
+          opacityTiming={NOTION_OPACITY_TIMING}
+          respectMotionPreference
+        />
+        <span className="mx-[0.04em] opacity-70">:</span>
+        <NumberFlow
+          value={seconds}
+          locales="en-US"
+          format={digitFormat}
+          transformTiming={NOTION_TRANSFORM_TIMING}
+          spinTiming={NOTION_SPIN_TIMING}
+          opacityTiming={NOTION_OPACITY_TIMING}
+          respectMotionPreference
+        />
+      </NumberFlowGroup>
+    </span>
+  );
+}
+
 interface ParsedMetric {
   value: number;
   prefix: string;
