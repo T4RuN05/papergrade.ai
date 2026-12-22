@@ -33,7 +33,7 @@ export interface StudentMarksTrajectoryProps {
   onScrollToLiveExam?: (examId: string) => void;
 }
 
-export function StudentMarksTrajectory({
+export const StudentMarksTrajectory = React.memo(function StudentMarksTrajectory({
   submissions,
   activeWindows = [],
   userId,
@@ -739,4 +739,4 @@ export function StudentMarksTrajectory({
       )}
     </FeatureCard>
   );
-}
+});

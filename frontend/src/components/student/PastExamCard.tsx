@@ -152,8 +152,11 @@ export const PastExamCard = React.memo(function PastExamCard({
 
   return (
     <FeatureCard
-      style={{ animationDelay: `${(idx % PAST_EXAMS_BATCH_SIZE) * 40}ms` }}
-      className={`animate-cascade transition-colors duration-200 rounded-lg border p-4 sm:p-5 ${
+      style={{
+        animationDelay: `${(idx % PAST_EXAMS_BATCH_SIZE) * 40}ms`,
+        contain: "layout style",
+      }}
+      className={`animate-cascade transition-[border-color,background-color] duration-150 rounded-lg border p-4 sm:p-5 ${
         isExpanded
           ? "border-primary/40 ring-1 ring-primary/15"
           : "hover:border-hairline-strong hover:bg-canvas-soft/30 cursor-pointer"
@@ -251,7 +254,7 @@ export const PastExamCard = React.memo(function PastExamCard({
             aria-label={isExpanded ? "Collapse exam card" : "Expand exam card"}
           >
             <ChevronDown
-              className={`h-4 w-4 transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-transform ${
+              className={`h-4 w-4 transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                 isExpanded ? "rotate-180 text-primary" : "rotate-0 text-ink-muted"
               }`}
             />
@@ -259,18 +262,18 @@ export const PastExamCard = React.memo(function PastExamCard({
         </div>
       </div>
 
-      {/* Expanded Content (Apple-style smooth CSS grid accordion) */}
+      {/* Expanded Content (snappy GPU-assisted accordion, zero invalid will-change reflow) */}
       <div
-        className={`grid transition-[grid-template-rows] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[grid-template-rows] ${
+        className={`grid transition-[grid-template-rows] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
           isExpanded ? "grid-rows-[1fr]" : "grid-rows-[0fr]"
         }`}
       >
         <div className="overflow-hidden min-h-0">
           <div
-            className={`pt-3.5 mt-3 border-t border-hairline space-y-4 transition-[opacity,transform] duration-250 ease-out will-change-[opacity,transform] ${
+            className={`pt-3.5 mt-3 border-t border-hairline space-y-4 transition-opacity duration-150 ease-out ${
               isExpanded
-                ? "opacity-100 translate-y-0"
-                : "opacity-0 -translate-y-1 pointer-events-none"
+                ? "opacity-100"
+                : "opacity-0 pointer-events-none"
             }`}
           >
             {isAbsent ? (
