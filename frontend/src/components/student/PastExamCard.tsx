@@ -464,19 +464,28 @@ export const PastExamCard = React.memo(function PastExamCard({
 
                 {/* Google Drive Action Button */}
                 {!readOnly && isPublished && !sub.is_document_purged && (
-                  driveArchive?.archive_status === "EXPORTED" && driveArchive.drive_web_view_link ? (
-                    <a
-                      href={driveArchive.drive_web_view_link}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="notion-btn-utility"
-                      title="Open backed up script in personal Google Drive"
-                    >
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
-                      <GoogleDriveIcon className="h-3.5 w-3.5 shrink-0" />
-                      <span>In Drive</span>
-                      <ExternalLink className="h-3 w-3 text-ink-muted shrink-0" />
-                    </a>
+                  driveArchive?.archive_status === "EXPORTED" ? (
+                    driveArchive.drive_web_view_link ? (
+                      <a
+                        href={driveArchive.drive_web_view_link}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="notion-btn-utility !border-emerald-500/35 !bg-emerald-500/10 !text-emerald-700 dark:!text-emerald-400 hover:!bg-emerald-500/15"
+                        title="Open backed up script in personal Google Drive"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                        <span>Backed Up</span>
+                        <ExternalLink className="h-3 w-3 shrink-0 opacity-75" />
+                      </a>
+                    ) : (
+                      <span
+                        className="notion-btn-utility pointer-events-none select-none !border-emerald-500/35 !bg-emerald-500/10 !text-emerald-700 dark:!text-emerald-400"
+                        title="Graded paper is backed up to your personal Google Drive"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                        <span>Backed Up</span>
+                      </span>
+                    )
                   ) : (
                     <button
                       type="button"
@@ -516,23 +525,21 @@ export const PastExamCard = React.memo(function PastExamCard({
                   )
                 )}
 
-                {!readOnly && isPublished && !hasOpenReval && !isRevalResolved && onOpenReval && (
+                {/* Allow raising a new appeal only while no open appeal exists AND the window is open */}
+                {!readOnly && isPublished && !hasOpenReval && !revalWindowClosed && onOpenReval && (
                   <button
                     type="button"
                     onClick={() => onOpenReval(sub)}
-                    className={`notion-btn-utility ${revalWindowClosed ? "text-ink-muted" : ""}`}
-                    title={
-                      revalWindowClosed
-                        ? "Revaluation window for this exam was closed"
-                        : "Request a manual revaluation of your answers"
-                    }
+                    className="notion-btn-utility"
+                    title="Request a manual revaluation of your answers"
                   >
                     <RotateCcw className="h-3.5 w-3.5 text-ink-muted shrink-0" />
-                    <span>{revalWindowClosed ? "Revaluation Closed" : "Revaluation"}</span>
+                    <span>{isRevalResolved ? "New Revaluation" : "Revaluation"}</span>
                   </button>
                 )}
 
-                {!readOnly && isPublished && !hasOpenReval && !isRevalResolved && (
+                {/* Always show the window status / closed banner for published papers */}
+                {!readOnly && isPublished && (
                   <RevaluationWindowPill
                     closesAt={revalClosesAt}
                     secondsRemaining={revalSecondsRemaining}

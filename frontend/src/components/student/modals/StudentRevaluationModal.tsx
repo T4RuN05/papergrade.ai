@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { CheckSquare, Square, Lock } from "lucide-react";
-import { ModalCard, ButtonUtility, ButtonPrimary } from "@/components/ui";
+import { ModalCard, ButtonUtility, ButtonPrimary, Skeleton } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useToast } from "@/lib/ToastContext";
 import { RevaluationWindowPill } from "@/components/student/RevaluationWindowPill";
@@ -11,13 +11,24 @@ export interface StudentRevaluationModalProps {
   isOpen: boolean;
   onClose: () => void;
   submission: any | null;
+  isLoadingAnswers?: boolean;
   onAppealSubmitted: (updatedSubmission: any) => void;
+}
+
+function getUniqueQuestionToken(ans: any, idx: number, counts: Map<string, number>): string {
+  const baseQ = String(ans.question_id || `Q${idx + 1}`).trim();
+  const formattedBase = baseQ.replace(/^q_?/i, "Q");
+  const sub = String(ans.subquestion_id || "").trim();
+  const candidate = sub ? `${formattedBase} (${sub})` : formattedBase;
+  const dupCount = counts.get(candidate) || 0;
+  return dupCount > 1 ? `${candidate} #${idx + 1}` : candidate;
 }
 
 export function StudentRevaluationModal({
   isOpen,
   onClose,
   submission,
+  isLoadingAnswers = false,
   onAppealSubmitted,
 }: StudentRevaluationModalProps) {
   const { toast } = useToast();
@@ -155,83 +166,86 @@ export function StudentRevaluationModal({
             <label className="font-semibold text-ink">
               Select Question(s) to Challenge:
             </label>
-            {submission.answers && submission.answers.length > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  const allIds = submission.answers.map(
-                    (a: any, i: number) => a.question_id || `Q${i + 1}`
-                  );
-                  if (selectedQuestions.length === allIds.length) {
-                    setSelectedQuestions([]);
-                  } else {
-                    setSelectedQuestions(allIds);
-                  }
-                }}
-                className="text-[11px] text-primary hover:underline font-medium cursor-pointer"
-              >
-                {selectedQuestions.length === (submission.answers?.length || 0)
-                  ? "Deselect All"
-                  : "Select All"}
-              </button>
-            )}
-          </div>
-
-          {submission.answers && submission.answers.length > 0 ? (
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-              {submission.answers.map((ans: any, idx: number) => {
-                const qId = ans.question_id || `Q${idx + 1}`;
-                const isSelected = selectedQuestions.includes(qId);
-                return (
-                  <button
-                    type="button"
-                    key={qId}
-                    onClick={() => {
-                      setSelectedQuestions((prev) =>
-                        prev.includes(qId) ? prev.filter((x) => x !== qId) : [...prev, qId]
-                      );
-                    }}
-                    className={`flex items-center justify-between p-2.5 rounded-md border text-left transition-colors cursor-pointer ${
-                      isSelected
-                        ? "bg-surface border-primary ring-1 ring-primary/40 text-ink font-semibold shadow-2xs"
-                        : "bg-surface border-hairline text-ink hover:bg-canvas-soft"
-                    }`}
-                  >
-                    <div className="flex items-center gap-1.5">
-                      {isSelected ? (
-                        <CheckSquare className="h-3.5 w-3.5 text-primary" />
-                      ) : (
-                        <Square className="h-3.5 w-3.5 text-ink-muted" />
-                      )}
-                      <span>{qId.replace(/^q_?/i, "Q")}</span>
-                    </div>
-                    <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-canvas-soft border border-hairline text-ink-muted">
-                      {Number(ans.awarded_marks || 0).toFixed(1)}/{ans.max_marks || 1}m
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="grid grid-cols-4 gap-2">
-              {["Q1", "Q2", "Q3", "Q4", "Q5", "Q6"].map((qid) => (
+            {!isLoadingAnswers && submission.answers && submission.answers.length > 0 && (() => {
+              const labelCounts = new Map<string, number>();
+              submission.answers.forEach((a: any, i: number) => {
+                const base = String(a.question_id || `Q${i + 1}`).trim().replace(/^q_?/i, "Q");
+                const sub = String(a.subquestion_id || "").trim();
+                const cand = sub ? `${base} (${sub})` : base;
+                labelCounts.set(cand, (labelCounts.get(cand) || 0) + 1);
+              });
+              const allIds = submission.answers.map((a: any, i: number) =>
+                getUniqueQuestionToken(a, i, labelCounts)
+              );
+              const allSelected = selectedQuestions.length === allIds.length;
+              return (
                 <button
                   type="button"
-                  key={qid}
-                  onClick={() => {
-                    setSelectedQuestions((prev) =>
-                      prev.includes(qid) ? prev.filter((x) => x !== qid) : [...prev, qid]
-                    );
-                  }}
-                  className={`py-1.5 px-3 rounded-md border text-center font-semibold transition-colors cursor-pointer ${
-                    selectedQuestions.includes(qid)
-                      ? "bg-primary text-white border-primary"
-                      : "bg-surface border-hairline text-ink hover:bg-canvas-soft"
-                  }`}
+                  onClick={() => setSelectedQuestions(allSelected ? [] : allIds)}
+                  className="text-[11px] text-primary hover:underline font-medium cursor-pointer"
                 >
-                  {qid}
+                  {allSelected ? "Deselect All" : "Select All"}
                 </button>
+              );
+            })()}
+          </div>
+
+          {isLoadingAnswers ? (
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              {[0, 1, 2, 3, 4, 5].map((i) => (
+                <Skeleton key={i} className="h-9 rounded-md" />
               ))}
+            </div>
+          ) : submission.answers && submission.answers.length > 0 ? (
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              {(() => {
+                const labelCounts = new Map<string, number>();
+                submission.answers.forEach((a: any, i: number) => {
+                  const base = String(a.question_id || `Q${i + 1}`).trim().replace(/^q_?/i, "Q");
+                  const sub = String(a.subquestion_id || "").trim();
+                  const cand = sub ? `${base} (${sub})` : base;
+                  labelCounts.set(cand, (labelCounts.get(cand) || 0) + 1);
+                });
+                return submission.answers.map((ans: any, idx: number) => {
+                  const qToken = getUniqueQuestionToken(ans, idx, labelCounts);
+                  const reactKey = ans.id ? String(ans.id) : `${qToken}_${idx}`;
+                  const isSelected = selectedQuestions.includes(qToken);
+                  return (
+                    <button
+                      type="button"
+                      key={reactKey}
+                      onClick={() => {
+                        setSelectedQuestions((prev) =>
+                          prev.includes(qToken)
+                            ? prev.filter((x) => x !== qToken)
+                            : [...prev, qToken]
+                        );
+                      }}
+                      className={`flex items-center justify-between p-2.5 rounded-md border text-left transition-colors cursor-pointer ${
+                        isSelected
+                          ? "bg-surface border-primary ring-1 ring-primary/40 text-ink font-semibold shadow-2xs"
+                          : "bg-surface border-hairline text-ink hover:bg-canvas-soft"
+                      }`}
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        {isSelected ? (
+                          <CheckSquare className="h-3.5 w-3.5 text-primary shrink-0" />
+                        ) : (
+                          <Square className="h-3.5 w-3.5 text-ink-muted shrink-0" />
+                        )}
+                        <span className="truncate">{qToken}</span>
+                      </div>
+                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-canvas-soft border border-hairline text-ink-muted shrink-0">
+                        {Number(ans.awarded_marks || 0).toFixed(1)}/{ans.max_marks || 1}m
+                      </span>
+                    </button>
+                  );
+                });
+              })()}
+            </div>
+          ) : (
+            <div className="rounded-md border border-dashed border-hairline bg-canvas-soft p-3 text-center text-[11px] text-ink-muted">
+              No graded question breakdown available for this paper yet.
             </div>
           )}
         </div>

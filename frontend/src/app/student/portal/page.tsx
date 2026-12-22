@@ -176,6 +176,7 @@ export default function StudentPortalPage() {
 
   const [revalModalOpen, setRevalModalOpen] = useState(false);
   const [revalSubmission, setRevalSubmission] = useState<any>(null);
+  const [isRevalLoadingAnswers, setIsRevalLoadingAnswers] = useState(false);
 
   const [reportModalOpen, setReportModalOpen] = useState(false);
 
@@ -541,6 +542,7 @@ export default function StudentPortalPage() {
     setRevalModalOpen(true);
 
     if (!sub.answers || sub.answers.length === 0) {
+      setIsRevalLoadingAnswers(true);
       try {
         const details = await api.getSubmission(sub.id);
         if (details && details.answers) {
@@ -552,7 +554,11 @@ export default function StudentPortalPage() {
         }
       } catch (err) {
         console.warn("Could not fetch detailed answers for revaluation modal", err);
+      } finally {
+        setIsRevalLoadingAnswers(false);
       }
+    } else {
+      setIsRevalLoadingAnswers(false);
     }
   }, []);
 
@@ -979,6 +985,7 @@ export default function StudentPortalPage() {
         isOpen={revalModalOpen}
         onClose={() => setRevalModalOpen(false)}
         submission={revalSubmission}
+        isLoadingAnswers={isRevalLoadingAnswers}
         onAppealSubmitted={handleAppealSubmitted}
       />
 
