@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { CheckSquare, Square, Lock } from "lucide-react";
+import { CheckSquare, Square, Lock, Clock } from "lucide-react";
 import { ModalCard, ButtonUtility, ButtonPrimary, Skeleton } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useToast } from "@/lib/ToastContext";
@@ -74,6 +74,28 @@ export function StudentRevaluationModal({
   const windowClosed =
     revalWindowOpen === false || (secondsLeft !== null && secondsLeft <= 0);
 
+  const existingReval = submission.revaluation;
+  const existingPending =
+    existingReval &&
+    (existingReval.status === "SUBMITTED" || existingReval.status === "UNDER_REVIEW");
+  let pendingQuestionIds = "";
+  if (existingPending && existingReval.question_ids_json) {
+    try {
+      const parsed = JSON.parse(existingReval.question_ids_json);
+      if (Array.isArray(parsed)) {
+        pendingQuestionIds = parsed.map(String).join(", ");
+      }
+    } catch {
+      pendingQuestionIds = "";
+    }
+  }
+  const pendingRequestedAt =
+    existingPending &&
+    existingReval.requested_at &&
+    !Number.isNaN(Date.parse(existingReval.requested_at))
+      ? new Date(existingReval.requested_at).toLocaleString()
+      : null;
+
   const handleRevalSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!submission || selectedQuestions.length === 0 || !revalReason.trim()) return;
@@ -121,6 +143,19 @@ export function StudentRevaluationModal({
       title={`Submit Revaluation Request • ${submission.exam_title || "Examination"}`}
       maxWidth="max-w-lg"
     >
+      {existingPending && (
+        <div className="mb-4 rounded-md border border-amber-300/70 bg-amber-50/70 dark:border-amber-900/50 dark:bg-amber-950/40 p-3 space-y-1 text-xs">
+          <div className="flex items-center gap-2 font-semibold text-amber-800 dark:text-amber-200">
+            <Clock className="h-3.5 w-3.5 shrink-0" />
+            <span>Earlier revaluation request pending</span>
+          </div>
+          <p className="text-ink-secondary leading-relaxed">
+            {pendingQuestionIds ? `Question(s) ${pendingQuestionIds} ` : "An earlier request "}
+            {pendingRequestedAt ? `submitted ${pendingRequestedAt} ` : ""}
+            is still awaiting faculty review. You can submit an additional request below.
+          </p>
+        </div>
+      )}
       {windowClosed ? (
         <div className="space-y-4 text-xs">
           <div className="rounded-md border border-hairline bg-canvas-soft p-4 space-y-2">

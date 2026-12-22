@@ -348,7 +348,8 @@ export const PastExamCard = React.memo(function PastExamCard({
             ) : null}
 
             {/* Actions Row — Symmetrical Notion Action Grid */}
-            <div className="pt-1 flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2">
+            <div className="pt-1 space-y-2">
+              <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2">
               {isAbsent ? (
                 <button
                   type="button"
@@ -504,8 +505,8 @@ export const PastExamCard = React.memo(function PastExamCard({
                   )
                 )}
 
-                {/* Revaluation Appeal Status / Action */}
-                {isPublished && (hasOpenReval || isRevalResolved) && (
+                {/* Parent read-only cards keep a single status link; students get one action button and see pending status inside the revaluation drawer. */}
+                {readOnly && isPublished && (hasOpenReval || isRevalResolved) && (
                   hasOpenReval ? (
                     <Link
                       href={revalHref}
@@ -525,34 +526,43 @@ export const PastExamCard = React.memo(function PastExamCard({
                   )
                 )}
 
-                {/* Allow raising a new appeal whenever the window is open, even while an earlier one is pending */}
-                {!readOnly && isPublished && !revalWindowClosed && onOpenReval && (
+                {/* Single student action: allows another appeal while one is pending or after resolution */}
+                {!readOnly && isPublished && onOpenReval && (!revalWindowClosed || hasOpenReval) && (
                   <button
                     type="button"
                     onClick={() => onOpenReval(sub)}
                     className="notion-btn-utility"
                     title={
-                      hasOpenReval
+                      revalWindowClosed
+                        ? "View pending revaluation details"
+                        : hasOpenReval
                         ? "Submit another manual revaluation request while the earlier one is pending"
                         : "Request a manual revaluation of your answers"
                     }
                   >
                     <RotateCcw className="h-3.5 w-3.5 text-ink-muted shrink-0" />
-                    <span>{isRevalResolved || hasOpenReval ? "New Revaluation" : "Revaluation"}</span>
+                    <span>
+                      {revalWindowClosed
+                        ? "View Revaluation"
+                        : isRevalResolved || hasOpenReval
+                        ? "New Revaluation"
+                        : "Revaluation"}
+                    </span>
                   </button>
                 )}
-
-                {/* Always show the window status / closed banner for published papers */}
-                {!readOnly && isPublished && (
-                  <RevaluationWindowPill
-                    closesAt={revalClosesAt}
-                    secondsRemaining={revalSecondsRemaining}
-                    isOpen={revalWindowOpen}
-                    variant="button"
-                    className="w-full sm:w-auto justify-center"
-                  />
-                )}
               </div>
+              </div>
+
+              {/* Window status banner: always the final full-width row */}
+              {!readOnly && isPublished && (
+                <RevaluationWindowPill
+                  closesAt={revalClosesAt}
+                  secondsRemaining={revalSecondsRemaining}
+                  isOpen={revalWindowOpen}
+                  variant="button"
+                  className="w-full justify-center"
+                />
+              )}
             </div>
           </div>
         </div>
