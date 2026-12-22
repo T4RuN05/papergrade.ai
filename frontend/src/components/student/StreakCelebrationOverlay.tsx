@@ -430,9 +430,20 @@ export function StreakCelebrationOverlay({
           <span>{displayNumber}</span>
         </div>
 
+        {/* Crisp micro-label so the number is unmistakably clear while staying minimal */}
+        <span
+          className={`mt-1.5 text-[11px] font-semibold uppercase tracking-[0.18em] text-amber-300/95 transition-all ${
+            showNumber
+              ? "opacity-100 translate-y-0 duration-500"
+              : "opacity-0 translate-y-2 duration-200"
+          }`}
+        >
+          Exam Attendance Streak
+        </span>
+
         {/* One short encouraging line */}
         <p
-          className={`mt-3 text-center text-sm sm:text-base font-medium text-white/90 max-w-xs transition-all ${
+          className={`mt-2.5 text-center text-sm sm:text-base font-medium text-white/90 max-w-xs transition-all ${
             showCopy
               ? "opacity-100 translate-y-0 duration-600"
               : "opacity-0 translate-y-2 duration-200"

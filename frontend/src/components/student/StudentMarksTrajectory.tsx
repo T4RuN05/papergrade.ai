@@ -180,7 +180,6 @@ export const StudentMarksTrajectory = React.memo(function StudentMarksTrajectory
     count > 0
       ? (points.reduce((acc, p) => acc + p.percentage, 0) / count).toFixed(1)
       : null;
-  const revalUpgradesCount = points.filter((p) => p.isMarksRevised).length;
 
   // Tab toggle: Score trajectory (default) vs Exam Attendance timeline
   const [viewMode, setViewMode] = useState<"percentage" | "attendance">("percentage");
@@ -412,13 +411,6 @@ export const StudentMarksTrajectory = React.memo(function StudentMarksTrajectory
         </div>
 
         <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 w-full sm:w-auto">
-          {revalUpgradesCount > 0 && (
-            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-canvas-soft text-ink-secondary border border-hairline shrink-0">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
-              <span>{revalUpgradesCount} Upgraded</span>
-            </span>
-          )}
-
           <div
             role="group"
             aria-label="Performance view"
@@ -555,8 +547,9 @@ export const StudentMarksTrajectory = React.memo(function StudentMarksTrajectory
                   className="dark:stroke-purple-400"
                 />
                 <text
-                  x={svgWidth - padRight + 4}
-                  y={getY(Number(avgPct)) + 3}
+                  x={svgWidth - padRight - 2}
+                  y={getY(Number(avgPct)) - 4}
+                  textAnchor="end"
                   className="fill-purple-600 dark:fill-purple-400 font-mono text-[8.5px] font-bold"
                 >
                   Avg {avgPct}%
