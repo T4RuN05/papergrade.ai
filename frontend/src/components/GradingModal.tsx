@@ -24,6 +24,7 @@ import { api } from "@/lib/api";
 import { syncCriteriaOnTotalChange, distributeTotalAcrossCriteria } from "@/lib/criteriaSync";
 import { BadgePill, MathText, hasLatexMath, StatusWell } from "./ui";
 import { ClippedAnswerCrop } from "./ClippedAnswerCrop";
+import { lockPageScroll } from "@/lib/scrollLock";
 import { useToast } from "@/lib/ToastContext";
 import { useDrawerDrag } from "@/hooks/useDrawerDrag";
 
@@ -138,8 +139,7 @@ export function GradingModal({
   // Lock body scroll while modal is open & Escape to close
   useEffect(() => {
     if (!isRendered || !mounted) return;
-    const originalOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    const unlockScroll = lockPageScroll();
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -150,7 +150,7 @@ export function GradingModal({
     window.addEventListener("keydown", handleKeyDown);
 
     return () => {
-      document.body.style.overflow = originalOverflow;
+      unlockScroll();
       window.removeEventListener("keydown", handleKeyDown);
     };
   }, [isRendered, mounted, handleRequestClose]);

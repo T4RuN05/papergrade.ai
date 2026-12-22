@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { createPortal } from "react-dom";
+import { lockPageScroll } from "@/lib/scrollLock";
 import {
   FileText,
   Key,
@@ -671,11 +672,7 @@ export function ArtifactViewerModal({
   // Lock body scroll while open
   useEffect(() => {
     if (!isRendered) return;
-    const originalOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = originalOverflow;
-    };
+    return lockPageScroll();
   }, [isRendered]);
 
   if (!isRendered || !mounted) return null;

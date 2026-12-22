@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
+import { lockPageScroll } from "@/lib/scrollLock";
 import {
   Menu,
   X,
@@ -104,14 +105,8 @@ export function Navbar() {
 
   // Lock body scroll when mobile menu is active to prevent awkward background scrolling
   useEffect(() => {
-    if (mobileMenuOpen) {
-      document.body.style.overflow = "hidden";
-    } else {
-      document.body.style.overflow = "";
-    }
-    return () => {
-      document.body.style.overflow = "";
-    };
+    if (!mobileMenuOpen) return;
+    return lockPageScroll();
   }, [mobileMenuOpen]);
 
   // Close on Escape key press

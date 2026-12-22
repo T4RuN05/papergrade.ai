@@ -1,5 +1,6 @@
 "use client";
 
+import { lockPageScroll } from "@/lib/scrollLock";
 import React, {
   createContext,
   useContext,
@@ -94,8 +95,7 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!isRendered) return;
 
-    const originalOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    const unlockScroll = lockPageScroll();
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -109,7 +109,7 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => {
-      document.body.style.overflow = originalOverflow;
+      unlockScroll();
       window.removeEventListener("keydown", handleKeyDown);
     };
   }, [isRendered, handleCancel, handleConfirm]);

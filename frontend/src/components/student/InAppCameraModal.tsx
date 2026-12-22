@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { lockPageScroll } from "@/lib/scrollLock";
 import { AlertCircle, Check, Loader2, X, Zap, ZapOff } from "lucide-react";
 import { SafeCameraCropView, type CropRect, type SafeCameraShot } from "./SafeCameraCropView";
 import { SafeCameraReviewView } from "./SafeCameraReviewView";
@@ -280,18 +281,8 @@ export function InAppCameraModal({
 
   // Lock background dashboard scrolling while the drawer is open
   useEffect(() => {
-    if (!isRendered || typeof document === "undefined") return;
-    const prevBodyOverflow = document.body.style.overflow;
-    const prevDocOverflow = document.documentElement.style.overflow;
-    const prevOverscroll = document.body.style.overscrollBehavior;
-    document.body.style.overflow = "hidden";
-    document.documentElement.style.overflow = "hidden";
-    document.body.style.overscrollBehavior = "none";
-    return () => {
-      document.body.style.overflow = prevBodyOverflow;
-      document.documentElement.style.overflow = prevDocOverflow;
-      document.body.style.overscrollBehavior = prevOverscroll;
-    };
+    if (!isRendered) return;
+    return lockPageScroll();
   }, [isRendered]);
 
   // Coordinate smooth mount/enter and exit animation with `isOpen`
