@@ -418,7 +418,7 @@ export function StudentQuestionModal({
         )}
 
         {/* Revaluation Appeal Action Section */}
-        {!readOnly && !hasActiveReval && !isRevalResolved && (
+        {!readOnly && (
           <div className="pt-2 border-t border-hairline space-y-2">
             {revalWindowClosed ? (
               <div className="p-3 rounded-lg bg-canvas-soft border border-hairline space-y-1.5">
@@ -459,7 +459,7 @@ export function StudentQuestionModal({
                   className="notion-btn-utility text-primary w-full sm:w-auto"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
-                  <span>Request Revaluation</span>
+                  <span>{hasActiveReval || isRevalResolved ? "New Revaluation" : "Request Revaluation"}</span>
                 </button>
               </div>
             ) : (

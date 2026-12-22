@@ -525,16 +525,20 @@ export const PastExamCard = React.memo(function PastExamCard({
                   )
                 )}
 
-                {/* Allow raising a new appeal only while no open appeal exists AND the window is open */}
-                {!readOnly && isPublished && !hasOpenReval && !revalWindowClosed && onOpenReval && (
+                {/* Allow raising a new appeal whenever the window is open, even while an earlier one is pending */}
+                {!readOnly && isPublished && !revalWindowClosed && onOpenReval && (
                   <button
                     type="button"
                     onClick={() => onOpenReval(sub)}
                     className="notion-btn-utility"
-                    title="Request a manual revaluation of your answers"
+                    title={
+                      hasOpenReval
+                        ? "Submit another manual revaluation request while the earlier one is pending"
+                        : "Request a manual revaluation of your answers"
+                    }
                   >
                     <RotateCcw className="h-3.5 w-3.5 text-ink-muted shrink-0" />
-                    <span>{isRevalResolved ? "New Revaluation" : "Revaluation"}</span>
+                    <span>{isRevalResolved || hasOpenReval ? "New Revaluation" : "Revaluation"}</span>
                   </button>
                 )}
 
