@@ -570,10 +570,26 @@ export default function StudentPortalPage() {
 
   const isColdLoading = isPortalLoading && !portalState;
 
-  // Summary Metrics
-  const totalSubmissionsCount = localSubmissions.length;
+  const liveExamSectionRef = useRef<HTMLElement>(null);
+
+  const handleScrollToLiveExam = useCallback((examId: string) => {
+    setSelectedExamId(examId);
+    liveExamSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, []);
+
+  // Summary Metrics (exclude synthetic ABSENT rows from Submitted count)
+  const totalSubmissionsCount = localSubmissions.filter(
+    (s) =>
+      s.is_absent !== true &&
+      s.submission_status !== "ABSENT" &&
+      s.status !== "ABSENT" &&
+      !String(s.id || "").startsWith("absent_")
+  ).length;
   const publishedSubmissions = localSubmissions.filter(
-    (s) => s.publication_status === "PUBLISHED" || s.exam_is_published || s.is_published
+    (s) =>
+      s.is_absent !== true &&
+      s.submission_status !== "ABSENT" &&
+      (s.publication_status === "PUBLISHED" || s.exam_is_published || s.is_published)
   );
   const avgPercentage =
     publishedSubmissions.length > 0
@@ -694,7 +710,7 @@ export default function StudentPortalPage() {
 
             {/* Live Examination Window */}
             {shouldShowExamWindowCard && activeExam && (
-              <section className="space-y-3 scroll-mt-24">
+              <section ref={liveExamSectionRef} className="space-y-3 scroll-mt-24">
                 <StudentSectionHeader
                   title="Live Examination"
                   subtitle="Active submission window and answer sheet upload."
@@ -718,15 +734,22 @@ export default function StudentPortalPage() {
               </section>
             )}
 
-            {/* Performance Trajectory */}
+            {/* Performance & Attendance */}
             <section className="space-y-3">
               <StudentSectionHeader
-                title="Performance Trajectory"
-                subtitle="Exam-by-exam score progression across evaluated subjects."
+                title="Performance & Attendance"
+                subtitle="Score progression and exam-by-exam attendance streak."
                 actionLabel="Detailed Analytics"
                 onAction={() => router.push("/student/analytics")}
               />
-              <StudentMarksTrajectory submissions={localSubmissions} />
+              <StudentMarksTrajectory
+                submissions={localSubmissions}
+                activeWindows={activeWindows}
+                userId={user?.id}
+                isLoading={isColdLoading}
+                onInspectSubmission={handleOpenBreakdownModal}
+                onScrollToLiveExam={handleScrollToLiveExam}
+              />
             </section>
 
             {/* Recent Submissions Preview */}

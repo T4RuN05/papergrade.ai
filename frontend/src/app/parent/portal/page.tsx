@@ -579,11 +579,11 @@ export default function ParentPortalPage() {
                 />
               </section>
 
-              {/* Performance Trajectory */}
+              {/* Performance & Attendance */}
               <section className="space-y-3">
                 <StudentSectionHeader
-                  title="Performance Trajectory"
-                  subtitle="Exam-by-exam score progression across evaluated subjects."
+                  title="Performance & Attendance"
+                  subtitle="Score progression and exam-by-exam attendance streak."
                   actionLabel="Detailed Analytics"
                   onAction={() =>
                     router.push(
@@ -593,7 +593,12 @@ export default function ParentPortalPage() {
                     )
                   }
                 />
-                <StudentMarksTrajectory submissions={pastSubmissionsList} />
+                <StudentMarksTrajectory
+                  submissions={pastSubmissionsList}
+                  readOnly={true}
+                  isLoading={isColdLoading}
+                  onInspectSubmission={handleOpenBreakdownModal}
+                />
               </section>
 
               {/* Recent Submissions Preview */}

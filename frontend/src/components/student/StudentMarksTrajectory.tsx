@@ -1,8 +1,10 @@
 "use client";
 
-import React, { useState, useMemo, useEffect, useCallback } from "react";
+import React, { useState, useMemo, useEffect, useCallback, useRef } from "react";
 import { Sparkles, BookOpen } from "lucide-react";
 import { FeatureCard } from "@/components/ui";
+import { TestAttendanceTimeline, computePublishedStreak } from "@/components/student/TestAttendanceTimeline";
+import { getHighestReachedMilestone } from "@/components/student/StreakCelebrationOverlay";
 
 export interface TrajectoryPoint {
   index: number;
@@ -23,12 +25,35 @@ export interface TrajectoryPoint {
 
 export interface StudentMarksTrajectoryProps {
   submissions: any[];
+  activeWindows?: any[];
+  userId?: string | null;
+  readOnly?: boolean;
+  isLoading?: boolean;
+  onInspectSubmission?: (sub: any) => void;
+  onScrollToLiveExam?: (examId: string) => void;
 }
 
-export function StudentMarksTrajectory({ submissions }: StudentMarksTrajectoryProps) {
-  // Extract published submissions
+export function StudentMarksTrajectory({
+  submissions,
+  activeWindows = [],
+  userId,
+  readOnly = false,
+  isLoading = false,
+  onInspectSubmission,
+  onScrollToLiveExam,
+}: StudentMarksTrajectoryProps) {
+  // Extract published submissions (exclude synthetic ABSENT reconciliation rows)
   const publishedSubmissions = useMemo(() => {
     return submissions.filter((s) => {
+      if (
+        !s ||
+        s.is_absent === true ||
+        s.submission_status === "ABSENT" ||
+        s.status === "ABSENT" ||
+        String(s.id || "").startsWith("absent_")
+      ) {
+        return false;
+      }
       return (
         s.publication_status === "PUBLISHED" ||
         (s.publication_status !== "UNPUBLISHED" && Boolean(s.exam_is_published || s.is_published))
@@ -156,12 +181,48 @@ export function StudentMarksTrajectory({ submissions }: StudentMarksTrajectoryPr
       ? (points.reduce((acc, p) => acc + p.percentage, 0) / count).toFixed(1)
       : null;
   const revalUpgradesCount = points.filter((p) => p.isMarksRevised).length;
-  const totalAwarded = count > 0 ? points[count - 1].cumulativeMarks : 0;
-  const totalMax = count > 0 ? points[count - 1].cumulativeMax : 0;
 
-  // Scale toggle: per-paper percentage (default) vs running cumulative marks
-  const [viewMode, setViewMode] = useState<"percentage" | "cumulative">("percentage");
-  const isCumulative = viewMode === "cumulative";
+  // Tab toggle: Score trajectory (default) vs Exam Attendance timeline
+  const [viewMode, setViewMode] = useState<"percentage" | "attendance">("percentage");
+  const isAttendance = viewMode === "attendance";
+
+  const handleRequestAttendanceTab = useCallback(() => {
+    setSelectedSubject("ALL");
+    setViewMode("attendance");
+  }, []);
+
+  const hasAutoSwitchedRef = useRef(false);
+  const publishedStreak = useMemo(() => computePublishedStreak(submissions), [submissions]);
+
+  // Auto-switch to Attendance tab ONCE per mount BEFORE morph celebration fires when milestone reached
+  useEffect(() => {
+    if (
+      hasAutoSwitchedRef.current ||
+      readOnly ||
+      isLoading ||
+      isAttendance ||
+      activeWindows.length > 0 ||
+      typeof window === "undefined"
+    ) {
+      return;
+    }
+    const key = `pg_streak_celebrated_${userId || "anon"}`;
+    let last = 0;
+    try {
+      last = parseInt(localStorage.getItem(key) || "0", 10) || 0;
+    } catch {
+      return;
+    }
+    const reached = getHighestReachedMilestone(publishedStreak);
+    if (reached > last) {
+      const t = setTimeout(() => {
+        hasAutoSwitchedRef.current = true;
+        setSelectedSubject("ALL");
+        setViewMode("attendance");
+      }, 350);
+      return () => clearTimeout(t);
+    }
+  }, [readOnly, isLoading, isAttendance, activeWindows.length, userId, publishedStreak]);
 
   const [lineAnimated, setLineAnimated] = useState(false);
 
@@ -170,11 +231,14 @@ export function StudentMarksTrajectory({ submissions }: StudentMarksTrajectoryPr
 
   useEffect(() => {
     setLineAnimated(false);
+    let t: ReturnType<typeof setTimeout> | undefined;
     const frame = requestAnimationFrame(() => {
-      const t = setTimeout(() => setLineAnimated(true), 50);
-      return () => clearTimeout(t);
+      t = setTimeout(() => setLineAnimated(true), 50);
     });
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+      if (t !== undefined) clearTimeout(t);
+    };
   }, [selectedSubject, points.length, viewMode]);
 
   // SVG Coordinates calculation (optimized 520x165 dynamic viewBox)
@@ -183,11 +247,11 @@ export function StudentMarksTrajectory({ submissions }: StudentMarksTrajectoryPr
   const padTop = 16;
   const padBottom = 24;
   const padLeft = 32;
-  const padRight = isCumulative ? 26 : 16;
+  const padRight = 16;
   const plotW = svgWidth - padLeft - padRight;
   const plotH = svgHeight - padTop - padBottom;
 
-  const maxY = isCumulative ? Math.max(1, totalMax) : 100;
+  const maxY = 100;
 
   const getY = useCallback(
     (value: number) => {
@@ -271,17 +335,9 @@ export function StudentMarksTrajectory({ submissions }: StudentMarksTrajectoryPr
     [getX, getY]
   );
 
-  const scoredValues = useMemo(
-    () => points.map((p) => (isCumulative ? p.cumulativeMarks : p.percentage)),
-    [points, isCumulative]
-  );
-  const availableValues = useMemo(() => points.map((p) => p.cumulativeMax), [points]);
+  const scoredValues = useMemo(() => points.map((p) => p.percentage), [points]);
 
   const pathD = useMemo(() => buildSmoothPath(scoredValues), [buildSmoothPath, scoredValues]);
-  const availablePathD = useMemo(
-    () => (isCumulative ? buildSmoothPath(availableValues) : ""),
-    [isCumulative, buildSmoothPath, availableValues]
-  );
 
   const areaD = useMemo(() => {
     if (count < 2) return "";
@@ -291,21 +347,12 @@ export function StudentMarksTrajectory({ submissions }: StudentMarksTrajectoryPr
     return `${pathD} L ${lastX} ${bottomY} L ${firstX} ${bottomY} Z`;
   }, [pathD, count, getX, padTop, plotH]);
 
-  const formatAxisValue = (v: number) => {
-    if (!isCumulative) return `${v}%`;
-    if (v >= 10000) return `${Math.round(v / 1000)}k`;
-    if (v >= 1000) return `${(v / 1000).toFixed(1)}k`;
-    if (v >= 100) return `${Math.round(v)}`;
-    return Number.isInteger(v) ? `${v}` : v.toFixed(1);
-  };
+  const formatAxisValue = (v: number) => `${v}%`;
   const formatMarks = (v: number) => (Number.isInteger(v) ? `${v}` : v.toFixed(1));
 
-  const gridTicks = useMemo(
-    () => (isCumulative ? [1, 0.75, 0.5, 0.25, 0].map((f) => f * maxY) : [100, 75, 50, 25, 0]),
-    [isCumulative, maxY]
-  );
+  const gridTicks = useMemo(() => [100, 75, 50, 25, 0], []);
 
-  if (publishedSubmissions.length === 0) {
+  if (publishedSubmissions.length === 0 && submissions.length === 0 && activeWindows.length === 0) {
     return null;
   }
 
@@ -374,41 +421,55 @@ export function StudentMarksTrajectory({ submissions }: StudentMarksTrajectoryPr
 
           <div
             role="group"
-            aria-label="Trajectory scale"
+            aria-label="Performance view"
             className="grid grid-cols-2 sm:inline-flex items-center rounded-md border border-hairline bg-canvas-soft p-0.5 text-[11px] font-medium flex-1 sm:flex-initial shrink-0"
           >
             <button
               type="button"
               onClick={() => setViewMode("percentage")}
-              aria-pressed={!isCumulative}
-              title="Each paper plotted as a percentage of its own maximum"
+              aria-pressed={!isAttendance}
+              title="Exam-by-exam score percentage progression"
               className={`px-2.5 py-1 rounded-[6px] transition-colors cursor-pointer text-center ${
-                !isCumulative
+                !isAttendance
                   ? "bg-primary text-white"
                   : "text-ink-muted hover:text-ink"
               }`}
             >
-              Percent
+              Trajectory
             </button>
             <button
               type="button"
-              onClick={() => setViewMode("cumulative")}
-              aria-pressed={isCumulative}
-              title="Running total of marks accumulated across papers"
+              onClick={() => setViewMode("attendance")}
+              aria-pressed={isAttendance}
+              title="Chronological exam attendance and streak timeline"
               className={`px-2.5 py-1 rounded-[6px] transition-colors cursor-pointer text-center ${
-                isCumulative
+                isAttendance
                   ? "bg-primary text-white"
                   : "text-ink-muted hover:text-ink"
               }`}
             >
-              Cumulative
+              Attendance
             </button>
           </div>
         </div>
       </div>
 
-      {/* Chart Canvas or Subject-Specific Empty State */}
-      {count === 0 ? (
+      {/* Attendance Tab (kept mounted subtly via CSS? No, auto-switch runs BEFORE overlay morphs) */}
+      {isAttendance ? (
+        <TestAttendanceTimeline
+          submissions={submissions}
+          activeWindows={activeWindows}
+          userId={userId}
+          readOnly={readOnly}
+          embedded={true}
+          externalSubject={selectedSubject}
+          showSubjectFilter={false}
+          isLoading={isLoading}
+          onInspectSubmission={onInspectSubmission}
+          onScrollToLiveExam={onScrollToLiveExam}
+          onRequestAttendanceTab={handleRequestAttendanceTab}
+        />
+      ) : count === 0 ? (
         <div className="py-7 px-4 text-center rounded-lg border border-dashed border-hairline bg-canvas-soft/40 space-y-1.5">
           <div className="h-8 w-8 rounded-full bg-surface border border-hairline flex items-center justify-center mx-auto text-ink-muted">
             <BookOpen className="h-4 w-4" />
@@ -448,16 +509,6 @@ export function StudentMarksTrajectory({ submissions }: StudentMarksTrajectoryPr
               </filter>
             </defs>
 
-            {isCumulative && (
-              <text
-                x={4}
-                y={11}
-                className="fill-slate-400 dark:fill-zinc-500 font-mono text-[8px] uppercase tracking-wider select-none"
-              >
-                Marks
-              </text>
-            )}
-
             {gridTicks.map((tick, tickIdx) => {
               const y = getY(tick);
               const isBaseline = tickIdx === gridTicks.length - 1;
@@ -485,7 +536,7 @@ export function StudentMarksTrajectory({ submissions }: StudentMarksTrajectoryPr
               );
             })}
 
-            {!isCumulative && avgPct !== null && count >= 2 && (
+            {avgPct !== null && count >= 2 && (
               <g
                 style={{
                   opacity: lineAnimated ? 1 : 0,
@@ -511,24 +562,6 @@ export function StudentMarksTrajectory({ submissions }: StudentMarksTrajectoryPr
                   Avg {avgPct}%
                 </text>
               </g>
-            )}
-
-            {isCumulative && availablePathD && (
-              <path
-                d={availablePathD}
-                fill="none"
-                stroke="#94a3b8"
-                strokeWidth="1.25"
-                strokeDasharray="3 3"
-                strokeOpacity="0.85"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                className="dark:stroke-zinc-500"
-                style={{
-                  opacity: lineAnimated ? 1 : 0,
-                  transition: "opacity 0.6s ease 0.2s",
-                }}
-              />
             )}
 
             {areaD && (
@@ -580,8 +613,7 @@ export function StudentMarksTrajectory({ submissions }: StudentMarksTrajectoryPr
 
             {points.map((p, idx) => {
               const cx = getX(idx);
-              const pointValue = isCumulative ? p.cumulativeMarks : p.percentage;
-              const cy = getY(pointValue);
+              const cy = getY(p.percentage);
               const delay = getPointDelay(idx, count);
 
               return (
@@ -596,9 +628,7 @@ export function StudentMarksTrajectory({ submissions }: StudentMarksTrajectoryPr
                   }}
                 >
                   <title>
-                    {isCumulative
-                      ? `${p.title} (${p.subject}) — ${p.fullDateStr}: ${formatMarks(p.marks)}/${formatMarks(p.maxMarks)} · running ${formatMarks(p.cumulativeMarks)}/${formatMarks(p.cumulativeMax)}`
-                      : `${p.title} (${p.subject}) — ${p.fullDateStr}: ${formatMarks(p.marks)}/${formatMarks(p.maxMarks)} (${p.percentage}%)`}
+                    {`${p.title} (${p.subject}) — ${p.fullDateStr}: ${formatMarks(p.marks)}/${formatMarks(p.maxMarks)} (${p.percentage}%)`}
                   </title>
 
                   {idx === count - 1 && lineAnimated && (
@@ -611,6 +641,7 @@ export function StudentMarksTrajectory({ submissions }: StudentMarksTrajectoryPr
                       strokeWidth="1.5"
                       className="animate-ping opacity-60"
                       style={{
+                        transformOrigin: `${cx}px ${cy}px`,
                         animationDuration: "2.4s",
                         animationIterationCount: "infinite",
                         animationDelay: "1.4s",
@@ -661,7 +692,7 @@ export function StudentMarksTrajectory({ submissions }: StudentMarksTrajectoryPr
                           : "fill-slate-700 dark:fill-zinc-300"
                       }`}
                     >
-                      {isCumulative ? formatMarks(p.cumulativeMarks) : `${p.percentage}%`}
+                      {`${p.percentage}%`}
                     </text>
                   )}
 
@@ -683,7 +714,7 @@ export function StudentMarksTrajectory({ submissions }: StudentMarksTrajectoryPr
           <div className="flex flex-wrap items-center gap-3 sm:gap-4 pt-1.5 mt-1 border-t border-hairline/60 text-[11px] text-ink-muted">
             <span className="flex items-center gap-1.5">
               <span className="h-2 w-2 rounded-full bg-primary" />
-              <span>{isCumulative ? "Cumulative score" : "Standard"}</span>
+              <span>Standard</span>
             </span>
             {points.some((p) => p.isMarksRevised) && (
               <span className="flex items-center gap-1.5">
@@ -697,22 +728,11 @@ export function StudentMarksTrajectory({ submissions }: StudentMarksTrajectoryPr
                 <span>In Review</span>
               </span>
             )}
-            {!isCumulative && count >= 2 && (
+            {count >= 2 && (
               <span className="flex items-center gap-1.5">
                 <span className="w-2.5 border-t-2 border-dashed border-purple-500" />
                 <span>Average</span>
               </span>
-            )}
-            {isCumulative && count >= 1 && (
-              <>
-                <span className="flex items-center gap-1.5">
-                  <span className="w-2.5 border-t-2 border-dashed border-slate-400 dark:border-zinc-500" />
-                  <span>Available</span>
-                </span>
-                <span className="ml-auto font-mono font-bold text-ink">
-                  {formatMarks(totalAwarded)} / {formatMarks(totalMax)} marks
-                </span>
-              </>
             )}
           </div>
         </div>
