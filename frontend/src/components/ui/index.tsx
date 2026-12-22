@@ -457,7 +457,7 @@ export function ModalCard({
     if (!isRendered || !mounted) return;
 
     const originalOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    document.body.style.overflow = "clip";
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !disableClose) {
@@ -611,7 +611,7 @@ export function ConfirmModal({
   useEffect(() => {
     if (!isRendered || !mounted) return;
     const originalOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    document.body.style.overflow = "clip";
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {

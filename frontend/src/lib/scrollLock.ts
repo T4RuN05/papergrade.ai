@@ -19,7 +19,12 @@ export function lockPageScroll(): () => void {
     savedBodyOverflow = document.body.style.overflow;
     savedDocOverflow = document.documentElement.style.overflow;
     savedBodyOverscroll = document.body.style.overscrollBehavior;
-    document.body.style.overflow = "hidden";
+    // `overflow: hidden` on <body> turns it into a scroll container, which
+    // detaches `position: sticky` headers from the viewport scroller. On mobile
+    // PWAs that made the top bar disappear as soon as a drawer opened while the
+    // page was scrolled. `overflow: clip` locks clipping without creating a
+    // scroll container, so sticky Navbar/AdminHeader bars stay pinned.
+    document.body.style.overflow = "clip";
     document.documentElement.style.overflow = "hidden";
     document.body.style.overscrollBehavior = "none";
   }

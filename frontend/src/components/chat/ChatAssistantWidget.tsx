@@ -526,7 +526,7 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
     vv?.addEventListener("scroll", updateViewport);
 
     const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    document.body.style.overflow = "clip";
     return () => {
       vv?.removeEventListener("resize", updateViewport);
       vv?.removeEventListener("scroll", updateViewport);

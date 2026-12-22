@@ -16,6 +16,7 @@ import {
   Menu,
 } from "lucide-react";
 import { getVisibleHelpTracks } from "@/lib/helpDocsData";
+import { lockPageScroll } from "@/lib/scrollLock";
 import { useHelpViewerRole } from "@/components/help/useHelpViewerRole";
 import { useSlideDrawer } from "@/hooks/useSlideDrawer";
 
@@ -45,14 +46,8 @@ export function HelpSidebar({ currentGuideCode, currentRoleBadge }: HelpSidebarP
   );
 
   useEffect(() => {
-    if (mobileOpen) {
-      document.body.style.overflow = "hidden";
-    } else {
-      document.body.style.overflow = "";
-    }
-    return () => {
-      document.body.style.overflow = "";
-    };
+    if (!mobileOpen) return;
+    return lockPageScroll();
   }, [mobileOpen]);
 
   useEffect(() => {
