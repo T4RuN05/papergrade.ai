@@ -88,7 +88,8 @@ def request_revaluation(
 ):
     """
     Student submits a revaluation request within the 7-calendar-day window from publication.
-    Enforces time bounds, student ownership, and single-open-request invariants via ORM.
+    Enforces time bounds and student ownership via ORM. Multiple requests
+    for the same submission are allowed while an earlier request is open.
     """
     forbid_parent_mutation(current_user)
     clean_reason = req.student_reason.strip()
@@ -128,17 +129,8 @@ def request_revaluation(
             detail=f"Revaluation window has expired. Requests must be submitted within {settings.REVALUATION_WINDOW_DAYS} calendar days of publication."
         )
 
-    # Check for existing open request
-    existing_open = db.scalar(
-        select(RevaluationRequest.id)
-        .where(
-            RevaluationRequest.submission_id == submission_id,
-            RevaluationRequest.status.in_(['SUBMITTED', 'UNDER_REVIEW'])
-        )
-    )
-    if existing_open:
-        raise HTTPException(status_code=400, detail="A revaluation request is already pending for this submission.")
-
+    # Multiple revaluation requests may remain open for the same submission;
+    # each is tracked independently and grouped in the UI.
     # Student ownership enforcement (BOLA prevention)
     student_id = None
     if current_user and current_user.get("role") == "STUDENT":
