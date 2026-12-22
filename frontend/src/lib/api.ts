@@ -471,6 +471,13 @@ export const api = {
    */
   async refreshSessionToken(): Promise<void> {
     if (typeof window === "undefined") return;
+    const w = window as unknown as {
+      __pgRefreshInFlight?: Promise<void> | null;
+      __pgRefreshBackoffUntil?: number;
+    };
+    if (w.__pgRefreshInFlight) return w.__pgRefreshInFlight;
+    if (w.__pgRefreshBackoffUntil && Date.now() < w.__pgRefreshBackoffUntil) return;
+
     const token = getAuthToken();
     if (!token) return;
     try {
@@ -484,15 +491,27 @@ export const api = {
       const TEN_DAYS_MS = 10 * 24 * 60 * 60 * 1000;
       if (remainingMs <= 0 || remainingMs >= TEN_DAYS_MS) return;
 
-      const res = await fetch(`${API_BASE}/api/auth/refresh`, {
-        method: "POST",
-        headers: { ...getAuthHeaders() },
-      });
-      if (!res.ok) return;
-      const data = await res.json();
-      if (data?.access_token) {
-        setAuthToken(data.access_token);
-      }
+      w.__pgRefreshInFlight = (async () => {
+        try {
+          const res = await fetch(`${API_BASE}/api/auth/refresh`, {
+            method: "POST",
+            headers: { ...getAuthHeaders() },
+          });
+          if (!res.ok) {
+            w.__pgRefreshBackoffUntil = Date.now() + 5 * 60 * 1000;
+            return;
+          }
+          const data = await res.json();
+          if (data?.access_token) {
+            setAuthToken(data.access_token);
+          }
+        } catch {
+          w.__pgRefreshBackoffUntil = Date.now() + 5 * 60 * 1000;
+        } finally {
+          w.__pgRefreshInFlight = null;
+        }
+      })();
+      return await w.__pgRefreshInFlight;
     } catch {
       // Non-fatal: keep existing valid token
     }

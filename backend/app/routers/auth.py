@@ -8,6 +8,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from sqlalchemy import select, func, or_, update, delete
 
+from backend.app.config import settings
 from backend.app.db.session import get_db
 from backend.app.db.base import get_iso_now
 from backend.app.db.models import (

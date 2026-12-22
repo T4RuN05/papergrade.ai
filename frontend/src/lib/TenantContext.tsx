@@ -138,9 +138,13 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
         try {
           const fresh = await api.getMe();
           if (fresh) {
-            me = { ...me, ...fresh };
+            const nextMe = { ...me, ...fresh };
+            const changed = JSON.stringify(nextMe) !== JSON.stringify(me);
+            me = nextMe;
             setCurrentUser(me);
-            setStoredUser(me);
+            if (changed) {
+              setStoredUser(me);
+            }
           }
         } catch (e: any) {
           console.warn("TenantContext: api.getMe() fallback failed", e);
@@ -235,8 +239,12 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
         setSelectedInstitute(managerInst);
         setSelectedBranch(managerBranch);
 
-        if (managerInst) localStorage.setItem(STORAGE_INST_KEY, managerInst.id);
-        if (managerBranch) localStorage.setItem(STORAGE_BRANCH_KEY, managerBranch.id);
+        if (managerInst && localStorage.getItem(STORAGE_INST_KEY) !== managerInst.id) {
+          localStorage.setItem(STORAGE_INST_KEY, managerInst.id);
+        }
+        if (managerBranch && localStorage.getItem(STORAGE_BRANCH_KEY) !== managerBranch.id) {
+          localStorage.setItem(STORAGE_BRANCH_KEY, managerBranch.id);
+        }
       } else if (me.role === "INSTITUTE_DIRECTOR") {
         const myInstId = me.institute_id || targetInstId;
         const myInst =
@@ -262,8 +270,12 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
         setSelectedInstitute(myInst);
         setSelectedBranch(directorBranch);
 
-        if (myInst) localStorage.setItem(STORAGE_INST_KEY, myInst.id);
-        if (directorBranch) localStorage.setItem(STORAGE_BRANCH_KEY, directorBranch.id);
+        if (myInst && localStorage.getItem(STORAGE_INST_KEY) !== myInst.id) {
+          localStorage.setItem(STORAGE_INST_KEY, myInst.id);
+        }
+        if (directorBranch && localStorage.getItem(STORAGE_BRANCH_KEY) !== directorBranch.id) {
+          localStorage.setItem(STORAGE_BRANCH_KEY, directorBranch.id);
+        }
       }
     } catch {
       // If server is temporarily restarting/unreachable, retain existing session payload
@@ -314,6 +326,9 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
     ]);
     const handleStorageChange = (e: StorageEvent) => {
       if (e.key !== null && !relevantKeys.has(e.key)) {
+        return;
+      }
+      if (e.key !== null && e.oldValue === e.newValue) {
         return;
       }
       refreshTenancy();
