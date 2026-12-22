@@ -4,6 +4,7 @@ Local SQLite only; nothing here touches the production database.
 """
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -23,14 +24,18 @@ from backend.app.db.models import (
 from backend.app.routers import revaluation as reval_router
 from backend.app.routers.revaluation import (
     ResolveRevaluationRequest,
+    SubmitRevaluationRequest,
+    request_revaluation,
     resolve_revaluation_request,
     list_revaluation_requests,
 )
 from backend.app.services.revaluation_service import (
+    canonical_token,
     is_fully_resolved,
     question_progress,
     revaluation_window_closes_at,
     token_for_answer,
+    tokens_overlap,
 )
 from types import SimpleNamespace
 from datetime import datetime, timedelta, timezone
@@ -286,3 +291,94 @@ def test_revaluation_window_override_can_extend_an_open_window():
         revaluation_window_until=override.isoformat(),
     )
     assert revaluation_window_closes_at(exam) == override
+
+
+def test_pending_token_overlap_handles_parent_child_and_composites():
+    assert tokens_overlap("Q4.1", "Q4.1") is True
+    assert tokens_overlap("Q4", "Q4.1") is True
+    assert tokens_overlap("Q4.1", "Q4") is True
+    assert tokens_overlap("Q1", "Q10") is False
+    assert tokens_overlap("Q1", "Q11.1") is False
+    assert tokens_overlap("Q1 (Q1a)", "Q1 (a)") is True
+    assert tokens_overlap("Q1 (a)", "Q1 (b)") is False
+    assert tokens_overlap("Q1 (a)", "Q1.1") is False
+    assert canonical_token("Q1 (Q1a)") == canonical_token("Q1 (a)")
+    assert canonical_token("Q1 (Q1.1)") == canonical_token("Q1 (1)")
+
+
+def test_pending_duplicate_question_rejected_but_other_questions_allowed(
+    db_session, quiet_notifications
+):
+    _seed(db_session)
+    exam = db_session.scalar(select(Exam).where(Exam.id == "exam_x"))
+    exam.revaluation_window_until = (
+        datetime.now(timezone.utc) + timedelta(days=5)
+    ).isoformat()
+    db_session.commit()
+    student_user = {"sub": "stu_v", "role": "STUDENT"}
+
+    # The seeded open request covers parent tokens Q4 and Q5, so child tokens
+    # for those questions must be rejected instead of opening duplicates.
+    for duplicate in ("Q4", "Q4.1", "Q5.2"):
+        with pytest.raises(HTTPException) as exc:
+            request_revaluation(
+                "sub_x",
+                SubmitRevaluationRequest(
+                    question_ids=[duplicate],
+                    student_reason="Please re-check this question.",
+                ),
+                current_user=student_user,
+                db=db_session,
+            )
+        assert exc.value.status_code == 400
+        assert duplicate in exc.value.detail
+
+    # Different questions can still be requested while earlier ones are open.
+    first = request_revaluation(
+        "sub_x",
+        SubmitRevaluationRequest(
+            question_ids=["Q6.1"],
+            student_reason="Please re-check Q6.1.",
+        ),
+        current_user=student_user,
+        db=db_session,
+    )
+    second = request_revaluation(
+        "sub_x",
+        SubmitRevaluationRequest(
+            question_ids=["Q7.1"],
+            student_reason="Please re-check Q7.1.",
+        ),
+        current_user=student_user,
+        db=db_session,
+    )
+    assert first["status"] == "success"
+    assert second["status"] == "success"
+
+    # A child token pending also blocks a later request for its parent question.
+    db_session.add(
+        RevaluationRequest(
+            id="rev_child",
+            submission_id="sub_x",
+            student_id="stu_v",
+            exam_id="exam_x",
+            status="UNDER_REVIEW",
+            question_ids_json='["Q8.1"]',
+            student_reason="Pending Q8.1",
+            requested_at="2026-12-12T14:00:00+00:00",
+            expires_at="2026-12-19T14:00:00+00:00",
+        )
+    )
+    db_session.commit()
+    with pytest.raises(HTTPException) as exc:
+        request_revaluation(
+            "sub_x",
+            SubmitRevaluationRequest(
+                question_ids=["Q8"],
+                student_reason="Please check all of Q8.",
+            ),
+            current_user=student_user,
+            db=db_session,
+        )
+    assert exc.value.status_code == 400
+    assert "Q8" in exc.value.detail

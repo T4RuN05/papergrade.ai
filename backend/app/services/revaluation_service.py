@@ -52,6 +52,75 @@ def normalize_token(value: Any) -> str:
     return str(value or "").strip().upper().replace(" ", "")
 
 
+def _clean_subquestion_part(base: Any, sub: Any) -> str:
+    """Strip a redundant parent question prefix from a sub-question token."""
+    base_token = normalize_token(base)
+    raw = str(sub or "").strip()
+    if not raw:
+        return ""
+    if not base_token:
+        return normalize_token(raw)
+    upper = raw.upper()
+    if upper == base_token:
+        return ""
+    if upper.startswith(base_token + "("):
+        raw = raw[len(base_token):].strip()
+    elif upper.startswith(base_token + ".") or upper.startswith(base_token + "-") \
+            or upper.startswith(base_token + "_") or upper.startswith(base_token + " "):
+        raw = raw[len(base_token):].lstrip(" .-_/").strip()
+    elif upper.startswith(base_token):
+        # Fused suffix like ``Q1a`` is redundant, but keep ``Q10`` distinct.
+        rest = raw[len(base_token):]
+        if rest and not rest[0].isdigit():
+            raw = rest.strip()
+    if raw.startswith("(") and raw.endswith(")"):
+        raw = raw[1:-1].strip()
+    return normalize_token(raw)
+
+
+def canonical_token(value: Any) -> str:
+    """Canonical key for dot tokens and legacy ``Q1 (Q1a)`` composites."""
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    open_idx = raw.find("(")
+    close_idx = raw.rfind(")")
+    if 0 < open_idx < close_idx:
+        base = raw[:open_idx].strip()
+        inner = _clean_subquestion_part(base, raw[open_idx + 1:close_idx])
+        suffix = normalize_token(raw[close_idx + 1:])
+        key = normalize_token(base)
+        return f"{key}({inner}){suffix}" if inner else f"{key}{suffix}"
+    return normalize_token(raw)
+
+
+def _token_parts(token: Any) -> tuple:
+    key = canonical_token(token)
+    open_idx = key.find("(")
+    close_idx = key.find(")")
+    if 0 <= open_idx < close_idx:
+        suffix = key[close_idx + 1:]
+        return key[:open_idx], key[open_idx + 1:close_idx], suffix
+    return key, "", ""
+
+
+def tokens_overlap(left: Any, right: Any) -> bool:
+    """True when two request tokens refer to the same or a parent/child question."""
+    left_base, left_sub, left_suffix = _token_parts(left)
+    right_base, right_sub, right_suffix = _token_parts(right)
+    if not left_base or not right_base:
+        return False
+    if left_suffix and right_suffix and left_suffix != right_suffix:
+        return False
+    left_path = f"{left_base}.{left_sub}" if left_sub else left_base
+    right_path = f"{right_base}.{right_sub}" if right_sub else right_base
+    return (
+        left_path == right_path
+        or left_path.startswith(right_path + ".")
+        or right_path.startswith(left_path + ".")
+    )
+
+
 def request_question_tokens(reval: Any) -> List[str]:
     """Return the requested question tokens for a RevaluationRequest."""
     raw = getattr(reval, "question_ids_json", None)
