@@ -20,6 +20,17 @@ import { queryKeys } from "@/lib/queryKeys";
 import { useRevaluationsList, useSubmissionDetail } from "@/lib/queries";
 import { useTenant } from "@/lib/TenantContext";
 import { useToast } from "@/lib/ToastContext";
+import {
+  answerDisplayLabel,
+  coveringTokenForAnswer,
+  decisionForAnswer,
+  findAnswerForRequest,
+  formatQuestionTokenForDisplay,
+  isPendingRevaluation,
+  parseQuestionIds,
+  requestCoversAnswer,
+  tokenMatchesAnswer,
+} from "@/lib/revaluationTokens";
 
 const AdminRevaluationModal = dynamic(
   () => import("@/components/AdminRevaluationModal").then((mod) => mod.AdminRevaluationModal),
@@ -58,43 +69,6 @@ interface StudentPaperGroup {
   allResolved: boolean;
   allChallengedQids: string[];
   latestRequestedAt: string;
-}
-
-function parseQuestionIds(raw: any): string[] {
-  if (!raw) return [];
-  if (Array.isArray(raw)) return raw.map(String);
-  try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.map(String) : [];
-  } catch {
-    return [];
-  }
-}
-
-function normalizeQuestionToken(value: any): string {
-  return String(value ?? "").trim().toUpperCase().replace(/\s+/g, "");
-}
-
-function tokenForAnswer(tokens: string[], answerQuestionId?: string | null): string | null {
-  const a = normalizeQuestionToken(answerQuestionId);
-  if (!a) return null;
-  for (const token of tokens) {
-    if (normalizeQuestionToken(token) === a) return token;
-  }
-  for (const token of tokens) {
-    const t = normalizeQuestionToken(token);
-    if (a.startsWith(`${t}.`)) return token;
-  }
-  return null;
-}
-
-function decisionForAnswer(request: any, answerQuestionId?: string | null): any | null {
-  if (!request) return null;
-  const token = tokenForAnswer(parseQuestionIds(request.question_ids_json), answerQuestionId);
-  if (!token) return null;
-  const decisions = Array.isArray(request.question_decisions) ? request.question_decisions : [];
-  const key = normalizeQuestionToken(token);
-  return decisions.find((d: any) => normalizeQuestionToken(d.question_id) === key) || null;
 }
 
 export default function RevaluationDeskPage() {
@@ -244,20 +218,36 @@ export default function RevaluationDeskPage() {
 
   // Admin Modal state
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [pendingOpenReqId, setPendingOpenReqId] = useState<string | null>(null);
+  const viewerCardRef = useRef<HTMLDivElement>(null);
+
+  const scrollViewerIntoView = useCallback(() => {
+    if (typeof window === "undefined") return;
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        viewerCardRef.current?.scrollIntoView({
+          behavior: "smooth",
+          block: "start",
+        });
+      });
+    });
+  }, []);
 
   // Auto-align selected answer when submission changes
   useEffect(() => {
-    if (submission?.answers && submission.answers.length > 0) {
-      const activeQids = parseQuestionIds(selectedReq?.question_ids_json);
-      const allQids = selectedGroup?.allChallengedQids || [];
-      const flaggedAns =
-        submission.answers.find((a: any) => activeQids.includes(a.question_id)) ||
-        submission.answers.find((a: any) => allQids.includes(a.question_id));
-      const target = flaggedAns || submission.answers[0];
-      setSelectedAnswer(target);
-      if (target?.page_number) {
-        setCurrentPage(target.page_number);
-      }
+    if (!submission?.answers || submission.answers.length === 0) return;
+    const selectedReqMatch = selectedReq
+      ? findAnswerForRequest(selectedReq, submission.answers)
+      : null;
+    const groupMatch = selectedGroup?.requests
+      .map((r) => findAnswerForRequest(r, submission.answers))
+      .find(Boolean);
+    const target = selectedReqMatch || groupMatch || submission.answers[0];
+    if (!target) return;
+    setSelectedAnswer(target);
+    const targetPage = target.page_number || target.regions?.[0]?.page_number;
+    if (targetPage) {
+      setCurrentPage(targetPage);
     }
   }, [
     submission?.id,
@@ -266,6 +256,34 @@ export default function RevaluationDeskPage() {
     selectedReq?.question_ids_json,
     selectedGroup?.submission_id,
     selectedGroup?.allChallengedQids,
+    selectedGroup?.requests,
+    selectedReq,
+  ]);
+
+  // Open the modal after a request pill selects a paper whose detail is still loading
+  useEffect(() => {
+    if (!pendingOpenReqId || !selectedReq || selectedReq.id !== pendingOpenReqId) return;
+    if (!submission?.answers || submission.id !== activeSubId) return;
+    const match = findAnswerForRequest(selectedReq, submission.answers);
+    if (!match) {
+      setPendingOpenReqId(null);
+      return;
+    }
+    setSelectedAnswer(match);
+    const targetPage = match.page_number || match.regions?.[0]?.page_number;
+    if (targetPage) {
+      setCurrentPage(targetPage);
+    }
+    setIsModalOpen(true);
+    setPendingOpenReqId(null);
+    scrollViewerIntoView();
+  }, [
+    pendingOpenReqId,
+    selectedReq,
+    submission?.id,
+    submission?.answers,
+    activeSubId,
+    scrollViewerIntoView,
   ]);
 
   // Handle clicking on an answer (from viewer or sidebar)
@@ -278,7 +296,7 @@ export default function RevaluationDeskPage() {
     }
     if (openModal) {
       const matchingReq = selectedGroup?.requests.find((r) =>
-        Boolean(tokenForAnswer(parseQuestionIds(r.question_ids_json), current.question_id))
+        requestCoversAnswer(r, current)
       );
       if (matchingReq) {
         setSelectedReqId(matchingReq.id);
@@ -287,17 +305,38 @@ export default function RevaluationDeskPage() {
     }
   };
 
-  // Switch request tab inside current student's paper
-  const handleSelectRequestInGroup = (req: any) => {
+  // Focus the requested question on the PDF, scroll to it, and open its review modal
+  const handleSelectRequestInGroup = (
+    req: any,
+    fallbackSubmissionId?: string
+  ) => {
+    const targetSubmissionId =
+      req?.submission_id || fallbackSubmissionId || selectedGroup?.submission_id || null;
+    const sameGroup =
+      !targetSubmissionId || targetSubmissionId === selectedGroup?.submission_id;
+
+    if (targetSubmissionId && targetSubmissionId !== selectedSubmissionId) {
+      setSelectedSubmissionId(targetSubmissionId);
+    }
     setSelectedReqId(req.id);
-    const qids = parseQuestionIds(req.question_ids_json);
-    if (submission?.answers) {
-      const match = submission.answers.find((a: any) =>
-        Boolean(tokenForAnswer(qids, a.question_id))
-      );
-      if (match) {
-        handleSelectAnswer(match, false);
+
+    if (!sameGroup) {
+      setIsModalOpen(false);
+      setPendingOpenReqId(req.id);
+      return;
+    }
+
+    const match = submission?.answers
+      ? findAnswerForRequest(req, submission.answers)
+      : null;
+    if (match) {
+      setSelectedAnswer(match);
+      const targetPage = match.page_number || match.regions?.[0]?.page_number;
+      if (targetPage) {
+        setCurrentPage(targetPage);
       }
+      setIsModalOpen(true);
+      scrollViewerIntoView();
     }
   };
 
@@ -390,33 +429,36 @@ export default function RevaluationDeskPage() {
     }
   };
 
-  // Enrich answers so any question challenged across ANY request by this student is identified
+  // Enrich answers so every challenged question is flagged, preferring an open
+  // request when legacy data contains multiple requests for the same question.
   const answers: GradedAnswer[] = useMemo(() => {
     if (!submission?.answers) return [];
+    const groupRequests = selectedGroup?.requests || [];
     return submission.answers.map((ans: any) => {
-      let reval = ans.revaluation;
-      if (!reval && selectedGroup) {
-        const matchReq = selectedGroup.requests.find((r) =>
-          Boolean(tokenForAnswer(parseQuestionIds(r.question_ids_json), ans.question_id))
-        );
-        if (matchReq) {
-          const decision = decisionForAnswer(matchReq, ans.question_id);
-          const token = tokenForAnswer(parseQuestionIds(matchReq.question_ids_json), ans.question_id);
-          reval = {
-            id: matchReq.id,
-            question_id: token,
-            status: decision ? "RESOLVED" : matchReq.status,
-            request_status: matchReq.status,
-            decision: decision ? decision.decision : matchReq.decision,
-            student_reason: matchReq.student_reason,
-            reviewer_notes: decision ? decision.reviewer_notes : matchReq.reviewer_notes,
-            revised_marks: decision?.revised_marks ?? null,
-            requested_at: matchReq.requested_at,
-            resolved_at: decision?.resolved_at ?? matchReq.resolved_at,
-          };
-        }
+      const matchingRequests = groupRequests.filter((r: any) =>
+        requestCoversAnswer(r, ans)
+      );
+      const chosenReq =
+        matchingRequests.find((r: any) => isPendingRevaluation(r)) ||
+        matchingRequests[0];
+      if (!chosenReq) {
+        return ans;
       }
-      return reval ? { ...ans, revaluation: reval } : ans;
+      const decision = decisionForAnswer(chosenReq, ans);
+      const token = coveringTokenForAnswer(chosenReq, ans);
+      const reval = {
+        id: chosenReq.id,
+        question_id: token,
+        status: decision ? "RESOLVED" : chosenReq.status,
+        request_status: chosenReq.status,
+        decision: decision ? decision.decision : chosenReq.decision,
+        student_reason: chosenReq.student_reason,
+        reviewer_notes: decision ? decision.reviewer_notes : chosenReq.reviewer_notes,
+        revised_marks: decision?.revised_marks ?? null,
+        requested_at: chosenReq.requested_at,
+        resolved_at: decision?.resolved_at ?? chosenReq.resolved_at,
+      };
+      return { ...ans, revaluation: reval };
     });
   }, [submission?.answers, selectedGroup]);
 
@@ -429,6 +471,31 @@ export default function RevaluationDeskPage() {
 
   const isInitialDeskLoading = loadingRequests && requests.length === 0;
   const isSubmissionContentLoading = loadingSubmission && !submission;
+
+  // Prefer the active request tab when it matches the selected answer; otherwise
+  // pick an open request first, then any earlier resolved request.
+  const modalRequest = useMemo(() => {
+    if (!selectedAnswer) return selectedReq;
+    const requestsForGroup = selectedGroup?.requests || [];
+    if (selectedReq && requestCoversAnswer(selectedReq, selectedAnswer)) {
+      return selectedReq;
+    }
+    return (
+      requestsForGroup.find(
+        (r: any) => isPendingRevaluation(r) && requestCoversAnswer(r, selectedAnswer)
+      ) ||
+      requestsForGroup.find((r: any) => requestCoversAnswer(r, selectedAnswer)) ||
+      selectedReq
+    );
+  }, [selectedAnswer, selectedReq, selectedGroup]);
+
+  const modalDecision = useMemo(
+    () =>
+      selectedAnswer && modalRequest
+        ? decisionForAnswer(modalRequest, selectedAnswer)
+        : null,
+    [selectedAnswer, modalRequest]
+  );
 
   return (
     <div className="max-w-7xl mx-auto space-y-4 sm:space-y-6 pb-16 cascade-group relative">
@@ -615,8 +682,7 @@ export default function RevaluationDeskPage() {
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                setSelectedSubmissionId(group.submission_id);
-                                handleSelectRequestInGroup(r);
+                                handleSelectRequestInGroup(r, group.submission_id);
                               }}
                               className={`inline-flex items-center gap-1.5 text-[11px] px-2 py-0.5 rounded-xs border transition-colors cursor-pointer ${
                                 isThisReqActive
@@ -627,7 +693,9 @@ export default function RevaluationDeskPage() {
                             >
                               <span>Req #{idx + 1}:</span>
                               <span className="font-semibold">
-                                {rQids.length > 0 ? rQids.join(", ") : "Paper"}
+                                {rQids.length > 0
+                                  ? rQids.map(formatQuestionTokenForDisplay).join(", ")
+                                  : "Paper"}
                               </span>
                               {rPending ? (
                                 <span
@@ -750,7 +818,11 @@ export default function RevaluationDeskPage() {
                           }`}
                         >
                           <span>
-                            Appeal #{i + 1} ({qids.length > 0 ? qids.join(", ") : "Paper"})
+                            Appeal #{i + 1} (
+                            {qids.length > 0
+                              ? qids.map(formatQuestionTokenForDisplay).join(", ")
+                              : "Paper"}
+                            )
                           </span>
                           {isPen ? (
                             <span
@@ -801,7 +873,10 @@ export default function RevaluationDeskPage() {
           {/* Interactive Workspace: PDF Viewer (3 cols) + Flagged Questions Sidebar (1 col) */}
           <div className="grid grid-cols-1 lg:grid-cols-4 gap-4 sm:gap-6 items-start">
             {/* Left: DocumentViewer with Revaluation Flags & Interactive Drag Handles (3 cols) */}
-            <div className="lg:col-span-3 h-[480px] sm:h-[580px] md:h-[700px] lg:h-[840px] notion-card overflow-hidden relative w-full max-w-full">
+            <div
+              ref={viewerCardRef}
+              className="lg:col-span-3 h-[480px] sm:h-[580px] md:h-[700px] lg:h-[840px] notion-card overflow-hidden relative w-full max-w-full scroll-mt-20"
+            >
               {isSubmissionContentLoading || !submission ? (
                 <EvaluationViewerSkeleton />
               ) : (
@@ -857,10 +932,14 @@ export default function RevaluationDeskPage() {
                         ans.revaluation && ans.revaluation.status === "RESOLVED"
                       );
 
-                      const matchedReq = selectedGroup?.requests.find((r) =>
-                        Boolean(tokenForAnswer(parseQuestionIds(r.question_ids_json), ans.question_id))
-                      );
-                      const matchedDecision = decisionForAnswer(matchedReq, ans.question_id);
+                      const matchingRequests =
+                        selectedGroup?.requests.filter((r: any) =>
+                          requestCoversAnswer(r, ans)
+                        ) || [];
+                      const matchedReq =
+                        matchingRequests.find((r: any) => isPendingRevaluation(r)) ||
+                        matchingRequests[0];
+                      const matchedDecision = decisionForAnswer(matchedReq, ans);
                       const matchedReqIdx =
                         matchedReq && selectedGroup
                           ? selectedGroup.requests.indexOf(matchedReq) + 1
@@ -869,10 +948,11 @@ export default function RevaluationDeskPage() {
                         !isAnsResolved &&
                         Boolean(
                           matchedReq ||
-                            selectedGroup?.allChallengedQids.includes(ans.question_id) ||
+                            selectedGroup?.allChallengedQids.some((qid) =>
+                              tokenMatchesAnswer(qid, ans.question_id, ans.subquestion_id)
+                            ) ||
                             (ans.revaluation &&
-                              (ans.revaluation.status === "SUBMITTED" ||
-                                ans.revaluation.status === "UNDER_REVIEW"))
+                              isPendingRevaluation(ans.revaluation))
                         );
 
                       const ansScore = Number(ans.awarded_marks || 0);
@@ -892,7 +972,7 @@ export default function RevaluationDeskPage() {
                         >
                           <div className="flex items-center justify-between gap-2">
                             <div className="flex items-center gap-1.5 font-semibold text-xs text-ink flex-wrap">
-                              <span className="font-mono">{ans.question_id}</span>
+                              <span className="font-mono">{answerDisplayLabel(ans)}</span>
                               {matchedReqIdx && (
                                 <span className="text-[11px] font-medium text-ink-secondary bg-canvas-soft border border-hairline px-1.5 py-0.2 rounded-xs">
                                   Appeal #{matchedReqIdx}
@@ -983,23 +1063,8 @@ export default function RevaluationDeskPage() {
         answer={selectedAnswer}
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
-        revaluationRequest={
-          selectedGroup?.requests.find((r: any) =>
-            selectedAnswer
-              ? Boolean(tokenForAnswer(parseQuestionIds(r.question_ids_json), selectedAnswer.question_id))
-              : false
-          ) || selectedReq
-        }
-        questionDecision={
-          selectedAnswer
-            ? decisionForAnswer(
-                selectedGroup?.requests.find((r: any) =>
-                  Boolean(tokenForAnswer(parseQuestionIds(r.question_ids_json), selectedAnswer.question_id))
-                ) || selectedReq,
-                selectedAnswer.question_id
-              )
-            : null
-        }
+        revaluationRequest={modalRequest}
+        questionDecision={modalDecision}
         studentName={submission?.student_name}
         rollNumber={submission?.roll_number}
         examTitle={submission?.exam_title}

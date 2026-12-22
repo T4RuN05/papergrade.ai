@@ -1151,7 +1151,9 @@ class GradingService:
             matching_reval = None
             matching_token = None
             for r in reval_rows:
-                token = token_for_answer(request_question_tokens(r), qid)
+                token = token_for_answer(
+                    request_question_tokens(r), qid, a.subquestion_id
+                )
                 if token:
                     matching_reval = r
                     matching_token = token

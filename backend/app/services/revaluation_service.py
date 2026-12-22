@@ -94,8 +94,8 @@ def canonical_token(value: Any) -> str:
     return normalize_token(raw)
 
 
-def _token_parts(token: Any) -> tuple:
-    key = canonical_token(token)
+def _canonical_parts(value: Any) -> tuple:
+    key = canonical_token(value)
     open_idx = key.find("(")
     close_idx = key.find(")")
     if 0 <= open_idx < close_idx:
@@ -104,10 +104,17 @@ def _token_parts(token: Any) -> tuple:
     return key, "", ""
 
 
+def _canonical_path(value: Any) -> str:
+    base, sub, _suffix = _canonical_parts(value)
+    if not base:
+        return ""
+    return f"{base}.{sub}" if sub else base
+
+
 def tokens_overlap(left: Any, right: Any) -> bool:
     """True when two request tokens refer to the same or a parent/child question."""
-    left_base, left_sub, left_suffix = _token_parts(left)
-    right_base, right_sub, right_suffix = _token_parts(right)
+    left_base, left_sub, left_suffix = _canonical_parts(left)
+    right_base, right_sub, right_suffix = _canonical_parts(right)
     if not left_base or not right_base:
         return False
     if left_suffix and right_suffix and left_suffix != right_suffix:
@@ -146,25 +153,69 @@ def request_question_tokens(reval: Any) -> List[str]:
     return tokens
 
 
-def token_matches_answer(token: Any, answer_question_id: Any) -> bool:
-    """True when a requested token refers to an answer.
+def answer_identity_tokens(
+    question_id: Any, subquestion_id: Any = None
+) -> List[str]:
+    """Candidate token forms for an answer row.
+
+    Answers may store a bare question (``Q1``) with a separate sub-question
+    (``A.2``) while requests store the composite token ``Q1 (A.2)``. They may
+    also carry already-composite legacy tokens in either column.
+    """
+    raw_qid = str(question_id or "").strip()
+    if not raw_qid:
+        return []
+    candidates = [raw_qid]
+    raw_sub = str(subquestion_id or "").strip()
+    if raw_sub:
+        cleaned = _clean_subquestion_part(raw_qid, raw_sub)
+        if cleaned:
+            candidate = f"{raw_qid} ({cleaned})"
+            if canonical_token(candidate) != canonical_token(raw_qid):
+                candidates.append(candidate)
+    return candidates
+
+
+def token_matches_answer(
+    token: Any,
+    answer_question_id: Any,
+    answer_subquestion_id: Any = None,
+) -> bool:
+    """True when a requested token covers an answer's question identity.
 
     Exact match first, then parent-token match on a dot boundary so ``Q4``
-    covers ``Q4.1`` / ``Q4.2`` but ``Q1`` never covers ``Q11``.
+    covers ``Q4.1`` but ``Q1`` never covers ``Q11``. Composite request tokens
+    (``Q1 (A.2)``) also match answers whose sub-question lives in
+    ``subquestion_id``; a child token never matches an unqualified parent.
     """
-    t = normalize_token(token)
-    a = normalize_token(answer_question_id)
-    if not t or not a:
+    request_path = _canonical_path(token)
+    if not request_path:
         return False
-    if t == a:
-        return True
-    return a.startswith(t + ".")
+    _r_base, _r_sub, request_suffix = _canonical_parts(token)
+    for candidate in answer_identity_tokens(
+        answer_question_id, answer_subquestion_id
+    ):
+        candidate_path = _canonical_path(candidate)
+        if not candidate_path:
+            continue
+        _c_base, _c_sub, candidate_suffix = _canonical_parts(candidate)
+        if request_suffix and candidate_suffix and request_suffix != candidate_suffix:
+            continue
+        if candidate_path == request_path or candidate_path.startswith(
+            request_path + "."
+        ):
+            return True
+    return False
 
 
-def token_for_answer(tokens: Sequence[str], answer_question_id: Any) -> Optional[str]:
-    """Return the request token that covers ``answer_question_id``."""
+def token_for_answer(
+    tokens: Sequence[str],
+    answer_question_id: Any,
+    answer_subquestion_id: Any = None,
+) -> Optional[str]:
+    """Return the request token that covers an answer row."""
     for token in tokens:
-        if token_matches_answer(token, answer_question_id):
+        if token_matches_answer(token, answer_question_id, answer_subquestion_id):
             return token
     return None
 
@@ -179,8 +230,13 @@ def decision_for_token(decisions: Iterable[Any], token: Any) -> Optional[Any]:
     return None
 
 
-def decision_for_answer(decisions: Iterable[Any], tokens: Sequence[str], answer_question_id: Any) -> Optional[Any]:
-    token = token_for_answer(tokens, answer_question_id)
+def decision_for_answer(
+    decisions: Iterable[Any],
+    tokens: Sequence[str],
+    answer_question_id: Any,
+    answer_subquestion_id: Any = None,
+) -> Optional[Any]:
+    token = token_for_answer(tokens, answer_question_id, answer_subquestion_id)
     return decision_for_token(decisions, token) if token else None
 
 

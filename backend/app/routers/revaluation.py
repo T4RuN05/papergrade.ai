@@ -506,7 +506,9 @@ def resolve_revaluation_request(
     target_token = (req.question_id or "").strip() or None
     if not target_token and req.revised_answers:
         for item in req.revised_answers:
-            inferred = token_for_answer(tokens, item.question_id)
+            inferred = token_for_answer(
+                tokens, item.question_id, item.subquestion_id
+            )
             if inferred:
                 target_token = inferred
                 break
@@ -565,7 +567,9 @@ def resolve_revaluation_request(
             ans_map.setdefault(_rubric_question_key(a.question_id, a.subquestion_id), []).append(a)
 
         for item in req.revised_answers:
-            if token_for_answer([canonical_token], item.question_id) is None:
+            if token_for_answer(
+                [canonical_token], item.question_id, item.subquestion_id
+            ) is None:
                 raise HTTPException(
                     status_code=400,
                     detail=(

@@ -13,6 +13,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { GradedAnswer, AnswerRegion } from "@/lib/types";
+import { answerDisplayLabel, isPendingRevaluation } from "@/lib/revaluationTokens";
 import { ResizeHandles, HandleType } from "./ResizeHandles";
 import { FloatingBoxActionBar } from "./FloatingBoxActionBar";
 
@@ -116,6 +117,7 @@ export function AnnotationBoundingBox({
 
   const style = getStatusColor(answer);
   const StatusIcon = style.icon;
+  const isRevalPending = isPendingRevaluation(answer.revaluation);
 
   const allRegions = answer.regions || [];
   const regionIndex = allRegions.findIndex(
@@ -185,6 +187,10 @@ export function AnnotationBoundingBox({
         }
       }}
     >
+      {isRevalPending && !isDimmed && (
+        <div className="pointer-events-none absolute inset-0 z-20 rounded-xs border-2 border-[#dd5b00] animate-pulse" />
+      )}
+
       {/* Score badge at top-left of box */}
       <div
         className={`absolute flex items-center gap-1.5 whitespace-nowrap rounded-xs px-2 py-0.5 text-[10px] font-bold shadow-xs transition-all pointer-events-none select-none ${
@@ -202,7 +208,7 @@ export function AnnotationBoundingBox({
       >
         <StatusIcon className="h-3 w-3" />
         <span>
-          {answer.question_id} — {answer.awarded_marks}/{answer.max_marks}
+          {answerDisplayLabel(answer)} — {answer.awarded_marks}/{answer.max_marks}
           {isMultiRegion && (
             <span className="ml-1 opacity-90 font-normal">
               (Part {regionIndex >= 0 ? regionIndex + 1 : idx + 1}/{allRegions.length})
@@ -217,7 +223,7 @@ export function AnnotationBoundingBox({
           className={`absolute flex items-center gap-1 whitespace-nowrap rounded-xs px-2 py-0.5 text-[10px] font-semibold shadow-xs select-none ${
             isDimmed ? "z-0 opacity-25 grayscale pointer-events-none" : "z-30"
           } ${
-            answer.revaluation.status === "SUBMITTED" || answer.revaluation.status === "UNDER_REVIEW"
+            isRevalPending
               ? "bg-[#dd5b00] text-white border border-[#b84a00]"
               : answer.revaluation.decision === "MARKS_REVISED"
               ? "bg-[#1aae39] text-white border border-[#148a2d]"
@@ -231,7 +237,7 @@ export function AnnotationBoundingBox({
             transform: `scale(${invScale}) translateY(${isNearPageTop ? "2px" : "-2px"})`,
           }}
         >
-          {answer.revaluation.status === "SUBMITTED" || answer.revaluation.status === "UNDER_REVIEW" ? (
+          {isRevalPending ? (
             <>
               <Flag className="h-3 w-3 fill-current" />
               <span>Revaluation Appeal</span>

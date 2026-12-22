@@ -172,6 +172,17 @@ def test_token_matching_handles_parent_and_answer_level_tokens():
     assert token_for_answer(["Q1"], "Q11") is None
 
 
+def test_token_matching_handles_composite_subquestion_answers():
+    assert token_for_answer(["Q1 (A.2)"], "Q1", "A.2") == "Q1 (A.2)"
+    assert token_for_answer(["Q1 (A.2)"], "Q1", "Q1 (A.2)") == "Q1 (A.2)"
+    assert token_for_answer(["Q1 (A.2)"], "Q1", "A.1") is None
+    assert token_for_answer(["Q1 (A.2)"], "Q1", None) is None
+    assert token_for_answer(["Q1"], "Q1", "A.2") == "Q1"
+    assert token_for_answer(["Q1 (Q1a)"], "Q1", "a") == "Q1 (Q1a)"
+    assert token_for_answer(["Q1 (a)"], "Q1 (Q1a)") == "Q1 (a)"
+    assert token_for_answer(["Q8"], "Q8", "1") == "Q8"
+
+
 def test_resolving_one_question_does_not_close_the_request(db_session, quiet_notifications):
     _seed(db_session)
 

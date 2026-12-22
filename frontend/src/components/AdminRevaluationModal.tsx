@@ -16,6 +16,12 @@ import {
 import { GradedAnswer, CriterionScore } from "@/lib/types";
 import { api } from "@/lib/api";
 import { syncCriteriaOnTotalChange, distributeTotalAcrossCriteria } from "@/lib/criteriaSync";
+import {
+  answerDisplayLabel,
+  canonicalQuestionKey,
+  parseQuestionIds,
+  tokenForAnswer,
+} from "@/lib/revaluationTokens";
 import { ModalCard, MathText, KatexTextarea } from "./ui";
 import { ClippedAnswerCrop } from "./ClippedAnswerCrop";
 import { useToast } from "@/lib/ToastContext";
@@ -37,35 +43,6 @@ interface AdminRevaluationModalProps {
     revisedMarks: number,
     notes: string
   ) => void;
-}
-
-function parseQuestionTokens(raw: any): string[] {
-  if (!raw) return [];
-  if (Array.isArray(raw)) return raw.map(String);
-  try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.map(String) : [];
-  } catch {
-    return [];
-  }
-}
-
-function normalizeToken(value: any): string {
-  return String(value ?? "").trim().toUpperCase().replace(/\s+/g, "");
-}
-
-function tokenForAnswer(tokens: string[], answerQuestionId?: string | null): string | null {
-  const a = normalizeToken(answerQuestionId);
-  if (!a) return null;
-  for (const token of tokens) {
-    const t = normalizeToken(token);
-    if (t === a) return token;
-  }
-  for (const token of tokens) {
-    const t = normalizeToken(token);
-    if (a.startsWith(`${t}.`)) return token;
-  }
-  return null;
 }
 
 export function AdminRevaluationModal({
@@ -91,22 +68,34 @@ export function AdminRevaluationModal({
   const [selectedRegionIndex, setSelectedRegionIndex] = useState(0);
 
   const requestedTokens = useMemo(
-    () => parseQuestionTokens(revaluationRequest?.question_ids_json),
+    () => parseQuestionIds(revaluationRequest?.question_ids_json),
     [revaluationRequest?.question_ids_json]
   );
   const activeQuestionToken = useMemo(() => {
     if (questionDecision?.question_id) return String(questionDecision.question_id);
-    const matched = tokenForAnswer(requestedTokens, answer?.question_id);
-    return matched || answer?.question_id || null;
-  }, [questionDecision, requestedTokens, answer?.question_id]);
+    const matched = tokenForAnswer(
+      requestedTokens,
+      answer?.question_id,
+      answer?.subquestion_id
+    );
+    return matched || (answer ? answerDisplayLabel(answer) : null);
+  }, [questionDecision, requestedTokens, answer]);
   const matchingDecision = useMemo(() => {
     if (questionDecision?.question_id) return questionDecision;
     const decisions = Array.isArray(revaluationRequest?.question_decisions)
       ? revaluationRequest.question_decisions
       : [];
-    const key = normalizeToken(activeQuestionToken);
-    return decisions.find((d: any) => normalizeToken(d.question_id) === key) || null;
-  }, [questionDecision, revaluationRequest?.question_decisions, activeQuestionToken]);
+    const key = canonicalQuestionKey(activeQuestionToken);
+    return (
+      decisions.find(
+        (d: any) => canonicalQuestionKey(d.question_id) === key
+      ) || null
+    );
+  }, [
+    questionDecision,
+    revaluationRequest?.question_decisions,
+    activeQuestionToken,
+  ]);
 
   // Cleanly initialize and reset form and region selection when modal opens or answer changes
   useEffect(() => {
