@@ -7,6 +7,11 @@ import { ModalCard, ButtonUtility, ButtonPrimary, Skeleton } from "@/components/
 import { api } from "@/lib/api";
 import { useToast } from "@/lib/ToastContext";
 import { RevaluationWindowPill } from "@/components/student/RevaluationWindowPill";
+import {
+  pendingQuestionTokens,
+  resolvedQuestionTokens,
+  tokenMatchesAnswer,
+} from "@/lib/revaluationTokens";
 
 export interface StudentRevaluationModalProps {
   isOpen: boolean;
@@ -118,19 +123,6 @@ function tokensOverlap(left: any, right: any): boolean {
   );
 }
 
-function parseQuestionTokens(raw: any): string[] {
-  if (Array.isArray(raw)) {
-    return raw.map(String).filter(Boolean);
-  }
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(String(raw));
-    return Array.isArray(parsed) ? parsed.map(String).filter(Boolean) : [];
-  } catch {
-    return [];
-  }
-}
-
 interface QuestionItem {
   ans: any;
   idx: number;
@@ -179,7 +171,7 @@ export function StudentRevaluationModal({
   const [revalLoading, setRevalLoading] = useState(false);
   const [revalMsg, setRevalMsg] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
-  const [pendingRequests, setPendingRequests] = useState<any[]>([]);
+  const [allRequests, setAllRequests] = useState<any[]>([]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -198,27 +190,34 @@ export function StudentRevaluationModal({
 
   useEffect(() => {
     if (!isOpen || !submission?.id) {
-      setPendingRequests([]);
+      setAllRequests([]);
       return;
     }
-    const fallbackReval =
+    const fallbackRequests: any[] = Array.isArray(submission.revaluation_requests)
+      ? [...submission.revaluation_requests]
+      : [];
+    if (
       submission.revaluation &&
-      (submission.revaluation.status === "SUBMITTED" ||
-        submission.revaluation.status === "UNDER_REVIEW")
-        ? [submission.revaluation]
-        : [];
-    setPendingRequests(fallbackReval);
+      !fallbackRequests.some((r: any) => r?.id === submission.revaluation?.id)
+    ) {
+      fallbackRequests.push(submission.revaluation);
+    }
+    setAllRequests(fallbackRequests);
     let cancelled = false;
     api
       .getMyRevaluations()
       .then((rows) => {
         if (cancelled) return;
         const matching = (Array.isArray(rows) ? rows : []).filter(
-          (r: any) =>
-            r?.submission_id === submission.id &&
-            (r?.status === "SUBMITTED" || r?.status === "UNDER_REVIEW")
+          (r: any) => r?.submission_id === submission.id
         );
-        setPendingRequests(matching);
+        const merged = [...matching];
+        for (const req of fallbackRequests) {
+          if (req?.id && !merged.some((r: any) => r?.id === req.id)) {
+            merged.push(req);
+          }
+        }
+        setAllRequests(merged);
       })
       .catch(() => {
         // Keep the fallback summary if the list request fails.
@@ -226,7 +225,7 @@ export function StudentRevaluationModal({
     return () => {
       cancelled = true;
     };
-  }, [isOpen, submission?.id, submission?.revaluation]);
+  }, [isOpen, submission?.id, submission?.revaluation, submission?.revaluation_requests]);
 
   if (!submission) return null;
   const questionItems = buildQuestionItems(submission.answers || []);
@@ -250,25 +249,36 @@ export function StudentRevaluationModal({
   const windowClosed =
     revalWindowOpen === false || (secondsLeft !== null && secondsLeft <= 0);
 
-  const pendingTokens: string[] = (() => {
-    const byKey = new Map<string, string>();
-    for (const request of pendingRequests) {
-      for (const token of parseQuestionTokens(request?.question_ids_json)) {
-        const key = canonicalQuestionKey(token);
-        if (key && !byKey.has(key)) {
-          byKey.set(key, token);
-        }
-      }
-    }
-    return Array.from(byKey.values()).sort(
-      (a, b) =>
-        naturalCompare(formatTokenForDisplay(a), formatTokenForDisplay(b)) ||
-        naturalCompare(a, b)
-    );
-  })();
+  const pendingRequests = allRequests.filter(
+    (r: any) => r?.status === "SUBMITTED" || r?.status === "UNDER_REVIEW"
+  );
+  const pendingTokens: string[] = pendingQuestionTokens(allRequests).sort(
+    (a, b) =>
+      naturalCompare(formatTokenForDisplay(a), formatTokenForDisplay(b)) ||
+      naturalCompare(a, b)
+  );
+  const resolvedTokens: string[] = resolvedQuestionTokens(allRequests).sort(
+    (a, b) =>
+      naturalCompare(formatTokenForDisplay(a), formatTokenForDisplay(b)) ||
+      naturalCompare(a, b)
+  );
   const pendingLabelsText = pendingTokens.map(formatTokenForDisplay).join(", ");
-  const isPendingQuestionToken = (token: string) =>
-    pendingTokens.some((pendingToken) => tokensOverlap(token, pendingToken));
+  const resolvedLabelsText = resolvedTokens.map(formatTokenForDisplay).join(", ");
+  const questionByToken = new Map(questionItems.map((item) => [item.token, item]));
+  const isPendingQuestionToken = (token: string, ans?: any) =>
+    pendingTokens.some(
+      (pendingToken) =>
+        tokensOverlap(token, pendingToken) ||
+        (ans && tokenMatchesAnswer(pendingToken, ans.question_id, ans.subquestion_id))
+    );
+  const isResolvedQuestionToken = (token: string, ans?: any) =>
+    resolvedTokens.some(
+      (resolvedToken) =>
+        tokensOverlap(token, resolvedToken) ||
+        (ans && tokenMatchesAnswer(resolvedToken, ans.question_id, ans.subquestion_id))
+    );
+  const isLockedQuestionToken = (token: string, ans?: any) =>
+    isPendingQuestionToken(token, ans) || isResolvedQuestionToken(token, ans);
   const latestPendingRequestedAt = pendingRequests
     .map((r: any) => r?.requested_at)
     .filter(
@@ -283,12 +293,14 @@ export function StudentRevaluationModal({
     : null;
   const hasPendingRequests = pendingRequests.length > 0;
   const selectableQuestionTokens = questionItems
-    .filter((item) => !isPendingQuestionToken(item.token))
+    .filter((item) => !isLockedQuestionToken(item.token, item.ans))
     .map((item) => item.token);
   const allSelectableSelected =
     selectableQuestionTokens.length > 0 &&
     selectableQuestionTokens.every((token) => selectedQuestions.includes(token));
-  const hasSelectedPending = selectedQuestions.some(isPendingQuestionToken);
+  const hasSelectedLocked = selectedQuestions.some((token) =>
+    isLockedQuestionToken(token, questionByToken.get(token)?.ans)
+  );
 
   const handleRevalSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -296,7 +308,7 @@ export function StudentRevaluationModal({
       !submission ||
       selectedQuestions.length === 0 ||
       !revalReason.trim() ||
-      hasSelectedPending
+      hasSelectedLocked
     ) {
       return;
     }
@@ -368,6 +380,17 @@ export function StudentRevaluationModal({
           </p>
         </div>
       )}
+      {resolvedTokens.length > 0 && (
+        <div className="mb-4 rounded-md border border-hairline bg-canvas-soft p-3 space-y-1 text-xs">
+          <div className="flex items-center gap-2 font-semibold text-ink">
+            <Lock className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
+            <span>Resolved question(s) cannot be challenged again</span>
+          </div>
+          <p className="text-ink-secondary leading-relaxed">
+            Already revaluated: <strong className="text-ink">{resolvedLabelsText}</strong>
+          </p>
+        </div>
+      )}
       {windowClosed ? (
         <div className="space-y-4 text-xs">
           <div className="rounded-md border border-hairline bg-canvas-soft p-4 space-y-2">
@@ -435,21 +458,25 @@ export function StudentRevaluationModal({
           ) : questionItems.length > 0 ? (
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               {questionItems.map(({ ans, idx, token, label }) => {
-                const isPendingQuestion = isPendingQuestionToken(token);
-                const isSelected = !isPendingQuestion && selectedQuestions.includes(token);
+                const isPendingQuestion = isPendingQuestionToken(token, ans);
+                const isResolvedQuestion = isResolvedQuestionToken(token, ans);
+                const isLockedQuestion = isPendingQuestion || isResolvedQuestion;
+                const isSelected = !isLockedQuestion && selectedQuestions.includes(token);
                 const reactKey = ans.id ? String(ans.id) : `${token}_${idx}`;
                 return (
                   <button
                     type="button"
                     key={reactKey}
-                    disabled={isPendingQuestion}
+                    disabled={isLockedQuestion}
                     title={
-                      isPendingQuestion
+                      isResolvedQuestion
+                        ? "This question has already been revaluated and resolved."
+                        : isPendingQuestion
                         ? "A revaluation request is already pending for this question."
                         : undefined
                     }
                     onClick={() => {
-                      if (isPendingQuestion) return;
+                      if (isLockedQuestion) return;
                       setSelectedQuestions((prev) =>
                         prev.includes(token)
                           ? prev.filter((x) => x !== token)
@@ -457,7 +484,9 @@ export function StudentRevaluationModal({
                       );
                     }}
                     className={`flex items-center justify-between p-2.5 rounded-md border text-left transition-colors ${
-                      isPendingQuestion
+                      isResolvedQuestion
+                        ? "bg-canvas-soft border-hairline text-ink-muted opacity-70 cursor-not-allowed"
+                        : isPendingQuestion
                         ? "bg-canvas-soft border-amber-300/60 text-ink-muted opacity-70 cursor-not-allowed"
                         : isSelected
                         ? "bg-surface border-primary ring-1 ring-primary/40 text-ink font-semibold shadow-2xs cursor-pointer"
@@ -465,7 +494,9 @@ export function StudentRevaluationModal({
                     }`}
                   >
                     <div className="flex items-center gap-1.5 min-w-0">
-                      {isPendingQuestion ? (
+                      {isResolvedQuestion ? (
+                        <Lock className="h-3.5 w-3.5 text-ink-muted shrink-0" />
+                      ) : isPendingQuestion ? (
                         <Clock className="h-3.5 w-3.5 text-amber-600 shrink-0" />
                       ) : isSelected ? (
                         <CheckSquare className="h-3.5 w-3.5 text-primary shrink-0" />
@@ -476,12 +507,16 @@ export function StudentRevaluationModal({
                     </div>
                     <span
                       className={`text-[10px] font-mono px-1.5 py-0.5 rounded border shrink-0 ${
-                        isPendingQuestion
+                        isResolvedQuestion
+                          ? "bg-emerald-50 border-emerald-200 text-emerald-700 dark:bg-emerald-950/40 dark:border-emerald-900/50 dark:text-emerald-300"
+                          : isPendingQuestion
                           ? "bg-amber-50 border-amber-300/60 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300"
                           : "bg-canvas-soft border-hairline text-ink-muted"
                       }`}
                     >
-                      {isPendingQuestion
+                      {isResolvedQuestion
+                        ? "Resolved"
+                        : isPendingQuestion
                         ? "Pending"
                         : `${Number(ans.awarded_marks || 0).toFixed(1)}/${ans.max_marks || 1}m`}
                     </span>
@@ -528,7 +563,7 @@ export function StudentRevaluationModal({
             <ButtonPrimary
               type="submit"
               isLoading={revalLoading}
-              disabled={selectedQuestions.length === 0 || !revalReason.trim() || hasSelectedPending}
+              disabled={selectedQuestions.length === 0 || !revalReason.trim() || hasSelectedLocked}
             >
               Submit Appeal
             </ButtonPrimary>

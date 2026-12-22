@@ -32,7 +32,9 @@ from backend.app.routers.revaluation import (
 from backend.app.services.revaluation_service import (
     canonical_token,
     is_fully_resolved,
+    overlapping_tokens,
     question_progress,
+    resolved_question_tokens,
     revaluation_window_closes_at,
     token_for_answer,
     tokens_overlap,
@@ -393,3 +395,150 @@ def test_pending_duplicate_question_rejected_but_other_questions_allowed(
         )
     assert exc.value.status_code == 400
     assert "Q8" in exc.value.detail
+
+
+def _add_submission_request(
+    db,
+    request_id: str,
+    tokens_json: str,
+    status: str = "RESOLVED",
+    decision: str = "MARKS_REVISED",
+    decisions=(),
+):
+    resolved_at = (
+        "2026-12-22T18:09:08+00:00" if status == "RESOLVED" else None
+    )
+    db.add(
+        RevaluationRequest(
+            id=request_id,
+            submission_id="sub_x",
+            student_id="stu_v",
+            exam_id="exam_x",
+            status=status,
+            decision=decision if status == "RESOLVED" else None,
+            question_ids_json=tokens_json,
+            student_reason="Earlier appeal",
+            requested_at="2026-12-21T10:00:00+00:00",
+            expires_at="2027-01-01T10:00:00+00:00",
+            resolved_at=resolved_at,
+        )
+    )
+    db.flush()
+    for index, (token, verdict) in enumerate(decisions):
+        db.add(
+            RevaluationQuestionDecision(
+                id=f"rqd_{request_id}_{index}",
+                request_id=request_id,
+                question_id=token,
+                decision=verdict,
+                reviewer_notes=f"Faculty decision for {token}",
+                resolved_by="usr_admin",
+                resolved_at=f"2026-12-22T18:09:{index:02d}+00:00",
+                created_at=f"2026-12-22T18:09:{index:02d}+00:00",
+            )
+        )
+    db.commit()
+
+
+def test_resolved_and_legacy_finalized_questions_are_locked(
+    db_session, quiet_notifications
+):
+    _seed(db_session)
+    exam = db_session.scalar(select(Exam).where(Exam.id == "exam_x"))
+    exam.revaluation_window_until = (
+        datetime.now(timezone.utc) + timedelta(days=5)
+    ).isoformat()
+    db_session.commit()
+
+    # Production-style finalized records: per-question decisions, upheld,
+    # composite legacy request tokens, legacy underscore tokens, and an old
+    # RESOLVED request that predates decision rows entirely.
+    _add_submission_request(
+        db_session,
+        "rev_resolved_q6",
+        '["Q6.1"]',
+        decisions=[("Q6.1", "MARKS_REVISED")],
+    )
+    _add_submission_request(
+        db_session,
+        "rev_upheld_q7",
+        '["Q7_2"]',
+        decision="MARKS_UPHELD",
+        decisions=[("Q7_2", "MARKS_UPHELD")],
+    )
+    _add_submission_request(
+        db_session,
+        "rev_composite_q1",
+        '["Q1 (A.2)"]',
+        decisions=[("Q1 (A.2)", "MARKS_REVISED")],
+    )
+    _add_submission_request(
+        db_session,
+        "rev_legacy_q17",
+        '["Q17"]',
+        decision="MARKS_REVISED",
+        decisions=[],
+    )
+    _add_submission_request(
+        db_session,
+        "rev_partial_q9",
+        '["Q9.1", "Q9.2"]',
+        status="UNDER_REVIEW",
+        decisions=[("Q9.1", "MARKS_UPHELD")],
+    )
+
+    student_user = {"sub": "stu_v", "role": "STUDENT"}
+    locked_attempts = [
+        "Q6.1",
+        "Q7_2 (2)",
+        "Q1",
+        "Q1 (A.2)",
+        "Q17",
+        "Q9.1",
+    ]
+    for token in locked_attempts:
+        with pytest.raises(HTTPException) as exc:
+            request_revaluation(
+                "sub_x",
+                SubmitRevaluationRequest(
+                    question_ids=[token],
+                    student_reason="Please re-check this resolved question.",
+                ),
+                current_user=student_user,
+                db=db_session,
+            )
+        assert exc.value.status_code == 400
+        assert token in exc.value.detail
+        assert "already resolved" in exc.value.detail.lower()
+
+    # A different, neither pending nor finalized question is still allowed.
+    allowed = request_revaluation(
+        "sub_x",
+        SubmitRevaluationRequest(
+            question_ids=["Q8.1"],
+            student_reason="Please review Q8.1.",
+        ),
+        current_user=student_user,
+        db=db_session,
+    )
+    assert allowed["status"] == "success"
+
+    # Legacy RESOLVED requests with no decision rows still lock their tokens,
+    # while partially resolved requests lock only decided questions.
+    tokens = resolved_question_tokens([
+        {
+            "id": "legacy_only",
+            "status": "RESOLVED",
+            "question_ids_json": '["Q17"]',
+            "question_decisions": [],
+        },
+        {
+            "id": "partial_only",
+            "status": "UNDER_REVIEW",
+            "question_ids_json": '["Q9.1", "Q9.2"]',
+            "question_decisions": [{"question_id": "Q9.1"}],
+        },
+    ])
+    assert set(tokens) == {"Q17", "Q9.1"}
+    assert overlapping_tokens(["Q9"], tokens) == ["Q9"]
+    assert overlapping_tokens(["Q9.2"], tokens) == []

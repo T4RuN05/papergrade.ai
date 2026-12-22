@@ -36,16 +36,16 @@ from backend.app.services.notification_service import (
 )
 from backend.app.services.portal_cache import PortalStateEpochManager
 from backend.app.services.revaluation_service import (
-    canonical_token,
     normalize_token,
     request_question_tokens,
     token_for_answer,
-    tokens_overlap,
     decision_for_token,
     is_fully_resolved,
     aggregate_decision,
     serialize_decision,
     question_progress,
+    overlapping_tokens,
+    resolved_question_tokens,
 )
 
 router = APIRouter(prefix="/api/revaluation", tags=["Manual Revaluation (Strictly Human)"])
@@ -131,27 +131,48 @@ def request_revaluation(
             detail=f"Revaluation window has expired. Requests must be submitted within {settings.REVALUATION_WINDOW_DAYS} calendar days of publication."
         )
 
-    # Multiple requests may stay open for the same submission, but the same
-    # question cannot be challenged again while its earlier request is pending.
-    open_requests = db.scalars(
+    # Each question may only be revaluated once. Questions already finalized
+    # by faculty (including legacy RESOLVED requests without decision rows) are
+    # permanently locked; remaining open requests only lock their own questions.
+    submission_requests = db.scalars(
         select(RevaluationRequest).where(
             RevaluationRequest.submission_id == submission_id,
-            RevaluationRequest.status.in_(['SUBMITTED', 'UNDER_REVIEW']),
         )
     ).all()
+    request_ids = [r.id for r in submission_requests]
+    decisions_by_request: Dict[str, List[RevaluationQuestionDecision]] = {}
+    if request_ids:
+        for decision in db.scalars(
+            select(RevaluationQuestionDecision).where(
+                RevaluationQuestionDecision.request_id.in_(request_ids)
+            )
+        ).all():
+            decisions_by_request.setdefault(decision.request_id, []).append(decision)
+
+    resolved_tokens = resolved_question_tokens(
+        submission_requests, decisions_by_request
+    )
+    resolved_conflicts = overlapping_tokens(req.question_ids, resolved_tokens)
+    if resolved_conflicts:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Question(s) already resolved after revaluation and cannot be "
+                "challenged again: "
+                + ", ".join(resolved_conflicts)
+                + "."
+            ),
+        )
+
+    open_requests = [
+        r for r in submission_requests
+        if r.status in ("SUBMITTED", "UNDER_REVIEW")
+    ]
     if open_requests:
         pending_tokens: List[str] = []
         for pending in open_requests:
             pending_tokens.extend(request_question_tokens(pending))
-        conflicting: List[str] = []
-        seen_requested = set()
-        for token in req.question_ids:
-            key = canonical_token(token)
-            if not key or key in seen_requested:
-                continue
-            seen_requested.add(key)
-            if any(tokens_overlap(token, pending_token) for pending_token in pending_tokens):
-                conflicting.append(token)
+        conflicting = overlapping_tokens(req.question_ids, pending_tokens)
         if conflicting:
             raise HTTPException(
                 status_code=400,

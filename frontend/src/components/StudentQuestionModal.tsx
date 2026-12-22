@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useMemo, useEffect } from "react";
+import Link from "next/link";
 import {
   RotateCcw,
   ShieldCheck,
@@ -20,6 +21,12 @@ import { BadgePill, ModalCard, StickerColor, MathText, KatexTextarea } from "./u
 import { ClippedAnswerCrop } from "./ClippedAnswerCrop";
 import { useToast } from "@/lib/ToastContext";
 import { RevaluationWindowPill } from "./student/RevaluationWindowPill";
+import {
+  answerQuestionToken,
+  pendingQuestionTokens,
+  resolvedQuestionTokens,
+  tokenForAnswer,
+} from "@/lib/revaluationTokens";
 
 interface StudentQuestionModalProps {
   submissionId: string;
@@ -30,6 +37,7 @@ interface StudentQuestionModalProps {
   revaluationWindowOpen?: boolean | null;
   revaluationClosesAt?: string | null;
   revaluationSecondsRemaining?: number | null;
+  revaluationRequests?: any[];
   readOnly?: boolean;
 }
 
@@ -42,6 +50,7 @@ export function StudentQuestionModal({
   revaluationWindowOpen,
   revaluationClosesAt,
   revaluationSecondsRemaining,
+  revaluationRequests,
   readOnly = false,
 }: StudentQuestionModalProps) {
   const { toast } = useToast();
@@ -107,6 +116,20 @@ export function StudentQuestionModal({
   const reval = answer.revaluation;
   const hasActiveReval = reval && (reval.status === "SUBMITTED" || reval.status === "UNDER_REVIEW");
   const isRevalResolved = reval && reval.status === "RESOLVED";
+  const requestList: any[] = Array.isArray(revaluationRequests)
+    ? [...revaluationRequests]
+    : [];
+  if (reval && !requestList.some((r: any) => r?.id === reval.id)) {
+    requestList.push(reval);
+  }
+  const resolvedTokens = resolvedQuestionTokens(requestList);
+  const pendingTokens = pendingQuestionTokens(requestList);
+  const resolvedLocked =
+    Boolean(isRevalResolved) ||
+    Boolean(tokenForAnswer(resolvedTokens, answer.question_id, answer.subquestion_id));
+  const pendingLocked =
+    Boolean(hasActiveReval) ||
+    Boolean(tokenForAnswer(pendingTokens, answer.question_id, answer.subquestion_id));
   const revalClosesAtMs = revaluationClosesAt ? Date.parse(revaluationClosesAt) : NaN;
   const revalHasClosesAt = !Number.isNaN(revalClosesAtMs);
   const revalWindowClosed =
@@ -116,6 +139,7 @@ export function StudentQuestionModal({
 
   const handleAppealSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (resolvedLocked || pendingLocked) return;
     if (!revalReason.trim()) {
       toast.warning("Please provide an academic justification for your revaluation request.", {
         title: "Reason Required",
@@ -125,8 +149,9 @@ export function StudentQuestionModal({
 
     setIsSubmitting(true);
     try {
+      const questionToken = answerQuestionToken(answer) || answer.question_id;
       const result = await api.requestRevaluation(submissionId, {
-        question_ids: [answer.question_id],
+        question_ids: [questionToken],
         student_reason: revalReason.trim(),
       });
 
@@ -134,13 +159,15 @@ export function StudentQuestionModal({
         id: result.request_id || `rev_${Date.now()}`,
         status: "SUBMITTED",
         decision: null,
+        question_id: questionToken,
+        question_ids_json: JSON.stringify([questionToken]),
         student_reason: revalReason.trim(),
         reviewer_notes: null,
         requested_at: new Date().toISOString(),
       };
 
       toast.success(
-        `Revaluation requested for Question ${answer.question_id}. Faculty will manually verify step marks.`,
+        `Revaluation requested for Question ${questionToken}. Faculty will manually verify step marks.`,
         { title: "Appeal Submitted", duration: 4000 }
       );
 
@@ -439,6 +466,44 @@ export function StudentQuestionModal({
                   isOpen={false}
                 />
               </div>
+            ) : resolvedLocked ? (
+              <div className="p-3 rounded-lg bg-canvas-soft border border-hairline space-y-1.5">
+                <div className="flex items-center justify-between gap-2 font-semibold text-ink text-xs">
+                  <span className="flex items-center gap-1.5">
+                    <Lock className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
+                    <span>Question already revaluated</span>
+                  </span>
+                  <Link
+                    href="/student/revaluation"
+                    className="text-[11px] font-medium text-primary hover:underline shrink-0"
+                  >
+                    Revaluation &amp; Appeals →
+                  </Link>
+                </div>
+                <p className="text-[11px] text-ink-muted leading-relaxed">
+                  Faculty has already resolved this question, so it cannot be challenged again. Your
+                  current marks and review remarks remain available on this paper.
+                </p>
+              </div>
+            ) : pendingLocked ? (
+              <div className="p-3 rounded-lg bg-canvas-soft border border-hairline space-y-1.5">
+                <div className="flex items-center justify-between gap-2 font-semibold text-ink text-xs">
+                  <span className="flex items-center gap-1.5">
+                    <Clock className="h-3.5 w-3.5 shrink-0 text-[#dd5b00]" />
+                    <span>Revaluation request pending</span>
+                  </span>
+                  <Link
+                    href="/student/revaluation"
+                    className="text-[11px] font-medium text-primary hover:underline shrink-0"
+                  >
+                    Revaluation &amp; Appeals →
+                  </Link>
+                </div>
+                <p className="text-[11px] text-ink-muted leading-relaxed">
+                  This question is already under faculty review. You can submit another request for
+                  different questions from the Revaluation &amp; Appeals drawer.
+                </p>
+              </div>
             ) : !showAppealForm ? (
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 rounded-lg bg-surface border border-hairline">
                 <div className="space-y-0.5">
@@ -459,7 +524,7 @@ export function StudentQuestionModal({
                   className="notion-btn-utility text-primary w-full sm:w-auto"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
-                  <span>{hasActiveReval || isRevalResolved ? "New Revaluation" : "Request Revaluation"}</span>
+                  <span>Request Revaluation</span>
                 </button>
               </div>
             ) : (

@@ -549,6 +549,7 @@ export default function ParentSubmissionViewerPage() {
             onClose={() => setIsModalOpen(false)}
             answer={selectedAnswer}
             submissionId={submissionId}
+            revaluationRequests={submission?.revaluation_requests}
             readOnly={true}
           />
         )}

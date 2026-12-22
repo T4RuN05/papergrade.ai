@@ -240,3 +240,77 @@ export function isPendingRevaluation(request: any): boolean {
     request?.status === "SUBMITTED" || request?.status === "UNDER_REVIEW"
   );
 }
+
+export function isResolvedRevaluation(request: any): boolean {
+  return request?.status === "RESOLVED";
+}
+
+export function pendingQuestionTokens(
+  requests: any[] | null | undefined
+): string[] {
+  const seen = new Set<string>();
+  const tokens: string[] = [];
+  const add = (token: any) => {
+    const raw = String(token ?? "").trim();
+    const key = canonicalQuestionKey(raw);
+    if (!raw || !key || seen.has(key)) return;
+    seen.add(key);
+    tokens.push(raw);
+  };
+  for (const request of Array.isArray(requests) ? requests : []) {
+    if (!isPendingRevaluation(request)) continue;
+    for (const token of parseQuestionIds(request?.question_ids_json)) add(token);
+  }
+  return tokens;
+}
+
+export function resolvedQuestionTokens(
+  requests: any[] | null | undefined
+): string[] {
+  const seen = new Set<string>();
+  const tokens: string[] = [];
+  const add = (token: any) => {
+    const raw = String(token ?? "").trim();
+    const key = canonicalQuestionKey(raw);
+    if (!raw || !key || seen.has(key)) return;
+    seen.add(key);
+    tokens.push(raw);
+  };
+  for (const request of Array.isArray(requests) ? requests : []) {
+    const decisions = Array.isArray(request?.question_decisions)
+      ? request.question_decisions
+      : [];
+    for (const decision of decisions) {
+      add(decision?.question_id);
+    }
+    // Legacy RESOLVED requests predate per-question decision rows; their
+    // requested tokens still count as finalized and locked.
+    if (isResolvedRevaluation(request)) {
+      for (const token of parseQuestionIds(request?.question_ids_json)) {
+        add(token);
+      }
+    }
+  }
+  return tokens;
+}
+
+export function tokenConflictsWithAny(
+  token: any,
+  existingTokens: string[]
+): boolean {
+  return existingTokens.some((existing) => tokensOverlap(token, existing));
+}
+
+export function answerQuestionToken(answer: {
+  question_id?: string | null;
+  subquestion_id?: string | null;
+} | null | undefined): string {
+  const qid = String(answer?.question_id ?? "").trim();
+  if (!qid) return "";
+  if (canonicalQuestionKey(qid).includes("(")) return qid;
+  const cleanedSub = cleanSubquestionPartCasePreserving(
+    qid,
+    answer?.subquestion_id
+  );
+  return cleanedSub ? `${qid} (${cleanedSub})` : qid;
+}

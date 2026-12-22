@@ -277,6 +277,67 @@ def serialize_decision(decision: Any) -> Dict[str, Any]:
     }
 
 
+def _row_field(row: Any, name: str, default: Any = None) -> Any:
+    if isinstance(row, dict):
+        return row.get(name, default)
+    return getattr(row, name, default)
+
+
+def resolved_question_tokens(
+    requests: Iterable[Any],
+    decisions_by_request: Optional[Dict[str, Iterable[Any]]] = None,
+) -> List[str]:
+    """Tokens for questions already finalized by faculty.
+
+    Every per-question decision locks its question even when the parent request
+    is still ``UNDER_REVIEW`` (partially resolved). Legacy ``RESOLVED`` requests
+    created before per-question decision rows existed have no decisions, so all
+    of their requested tokens are locked as well.
+    """
+    by_request = decisions_by_request or {}
+    output: List[str] = []
+    seen = set()
+
+    def add(token: Any) -> None:
+        raw = str(token or "").strip()
+        key = canonical_token(raw)
+        if not raw or not key or key in seen:
+            return
+        seen.add(key)
+        output.append(raw)
+
+    for request in requests:
+        request_id = str(_row_field(request, "id") or "")
+        decisions = list(by_request.get(request_id, []))
+        if not decisions:
+            embedded = _row_field(request, "question_decisions")
+            if isinstance(embedded, (list, tuple)):
+                decisions = list(embedded)
+        for decision in decisions:
+            add(_row_field(decision, "question_id"))
+        if str(_row_field(request, "status") or "").strip().upper() == "RESOLVED":
+            for token in request_question_tokens(request):
+                add(token)
+    return output
+
+
+def overlapping_tokens(requested: Sequence[str], existing: Sequence[str]) -> List[str]:
+    """Requested tokens that collide with existing tokens (same/parent/child)."""
+    existing_list = [str(token or "").strip() for token in existing if str(token or "").strip()]
+    if not existing_list:
+        return []
+    conflicts: List[str] = []
+    seen = set()
+    for token in requested:
+        key = canonical_token(token)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        if any(tokens_overlap(token, other) for other in existing_list):
+            conflicts.append(str(token))
+    return conflicts
+
+
 def question_progress(tokens: Sequence[str], decisions: Iterable[Any]) -> Dict[str, Any]:
     decisions = list(decisions)
     done = resolved_tokens(decisions)

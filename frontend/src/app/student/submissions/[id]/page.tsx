@@ -198,9 +198,17 @@ export default function StudentSubmissionViewerPage() {
       return a;
     });
 
+    const nextRequests = Array.isArray(submission?.revaluation_requests)
+      ? [...submission.revaluation_requests]
+      : [];
+    if (revalData?.id && !nextRequests.some((r: any) => r?.id === revalData.id)) {
+      nextRequests.push(revalData);
+    }
+
     const nextSub = {
       ...submission,
       answers: updatedAnswers,
+      revaluation_requests: nextRequests,
     };
 
     setLocalSubmission(nextSub);
@@ -715,6 +723,7 @@ export default function StudentSubmissionViewerPage() {
             (submission as any)?.revaluation_seconds_remaining ??
             null
           }
+          revaluationRequests={submission?.revaluation_requests}
         />
       )}
 
