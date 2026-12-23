@@ -36,9 +36,10 @@ from backend.app.services.notification_service import (
 )
 from backend.app.services.portal_cache import PortalStateEpochManager
 from backend.app.services.revaluation_service import (
-    normalize_token,
+    canonical_token,
     request_question_tokens,
     token_for_answer,
+    token_matches_answer,
     decision_for_token,
     is_fully_resolved,
     aggregate_decision,
@@ -46,6 +47,7 @@ from backend.app.services.revaluation_service import (
     question_progress,
     overlapping_tokens,
     resolved_question_tokens,
+    tokens_overlap,
 )
 
 router = APIRouter(prefix="/api/revaluation", tags=["Manual Revaluation (Strictly Human)"])
@@ -183,6 +185,35 @@ def request_revaluation(
                 ),
             )
 
+    # Reject unknown or malformed tokens and store deduplicated normalized ones.
+    # Lock checks run first so a token pointing at an already-finalized question
+    # still returns the permanent-lock message even if its answer row was purged.
+    submission_answers = db.scalars(
+        select(Answer).where(Answer.submission_id == submission_id)
+    ).all()
+    normalized_tokens: List[str] = []
+    seen_canonical: set = set()
+    for raw_token in req.question_ids:
+        token = str(raw_token or "").strip()
+        key = canonical_token(token)
+        if not token or not key:
+            raise HTTPException(
+                status_code=400,
+                detail="A valid question identifier is required for revaluation.",
+            )
+        if key in seen_canonical:
+            continue
+        if not any(
+            token_matches_answer(token, ans.question_id, ans.subquestion_id)
+            for ans in submission_answers
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Question '{token}' does not belong to this submission.",
+            )
+        seen_canonical.add(key)
+        normalized_tokens.append(token)
+
     # Student ownership enforcement (BOLA prevention)
     student_id = None
     if current_user and current_user.get("role") == "STUDENT":
@@ -228,7 +259,7 @@ def request_revaluation(
         student_id=student_id,
         exam_id=sub.exam_id,
         status='SUBMITTED',
-        question_ids_json=json.dumps(req.question_ids),
+        question_ids_json=json.dumps(normalized_tokens),
         student_reason=clean_reason,
         requested_at=now_iso,
         expires_at=expiry_iso,
@@ -236,7 +267,7 @@ def request_revaluation(
     db.add(new_rev)
 
     # Student notification
-    q_str = ", ".join(req.question_ids)
+    q_str = ", ".join(normalized_tokens)
     exam_title = exam.title or "Exam"
     send_notification(
         cursor=db,
@@ -288,7 +319,7 @@ def request_revaluation(
         action="SUBMIT_REVALUATION_REQUEST",
         resource_type="SUBMISSION",
         resource_id=submission_id,
-        details_json=json.dumps({"request_id": req_id, "question_ids": req.question_ids}),
+        details_json=json.dumps({"request_id": req_id, "question_ids": normalized_tokens}),
         created_at=now_iso
     ))
 
@@ -303,7 +334,7 @@ def request_revaluation(
         "status": "success",
         "request_id": req_id,
         "submission_id": submission_id,
-        "questions_selected": req.question_ids,
+        "questions_selected": normalized_tokens,
         "expires_at": expiry_iso,
         "message": "Revaluation request submitted successfully. It will be reviewed manually by an evaluator."
     }
@@ -541,19 +572,49 @@ def resolve_revaluation_request(
             detail="question_id is required to resolve one question of a multi-question request.",
         )
 
-    canonical_token = next(
-        (t for t in tokens if normalize_token(t) == normalize_token(target_token)),
+    target_key = canonical_token(target_token)
+    matched_token = next(
+        (t for t in tokens if canonical_token(t) == target_key),
         None,
     )
-    if not canonical_token:
+    if not matched_token:
         raise HTTPException(
             status_code=400,
             detail=f"Question '{target_token}' is not part of this revaluation request.",
         )
-    if decision_for_token(existing_decisions, canonical_token):
+    if decision_for_token(existing_decisions, matched_token):
         raise HTTPException(
             status_code=400,
-            detail=f"Question '{canonical_token}' has already been resolved for this request.",
+            detail=f"Question '{matched_token}' has already been resolved for this request.",
+        )
+
+    # Cross-request guard: a question finalized on another request (including
+    # legacy RESOLVED requests without decision rows) cannot be re-decided.
+    other_requests = db.scalars(
+        select(RevaluationRequest).where(
+            RevaluationRequest.submission_id == reval.submission_id,
+            RevaluationRequest.id != reval.id,
+        )
+    ).all()
+    other_request_ids = [r.id for r in other_requests]
+    other_decisions_by_req: Dict[str, List[RevaluationQuestionDecision]] = {}
+    if other_request_ids:
+        for decision in db.scalars(
+            select(RevaluationQuestionDecision).where(
+                RevaluationQuestionDecision.request_id.in_(other_request_ids)
+            )
+        ).all():
+            other_decisions_by_req.setdefault(decision.request_id, []).append(decision)
+    other_locked_tokens = resolved_question_tokens(
+        other_requests, other_decisions_by_req
+    )
+    if any(tokens_overlap(matched_token, locked) for locked in other_locked_tokens):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Question '{matched_token}' has already been resolved by an "
+                "earlier revaluation decision and cannot be changed again."
+            ),
         )
 
     sub_id = reval.submission_id
@@ -589,13 +650,13 @@ def resolve_revaluation_request(
 
         for item in req.revised_answers:
             if token_for_answer(
-                [canonical_token], item.question_id, item.subquestion_id
+                [matched_token], item.question_id, item.subquestion_id
             ) is None:
                 raise HTTPException(
                     status_code=400,
                     detail=(
                         f"Revised answer '{item.question_id}' does not belong to "
-                        f"challenged question '{canonical_token}'."
+                        f"challenged question '{matched_token}'."
                     ),
                 )
             candidates = ans_map.get(_rubric_question_key(item.question_id, item.subquestion_id)) or []
@@ -657,7 +718,7 @@ def resolve_revaluation_request(
     decision_row = RevaluationQuestionDecision(
         id=f"rqd_{uuid.uuid4().hex[:12]}",
         request_id=reval.id,
-        question_id=canonical_token,
+        question_id=matched_token,
         decision=req.decision,
         revised_marks=revised_marks_value,
         reviewer_notes=notes,
@@ -758,9 +819,9 @@ def resolve_revaluation_request(
                 cursor=db,
                 user_id=student_user_id,
                 notif_type="REVALUATION_DECIDED",
-                title=f"Revaluation Update: {canonical_token}",
+                title=f"Revaluation Update: {matched_token}",
                 message=(
-                    f"Your revaluation request for '{exam_title}', question {canonical_token}, "
+                    f"Your revaluation request for '{exam_title}', question {matched_token}, "
                     f"was reviewed: {student_outcome}. Tap to view details."
                 ),
                 link_url="/student/revaluation"
@@ -770,9 +831,9 @@ def resolve_revaluation_request(
             cursor=db,
             branch_id=exam_branch,
             notif_type="REVALUATION_DECIDED",
-            title=f"Revaluation Question Decided: {canonical_token}",
+            title=f"Revaluation Question Decided: {matched_token}",
             message=(
-                f"Revaluation for student {roll_num} on '{exam_title}', question {canonical_token}, "
+                f"Revaluation for student {roll_num} on '{exam_title}', question {matched_token}, "
                 f"was decided: {outcome_text}."
             ),
             link_url="/revaluation",
@@ -801,7 +862,7 @@ def resolve_revaluation_request(
         resource_id=request_id,
         details_json=json.dumps({
             "decision": req.decision,
-            "question_id": canonical_token,
+            "question_id": matched_token,
             "notes": notes,
             "fully_resolved": fully_resolved,
         }),
@@ -828,7 +889,7 @@ def resolve_revaluation_request(
     return {
         "status": "success",
         "request_id": request_id,
-        "question_id": canonical_token,
+        "question_id": matched_token,
         "decision": req.decision,
         "request_status": reval.status,
         "fully_resolved": fully_resolved,

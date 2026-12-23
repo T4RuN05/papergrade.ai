@@ -8,9 +8,13 @@ import { api } from "@/lib/api";
 import { useToast } from "@/lib/ToastContext";
 import { RevaluationWindowPill } from "@/components/student/RevaluationWindowPill";
 import {
+  answerQuestionToken,
+  canonicalQuestionKey,
+  formatQuestionTokenForDisplay,
   pendingQuestionTokens,
   resolvedQuestionTokens,
   tokenMatchesAnswer,
+  tokensOverlap,
 } from "@/lib/revaluationTokens";
 
 export interface StudentRevaluationModalProps {
@@ -25,135 +29,50 @@ function naturalCompare(a: string, b: string): number {
   return a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
 }
 
-function formatQuestionBase(ans: any, idx: number): string {
-  return String(ans.question_id || `Q${idx + 1}`).trim().replace(/^q_?/i, "Q");
-}
-
-function cleanSubquestionLabel(formattedBase: string, rawSub: string): string {
-  let sub = String(rawSub || "").trim();
-  if (!sub) return "";
-  const baseUpper = formattedBase.toUpperCase();
-  const subUpper = sub.toUpperCase();
-  if (subUpper === baseUpper) return "";
-  if (subUpper.startsWith(`${baseUpper}(`)) {
-    sub = sub.slice(formattedBase.length).trim();
-  } else if (
-    subUpper.startsWith(`${baseUpper}.`) ||
-    subUpper.startsWith(`${baseUpper}-`) ||
-    subUpper.startsWith(`${baseUpper}_`) ||
-    subUpper.startsWith(`${baseUpper} `)
-  ) {
-    sub = sub.slice(formattedBase.length).replace(/^[\s.\-_/]+/, "").trim();
-  } else if (subUpper.startsWith(baseUpper)) {
-    // Fused suffix like ``Q1a`` is redundant, but keep ``Q10`` distinct.
-    const rest = sub.slice(formattedBase.length);
-    if (rest && !/^\d/.test(rest)) {
-      sub = rest.trim();
-    }
-  }
-  if (sub.startsWith("(") && sub.endsWith(")")) {
-    sub = sub.slice(1, -1).trim();
-  }
-  return sub;
-}
-
-function normalizeQuestionKey(value: any): string {
-  return String(value ?? "").trim().toUpperCase().replace(/\s+/g, "");
-}
-
-function formatTokenForDisplay(token: string): string {
-  const raw = String(token || "").trim();
-  const match = raw.match(/^(.+?)\s*\((.+)\)(\s*#\d+)?$/);
-  if (!match) return raw;
-  const base = match[1].trim();
-  const inner = match[2].trim();
-  const suffix = match[3] || "";
-  const cleanedSub = cleanSubquestionLabel(base, inner);
-  return cleanedSub ? `${base} (${cleanedSub})${suffix}` : `${base}${suffix}`;
-}
-
-function canonicalQuestionKey(value: any): string {
-  const raw = String(value ?? "").trim();
-  if (!raw) return "";
-  const openIdx = raw.indexOf("(");
-  const closeIdx = raw.lastIndexOf(")");
-  if (openIdx > 0 && closeIdx > openIdx) {
-    const base = raw.slice(0, openIdx).trim();
-    const inner = normalizeQuestionKey(
-      cleanSubquestionLabel(base, raw.slice(openIdx + 1, closeIdx))
-    );
-    const suffix = normalizeQuestionKey(raw.slice(closeIdx + 1));
-    const key = normalizeQuestionKey(base);
-    return inner ? `${key}(${inner})${suffix}` : `${key}${suffix}`;
-  }
-  return normalizeQuestionKey(raw);
-}
-
-interface ParsedQuestionToken {
-  base: string;
-  sub: string;
-  suffix: string;
-}
-
-function parseCanonicalToken(value: any): ParsedQuestionToken {
-  const key = canonicalQuestionKey(value);
-  const openIdx = key.indexOf("(");
-  const closeIdx = key.indexOf(")");
-  if (openIdx >= 0 && closeIdx > openIdx) {
-    return {
-      base: key.slice(0, openIdx),
-      sub: key.slice(openIdx + 1, closeIdx),
-      suffix: key.slice(closeIdx + 1),
-    };
-  }
-  return { base: key, sub: "", suffix: "" };
-}
-
-function tokensOverlap(left: any, right: any): boolean {
-  const a = parseCanonicalToken(left);
-  const b = parseCanonicalToken(right);
-  if (!a.base || !b.base) return false;
-  if (a.suffix && b.suffix && a.suffix !== b.suffix) return false;
-  const leftPath = a.sub ? `${a.base}.${a.sub}` : a.base;
-  const rightPath = b.sub ? `${b.base}.${b.sub}` : b.base;
-  return (
-    leftPath === rightPath ||
-    leftPath.startsWith(`${rightPath}.`) ||
-    rightPath.startsWith(`${leftPath}.`)
-  );
-}
-
 interface QuestionItem {
   ans: any;
   idx: number;
   base: string;
-  rawSub: string;
   token: string;
   label: string;
 }
 
 function buildQuestionItems(answers: any[]): QuestionItem[] {
-  const counts = new Map<string, number>();
-  const rawItems = answers.map((ans, idx) => {
-    const base = formatQuestionBase(ans, idx);
-    const rawSub = String(ans.subquestion_id || "").trim();
-    const cleanedSub = cleanSubquestionLabel(base, rawSub);
-    const candidate = cleanedSub ? `${base} (${cleanedSub})` : base;
-    counts.set(candidate, (counts.get(candidate) || 0) + 1);
-    return { ans, idx, base, rawSub, cleanedSub, candidate };
+  const prepared = answers.map((ans, idx) => {
+    const base = String(ans?.question_id || `Q${idx + 1}`).trim();
+    const candidate =
+      answerQuestionToken(ans) || String(ans?.question_id || "").trim();
+    return {
+      ans,
+      idx,
+      base,
+      candidate,
+      key: canonicalQuestionKey(candidate),
+    };
   });
+  const counts = new Map<string, number>();
+  for (const item of prepared) {
+    counts.set(item.key, (counts.get(item.key) || 0) + 1);
+  }
+  const occurrences = new Map<string, number>();
 
-  return rawItems
-    .map(({ ans, idx, base, rawSub, cleanedSub, candidate }) => {
-      const hasDuplicate = (counts.get(candidate) || 0) > 1;
-      const token = hasDuplicate ? `${candidate} #${idx + 1}` : candidate;
-      const label = hasDuplicate ? `${candidate} #${idx + 1}` : candidate;
-      return { ans, idx, base, rawSub, cleanedSub, token, label };
+  return prepared
+    .map(({ ans, idx, base, candidate, key }) => {
+      const duplicateTotal = counts.get(key) || 1;
+      let token = candidate;
+      let label = formatQuestionTokenForDisplay(candidate);
+      if (duplicateTotal > 1) {
+        const occurrence = (occurrences.get(key) || 0) + 1;
+        occurrences.set(key, occurrence);
+        token = `${candidate} #${occurrence}`;
+        label = `${label} #${occurrence}`;
+      }
+      return { ans, idx, base, token, label };
     })
     .sort(
       (a, b) =>
         naturalCompare(a.base, b.base) ||
-        naturalCompare(a.cleanedSub, b.cleanedSub) ||
+        naturalCompare(a.label, b.label) ||
         a.idx - b.idx
     );
 }
@@ -254,16 +173,16 @@ export function StudentRevaluationModal({
   );
   const pendingTokens: string[] = pendingQuestionTokens(allRequests).sort(
     (a, b) =>
-      naturalCompare(formatTokenForDisplay(a), formatTokenForDisplay(b)) ||
+      naturalCompare(formatQuestionTokenForDisplay(a), formatQuestionTokenForDisplay(b)) ||
       naturalCompare(a, b)
   );
   const resolvedTokens: string[] = resolvedQuestionTokens(allRequests).sort(
     (a, b) =>
-      naturalCompare(formatTokenForDisplay(a), formatTokenForDisplay(b)) ||
+      naturalCompare(formatQuestionTokenForDisplay(a), formatQuestionTokenForDisplay(b)) ||
       naturalCompare(a, b)
   );
-  const pendingLabelsText = pendingTokens.map(formatTokenForDisplay).join(", ");
-  const resolvedLabelsText = resolvedTokens.map(formatTokenForDisplay).join(", ");
+  const pendingLabelsText = pendingTokens.map(formatQuestionTokenForDisplay).join(", ");
+  const resolvedLabelsText = resolvedTokens.map(formatQuestionTokenForDisplay).join(", ");
   const questionByToken = new Map(questionItems.map((item) => [item.token, item]));
   const isPendingQuestionToken = (token: string, ans?: any) =>
     pendingTokens.some(
@@ -315,24 +234,49 @@ export function StudentRevaluationModal({
 
     setRevalLoading(true);
     try {
-      await api.requestRevaluation(submission.id, {
-        question_ids: selectedQuestions,
-        student_reason: revalReason.trim(),
+      const submittedQuestions = [...selectedQuestions];
+      const submittedReason = revalReason.trim();
+      const result = await api.requestRevaluation(submission.id, {
+        question_ids: submittedQuestions,
+        student_reason: submittedReason,
       });
       const successMsg = "Revaluation request submitted. Senior faculty will manually review your paper.";
       setRevalMsg(successMsg);
       toast.success(successMsg, { title: "Request Received", duration: 4000 });
 
+      const acceptedQuestions: string[] = Array.isArray(result?.questions_selected)
+        ? result.questions_selected
+        : submittedQuestions;
+      const newRequest = {
+        id: result?.request_id || `rev_${Date.now()}`,
+        submission_id: submission.id,
+        status: "SUBMITTED",
+        decision: null,
+        question_ids_json: JSON.stringify(acceptedQuestions),
+        student_reason: submittedReason,
+        reviewer_notes: null,
+        requested_at: new Date().toISOString(),
+        resolved_at: null,
+        question_decisions: [],
+        resolved_question_count: 0,
+        total_question_count: acceptedQuestions.length,
+        fully_resolved: false,
+      };
+      const existingRequests: any[] = Array.isArray(submission.revaluation_requests)
+        ? submission.revaluation_requests
+        : submission.revaluation
+        ? [submission.revaluation]
+        : [];
+      const nextRequests = [
+        newRequest,
+        ...existingRequests.filter((r: any) => r?.id !== newRequest.id),
+      ];
       const updated = {
         ...submission,
-        revaluation: {
-          id: `rev_pending_${Date.now()}`,
-          status: "SUBMITTED",
-          question_ids_json: JSON.stringify(selectedQuestions),
-          student_reason: revalReason.trim(),
-          requested_at: new Date().toISOString(),
-        },
+        revaluation: newRequest,
+        revaluation_requests: nextRequests,
       };
+      setAllRequests(nextRequests);
 
       onAppealSubmitted(updated);
 

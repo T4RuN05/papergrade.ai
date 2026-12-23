@@ -11,6 +11,7 @@ import {
   BookOpen,
 } from "lucide-react";
 import { api, getAuthToken } from "@/lib/api";
+import { parseQuestionIds } from "@/lib/revaluationTokens";
 import {
   FeatureCard,
   ButtonPrimary,
@@ -41,21 +42,17 @@ interface ParentRevaluationItem {
   max_marks?: number;
   exam_title?: string;
   exam_subject?: string;
-}
-
-function parseQuestionIds(raw: any): string[] {
-  if (!raw) return [];
-  if (Array.isArray(raw)) return raw.map(String);
-  if (typeof raw === "string") {
-    try {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) return parsed.map(String);
-      return [String(parsed)];
-    } catch {
-      return raw.split(",").map((s) => s.trim()).filter(Boolean);
-    }
-  }
-  return [];
+  question_decisions?: Array<{
+    id?: string;
+    question_id: string;
+    decision: "MARKS_REVISED" | "MARKS_UPHELD";
+    revised_marks?: number | null;
+    reviewer_notes?: string | null;
+    resolved_at?: string | null;
+  }>;
+  resolved_question_count?: number;
+  total_question_count?: number;
+  fully_resolved?: boolean;
 }
 
 const DATE_FORMATTER = new Intl.DateTimeFormat("en-IN", {
@@ -349,10 +346,18 @@ export default function ParentRevaluationPage() {
           <div className="space-y-3.5">
             {filteredRequests.map((req) => {
               const qids = parseQuestionIds(req.question_ids_json);
-              const isResolved = req.status === "RESOLVED";
-              const isRevised = isResolved && req.decision === "MARKS_REVISED";
-              const isUpheld = isResolved && req.decision === "MARKS_UPHELD";
-              const isPending = req.status === "SUBMITTED" || req.status === "UNDER_REVIEW";
+              const decisions = Array.isArray(req.question_decisions) ? req.question_decisions : [];
+              const totalQuestions = Number(req.total_question_count ?? qids.length ?? decisions.length);
+              const resolvedQuestions = Number(req.resolved_question_count ?? decisions.length);
+              const isResolved = req.status === "RESOLVED" || Boolean(req.fully_resolved);
+              const hasRevised =
+                decisions.some((d) => d.decision === "MARKS_REVISED") ||
+                (isResolved && req.decision === "MARKS_REVISED");
+              const hasUpheld =
+                decisions.some((d) => d.decision === "MARKS_UPHELD") ||
+                (isResolved && req.decision === "MARKS_UPHELD");
+              const isPartiallyResolved = !isResolved && decisions.length > 0;
+              const isPending = !isResolved && !isPartiallyResolved;
 
               return (
                 <FeatureCard
@@ -377,14 +382,20 @@ export default function ParentRevaluationPage() {
                       </div>
                     </div>
 
-                    <div className="shrink-0">
+                    <div className="shrink-0 flex flex-wrap items-center gap-1.5 justify-end">
+                      {isPartiallyResolved && (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-canvas-soft text-ink-secondary border border-hairline">
+                          <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+                          <span>Partially Reviewed ({resolvedQuestions}/{totalQuestions})</span>
+                        </span>
+                      )}
                       {isPending && (
                         <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-canvas-soft text-ink-secondary border border-hairline">
                           <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
                           <span>Under Faculty Review</span>
                         </span>
                       )}
-                      {isRevised && (
+                      {hasRevised && (
                         <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-canvas-soft text-ink-secondary border border-hairline">
                           <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
                           <span>
@@ -392,7 +403,7 @@ export default function ParentRevaluationPage() {
                           </span>
                         </span>
                       )}
-                      {isUpheld && (
+                      {hasUpheld && !hasRevised && (
                         <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-canvas-soft text-ink-secondary border border-hairline">
                           <span className="w-1.5 h-1.5 rounded-full bg-ink-faint shrink-0" />
                           <span>Evaluation Upheld</span>
@@ -410,23 +421,73 @@ export default function ParentRevaluationPage() {
                     </div>
                   )}
 
-                  {isResolved && (req.reviewer_notes || req.resolution_notes) && (
-                    <div className="p-3.5 rounded-md border border-hairline bg-canvas-soft text-xs space-y-1.5">
+                  {decisions.length > 0 ? (
+                    <div className="p-3.5 rounded-md border border-hairline bg-canvas-soft text-xs space-y-2">
                       <div className="flex items-center justify-between font-semibold text-ink">
                         <span className="flex items-center gap-1.5">
                           <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
-                          <span>Faculty Review Decision</span>
+                          <span>Faculty Review Decisions</span>
                         </span>
-                        {req.resolved_at && (
-                          <span className="text-[11px] font-normal text-ink-muted">
-                            {formatDate(req.resolved_at)}
-                          </span>
-                        )}
+                        <span className="text-[11px] font-normal text-ink-muted">
+                          {resolvedQuestions} of {totalQuestions} questions
+                        </span>
                       </div>
-                      <div className="text-ink-secondary leading-relaxed overflow-x-auto">
-                        <MathText text={req.reviewer_notes || req.resolution_notes || ""} rich />
+                      <div className="space-y-2">
+                        {decisions.map((d) => (
+                          <div
+                            key={d.id || d.question_id}
+                            className="rounded-xs border border-hairline bg-surface p-2.5 space-y-1"
+                          >
+                            <div className="flex items-center justify-between gap-2 font-medium text-ink">
+                              <span className="flex items-center gap-1.5">
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                    d.decision === "MARKS_REVISED" ? "bg-emerald-500" : "bg-ink-faint"
+                                  }`}
+                                />
+                                <span>Question {d.question_id}</span>
+                                <span className="text-[11px] font-normal text-ink-muted">
+                                  {d.decision === "MARKS_REVISED" ? "Marks Revised" : "Marks Upheld"}
+                                </span>
+                              </span>
+                              {d.revised_marks != null && (
+                                <span className="font-mono text-[11px] text-ink-secondary">
+                                  {Number(d.revised_marks).toFixed(1)}m
+                                </span>
+                              )}
+                            </div>
+                            {d.reviewer_notes && (
+                              <div className="text-ink-secondary leading-relaxed overflow-x-auto">
+                                <MathText text={d.reviewer_notes} rich />
+                              </div>
+                            )}
+                            {d.resolved_at && (
+                              <p className="text-[11px] text-ink-muted">{formatDate(d.resolved_at)}</p>
+                            )}
+                          </div>
+                        ))}
                       </div>
                     </div>
+                  ) : (
+                    isResolved &&
+                    (req.reviewer_notes || req.resolution_notes) && (
+                      <div className="p-3.5 rounded-md border border-hairline bg-canvas-soft text-xs space-y-1.5">
+                        <div className="flex items-center justify-between font-semibold text-ink">
+                          <span className="flex items-center gap-1.5">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                            <span>Faculty Review Decision</span>
+                          </span>
+                          {req.resolved_at && (
+                            <span className="text-[11px] font-normal text-ink-muted">
+                              {formatDate(req.resolved_at)}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-ink-secondary leading-relaxed overflow-x-auto">
+                          <MathText text={req.reviewer_notes || req.resolution_notes || ""} rich />
+                        </div>
+                      </div>
+                    )
                   )}
 
                   <div className="flex items-center justify-between pt-3 border-t border-hairline text-xs">

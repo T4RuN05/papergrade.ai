@@ -208,11 +208,13 @@ export default function StudentSubmissionViewerPage() {
     const nextSub = {
       ...submission,
       answers: updatedAnswers,
+      revaluation: revalData,
       revaluation_requests: nextRequests,
     };
 
     setLocalSubmission(nextSub);
     queryClient.setQueryData(queryKeys.submissions.detail(submissionId), nextSub);
+    queryClient.invalidateQueries({ queryKey: queryKeys.submissions.detail(submissionId) });
     queryClient.invalidateQueries({ queryKey: queryKeys.revaluations.all() });
 
     if (selectedAnswer && selectedAnswer.id === answerId) {

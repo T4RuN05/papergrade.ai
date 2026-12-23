@@ -1763,7 +1763,10 @@ export const api = {
       headers: { "Content-Type": "application/json", ...getAuthHeaders() },
       body: JSON.stringify(data),
     });
-    return safeJson(res, "Failed to submit revaluation request");
+    const result = await safeJson(res, "Failed to submit revaluation request");
+    // Drop cached submission/portal payloads so the next open reflects the new appeal.
+    clearApiCache("submissions");
+    return result;
   },
 
   async getMyRevaluations(): Promise<any[]> {

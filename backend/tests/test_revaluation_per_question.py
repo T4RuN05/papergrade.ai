@@ -126,6 +126,30 @@ def _seed(db):
             max_marks=2.0,
             awarded_marks=1.5,
         ),
+        Answer(
+            id="ans_q6",
+            submission_id="sub_x",
+            question_id="Q6",
+            subquestion_id="1",
+            max_marks=2.0,
+            awarded_marks=1.0,
+        ),
+        Answer(
+            id="ans_q7",
+            submission_id="sub_x",
+            question_id="Q7",
+            subquestion_id="1",
+            max_marks=2.0,
+            awarded_marks=1.5,
+        ),
+        Answer(
+            id="ans_q8",
+            submission_id="sub_x",
+            question_id="Q8",
+            subquestion_id="1",
+            max_marks=2.0,
+            awarded_marks=1.0,
+        ),
     ])
     db.add(
         RevaluationRequest(
@@ -542,3 +566,172 @@ def test_resolved_and_legacy_finalized_questions_are_locked(
     assert set(tokens) == {"Q17", "Q9.1"}
     assert overlapping_tokens(["Q9"], tokens) == ["Q9"]
     assert overlapping_tokens(["Q9.2"], tokens) == []
+
+
+def test_token_canonicalization_unifies_legacy_composites_and_suffixes():
+    assert canonical_token("Q1(A)(1)") == canonical_token("Q1(A)(1) (1)")
+    assert canonical_token("Q1 (A.2)") == canonical_token("Q1.A.2")
+    assert canonical_token("Q7 (2)") == canonical_token("Q7_2")
+    assert canonical_token("Q7.2") == canonical_token("Q7_2")
+    assert tokens_overlap("Q1#1", "Q1#2") is False
+    assert tokens_overlap("Q1", "Q1#1") is True
+    assert canonical_token("Q1#1") != canonical_token("Q1#2")
+    assert token_for_answer(["Q3_2"], "Q3", "2") == "Q3_2"
+    assert token_for_answer(["Q1(A)(1) (1)"], "Q1(A)(1)", "(1)") == "Q1(A)(1) (1)"
+
+
+def test_request_rejects_unknown_tokens_and_dedupes_equivalent_forms(
+    db_session, quiet_notifications
+):
+    _seed(db_session)
+    exam = db_session.scalar(select(Exam).where(Exam.id == "exam_x"))
+    exam.revaluation_window_until = (
+        datetime.now(timezone.utc) + timedelta(days=5)
+    ).isoformat()
+    db_session.commit()
+    student_user = {"sub": "stu_v", "role": "STUDENT"}
+
+    with pytest.raises(HTTPException) as exc:
+        request_revaluation(
+            "sub_x",
+            SubmitRevaluationRequest(
+                question_ids=["Q99.3"],
+                student_reason="Please check this arbitrary question.",
+            ),
+            current_user=student_user,
+            db=db_session,
+        )
+    assert exc.value.status_code == 400
+    assert "does not belong to this submission" in exc.value.detail
+
+    result = request_revaluation(
+        "sub_x",
+        SubmitRevaluationRequest(
+            question_ids=["Q6.1", "Q6 (1)"],
+            student_reason="Please check Q6.1.",
+        ),
+        current_user=student_user,
+        db=db_session,
+    )
+    stored = db_session.scalar(
+        select(RevaluationRequest).where(RevaluationRequest.id == result["request_id"])
+    )
+    assert stored.question_ids_json == '["Q6.1"]'
+
+
+def test_resolve_guard_blocks_question_finalized_on_another_request(
+    db_session, quiet_notifications
+):
+    _seed(db_session)
+    _add_submission_request(
+        db_session,
+        "rev_other_resolved",
+        '["Q4.1"]',
+        decisions=[("Q4.1", "MARKS_REVISED")],
+    )
+    _add_submission_request(
+        db_session,
+        "rev_other_legacy",
+        '["Q5.1"]',
+        decision="MARKS_REVISED",
+        decisions=[],
+    )
+    manager = {"sub": "usr_admin", "role": "BRANCH_MANAGER"}
+
+    for token in ("Q4", "Q5"):
+        with pytest.raises(HTTPException) as exc:
+            resolve_revaluation_request(
+                "rev_x",
+                ResolveRevaluationRequest(
+                    decision="MARKS_UPHELD",
+                    reviewer_notes="Trying to overwrite.",
+                    question_id=token,
+                ),
+                current_user=manager,
+                db=db_session,
+            )
+        assert exc.value.status_code == 400
+        assert "already been resolved" in exc.value.detail
+
+    remaining = db_session.scalars(
+        select(RevaluationQuestionDecision).where(
+            RevaluationQuestionDecision.request_id == "rev_x"
+        )
+    ).all()
+    assert remaining == []
+
+
+def test_grading_prefers_finalized_verdict_over_newer_open_request(
+    db_session, monkeypatch
+):
+    _seed(db_session)
+    _add_submission_request(
+        db_session,
+        "rev_resolved_q6",
+        '["Q6.1"]',
+        decisions=[("Q6.1", "MARKS_REVISED")],
+    )
+    db_session.add(
+        RevaluationRequest(
+            id="rev_open_q6",
+            submission_id="sub_x",
+            student_id="stu_v",
+            exam_id="exam_x",
+            status="SUBMITTED",
+            question_ids_json='["Q6.1"]',
+            student_reason="Newer duplicate open request",
+            requested_at="2027-01-01T10:00:00+00:00",
+            expires_at="2027-01-08T10:00:00+00:00",
+        )
+    )
+    db_session.commit()
+
+    import backend.app.services.grading_service as grading_module
+
+    Session = sessionmaker(bind=db_session.get_bind(), autoflush=False, expire_on_commit=False)
+
+    class _SessionCtx:
+        def __enter__(self):
+            self.db = Session()
+            return self.db
+
+        def __exit__(self, *args):
+            self.db.close()
+
+    monkeypatch.setattr(grading_module, "get_session", lambda: _SessionCtx())
+
+    details = grading_module.grading_service.get_submission_details("sub_x")
+    answer = next(a for a in details["answers"] if a["id"] == "ans_q6")
+    assert answer["revaluation"]["id"] == "rev_resolved_q6"
+    assert answer["revaluation"]["decision"] == "MARKS_REVISED"
+    assert answer["revaluation"]["status"] == "RESOLVED"
+    q6_row = next(r for r in details["revaluation_requests"] if r["id"] == "rev_resolved_q6")
+    assert q6_row["resolved_question_count"] == 1
+    assert q6_row["fully_resolved"] is True
+
+
+def test_preferred_revaluation_request_prefers_finalized_over_newer_open():
+    from backend.app.services.revaluation_service import (
+        select_preferred_revaluation_requests,
+    )
+
+    open_newer = SimpleNamespace(
+        id="rev_open", submission_id="sub_x", status="SUBMITTED"
+    )
+    resolved_older = SimpleNamespace(
+        id="rev_done", submission_id="sub_x", status="RESOLVED"
+    )
+    selected = select_preferred_revaluation_requests([open_newer, resolved_older], {})
+    assert [r.id for r in selected] == ["rev_done"]
+
+    open_with_decision = SimpleNamespace(
+        id="rev_partial", submission_id="sub_y", status="UNDER_REVIEW"
+    )
+    newer_open = SimpleNamespace(
+        id="rev_new", submission_id="sub_y", status="SUBMITTED"
+    )
+    selected = select_preferred_revaluation_requests(
+        [newer_open, open_with_decision],
+        {"rev_partial": [SimpleNamespace(question_id="Q1")]},
+    )
+    assert [r.id for r in selected] == ["rev_partial"]

@@ -625,7 +625,7 @@ def _student_actions(ctx: Dict[str, Any]) -> Optional[Dict[str, Any]]:
             break
 
     for rev in ctx.get("revaluation_requests") or []:
-        if rev.get("status") in ("SUBMITTED", "IN_REVIEW", "PENDING"):
+        if rev.get("status") in ("SUBMITTED", "UNDER_REVIEW"):
             actions.append(
                 ActionItem(
                     label="Track revaluation",

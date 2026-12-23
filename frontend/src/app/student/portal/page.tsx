@@ -604,9 +604,16 @@ export default function StudentPortalPage() {
           publishedSubmissions.length
         ).toFixed(1)
       : null;
-  const activeRevalsCount = localSubmissions.filter(
-    (s) => s.revaluation && (s.revaluation.status === "SUBMITTED" || s.revaluation.status === "UNDER_REVIEW")
-  ).length;
+  const activeRevalsCount = localSubmissions.filter((s) => {
+    const requests = [
+      ...(Array.isArray(s.revaluation_requests) ? s.revaluation_requests : []),
+      ...(s.revaluation ? [s.revaluation] : []),
+    ];
+    return requests.some(
+      (r: any) =>
+        r && (r.status === "SUBMITTED" || r.status === "UNDER_REVIEW") && !r.fully_resolved
+    );
+  }).length;
 
   return (
     <div className="max-w-5xl mx-auto space-y-6 sm:space-y-8 pt-5 sm:pt-8 pb-20 px-4 sm:px-6 cascade-group overflow-x-hidden relative">

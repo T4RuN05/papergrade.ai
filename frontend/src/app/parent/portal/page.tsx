@@ -135,7 +135,16 @@ export default function ParentPortalPage() {
         percentage: r.percentage,
         batch_average_pct: r.batch_average_pct,
         is_document_purged: Boolean(r.is_document_purged),
-        revaluation: r.revaluation_status ? { status: r.revaluation_status } : null,
+        revaluation: r.revaluation_status
+          ? {
+              status: r.revaluation_fully_resolved
+                ? "RESOLVED"
+                : r.revaluation_status,
+              fully_resolved: Boolean(r.revaluation_fully_resolved),
+              resolved_question_count: r.revaluation_resolved_count,
+              total_question_count: r.revaluation_total_count,
+            }
+          : null,
       }));
   }, [allPastItems, portalState?.recent_exams, activeStudent]);
 

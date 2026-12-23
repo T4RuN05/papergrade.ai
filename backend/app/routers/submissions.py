@@ -502,15 +502,22 @@ def list_submissions(
         dec_by_req: Dict[str, List[Any]] = {}
         if rev_ids:
             from backend.app.db.models import RevaluationQuestionDecision
-            from backend.app.services.revaluation_service import serialize_decision
+            from backend.app.services.revaluation_service import (
+                question_progress,
+                request_question_tokens,
+                select_preferred_revaluation_requests,
+                serialize_decision,
+            )
             for d in db.scalars(
                 select(RevaluationQuestionDecision)
                 .where(RevaluationQuestionDecision.request_id.in_(rev_ids))
                 .order_by(RevaluationQuestionDecision.resolved_at.asc())
             ).all():
-                dec_by_req.setdefault(d.request_id, []).append(serialize_decision(d))
-        for r in rev_rows:
+                dec_by_req.setdefault(d.request_id, []).append(d)
+        for r in select_preferred_revaluation_requests(rev_rows, dec_by_req):
             if r.submission_id not in reval_by_sub:
+                decisions = dec_by_req.get(r.id, [])
+                progress = question_progress(request_question_tokens(r), decisions)
                 reval_by_sub[r.submission_id] = {
                     "id": r.id,
                     "submission_id": r.submission_id,
@@ -519,7 +526,10 @@ def list_submissions(
                     "student_reason": r.student_reason,
                     "requested_at": r.requested_at,
                     "resolved_at": r.resolved_at,
-                    "question_decisions": dec_by_req.get(r.id, []),
+                    "question_decisions": [serialize_decision(d) for d in decisions],
+                    "resolved_question_count": progress["resolved_questions"],
+                    "total_question_count": progress["total_questions"],
+                    "fully_resolved": progress["fully_resolved"],
                 }
 
     # Attach answers, revaluation, and retention lifecycle info

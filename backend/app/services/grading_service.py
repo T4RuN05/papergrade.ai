@@ -27,10 +27,8 @@ from backend.app.services.revaluation_service import (
     token_for_answer,
     decision_for_token,
     serialize_decision,
-    is_fully_resolved,
     aggregate_decision,
-    resolved_tokens,
-    normalize_token,
+    question_progress,
 )
 from backend.app.schemas import (
     StudentGradingExtractionResult,
@@ -985,6 +983,7 @@ class GradingService:
             for r in reval_objs:
                 decisions = decisions_by_req.get(r.id, [])
                 tokens = request_question_tokens(r)
+                progress = question_progress(tokens, decisions)
                 reval_rows.append({
                     "id": r.id,
                     "submission_id": r.submission_id,
@@ -1000,9 +999,9 @@ class GradingService:
                     "requested_at": r.requested_at,
                     "resolved_at": r.resolved_at,
                     "question_decisions": [serialize_decision(d) for d in decisions],
-                    "resolved_question_count": len(resolved_tokens(decisions)),
-                    "total_question_count": len(tokens),
-                    "fully_resolved": is_fully_resolved(tokens, decisions),
+                    "resolved_question_count": progress["resolved_questions"],
+                    "total_question_count": progress["total_questions"],
+                    "fully_resolved": progress["fully_resolved"],
                 })
 
             audit_objs = session.scalars(
@@ -1146,21 +1145,32 @@ class GradingService:
             # Criterion scores
             a_dict["criterion_scores"] = criteria_by_ans.get(a.id, [])
 
-            # Revaluation matching (per-question verdicts)
+            # Revaluation matching (per-question verdicts): a finalized verdict
+            # wins over a newer open duplicate request for the same question.
             qid = str(a.question_id or "")
             matching_reval = None
             matching_token = None
+            matching_q_decision = None
+            fallback_match = None
             for r in reval_rows:
                 token = token_for_answer(
                     request_question_tokens(r), qid, a.subquestion_id
                 )
-                if token:
-                    matching_reval = r
-                    matching_token = token
+                if not token:
+                    continue
+                decisions = decisions_by_req.get(r["id"], [])
+                q_decision = decision_for_token(decisions, token)
+                candidate = (r, token, q_decision)
+                if fallback_match is None:
+                    fallback_match = candidate
+                is_final = bool(q_decision) or r.get("status") == "RESOLVED"
+                if is_final:
+                    matching_reval, matching_token, matching_q_decision = candidate
                     break
+            if matching_reval is None and fallback_match is not None:
+                matching_reval, matching_token, matching_q_decision = fallback_match
             if matching_reval:
-                decisions = decisions_by_req.get(matching_reval["id"], [])
-                q_decision = decision_for_token(decisions, matching_token)
+                q_decision = matching_q_decision
                 a_dict["revaluation"] = {
                     "id": matching_reval["id"],
                     "question_id": matching_token,

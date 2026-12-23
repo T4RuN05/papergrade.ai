@@ -19,6 +19,7 @@ from backend.app.db.models import (
     ExamBatch,
     ParentStudent,
     RevaluationRequest,
+    RevaluationQuestionDecision,
     Student,
     Submission,
     SubmissionWindow,
@@ -29,6 +30,12 @@ from backend.app.services.auth import require_parent
 from backend.app.services.authorization import is_exam_published
 from backend.app.services.portal_cache import PortalStateEpochManager
 from backend.app.services.retention_service import RetentionService
+from backend.app.services.revaluation_service import (
+    question_progress,
+    request_question_tokens,
+    select_preferred_revaluation_requests,
+    serialize_decision,
+)
 
 router = APIRouter(prefix="/api/parent", tags=["Parent Portal"])
 
@@ -201,20 +208,33 @@ def _revaluation_map(db: Session, submission_ids: List[str]) -> Dict[str, Dict[s
         .where(RevaluationRequest.submission_id.in_(submission_ids))
         .order_by(RevaluationRequest.requested_at.desc())
     ).all()
+    all_ids = [r.id for r in rows]
+    decisions_by_req: Dict[str, List[RevaluationQuestionDecision]] = {}
+    if all_ids:
+        for d in db.scalars(
+            select(RevaluationQuestionDecision)
+            .where(RevaluationQuestionDecision.request_id.in_(all_ids))
+            .order_by(RevaluationQuestionDecision.resolved_at.asc())
+        ).all():
+            decisions_by_req.setdefault(d.request_id, []).append(d)
+    selected = select_preferred_revaluation_requests(rows, decisions_by_req)
     result: Dict[str, Dict[str, Any]] = {}
-    for r in rows:
-        result.setdefault(
-            r.submission_id,
-            {
-                "id": r.id,
-                "status": r.status,
-                "student_reason": r.student_reason,
-                "decision": r.decision,
-                "reviewer_notes": r.reviewer_notes,
-                "requested_at": r.requested_at,
-                "resolved_at": r.resolved_at,
-            },
-        )
+    for r in selected:
+        decisions = decisions_by_req.get(r.id, [])
+        progress = question_progress(request_question_tokens(r), decisions)
+        result[r.submission_id] = {
+            "id": r.id,
+            "status": r.status,
+            "student_reason": r.student_reason,
+            "decision": r.decision,
+            "reviewer_notes": r.reviewer_notes,
+            "requested_at": r.requested_at,
+            "resolved_at": r.resolved_at,
+            "question_decisions": [serialize_decision(d) for d in decisions],
+            "resolved_question_count": progress["resolved_questions"],
+            "total_question_count": progress["total_questions"],
+            "fully_resolved": progress["fully_resolved"],
+        }
     return result
 
 
@@ -282,6 +302,9 @@ def _build_portal_state(db: Session, parent_user: Dict[str, Any], student_id: Op
             "is_document_purged": bool(sub.is_document_purged) if sub else False,
             "retention_expires_at": retention.get("retention_expires_at") if sub else None,
             "revaluation_status": (revaluations.get(sub.id) or {}).get("status") if sub else None,
+            "revaluation_fully_resolved": bool((revaluations.get(sub.id) or {}).get("fully_resolved")) if sub else False,
+            "revaluation_resolved_count": (revaluations.get(sub.id) or {}).get("resolved_question_count") if sub else None,
+            "revaluation_total_count": (revaluations.get(sub.id) or {}).get("total_question_count") if sub else None,
         }
         recent_exams.append(row)
 
@@ -482,9 +505,21 @@ def _parent_revaluations_sync(
             .where(Submission.student_id == student.id)
             .order_by(RevaluationRequest.requested_at.desc())
         ).all()
+        req_ids = [req.id for req, _sub, _ex in rows]
+        decisions_by_req: Dict[str, List[RevaluationQuestionDecision]] = {}
+        if req_ids:
+            for d in db.scalars(
+                select(RevaluationQuestionDecision)
+                .where(RevaluationQuestionDecision.request_id.in_(req_ids))
+                .order_by(RevaluationQuestionDecision.resolved_at.asc())
+            ).all():
+                decisions_by_req.setdefault(d.request_id, []).append(d)
 
-        return [
-            {
+        output: List[Dict[str, Any]] = []
+        for req, sub, ex in rows:
+            decisions = decisions_by_req.get(req.id, [])
+            progress = question_progress(request_question_tokens(req), decisions)
+            output.append({
                 "id": req.id,
                 "submission_id": req.submission_id,
                 "student_id": student.id,
@@ -504,6 +539,9 @@ def _parent_revaluations_sync(
                 "max_marks": sub.max_marks,
                 "exam_title": ex.title,
                 "exam_subject": ex.subject,
-            }
-            for req, sub, ex in rows
-        ]
+                "question_decisions": [serialize_decision(d) for d in decisions],
+                "resolved_question_count": progress["resolved_questions"],
+                "total_question_count": progress["total_questions"],
+                "fully_resolved": progress["fully_resolved"],
+            })
+        return output

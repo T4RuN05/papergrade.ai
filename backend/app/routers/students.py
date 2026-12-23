@@ -35,6 +35,7 @@ from backend.app.db.models import (
     SubmissionWindow,
     Submission,
     RevaluationRequest,
+    RevaluationQuestionDecision,
     Answer,
     AuditLog,
     ParentStudent,
@@ -42,6 +43,12 @@ from backend.app.db.models import (
 from backend.app.db.models.byos import PublishedDocumentArchive
 from backend.app.services.auth import get_current_user
 from backend.app.services.retention_service import RetentionService
+from backend.app.services.revaluation_service import (
+    question_progress,
+    request_question_tokens,
+    select_preferred_revaluation_requests,
+    serialize_decision,
+)
 
 router = APIRouter(prefix="/api/student", tags=["Student Portal"])
 
@@ -379,8 +386,21 @@ def _fetch_portal_state_sync(user_id: str, user_role: str) -> Dict[str, Any]:
                 .where(RevaluationRequest.submission_id.in_(published_sub_ids))
                 .order_by(RevaluationRequest.requested_at.desc())
             ).all()
-            for r in reval_records:
+            reval_ids = [r.id for r in reval_records]
+            reval_decisions: Dict[str, List[RevaluationQuestionDecision]] = {}
+            if reval_ids:
+                for d in session.scalars(
+                    select(RevaluationQuestionDecision)
+                    .where(RevaluationQuestionDecision.request_id.in_(reval_ids))
+                    .order_by(RevaluationQuestionDecision.resolved_at.asc())
+                ).all():
+                    reval_decisions.setdefault(d.request_id, []).append(d)
+            for r in select_preferred_revaluation_requests(
+                reval_records, reval_decisions
+            ):
                 if r.submission_id not in reval_by_sub_id:
+                    decisions = reval_decisions.get(r.id, [])
+                    progress = question_progress(request_question_tokens(r), decisions)
                     reval_by_sub_id[r.submission_id] = {
                         "id": r.id,
                         "submission_id": r.submission_id,
@@ -397,6 +417,10 @@ def _fetch_portal_state_sync(user_id: str, user_role: str) -> Dict[str, Any]:
                         "requested_at": r.requested_at,
                         "resolved_at": r.resolved_at,
                         "expires_at": r.expires_at,
+                        "question_decisions": [serialize_decision(d) for d in decisions],
+                        "resolved_question_count": progress["resolved_questions"],
+                        "total_question_count": progress["total_questions"],
+                        "fully_resolved": progress["fully_resolved"],
                     }
 
         # D-28: Answers are intentionally stripped from portal-state overview summary cards to reduce
@@ -794,8 +818,21 @@ def _fetch_past_submissions_sync(
                 .where(RevaluationRequest.submission_id.in_(slice_published_sub_ids))
                 .order_by(RevaluationRequest.requested_at.desc())
             ).all()
-            for r in reval_records:
+            slice_reval_ids = [r.id for r in reval_records]
+            slice_reval_decisions: Dict[str, List[RevaluationQuestionDecision]] = {}
+            if slice_reval_ids:
+                for d in session.scalars(
+                    select(RevaluationQuestionDecision)
+                    .where(RevaluationQuestionDecision.request_id.in_(slice_reval_ids))
+                    .order_by(RevaluationQuestionDecision.resolved_at.asc())
+                ).all():
+                    slice_reval_decisions.setdefault(d.request_id, []).append(d)
+            for r in select_preferred_revaluation_requests(
+                reval_records, slice_reval_decisions
+            ):
                 if r.submission_id not in slice_reval_map:
+                    decisions = slice_reval_decisions.get(r.id, [])
+                    progress = question_progress(request_question_tokens(r), decisions)
                     slice_reval_map[r.submission_id] = {
                         "id": r.id,
                         "submission_id": r.submission_id,
@@ -812,6 +849,10 @@ def _fetch_past_submissions_sync(
                         "requested_at": r.requested_at,
                         "resolved_at": r.resolved_at,
                         "expires_at": r.expires_at,
+                        "question_decisions": [serialize_decision(d) for d in decisions],
+                        "resolved_question_count": progress["resolved_questions"],
+                        "total_question_count": progress["total_questions"],
+                        "fully_resolved": progress["fully_resolved"],
                     }
 
             all_answers = session.scalars(

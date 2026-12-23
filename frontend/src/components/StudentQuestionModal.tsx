@@ -23,6 +23,8 @@ import { useToast } from "@/lib/ToastContext";
 import { RevaluationWindowPill } from "./student/RevaluationWindowPill";
 import {
   answerQuestionToken,
+  decisionForAnswer,
+  parseQuestionIds,
   pendingQuestionTokens,
   resolvedQuestionTokens,
   tokenForAnswer,
@@ -124,12 +126,46 @@ export function StudentQuestionModal({
   }
   const resolvedTokens = resolvedQuestionTokens(requestList);
   const pendingTokens = pendingQuestionTokens(requestList);
-  const resolvedLocked =
-    Boolean(isRevalResolved) ||
-    Boolean(tokenForAnswer(resolvedTokens, answer.question_id, answer.subquestion_id));
+  const resolvedMatchToken = tokenForAnswer(
+    resolvedTokens,
+    answer.question_id,
+    answer.subquestion_id
+  );
+  const resolvedLocked = Boolean(isRevalResolved) || Boolean(resolvedMatchToken);
   const pendingLocked =
     Boolean(hasActiveReval) ||
     Boolean(tokenForAnswer(pendingTokens, answer.question_id, answer.subquestion_id));
+  // A finalized verdict always takes precedence over a newer open duplicate.
+  const resolvedRequest =
+    requestList.find((r: any) => {
+      if (!r) return false;
+      if (decisionForAnswer(r, answer)) return true;
+      return (
+        r.status === "RESOLVED" &&
+        (r.id === reval?.id ||
+          Boolean(
+            tokenForAnswer(
+              parseQuestionIds(r?.question_ids_json),
+              answer.question_id,
+              answer.subquestion_id
+            )
+          ))
+      );
+    }) || null;
+  const resolvedDecision = decisionForAnswer(resolvedRequest, answer);
+  const resolvedReval = resolvedDecision || resolvedRequest || (isRevalResolved ? reval : null);
+  const showResolvedBanner = Boolean(resolvedLocked && resolvedReval);
+  const showActiveBanner = !resolvedLocked && Boolean(hasActiveReval || pendingLocked);
+  const activeReval =
+    requestList.find(
+      (r: any) =>
+        (r?.status === "SUBMITTED" || r?.status === "UNDER_REVIEW") &&
+        tokenForAnswer(parseQuestionIds(r?.question_ids_json), answer.question_id, answer.subquestion_id)
+    ) ||
+    requestList.find(
+      (r: any) => r?.status === "SUBMITTED" || r?.status === "UNDER_REVIEW"
+    ) ||
+    reval || null;
   const revalClosesAtMs = revaluationClosesAt ? Date.parse(revaluationClosesAt) : NaN;
   const revalHasClosesAt = !Number.isNaN(revalClosesAtMs);
   const revalWindowClosed =
@@ -160,10 +196,19 @@ export function StudentQuestionModal({
         status: "SUBMITTED",
         decision: null,
         question_id: questionToken,
-        question_ids_json: JSON.stringify([questionToken]),
+        question_ids_json: JSON.stringify(
+          Array.isArray(result?.questions_selected)
+            ? result.questions_selected
+            : [questionToken]
+        ),
         student_reason: revalReason.trim(),
         reviewer_notes: null,
         requested_at: new Date().toISOString(),
+        resolved_at: null,
+        question_decisions: [],
+        resolved_question_count: 0,
+        total_question_count: 1,
+        fully_resolved: false,
       };
 
       toast.success(
@@ -222,7 +267,7 @@ export function StudentQuestionModal({
         </div>
 
         {/* Active Revaluation Status Banner */}
-        {hasActiveReval && (
+        {showActiveBanner && (
           <div className="p-3 rounded-lg bg-surface border border-hairline border-l-2 border-l-[#dd5b00] space-y-1.5">
             <div className="flex items-center justify-between font-semibold text-xs text-ink">
               <span className="flex items-center gap-1.5">
@@ -234,35 +279,35 @@ export function StudentQuestionModal({
               </span>
             </div>
             <div className="text-xs text-ink-secondary leading-relaxed italic bg-canvas-soft p-2.5 rounded-xs border border-hairline overflow-x-auto">
-              <MathText text={reval.student_reason} rich />
+              <MathText text={activeReval?.student_reason || ""} rich />
             </div>
           </div>
         )}
 
         {/* Resolved Revaluation Status Banner */}
-        {isRevalResolved && (
+        {showResolvedBanner && (
           <div
             className={`p-3 rounded-lg bg-surface border border-hairline border-l-2 space-y-1.5 ${
-              reval.decision === "MARKS_REVISED" ? "border-l-[#1aae39]" : "border-l-ink-muted"
+              resolvedReval.decision === "MARKS_REVISED" ? "border-l-[#1aae39]" : "border-l-ink-muted"
             }`}
           >
             <div className="flex items-center justify-between font-semibold text-xs text-ink">
               <span className="flex items-center gap-1.5">
-                {reval.decision === "MARKS_REVISED" ? (
+                {resolvedReval.decision === "MARKS_REVISED" ? (
                   <CheckCircle2 className="h-3.5 w-3.5 text-[#1aae39]" />
                 ) : (
                   <ShieldCheck className="h-3.5 w-3.5 text-ink-muted" />
                 )}
-                <span>Decision: {reval.decision === "MARKS_REVISED" ? "Marks Revised" : "Marks Upheld"}</span>
+                <span>Decision: {resolvedReval.decision === "MARKS_REVISED" ? "Marks Revised" : "Marks Upheld"}</span>
               </span>
               <span className="text-[11px] font-medium bg-canvas-soft border border-hairline text-ink-muted px-2 py-0.5 rounded-xs">
                 Finalized
               </span>
             </div>
-            {reval.reviewer_notes && (
+            {resolvedReval.reviewer_notes && (
               <div className="text-xs text-ink-secondary leading-relaxed bg-canvas-soft p-2.5 rounded-xs border border-hairline overflow-x-auto space-y-1">
                 <span className="font-semibold text-ink block">Examiner Remarks</span>
-                <MathText text={reval.reviewer_notes} rich />
+                <MathText text={resolvedReval.reviewer_notes} rich />
               </div>
             )}
           </div>

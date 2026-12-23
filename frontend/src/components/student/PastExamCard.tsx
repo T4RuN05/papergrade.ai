@@ -23,6 +23,10 @@ import { api } from "@/lib/api";
 import { formatExamDate, resolveExamDate } from "@/lib/dateFormat";
 import { useToast } from "@/lib/ToastContext";
 import { RevaluationWindowPill } from "@/components/student/RevaluationWindowPill";
+import {
+  isPendingRevaluation,
+  isResolvedRevaluation,
+} from "@/lib/revaluationTokens";
 
 export function GoogleDriveIcon({ className = "w-3.5 h-3.5" }: { className?: string }) {
   return (
@@ -105,10 +109,37 @@ export const PastExamCard = React.memo(function PastExamCard({
       (sub.publication_status !== "UNPUBLISHED" && Boolean(sub.exam_is_published || sub.is_published))
     );
   const hasAnswers = sub.answers && sub.answers.length > 0;
-  const reval = sub.revaluation;
-  const hasOpenReval =
-    reval && (reval.status === "SUBMITTED" || reval.status === "UNDER_REVIEW");
-  const isRevalResolved = reval && reval.status === "RESOLVED";
+  const revalRequests: any[] = [];
+  const addRevalRequest = (request: any) => {
+    if (!request) return;
+    if (request.id && revalRequests.some((r) => r?.id === request.id)) return;
+    revalRequests.push(request);
+  };
+  if (Array.isArray(sub.revaluation_requests)) {
+    sub.revaluation_requests.forEach(addRevalRequest);
+  }
+  addRevalRequest(sub.revaluation);
+  const hasOpenReval = revalRequests.some(isPendingRevaluation);
+  const resolvedReval =
+    revalRequests.find(
+      (r) => isResolvedRevaluation(r) || Boolean(r?.fully_resolved)
+    ) ||
+    revalRequests.find(
+      (r) =>
+        Array.isArray(r?.question_decisions) && r.question_decisions.length > 0
+    ) ||
+    null;
+  const isRevalResolved = Boolean(resolvedReval);
+  const resolvedDecision =
+    resolvedReval?.question_decisions?.find(
+      (d: any) => d?.decision === "MARKS_REVISED"
+    ) ||
+    resolvedReval?.question_decisions?.[0] ||
+    resolvedReval;
+  const resolvedDecisionVerdict =
+    resolvedDecision?.decision || resolvedReval?.decision;
+  const resolvedReviewerNotes =
+    resolvedDecision?.reviewer_notes || resolvedReval?.reviewer_notes;
   const revalWindowOpen = sub.retention?.revaluation_window_open ?? sub.revaluation_window_open;
   const revalClosesAt = sub.retention?.revaluation_closes_at ?? sub.revaluation_closes_at ?? null;
   const revalSecondsRemaining =
@@ -214,7 +245,7 @@ export const PastExamCard = React.memo(function PastExamCard({
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
                 {hasOpenReval
                   ? "In Revaluation"
-                  : isRevalResolved && reval.decision === "MARKS_REVISED"
+                  : isRevalResolved && resolvedDecisionVerdict === "MARKS_REVISED"
                   ? "Marks Revised"
                   : sub.is_document_purged
                   ? "Archived"
@@ -334,13 +365,13 @@ export const PastExamCard = React.memo(function PastExamCard({
                   </div>
                 </div>
 
-                {isRevalResolved && reval.reviewer_notes && (
+                {isRevalResolved && resolvedReviewerNotes && (
                   <div className="sm:max-w-xs text-left bg-surface border border-hairline p-2 rounded-md">
                     <div className="text-[10px] font-semibold text-ink-secondary">
                       Faculty Feedback:
                     </div>
                     <p className="text-[11px] text-ink italic line-clamp-2">
-                      "{reval.reviewer_notes}"
+                      "{resolvedReviewerNotes}"
                     </p>
                   </div>
                 )}

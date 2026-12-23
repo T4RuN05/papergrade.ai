@@ -8,8 +8,9 @@ parent token (``Q4``). These helpers keep matching rules identical everywhere.
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Iterable, List, Optional, Sequence
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from backend.app.config import settings
 
@@ -78,54 +79,112 @@ def _clean_subquestion_part(base: Any, sub: Any) -> str:
     return normalize_token(raw)
 
 
-def canonical_token(value: Any) -> str:
-    """Canonical key for dot tokens and legacy ``Q1 (Q1a)`` composites."""
-    raw = str(value or "").strip()
+_DUP_SUFFIX_RE = re.compile(r"#\s*(\d+)\s*$")
+_TEXT_SEPARATOR_RE = re.compile(r"[._\-\s]+")
+_DIGIT_LETTER_BOUNDARY_RE = re.compile(r"(?<=[0-9])(?=[A-Z])")
+
+
+def _lex_token_parts(raw: str) -> List[Tuple[str, str]]:
+    """Split a token into leading/interstitial text and parenthesised groups."""
+    parts: List[Tuple[str, str]] = []
+    index = 0
+    length = len(raw)
+    while index < length:
+        if raw[index] == "(":
+            close = raw.find(")", index + 1)
+            if close == -1:
+                tail = raw[index + 1:]
+                if tail.strip():
+                    parts.append(("text", tail))
+                break
+            parts.append(("group", raw[index + 1:close]))
+            index = close + 1
+        else:
+            next_open = raw.find("(", index)
+            if next_open == -1:
+                text = raw[index:]
+                index = length
+            else:
+                text = raw[index:next_open]
+                index = next_open
+            if text.strip():
+                parts.append(("text", text))
+    return parts
+
+
+def _text_token_segments(text: str) -> List[str]:
+    segments: List[str] = []
+    for chunk in _TEXT_SEPARATOR_RE.split(text.strip()):
+        if not chunk:
+            continue
+        # Legacy fused forms such as ``Q1A_1`` or ``Q2_1a`` represent the same
+        # path as ``Q1 (A.1)`` / ``Q2 (1) (a)``.
+        for piece in _DIGIT_LETTER_BOUNDARY_RE.sub(" ", chunk).split():
+            if piece:
+                segments.append(piece)
+    return segments
+
+
+def _parse_token_segments(raw: str, collect_suffix: bool = True) -> Tuple[List[str], str]:
+    raw = str(raw or "").strip().upper()
+    suffix = ""
+    if collect_suffix:
+        match = _DUP_SUFFIX_RE.search(raw)
+        if match:
+            suffix = f"#{int(match.group(1))}"
+            raw = raw[: match.start()].strip()
     if not raw:
+        return [], suffix
+
+    segments: List[str] = []
+    for kind, content in _lex_token_parts(raw):
+        if kind == "text":
+            segments.extend(_text_token_segments(content))
+            continue
+
+        group_segments, _ = _parse_token_segments(content, collect_suffix=False)
+        if not group_segments:
+            continue
+
+        # Strip a redundant parent prefix (``Q1 (Q1a)`` / ``Q1 (Q1.1)``).
+        if segments:
+            if group_segments == segments:
+                continue
+            if (
+                len(group_segments) > len(segments)
+                and group_segments[: len(segments)] == segments
+            ):
+                group_segments = group_segments[len(segments):]
+            if not group_segments:
+                continue
+
+        # Collapse a repeated sub-question suffix appended to an already
+        # composite answer identity (``Q1(A)(1) (1)`` and ``Q7_2 (2)``).
+        if len(segments) >= len(group_segments) and segments[-len(group_segments):] == group_segments:
+            continue
+        segments.extend(group_segments)
+
+    return segments, suffix
+
+
+def canonical_token(value: Any) -> str:
+    """Canonical key for dot/underscore/parenthesised legacy token forms."""
+    segments, suffix = _parse_token_segments(str(value or ""))
+    if not segments:
         return ""
-    open_idx = raw.find("(")
-    close_idx = raw.rfind(")")
-    if 0 < open_idx < close_idx:
-        base = raw[:open_idx].strip()
-        inner = _clean_subquestion_part(base, raw[open_idx + 1:close_idx])
-        suffix = normalize_token(raw[close_idx + 1:])
-        key = normalize_token(base)
-        return f"{key}({inner}){suffix}" if inner else f"{key}{suffix}"
-    return normalize_token(raw)
-
-
-def _canonical_parts(value: Any) -> tuple:
-    key = canonical_token(value)
-    open_idx = key.find("(")
-    close_idx = key.find(")")
-    if 0 <= open_idx < close_idx:
-        suffix = key[close_idx + 1:]
-        return key[:open_idx], key[open_idx + 1:close_idx], suffix
-    return key, "", ""
-
-
-def _canonical_path(value: Any) -> str:
-    base, sub, _suffix = _canonical_parts(value)
-    if not base:
-        return ""
-    return f"{base}.{sub}" if sub else base
+    return ".".join(segments) + suffix
 
 
 def tokens_overlap(left: Any, right: Any) -> bool:
     """True when two request tokens refer to the same or a parent/child question."""
-    left_base, left_sub, left_suffix = _canonical_parts(left)
-    right_base, right_sub, right_suffix = _canonical_parts(right)
-    if not left_base or not right_base:
+    left_segments, left_suffix = _parse_token_segments(str(left or ""))
+    right_segments, right_suffix = _parse_token_segments(str(right or ""))
+    if not left_segments or not right_segments:
         return False
     if left_suffix and right_suffix and left_suffix != right_suffix:
         return False
-    left_path = f"{left_base}.{left_sub}" if left_sub else left_base
-    right_path = f"{right_base}.{right_sub}" if right_sub else right_base
-    return (
-        left_path == right_path
-        or left_path.startswith(right_path + ".")
-        or right_path.startswith(left_path + ".")
-    )
+    shorter = min(len(left_segments), len(right_segments))
+    return left_segments[:shorter] == right_segments[:shorter]
 
 
 def request_question_tokens(reval: Any) -> List[str]:
@@ -146,7 +205,7 @@ def request_question_tokens(reval: Any) -> List[str]:
     seen = set()
     for item in parsed:
         token = str(item or "").strip()
-        key = normalize_token(token)
+        key = canonical_token(token)
         if token and key not in seen:
             seen.add(key)
             tokens.append(token)
@@ -188,22 +247,16 @@ def token_matches_answer(
     (``Q1 (A.2)``) also match answers whose sub-question lives in
     ``subquestion_id``; a child token never matches an unqualified parent.
     """
-    request_path = _canonical_path(token)
-    if not request_path:
+    request_segments, _request_suffix = _parse_token_segments(str(token or ""))
+    if not request_segments:
         return False
-    _r_base, _r_sub, request_suffix = _canonical_parts(token)
     for candidate in answer_identity_tokens(
         answer_question_id, answer_subquestion_id
     ):
-        candidate_path = _canonical_path(candidate)
-        if not candidate_path:
+        candidate_segments, _ = _parse_token_segments(candidate)
+        if len(candidate_segments) < len(request_segments):
             continue
-        _c_base, _c_sub, candidate_suffix = _canonical_parts(candidate)
-        if request_suffix and candidate_suffix and request_suffix != candidate_suffix:
-            continue
-        if candidate_path == request_path or candidate_path.startswith(
-            request_path + "."
-        ):
+        if candidate_segments[: len(request_segments)] == request_segments:
             return True
     return False
 
@@ -221,11 +274,11 @@ def token_for_answer(
 
 
 def decision_for_token(decisions: Iterable[Any], token: Any) -> Optional[Any]:
-    key = normalize_token(token)
+    key = canonical_token(token)
     if not key:
         return None
     for decision in decisions:
-        if normalize_token(getattr(decision, "question_id", None)) == key:
+        if canonical_token(getattr(decision, "question_id", None)) == key:
             return decision
     return None
 
@@ -242,7 +295,7 @@ def decision_for_answer(
 
 def resolved_tokens(decisions: Iterable[Any]) -> set:
     return {
-        normalize_token(getattr(decision, "question_id", None))
+        canonical_token(getattr(decision, "question_id", None))
         for decision in decisions
         if getattr(decision, "question_id", None)
     }
@@ -252,7 +305,7 @@ def is_fully_resolved(tokens: Sequence[str], decisions: Iterable[Any]) -> bool:
     if not tokens:
         return False
     done = resolved_tokens(decisions)
-    return all(normalize_token(token) in done for token in tokens)
+    return all(canonical_token(token) in done for token in tokens)
 
 
 def aggregate_decision(decisions: Iterable[Any]) -> str:
@@ -338,10 +391,56 @@ def overlapping_tokens(requested: Sequence[str], existing: Sequence[str]) -> Lis
     return conflicts
 
 
+def is_finalized_revaluation_request(
+    request: Any, decisions: Optional[Iterable[Any]] = None
+) -> bool:
+    """True when a request is resolved or has at least one question decision."""
+    if str(getattr(request, "status", "") or "").strip().upper() == "RESOLVED":
+        return True
+    if decisions is None:
+        decisions = getattr(request, "question_decisions", None) or []
+    return any(
+        getattr(decision, "question_id", None)
+        or (isinstance(decision, dict) and decision.get("question_id"))
+        for decision in decisions
+    )
+
+
+def select_preferred_revaluation_requests(
+    requests: Sequence[Any],
+    decisions_by_request: Optional[Dict[str, Iterable[Any]]] = None,
+) -> List[Any]:
+    """One request per submission, preferring finalized/decided verdicts.
+
+    ``requests`` is expected newest-first; within the same preference tier the
+    newest request wins. A finalized request must not be hidden by a newer open
+    duplicate for the same question.
+    """
+    by_request = decisions_by_request or {}
+    selected: Dict[str, Any] = {}
+    for request in requests:
+        submission_id = str(getattr(request, "submission_id", "") or "")
+        if not submission_id:
+            continue
+        existing = selected.get(submission_id)
+        if existing is None:
+            selected[submission_id] = request
+            continue
+        candidate_final = is_finalized_revaluation_request(
+            request, by_request.get(str(getattr(request, "id", "") or ""), [])
+        )
+        existing_final = is_finalized_revaluation_request(
+            existing, by_request.get(str(getattr(existing, "id", "") or ""), [])
+        )
+        if candidate_final and not existing_final:
+            selected[submission_id] = request
+    return list(selected.values())
+
+
 def question_progress(tokens: Sequence[str], decisions: Iterable[Any]) -> Dict[str, Any]:
     decisions = list(decisions)
     done = resolved_tokens(decisions)
-    resolved_count = sum(1 for token in tokens if normalize_token(token) in done)
+    resolved_count = sum(1 for token in tokens if canonical_token(token) in done)
     return {
         "total_questions": len(tokens),
         "resolved_questions": resolved_count,

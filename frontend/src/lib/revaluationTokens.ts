@@ -34,51 +34,125 @@ export function cleanSubquestionPart(base: any, sub: any): string {
   return normalizeQuestionToken(cleanSubquestionPartCasePreserving(base, sub));
 }
 
-export function canonicalQuestionKey(value: any): string {
-  const raw = String(value ?? "").trim();
-  if (!raw) return "";
-  const openIdx = raw.indexOf("(");
-  const closeIdx = raw.lastIndexOf(")");
-  if (openIdx > 0 && closeIdx > openIdx) {
-    const base = raw.slice(0, openIdx).trim();
-    const inner = cleanSubquestionPart(base, raw.slice(openIdx + 1, closeIdx));
-    const suffix = normalizeQuestionToken(raw.slice(closeIdx + 1));
-    const key = normalizeQuestionToken(base);
-    return inner ? `${key}(${inner})${suffix}` : `${key}${suffix}`;
+const DUP_SUFFIX_RE = /#\s*(\d+)\s*$/;
+const TEXT_SEPARATOR_RE = /[._\-\s]+/;
+const DIGIT_LETTER_BOUNDARY_RE = /([0-9])([A-Z])/g;
+
+function lexTokenParts(raw: string): Array<["text" | "group", string]> {
+  const parts: Array<["text" | "group", string]> = [];
+  let index = 0;
+  while (index < raw.length) {
+    if (raw[index] === "(") {
+      const close = raw.indexOf(")", index + 1);
+      if (close === -1) {
+        const tail = raw.slice(index + 1);
+        if (tail.trim()) parts.push(["text", tail]);
+        break;
+      }
+      parts.push(["group", raw.slice(index + 1, close)]);
+      index = close + 1;
+    } else {
+      const nextOpen = raw.indexOf("(", index);
+      const end = nextOpen === -1 ? raw.length : nextOpen;
+      const text = raw.slice(index, end);
+      index = end;
+      if (text.trim()) parts.push(["text", text]);
+    }
   }
-  return normalizeQuestionToken(raw);
+  return parts;
+}
+
+function textTokenSegments(text: string): string[] {
+  const segments: string[] = [];
+  for (const chunk of text.trim().split(TEXT_SEPARATOR_RE)) {
+    if (!chunk) continue;
+    for (const piece of chunk.replace(DIGIT_LETTER_BOUNDARY_RE, "$1 $2").split(/\s+/)) {
+      if (piece) segments.push(piece);
+    }
+  }
+  return segments;
+}
+
+function parseTokenSegments(
+  value: any,
+  collectSuffix: boolean = true
+): { segments: string[]; suffix: string } {
+  let raw = String(value ?? "").trim().toUpperCase();
+  let suffix = "";
+  if (collectSuffix) {
+    const match = raw.match(DUP_SUFFIX_RE);
+    if (match) {
+      suffix = `#${Number(match[1])}`;
+      raw = raw.slice(0, match.index).trim();
+    }
+  }
+  if (!raw) return { segments: [], suffix };
+
+  const segments: string[] = [];
+  for (const [kind, content] of lexTokenParts(raw)) {
+    if (kind === "text") {
+      segments.push(...textTokenSegments(content));
+      continue;
+    }
+    let groupSegments = parseTokenSegments(content, false).segments;
+    if (groupSegments.length === 0) continue;
+
+    if (segments.length > 0) {
+      if (
+        groupSegments.length === segments.length &&
+        groupSegments.every((seg, i) => seg === segments[i])
+      ) {
+        continue;
+      }
+      if (
+        groupSegments.length > segments.length &&
+        segments.every((seg, i) => groupSegments[i] === seg)
+      ) {
+        groupSegments = groupSegments.slice(segments.length);
+      }
+      if (groupSegments.length === 0) continue;
+    }
+
+    const groupLen = groupSegments.length;
+    if (
+      segments.length >= groupLen &&
+      groupSegments.every(
+        (seg, i) => seg === segments[segments.length - groupLen + i]
+      )
+    ) {
+      continue;
+    }
+    segments.push(...groupSegments);
+  }
+  return { segments, suffix };
+}
+
+export function canonicalQuestionKey(value: any): string {
+  const { segments, suffix } = parseTokenSegments(value);
+  return segments.length > 0 ? `${segments.join(".")}${suffix}` : "";
 }
 
 interface ParsedToken {
-  base: string;
-  sub: string;
+  segments: string[];
   suffix: string;
   path: string;
 }
 
 function parseToken(value: any): ParsedToken {
-  const key = canonicalQuestionKey(value);
-  const openIdx = key.indexOf("(");
-  const closeIdx = key.indexOf(")", openIdx + 1);
-  if (openIdx >= 0 && closeIdx > openIdx) {
-    const base = key.slice(0, openIdx);
-    const sub = key.slice(openIdx + 1, closeIdx);
-    const suffix = key.slice(closeIdx + 1);
-    return { base, sub, suffix, path: sub ? `${base}.${sub}` : base };
-  }
-  return { base: key, sub: "", suffix: "", path: key };
+  const { segments, suffix } = parseTokenSegments(value);
+  return { segments, suffix, path: segments.join(".") };
 }
 
 export function tokensOverlap(left: any, right: any): boolean {
   const a = parseToken(left);
   const b = parseToken(right);
-  if (!a.base || !b.base) return false;
+  if (a.segments.length === 0 || b.segments.length === 0) return false;
   if (a.suffix && b.suffix && a.suffix !== b.suffix) return false;
-  return (
-    a.path === b.path ||
-    a.path.startsWith(`${b.path}.`) ||
-    b.path.startsWith(`${a.path}.`)
-  );
+  const shorter = Math.min(a.segments.length, b.segments.length);
+  for (let i = 0; i < shorter; i += 1) {
+    if (a.segments[i] !== b.segments[i]) return false;
+  }
+  return true;
 }
 
 function answerIdentityTokens(questionId: any, subquestionId?: any): string[] {
@@ -104,20 +178,12 @@ export function tokenMatchesAnswer(
   subquestionId?: any
 ): boolean {
   const request = parseToken(token);
-  if (!request.base) return false;
+  if (request.segments.length === 0) return false;
   for (const candidateToken of answerIdentityTokens(questionId, subquestionId)) {
     const candidate = parseToken(candidateToken);
-    if (!candidate.base) continue;
+    if (candidate.segments.length < request.segments.length) continue;
     if (
-      request.suffix &&
-      candidate.suffix &&
-      request.suffix !== candidate.suffix
-    ) {
-      continue;
-    }
-    if (
-      candidate.path === request.path ||
-      candidate.path.startsWith(`${request.path}.`)
+      request.segments.every((seg, i) => candidate.segments[i] === seg)
     ) {
       return true;
     }
@@ -151,29 +217,36 @@ export function parseQuestionIds(raw: any): string[] {
 
 export function formatQuestionTokenForDisplay(token: any): string {
   const raw = String(token ?? "").trim();
-  const match = raw.match(/^(.+?)\s*\((.+)\)(\s*#\d+)?$/);
-  if (!match) return raw;
-  const base = match[1].trim();
-  const inner = match[2].trim();
-  const suffix = match[3] || "";
-  const cleanedSub = cleanSubquestionPartCasePreserving(base, inner);
-  return cleanedSub ? `${base} (${cleanedSub})${suffix}` : `${base}${suffix}`;
+  if (!raw) return "";
+  const { segments, suffix } = parseTokenSegments(raw);
+  if (segments.length <= 1) return `${raw}${suffix && !raw.includes("#") ? suffix : ""}`;
+  return `${segments[0]} (${segments.slice(1).join(".")})${suffix}`;
+}
+
+export function answerQuestionToken(answer: {
+  question_id?: string | null;
+  subquestion_id?: string | null;
+} | null | undefined): string {
+  const qid = String(answer?.question_id ?? "").trim();
+  if (!qid) return "";
+  if (qid.includes("(")) return qid;
+  const cleanedSub = cleanSubquestionPartCasePreserving(
+    qid,
+    answer?.subquestion_id
+  );
+  const candidate = cleanedSub ? `${qid} (${cleanedSub})` : qid;
+  if (canonicalQuestionKey(candidate) === canonicalQuestionKey(qid)) {
+    return qid;
+  }
+  return candidate;
 }
 
 export function answerDisplayLabel(answer: {
   question_id?: string | null;
   subquestion_id?: string | null;
 } | null | undefined): string {
-  const qid = String(answer?.question_id ?? "").trim();
-  if (!qid) return "";
-  if (canonicalQuestionKey(qid).includes("(")) {
-    return formatQuestionTokenForDisplay(qid);
-  }
-  const cleanedSub = cleanSubquestionPartCasePreserving(
-    qid,
-    answer?.subquestion_id
-  );
-  return cleanedSub ? `${qid} (${cleanedSub})` : qid;
+  const token = answerQuestionToken(answer);
+  return token ? formatQuestionTokenForDisplay(token) : "";
 }
 
 export function requestCoversAnswer(
@@ -292,25 +365,4 @@ export function resolvedQuestionTokens(
     }
   }
   return tokens;
-}
-
-export function tokenConflictsWithAny(
-  token: any,
-  existingTokens: string[]
-): boolean {
-  return existingTokens.some((existing) => tokensOverlap(token, existing));
-}
-
-export function answerQuestionToken(answer: {
-  question_id?: string | null;
-  subquestion_id?: string | null;
-} | null | undefined): string {
-  const qid = String(answer?.question_id ?? "").trim();
-  if (!qid) return "";
-  if (canonicalQuestionKey(qid).includes("(")) return qid;
-  const cleanedSub = cleanSubquestionPartCasePreserving(
-    qid,
-    answer?.subquestion_id
-  );
-  return cleanedSub ? `${qid} (${cleanedSub})` : qid;
 }
