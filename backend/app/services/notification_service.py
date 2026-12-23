@@ -1234,18 +1234,21 @@ def background_dispatch_results_published(
             if target_submission_ids is not None and len(target_submission_ids) == 0:
                 return
             effective_branch_id = branch_id or session.scalar(select(Exam.branch_id).where(Exam.id == exam_id))
+            id_join_cond = Submission.student_id == Student.id
             roll_join_cond = (
-                and_(
-                    func.upper(Submission.roll_number) == func.upper(Student.roll_number),
-                    Batch.branch_id == effective_branch_id,
-                )
+                func.upper(Submission.roll_number) == func.upper(Student.roll_number)
                 if effective_branch_id
                 else None
             )
             student_join_cond = (
-                or_(Submission.student_id == Student.id, roll_join_cond)
+                or_(id_join_cond, roll_join_cond)
                 if roll_join_cond is not None
-                else (Submission.student_id == Student.id)
+                else id_join_cond
+            )
+            branch_scope_cond = (
+                or_(id_join_cond, Batch.branch_id == effective_branch_id)
+                if effective_branch_id
+                else None
             )
             stmt = (
                 select(
@@ -1266,6 +1269,8 @@ def background_dispatch_results_published(
                 )
                 .distinct()
             )
+            if branch_scope_cond is not None:
+                stmt = stmt.where(branch_scope_cond)
             if target_submission_ids is not None:
                 stmt = stmt.where(Submission.id.in_(target_submission_ids))
             raw_rows = session.execute(stmt).all()

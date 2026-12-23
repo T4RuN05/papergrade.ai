@@ -216,6 +216,16 @@ def test_role_scoped_notification_lifecycle():
                 created_at=now_iso,
                 updated_at=now_iso,
             ))
+            session.add(Answer(
+                id=f"ans_{sub_id}_q2",
+                submission_id=sub_id,
+                question_id="Q2",
+                max_marks=10.0,
+                awarded_marks=4.0,
+                grading_rationale="Initial grading rationale",
+                created_at=now_iso,
+                updated_at=now_iso,
+            ))
             session.commit()
     
         pub_res = client.post(f"/api/v1/exams/{exam_id}/publish", headers=admin_headers)

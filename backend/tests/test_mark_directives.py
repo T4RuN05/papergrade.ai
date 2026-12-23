@@ -353,15 +353,26 @@ def test_student_profile_uses_each_exams_chat_detail_level(sqlite_factory):
 
 def test_parent_batch_average_suppressed_below_ten(monkeypatch):
     link = ParentStudent(id="ps_1", parent_user_id="usr_parent", student_id="stu_child", is_active=1)
-    snap_9 = SimpleNamespace(submitted_count=9, mean_pct=71.1)
-    snap_10 = SimpleNamespace(submitted_count=10, mean_pct=66.6)
+    snap_9 = SimpleNamespace(exam_id="exam_9", submitted_count=9, mean_pct=71.1, median_pct=70.0)
+    snap_10 = SimpleNamespace(exam_id="exam_10", submitted_count=10, mean_pct=66.6, median_pct=65.0)
+
+    class FakeResult:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def all(self):
+            return self._rows
 
     class FakeDB:
-        def __init__(self, values):
-            self.values = list(values)
+        def __init__(self, link, snapshots):
+            self.link = link
+            self.snapshots = snapshots
 
         def scalar(self, _stmt):
-            return self.values.pop(0)
+            return self.link
+
+        def execute(self, _stmt):
+            return FakeResult(self.snapshots)
 
     monkeypatch.setattr(
         analytics_service,
@@ -376,7 +387,7 @@ def test_parent_batch_average_suppressed_below_ten(monkeypatch):
         },
     )
 
-    payload = analytics_service.get_parent_analytics(FakeDB([link, snap_9, snap_10]), "usr_parent", "stu_child")
+    payload = analytics_service.get_parent_analytics(FakeDB(link, [snap_9, snap_10]), "usr_parent", "stu_child")
     assert payload["trajectory"][0]["batch_average_pct"] is None
     assert payload["trajectory"][1]["batch_average_pct"] == 66.6
 
