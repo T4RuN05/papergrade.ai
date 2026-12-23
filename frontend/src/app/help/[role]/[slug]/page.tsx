@@ -33,6 +33,7 @@ export default function HelpArticlePage() {
   const params = useParams();
   const router = useRouter();
   const { ready, userRole } = useHelpViewerRole();
+  const isAdminViewer = Boolean(userRole) && userRole !== "STUDENT" && userRole !== "PARENT";
 
   const rawRole = typeof params.role === "string" ? params.role : "";
   const slug = typeof params.slug === "string" ? params.slug : "";
@@ -95,9 +96,27 @@ export default function HelpArticlePage() {
       <HelpSidebar currentGuideCode={article.guideCode} currentRoleBadge={track.label} />
 
       {/* Center Editorial Reading Column + Right Sticky TOC */}
-      <div className="flex-1 min-w-0 flex justify-center px-4 sm:px-6 lg:px-10 py-5 sm:py-8">
-        <div className="w-full max-w-[1060px] flex items-start gap-8 lg:gap-10">
-          <article className="flex-1 min-w-0 max-w-3xl space-y-8 pb-12">
+      <div
+        className={
+          isAdminViewer
+            ? "flex-1 min-w-0 min-h-full px-3 sm:px-6 lg:px-8 py-4 sm:py-6 lg:py-8"
+            : "flex-1 min-w-0 flex justify-center px-4 sm:px-6 lg:px-10 py-5 sm:py-8"
+        }
+      >
+        <div
+          className={
+            isAdminViewer
+              ? "w-full max-w-6xl flex items-start gap-8 lg:gap-10"
+              : "w-full max-w-[1060px] flex items-start gap-8 lg:gap-10"
+          }
+        >
+          <article
+            className={
+              isAdminViewer
+                ? "flex-1 min-w-0 space-y-8 pb-12"
+                : "flex-1 min-w-0 max-w-3xl space-y-8 pb-12"
+            }
+          >
             {/* Breadcrumb */}
             <nav
               aria-label="Breadcrumb"

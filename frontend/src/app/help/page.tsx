@@ -187,6 +187,9 @@ export default function HelpHubPage() {
       ? "grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch"
       : "grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch";
 
+  const isAdminViewer =
+    ready && Boolean(userRole) && userRole !== "STUDENT" && userRole !== "PARENT";
+
   if (!ready) {
     return (
       <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-5 sm:pt-8 space-y-8 pb-16">
@@ -205,7 +208,20 @@ export default function HelpHubPage() {
   }
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-5 sm:pt-8 space-y-8 sm:space-y-10 pb-16">
+    <div
+      className={
+        isAdminViewer
+          ? "w-full max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 lg:py-8"
+          : "w-full max-w-5xl mx-auto px-4 sm:px-6 pt-5 sm:pt-8"
+      }
+    >
+      <div
+        className={
+          isAdminViewer
+            ? "max-w-6xl mx-auto space-y-8 sm:space-y-10 pb-12"
+            : "space-y-8 sm:space-y-10 pb-16"
+        }
+      >
       {/* Editorial Header */}
       <header className="pb-6 border-b border-hairline space-y-5">
         <div className="space-y-2">
@@ -545,6 +561,7 @@ export default function HelpHubPage() {
           )}
         </>
       )}
+      </div>
     </div>
   );
 }

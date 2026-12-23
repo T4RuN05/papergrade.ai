@@ -36,13 +36,13 @@ export function HelpVideoCard({ video }: HelpVideoCardProps) {
   return (
     <div className="rounded-lg border border-hairline bg-surface shadow-notion-card overflow-hidden">
       {/* Compact Header / Collapsed Facade */}
-      <div className="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center gap-3.5">
+      <div className="p-3.5 sm:p-4 flex items-start sm:items-center gap-3 sm:gap-3.5">
         {!expanded && (
           <button
             type="button"
             onClick={() => setExpanded(true)}
             aria-label={`Play video: ${video.label}`}
-            className="relative group w-full sm:w-40 aspect-video rounded-md overflow-hidden border border-hairline bg-canvas-soft shrink-0 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            className="relative group w-32 sm:w-40 aspect-video rounded-md overflow-hidden border border-hairline bg-canvas-soft shrink-0 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
