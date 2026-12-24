@@ -192,17 +192,17 @@ export function ActiveExamSubmissionCard({
   const countdown = useWindowCountdown(windowStatus as any, handleWindowExpire);
   const isSyntheticAbsent = Boolean(
     activeExamSubmission &&
-      (activeExamSubmission.submission_status === "ABSENT" ||
-        activeExamSubmission.status === "ABSENT" ||
-        activeExamSubmission.is_absent ||
-        (typeof activeExamSubmission.id === "string" &&
-          activeExamSubmission.id.startsWith("absent_")))
+    (activeExamSubmission.submission_status === "ABSENT" ||
+      activeExamSubmission.status === "ABSENT" ||
+      activeExamSubmission.is_absent ||
+      (typeof activeExamSubmission.id === "string" &&
+        activeExamSubmission.id.startsWith("absent_")))
   );
   const realSubmission = isSyntheticAbsent ? null : activeExamSubmission;
 
   const isUnsubmittedOnlyReopen = Boolean(
     windowStatus?.reopen_scope === "UNSUBMITTED_ONLY" &&
-      ((windowStatus?.window_number ?? 1) > 1 || Boolean(windowStatus?.reopen_reason))
+    ((windowStatus?.window_number ?? 1) > 1 || Boolean(windowStatus?.reopen_reason))
   );
   const submittedBeforeCurrentWindow = (() => {
     if (!realSubmission) return false;
@@ -477,8 +477,8 @@ export function ActiveExamSubmissionCard({
               item.originalBlob && item.originalBlob.size > 0
                 ? new File([item.originalBlob], item.name || "scan_orig.jpg", { type: origMime })
                 : item.originalBytes
-                ? new File([item.originalBytes], item.name || "scan_orig.jpg", { type: origMime })
-                : undefined;
+                  ? new File([item.originalBytes], item.name || "scan_orig.jpg", { type: origMime })
+                  : undefined;
             const thumbnailBlob =
               item.thumbnailBlob && item.thumbnailBlob.size > 0
                 ? item.thumbnailBlob
@@ -521,7 +521,7 @@ export function ActiveExamSubmissionCard({
                 if (!thumbBlob) return;
                 applyRebuiltThumbnail(page.id, thumbBlob);
               })
-              .catch(() => {});
+              .catch(() => { });
           });
       })
       .catch(() => {
@@ -546,7 +546,7 @@ export function ActiveExamSubmissionCard({
   useEffect(() => {
     if (draftHydratedKeyRef.current !== draftKey) return;
     if (scannedPages.length === 0) {
-      clearDraftPages(draftKey).catch(() => {});
+      clearDraftPages(draftKey).catch(() => { });
       return;
     }
     const serialized = scannedPages.map((p) => ({
@@ -562,7 +562,7 @@ export function ActiveExamSubmissionCard({
       cropRect: p.cropRect,
       dhash: p.dhash,
     }));
-    saveDraftPages(draftKey, serialized).catch(() => {});
+    saveDraftPages(draftKey, serialized).catch(() => { });
   }, [scannedPages, draftKey]);
 
   // Localized post-close notice countdown ticker (only ticks when window is closed)
@@ -773,16 +773,15 @@ export function ActiveExamSubmissionCard({
     setScannedPages([]);
     setUploadError(null);
     captureSourceRef.current = "NATIVE_CAMERA";
-    clearDraftPages(draftKey).catch(() => {});
+    clearDraftPages(draftKey).catch(() => { });
   };
 
   const handleClearAllPages = async () => {
     if (uploading || processingCamera || scannedPages.length === 0) return;
     const ok = await confirm({
       title: "Reset All Captured Pages?",
-      message: `This will permanently clear all ${scannedPages.length} captured ${
-        scannedPages.length === 1 ? "page" : "pages"
-      } from your draft. You will need to re-capture them.`,
+      message: `This will permanently clear all ${scannedPages.length} captured ${scannedPages.length === 1 ? "page" : "pages"
+        } from your draft. You will need to re-capture them.`,
       confirmText: "Reset All",
       variant: "danger",
     });
@@ -820,6 +819,17 @@ export function ActiveExamSubmissionCard({
   const handleUploadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmittingRef.current || uploading || processingCamera || scannedPages.length === 0 || !activeExam) return;
+
+    const totalMb = (scannedPages.reduce((acc, p) => acc + p.size, 0) / (1024 * 1024)).toFixed(2);
+    const pageWord = scannedPages.length === 1 ? "page" : "pages";
+    const ok = await confirm({
+      title: "Submit Answer Sheet?",
+      message: `You are about to submit ${scannedPages.length} ${pageWord} (${totalMb} MB)
+      for "${activeExam.title}". Please make sure all pages are clear and in the right order.`,
+      confirmText: "Yes, Submit",
+      variant: "primary",
+    })
+    if (!ok) return;
 
     isSubmittingRef.current = true;
     setUploading(true);
@@ -1041,13 +1051,12 @@ export function ActiveExamSubmissionCard({
           <div className="flex items-center gap-2 flex-wrap text-xs">
             <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-medium bg-canvas-soft border border-hairline text-ink-secondary">
               <span
-                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                  showActiveWindowToStudent
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${showActiveWindowToStudent
                     ? windowStatus?.is_in_grace
                       ? "bg-amber-500"
                       : "bg-emerald-500"
                     : "bg-ink-faint"
-                }`}
+                  }`}
               />
               {showActiveWindowToStudent
                 ? windowStatus?.is_in_grace
@@ -1114,12 +1123,12 @@ export function ActiveExamSubmissionCard({
                     Submitted{" "}
                     {activeExamSubmission.created_at
                       ? new Date(activeExamSubmission.created_at).toLocaleDateString(undefined, {
-                          month: "short",
-                          day: "numeric",
-                          year: "numeric",
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })
+                        month: "short",
+                        day: "numeric",
+                        year: "numeric",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })
                       : "recently"}
                   </p>
                 </div>
@@ -1128,21 +1137,20 @@ export function ActiveExamSubmissionCard({
               {(!windowStatus?.is_active ||
                 activeExamSubmission.status === "EVALUATED" ||
                 activeExamSubmission.publication_status === "PUBLISHED") && (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-canvas-soft text-ink-secondary border border-hairline self-start sm:self-auto">
-                  <span
-                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                      activeExamSubmission.status === "EVALUATED" ||
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-canvas-soft text-ink-secondary border border-hairline self-start sm:self-auto">
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${activeExamSubmission.status === "EVALUATED" ||
+                          activeExamSubmission.publication_status === "PUBLISHED"
+                          ? "bg-emerald-500"
+                          : "bg-amber-500"
+                        }`}
+                    />
+                    {activeExamSubmission.status === "EVALUATED" ||
                       activeExamSubmission.publication_status === "PUBLISHED"
-                        ? "bg-emerald-500"
-                        : "bg-amber-500"
-                    }`}
-                  />
-                  {activeExamSubmission.status === "EVALUATED" ||
-                  activeExamSubmission.publication_status === "PUBLISHED"
-                    ? "Evaluation Complete"
-                    : "Grading in Progress"}
-                </span>
-              )}
+                      ? "Evaluation Complete"
+                      : "Grading in Progress"}
+                  </span>
+                )}
             </div>
 
             <div className="p-3 rounded-md bg-canvas-soft border border-hairline flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
@@ -1264,9 +1272,8 @@ export function ActiveExamSubmissionCard({
                     type="button"
                     disabled={processingCamera || uploading}
                     onClick={openNativeCamera}
-                    className={`w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-primary text-white text-xs font-semibold hover:bg-primary-hover shadow-xs active:scale-[0.98] transition-all cursor-pointer ${
-                      processingCamera || uploading ? "opacity-60 pointer-events-none" : ""
-                    }`}
+                    className={`w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-primary text-white text-xs font-semibold hover:bg-primary-hover shadow-xs active:scale-[0.98] transition-all cursor-pointer ${processingCamera || uploading ? "opacity-60 pointer-events-none" : ""
+                      }`}
                   >
                     <Camera className="h-4 w-4" />
                     <span>{processingCamera ? "Processing Photo..." : "Scan Page (Camera)"}</span>
@@ -1296,11 +1303,10 @@ export function ActiveExamSubmissionCard({
                     type="button"
                     disabled={uploading || processingCamera}
                     onClick={handleClearAllPages}
-                    className={`text-[11px] font-medium flex items-center gap-1 transition-colors ${
-                      uploading || processingCamera
+                    className={`text-[11px] font-medium flex items-center gap-1 transition-colors ${uploading || processingCamera
                         ? "text-red-400/40 opacity-40 cursor-not-allowed pointer-events-none"
                         : "text-red-600 hover:text-red-700 hover:underline cursor-pointer"
-                    }`}
+                      }`}
                   >
                     <Trash2 className="h-3 w-3" />
                     Reset
@@ -1308,136 +1314,133 @@ export function ActiveExamSubmissionCard({
                 </div>
 
                 <div className="space-y-2.5">
-                    {/* Mobile Touch & Hold Hint */}
-                    {scannedPages.length > 1 && (
-                      <div className="flex sm:hidden items-center justify-between text-[11px] text-ink-muted bg-canvas-soft/70 px-2.5 py-1.5 rounded-md border border-hairline select-none">
-                        <span className="flex items-center gap-1.5 font-medium">
-                          <GripVertical className="h-3.5 w-3.5 text-primary shrink-0" />
-                          <span>Press & hold any card to drag & reorder pages</span>
-                        </span>
-                      </div>
-                    )}
+                  {/* Mobile Touch & Hold Hint */}
+                  {scannedPages.length > 1 && (
+                    <div className="flex sm:hidden items-center justify-between text-[11px] text-ink-muted bg-canvas-soft/70 px-2.5 py-1.5 rounded-md border border-hairline select-none">
+                      <span className="flex items-center gap-1.5 font-medium">
+                        <GripVertical className="h-3.5 w-3.5 text-primary shrink-0" />
+                        <span>Press & hold any card to drag & reorder pages</span>
+                      </span>
+                    </div>
+                  )}
 
-                    <div
-                      ref={sortableContainerRef}
-                      className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-72 overflow-y-auto pr-1"
-                    >
-                      {scannedPages.map((page, idx) => (
-                        <div
-                          key={page.id}
-                          data-id={page.id}
-                          className={`sortable-page-card flex items-center justify-between p-2.5 rounded-lg border border-hairline transition-colors duration-150 select-none cursor-grab active:cursor-grabbing ${
-                            uploading
-                              ? "bg-canvas-soft/30 opacity-60 pointer-events-none select-none"
-                              : "bg-canvas-soft/40 hover:bg-canvas-soft/80"
+                  <div
+                    ref={sortableContainerRef}
+                    className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-72 overflow-y-auto pr-1"
+                  >
+                    {scannedPages.map((page, idx) => (
+                      <div
+                        key={page.id}
+                        data-id={page.id}
+                        className={`sortable-page-card flex items-center justify-between p-2.5 rounded-lg border border-hairline transition-colors duration-150 select-none cursor-grab active:cursor-grabbing ${uploading
+                            ? "bg-canvas-soft/30 opacity-60 pointer-events-none select-none"
+                            : "bg-canvas-soft/40 hover:bg-canvas-soft/80"
                           }`}
-                        >
-                          <div className="flex items-center gap-2 min-w-0 pr-2">
-                            {/* Mobile drag grip handle */}
-                            <div className="flex sm:hidden items-center justify-center text-ink-muted/50 touch-none py-1 -ml-0.5 shrink-0">
-                              <GripVertical className="h-4 w-4" />
-                            </div>
-
-                            {page.thumbnailUrl ? (
-                              <img
-                                src={page.thumbnailUrl}
-                                alt={`Page ${idx + 1}`}
-                                className="h-12 w-9 rounded object-cover border border-hairline shrink-0 shadow-2xs pointer-events-none"
-                              />
-                            ) : (
-                              <div className="h-12 w-9 rounded bg-primary/10 text-primary flex items-center justify-center shrink-0 pointer-events-none">
-                                <ImageIcon className="h-4 w-4" />
-                              </div>
-                            )}
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5">
-                                <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-primary/10 text-primary pointer-events-none">
-                                  Page {idx + 1}
-                                </span>
-                              </div>
-                              <p className="text-[11px] font-mono text-ink-muted truncate break-all max-w-[120px] sm:max-w-[160px] mt-0.5 pointer-events-none">
-                                {page.name}
-                              </p>
-                              <p className="text-[10px] text-ink-faint pointer-events-none">
-                                {(page.size / 1024).toFixed(0)} KB
-                              </p>
-                            </div>
+                      >
+                        <div className="flex items-center gap-2 min-w-0 pr-2">
+                          {/* Mobile drag grip handle */}
+                          <div className="flex sm:hidden items-center justify-center text-ink-muted/50 touch-none py-1 -ml-0.5 shrink-0">
+                            <GripVertical className="h-4 w-4" />
                           </div>
 
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <button
-                              type="button"
-                              disabled={uploading}
-                              onClick={() => setEditingPageId(page.id)}
-                              title="Crop & Rotate page"
-                              className="p-1.5 rounded text-ink-muted hover:text-primary hover:bg-surface disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
-                            >
-                              <Crop className="h-3.5 w-3.5" />
-                            </button>
-                            {/* Arrow controls: hidden on mobile, visible on desktop */}
-                            <button
-                              type="button"
-                              disabled={uploading || idx === 0}
-                              onClick={() => handleMovePage(idx, "up")}
-                              title="Move earlier"
-                              className="hidden sm:inline-flex p-1 rounded text-ink-muted hover:text-ink hover:bg-surface disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
-                            >
-                              <ArrowUp className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              disabled={uploading || idx === scannedPages.length - 1}
-                              onClick={() => handleMovePage(idx, "down")}
-                              title="Move later"
-                              className="hidden sm:inline-flex p-1 rounded text-ink-muted hover:text-ink hover:bg-surface disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
-                            >
-                              <ArrowDown className="h-3.5 w-3.5" />
-                            </button>
-                            <span className="h-4 w-px bg-hairline mx-0.5" aria-hidden="true" />
-                            <button
-                              type="button"
-                              disabled={uploading}
-                              onClick={() => handleRemovePage(idx)}
-                              title="Delete page"
-                              className={`p-1.5 rounded transition-colors ${
-                                uploading
-                                  ? "text-ink-muted/30 opacity-30 cursor-not-allowed pointer-events-none"
-                                  : "text-red-500 hover:text-red-700 hover:bg-red-50 cursor-pointer"
-                              }`}
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
+                          {page.thumbnailUrl ? (
+                            <img
+                              src={page.thumbnailUrl}
+                              alt={`Page ${idx + 1}`}
+                              className="h-12 w-9 rounded object-cover border border-hairline shrink-0 shadow-2xs pointer-events-none"
+                            />
+                          ) : (
+                            <div className="h-12 w-9 rounded bg-primary/10 text-primary flex items-center justify-center shrink-0 pointer-events-none">
+                              <ImageIcon className="h-4 w-4" />
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-primary/10 text-primary pointer-events-none">
+                                Page {idx + 1}
+                              </span>
+                            </div>
+                            <p className="text-[11px] font-mono text-ink-muted truncate break-all max-w-[120px] sm:max-w-[160px] mt-0.5 pointer-events-none">
+                              {page.name}
+                            </p>
+                            <p className="text-[10px] text-ink-faint pointer-events-none">
+                              {(page.size / 1024).toFixed(0)} KB
+                            </p>
                           </div>
                         </div>
-                      ))}
-                    </div>
 
-                    {scannedPages.length < 15 && (
-                      <div className="pt-1 flex flex-col items-center gap-2">
-                        <button
-                          type="button"
-                          disabled={uploading || processingCamera}
-                          onClick={openNativeCamera}
-                          className={`notion-btn-utility w-full justify-center px-4 py-2.5 text-xs font-medium ${
-                            uploading || processingCamera ? "opacity-40 cursor-not-allowed pointer-events-none" : ""
-                          }`}
-                        >
-                          <Camera className="h-4 w-4 text-ink-secondary" />
-                          <span>{processingCamera ? "Processing Photo..." : "Scan Next Page"}</span>
-                        </button>
-                        {isAndroidDevice && (
+                        <div className="flex items-center gap-1.5 shrink-0">
                           <button
                             type="button"
                             disabled={uploading}
-                            onClick={openSafeCamera}
-                            className="text-[11px] font-medium text-ink-muted hover:text-primary underline underline-offset-2 transition-colors cursor-pointer disabled:opacity-40"
+                            onClick={() => setEditingPageId(page.id)}
+                            title="Crop & Rotate page"
+                            className="p-1.5 rounded text-ink-muted hover:text-primary hover:bg-surface disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
                           >
-                            Camera closing app? Use Safe Camera
+                            <Crop className="h-3.5 w-3.5" />
                           </button>
-                        )}
+                          {/* Arrow controls: hidden on mobile, visible on desktop */}
+                          <button
+                            type="button"
+                            disabled={uploading || idx === 0}
+                            onClick={() => handleMovePage(idx, "up")}
+                            title="Move earlier"
+                            className="hidden sm:inline-flex p-1 rounded text-ink-muted hover:text-ink hover:bg-surface disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+                          >
+                            <ArrowUp className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={uploading || idx === scannedPages.length - 1}
+                            onClick={() => handleMovePage(idx, "down")}
+                            title="Move later"
+                            className="hidden sm:inline-flex p-1 rounded text-ink-muted hover:text-ink hover:bg-surface disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+                          >
+                            <ArrowDown className="h-3.5 w-3.5" />
+                          </button>
+                          <span className="h-4 w-px bg-hairline mx-0.5" aria-hidden="true" />
+                          <button
+                            type="button"
+                            disabled={uploading}
+                            onClick={() => handleRemovePage(idx)}
+                            title="Delete page"
+                            className={`p-1.5 rounded transition-colors ${uploading
+                                ? "text-ink-muted/30 opacity-30 cursor-not-allowed pointer-events-none"
+                                : "text-red-500 hover:text-red-700 hover:bg-red-50 cursor-pointer"
+                              }`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
                       </div>
-                    )}
+                    ))}
                   </div>
+
+                  {scannedPages.length < 15 && (
+                    <div className="pt-1 flex flex-col items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={uploading || processingCamera}
+                        onClick={openNativeCamera}
+                        className={`notion-btn-utility w-full justify-center px-4 py-2.5 text-xs font-medium ${uploading || processingCamera ? "opacity-40 cursor-not-allowed pointer-events-none" : ""
+                          }`}
+                      >
+                        <Camera className="h-4 w-4 text-ink-secondary" />
+                        <span>{processingCamera ? "Processing Photo..." : "Scan Next Page"}</span>
+                      </button>
+                      {isAndroidDevice && (
+                        <button
+                          type="button"
+                          disabled={uploading}
+                          onClick={openSafeCamera}
+                          className="text-[11px] font-medium text-ink-muted hover:text-primary underline underline-offset-2 transition-colors cursor-pointer disabled:opacity-40"
+                        >
+                          Camera closing app? Use Safe Camera
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 
@@ -1547,7 +1550,7 @@ export function ActiveExamSubmissionCard({
               .then((thumbBlob) => {
                 if (thumbBlob) applyRebuiltThumbnail(targetId, thumbBlob);
               })
-              .catch(() => {});
+              .catch(() => { });
           }
         }}
       />
