@@ -2,6 +2,8 @@
 
 import React from "react";
 import { AnimatedCountdown } from "@/components/ui/AnimatedNumber";
+import { useConfirm } from "@/components/ui";
+import { useWindowCountdown } from "@/hooks/useWindowCountdown";
 
 export interface ActiveWindowItem {
   exam: {
@@ -13,7 +15,18 @@ export interface ActiveWindowItem {
     is_active?: boolean;
     seconds_remaining?: number;
     is_in_grace?: boolean;
+    deadline_at?: string;
+    grace_deadline_at?: string;
   };
+}
+
+function WindowSelectorTimer({
+  windowStatus,
+}: {
+  windowStatus: ActiveWindowItem["window_status"];
+}) {
+  const countdown = useWindowCountdown(windowStatus as any);
+  return <AnimatedCountdown remainingSeconds={countdown.remainingSeconds} />;
 }
 
 export interface MultiWindowSelectorProps {
@@ -31,6 +44,7 @@ export const MultiWindowSelector = React.memo(function MultiWindowSelector({
   uploading,
   hasStagedPages,
 }: MultiWindowSelectorProps) {
+  const { confirm } = useConfirm();
   if (activeWindows.length <= 1) return null;
 
   return (
@@ -48,22 +62,22 @@ export const MultiWindowSelector = React.memo(function MultiWindowSelector({
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
         {activeWindows.map((winItem) => {
           const isSelected = winItem.exam?.id === selectedExamId;
-          const remaining = winItem.window_status?.seconds_remaining || 0;
           return (
             <button
               key={winItem.exam.id}
               type="button"
               disabled={uploading}
-              onClick={() => {
-                if (uploading) return;
-                if (hasStagedPages && !isSelected) {
-                  if (
-                    !confirm(
-                      "You have scanned pages staged for upload. Switching exams will clear them. Continue?"
-                    )
-                  ) {
-                    return;
-                  }
+              onClick={async () => {
+                if (uploading || isSelected) return;
+                if (hasStagedPages) {
+                  const ok = await confirm({
+                    title: "Switch active exam?",
+                    message:
+                      "You have unsubmitted scanned pages on this exam. Your draft stays saved locally so you can return and submit it before the window closes.",
+                    confirmText: "Switch Exam",
+                    cancelText: "Stay Here",
+                  });
+                  if (!ok) return;
                 }
                 onSelectExam(winItem.exam.id);
               }}
@@ -90,7 +104,7 @@ export const MultiWindowSelector = React.memo(function MultiWindowSelector({
               </div>
               <div className="shrink-0 text-right">
                 <span className="text-xs font-mono font-medium px-2 py-0.5 rounded-xs bg-surface border border-hairline text-ink tabular-nums">
-                  <AnimatedCountdown remainingSeconds={remaining} />
+                  <WindowSelectorTimer windowStatus={winItem.window_status} />
                 </span>
               </div>
             </button>

@@ -96,6 +96,9 @@ export function InAppCameraModal({
   const onCaptureRef = useRef(onCapture);
   onCaptureRef.current = onCapture;
   const shotsRef = useRef<SafeCameraShot[]>([]);
+  const historyGuardPushedRef = useRef(false);
+  const closingFromPopstateRef = useRef(false);
+  const modeRef = useRef<"camera" | "review" | "crop">("camera");
 
   const [isRendered, setIsRendered] = useState(false);
   const [isEntered, setIsEntered] = useState(false);
@@ -110,6 +113,7 @@ export function InAppCameraModal({
         : "safe-cam-slide-in-left";
     prevModeRef.current = mode;
   }
+  modeRef.current = mode;
   const [activeShotId, setActiveShotId] = useState<number | null>(null);
   const [shots, setShots] = useState<SafeCameraShot[]>([]);
   const [streamReady, setStreamReady] = useState(false);
@@ -337,6 +341,51 @@ export function InAppCameraModal({
       beginAnimatedClose("close");
     }
   }, [beginAnimatedClose]);
+
+  // Intercept Android OS back gesture / navigation bar while Safe Camera is open
+  // so students don't accidentally flush captured pages.
+  useEffect(() => {
+    if (!isOpen || typeof window === "undefined") return;
+
+    if (!historyGuardPushedRef.current) {
+      window.history.pushState({ __pgSafeCam: true }, "");
+      historyGuardPushedRef.current = true;
+    }
+
+    const handlePopState = () => {
+      if (closingRef.current) return;
+      if (modeRef.current === "crop") {
+        window.history.pushState({ __pgSafeCam: true }, "");
+        setMode("review");
+      } else if (modeRef.current === "review") {
+        window.history.pushState({ __pgSafeCam: true }, "");
+        setMode("camera");
+      } else if (shotsRef.current.length > 0) {
+        window.history.pushState({ __pgSafeCam: true }, "");
+        setShowDiscardConfirm(true);
+      } else {
+        historyGuardPushedRef.current = false;
+        closingFromPopstateRef.current = true;
+        beginAnimatedClose("close");
+      }
+    };
+
+    window.addEventListener("popstate", handlePopState);
+    return () => {
+      window.removeEventListener("popstate", handlePopState);
+      if (
+        historyGuardPushedRef.current &&
+        !closingFromPopstateRef.current &&
+        window.history.state?.__pgSafeCam
+      ) {
+        historyGuardPushedRef.current = false;
+        window.history.back();
+      } else {
+        historyGuardPushedRef.current = false;
+      }
+      closingFromPopstateRef.current = false;
+    };
+  }, [isOpen, beginAnimatedClose]);
 
   const applyCameraZoom = useCallback((nextRaw: number) => {
     const caps = zoomCapsRef.current;

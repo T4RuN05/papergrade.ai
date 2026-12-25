@@ -287,10 +287,13 @@ export function ActiveExamSubmissionCard({
           { title: "Window Closed" }
         );
       }
+      clearDraftPages(draftKey).catch(() => {});
+    } else if (!nowActive && draftKey) {
+      clearDraftPages(draftKey).catch(() => {});
     }
 
     prevWindowActiveRef.current = { examId, isActive: nowActive };
-  }, [activeExam?.id, windowStatus?.is_active, realSubmission, safeCameraOpen, editingPageId, isReplacingUpload, toast]);
+  }, [activeExam?.id, windowStatus?.is_active, realSubmission, safeCameraOpen, editingPageId, isReplacingUpload, toast, draftKey]);
 
   useEffect(() => {
     onUploadStateChange?.({

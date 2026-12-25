@@ -50,6 +50,40 @@ export function makeDraftKey(studentId: string | undefined, examId: string): str
   return `${studentId || "student"}::${examId}`;
 }
 
+interface StoredDraftRecord {
+  savedAt: number;
+  pages: PersistedScanPage[];
+}
+
+const DEFAULT_DRAFT_TTL_MS = 24 * 60 * 60 * 1000;
+
+export async function pruneExpiredDrafts(maxAgeMs: number = DEFAULT_DRAFT_TTL_MS): Promise<void> {
+  const db = await openDb();
+  if (!db) return;
+  const cutoff = Date.now() - maxAgeMs;
+  try {
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(STORE_NAME, "readwrite");
+      const store = tx.objectStore(STORE_NAME);
+      const req = store.openCursor();
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor) return;
+        const val = cursor.value as StoredDraftRecord | PersistedScanPage[] | undefined;
+        if (val && !Array.isArray(val) && typeof val.savedAt === "number" && val.savedAt < cutoff) {
+          cursor.delete();
+        }
+        cursor.continue();
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    });
+  } finally {
+    db.close();
+  }
+}
+
 export async function saveDraftPages(key: string, pages: PersistedScanPage[]): Promise<void> {
   const db = await openDb();
   if (!db) return;
@@ -60,7 +94,8 @@ export async function saveDraftPages(key: string, pages: PersistedScanPage[]): P
       if (pages.length === 0) {
         store.delete(key);
       } else {
-        store.put(pages, key);
+        const record: StoredDraftRecord = { savedAt: Date.now(), pages };
+        store.put(record, key);
       }
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();
@@ -72,6 +107,7 @@ export async function saveDraftPages(key: string, pages: PersistedScanPage[]): P
 }
 
 export async function loadDraftPages(key: string): Promise<PersistedScanPage[]> {
+  void pruneExpiredDrafts().catch(() => {});
   const db = await openDb();
   if (!db) return [];
   try {
@@ -80,8 +116,18 @@ export async function loadDraftPages(key: string): Promise<PersistedScanPage[]> 
       const store = tx.objectStore(STORE_NAME);
       const req = store.get(key);
       req.onsuccess = () => {
-        const val = req.result;
-        resolve(Array.isArray(val) ? val : []);
+        const val = req.result as StoredDraftRecord | PersistedScanPage[] | undefined;
+        if (Array.isArray(val)) {
+          resolve(val);
+        } else if (val && Array.isArray(val.pages)) {
+          if (typeof val.savedAt === "number" && Date.now() - val.savedAt > DEFAULT_DRAFT_TTL_MS) {
+            resolve([]);
+          } else {
+            resolve(val.pages);
+          }
+        } else {
+          resolve([]);
+        }
       };
       req.onerror = () => resolve([]);
     });
