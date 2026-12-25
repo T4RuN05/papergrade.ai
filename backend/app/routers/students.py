@@ -54,12 +54,14 @@ router = APIRouter(prefix="/api/student", tags=["Student Portal"])
 
 # Lightweight in-memory window cache (4-second TTL) to protect DB pool during bursts
 _window_cache: Dict[str, Any] = {}
+_branch_window_next_expiry: Dict[str, float] = {}
 _cache_lock = threading.Lock()
 CACHE_TTL_SECONDS = 4.0
 
 def invalidate_window_cache():
     with _cache_lock:
         _window_cache.clear()
+        _branch_window_next_expiry.clear()
 
 
 register_window_cache_invalidator(invalidate_window_cache)
@@ -327,6 +329,27 @@ def _fetch_portal_state_sync(user_id: str, user_role: str) -> Dict[str, Any]:
         # Sort recently closed candidates by most recently closed first
         recently_closed_candidates.sort(key=lambda item: item["seconds_since_closed"])
 
+        # Track earliest upcoming natural expiry for this branch so ETag bumps automatically once it passes
+        if branch_id:
+            upcoming_ts: Optional[float] = None
+            for item in active_windows:
+                ws = item.get("window_status") or {}
+                for field in ("deadline_at", "grace_deadline_at"):
+                    iso_val = ws.get(field)
+                    if not iso_val:
+                        continue
+                    try:
+                        ts_val = parse_iso_utc(iso_val).timestamp()
+                    except Exception:
+                        continue
+                    if ts_val > now_ts and (upcoming_ts is None or ts_val < upcoming_ts):
+                        upcoming_ts = ts_val
+            with _cache_lock:
+                if upcoming_ts is not None:
+                    _branch_window_next_expiry[branch_id] = upcoming_ts
+                else:
+                    _branch_window_next_expiry.pop(branch_id, None)
+
         displayable_windows = active_windows if active_windows else recently_closed_candidates[:1]
         active_exam = displayable_windows[0]["exam"] if displayable_windows else None
         active_window_status = displayable_windows[0]["window_status"] if displayable_windows else None
@@ -572,6 +595,18 @@ async def get_student_portal_state(
     user_id = current_user.get("sub") or current_user.get("id")
     user_role = current_user.get("role", "STUDENT")
     branch_id = current_user.get("branch_id")
+
+    # If a tracked window for this branch has just crossed its natural deadline/grace expiry,
+    # bump the branch epoch once so clients don't stay stuck on a stale 304 Not Modified.
+    if branch_id:
+        should_bump_expired = False
+        with _cache_lock:
+            next_exp = _branch_window_next_expiry.get(branch_id)
+            if next_exp is not None and time.time() >= next_exp:
+                _branch_window_next_expiry.pop(branch_id, None)
+                should_bump_expired = True
+        if should_bump_expired:
+            PortalStateEpochManager.bump_branch(branch_id)
 
     # Without a trusted branch scope the ETag cannot track the affected branch's
     # window epoch. Always return a fresh payload instead of a stale 304.

@@ -209,6 +209,7 @@ export default function StudentPortalPage() {
     activeExam &&
       windowStatus &&
       (windowStatus.is_active ||
+        windowStatus.should_display === true ||
         (() => {
           const closedIso =
             windowStatus.grace_deadline_at ||
@@ -219,9 +220,19 @@ export default function StudentPortalPage() {
           if (isNaN(closedTime)) return false;
           const diffMs = Date.now() - closedTime;
           const twoHoursMs = 2 * 60 * 60 * 1000;
-          return diffMs >= 0 && diffMs <= twoHoursMs;
+          // Allow up to 5 minutes of device-clock lag behind server time
+          return diffMs >= -5 * 60 * 1000 && diffMs <= twoHoursMs;
         })())
   );
+
+  const [liveUploadState, setLiveUploadState] = useState<{
+    uploading: boolean;
+    hasStagedPages: boolean;
+  }>({ uploading: false, hasStagedPages: false });
+
+  useEffect(() => {
+    setLiveUploadState({ uploading: false, hasStagedPages: false });
+  }, [selectedExamId]);
 
   const pastSubmissionsList = useMemo(() => {
     let list = localSubmissions.filter((s) => s.submission_status !== "SUPERSEDED");
@@ -734,15 +745,17 @@ export default function StudentPortalPage() {
                   activeWindows={activeWindows}
                   selectedExamId={selectedExamId}
                   onSelectExam={setSelectedExamId}
-                  uploading={false}
-                  hasStagedPages={false}
+                  uploading={liveUploadState.uploading}
+                  hasStagedPages={liveUploadState.hasStagedPages}
                 />
                 <ActiveExamSubmissionCard
+                  key={activeExam.id}
                   activeExam={activeExam}
                   windowStatus={windowStatus}
                   activeExamSubmission={activeExamSubmission}
                   user={user}
                   onUploadSuccess={handleUploadSuccess}
+                  onUploadStateChange={setLiveUploadState}
                 />
               </section>
             )}

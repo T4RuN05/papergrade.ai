@@ -424,3 +424,130 @@ def test_confirm_upload_idempotency_inflight_lock_and_integrity_flags(e2e_env):
         sub2 = s.get(Submission, ok2.json()["submission_id"])
         flags = json.loads(sub2.integrity_flags_json or "[]")
         assert any(f.get("code") == "DUPLICATE_PDF_MATCH" for f in flags)
+
+
+def test_confirm_upload_retry_after_cache_expiry_preserves_live_pdf(e2e_env):
+    """Regression: retry after the 15s RAM cache expires must NOT delete the live R2 PDF."""
+    client, sessions, fake_storage, current_user = e2e_env
+    pdf_bytes = _make_sample_pdf_bytes("Persistent paper")
+
+    _as_admin(current_user)
+    client.post("/api/windows/exam-e2e-1/open", json={"duration_minutes": 15, "grace_minutes": 2})
+
+    _as_student(current_user, "usr-s1", "stu-1", "001", "Student 1")
+    r1 = client.post(
+        "/api/submissions/exam-e2e-1/request-upload",
+        json={"roll_number": "001", "student_id": "stu-1", "batch_id": "bat_test"},
+    )
+    key1 = r1.json()["destination_key"]
+    sess1 = r1.json()["upload_session_id"]
+    fake_storage.put_simulated_r2_object(key1, pdf_bytes)
+
+    payload = {
+        "roll_number": "001",
+        "student_name": "Student 1",
+        "student_id": "stu-1",
+        "batch_id": "bat_test",
+        "storage_key": key1,
+        "upload_session_id": sess1,
+        "file_size_bytes": len(pdf_bytes),
+        "page_count": 1,
+        "capture_source": "NATIVE_CAMERA",
+    }
+    first = client.post("/api/submissions/exam-e2e-1/confirm-upload", json=payload)
+    assert first.status_code == 200
+    first_sub_id = first.json()["submission_id"]
+    assert fake_storage.file_exists(key1)
+
+    # Simulate >15s cache expiry (or server restart) by clearing the in-memory idempotency cache
+    submissions_router._submission_confirm_cache.clear()
+
+    retry = client.post("/api/submissions/exam-e2e-1/confirm-upload", json=payload)
+    assert retry.status_code == 200
+    assert retry.json()["submission_id"] == first_sub_id
+    assert retry.json()["is_replacement"] is False
+    # Live file MUST still exist in storage
+    assert fake_storage.file_exists(key1)
+
+
+def test_confirm_upload_blocks_student_id_spoofing_bola(e2e_env):
+    """Regression: student cannot spoof another student's student_id/storage_key in confirm-upload."""
+    client, sessions, fake_storage, current_user = e2e_env
+    pdf_bytes = _make_sample_pdf_bytes("Victim paper")
+
+    _as_admin(current_user)
+    client.post("/api/windows/exam-e2e-1/open", json={"duration_minutes": 15, "grace_minutes": 2})
+
+    # Student 2 legitimately uploads their own paper
+    _as_student(current_user, "usr-s2", "stu-2", "002", "Student 2")
+    r2 = client.post(
+        "/api/submissions/exam-e2e-1/request-upload",
+        json={"roll_number": "002", "student_id": "stu-2", "batch_id": "bat_test"},
+    )
+    victim_key = r2.json()["destination_key"]
+    fake_storage.put_simulated_r2_object(victim_key, pdf_bytes)
+    c2 = client.post(
+        "/api/submissions/exam-e2e-1/confirm-upload",
+        json={
+            "roll_number": "002",
+            "student_name": "Student 2",
+            "student_id": "stu-2",
+            "batch_id": "bat_test",
+            "storage_key": victim_key,
+            "upload_session_id": r2.json()["upload_session_id"],
+            "file_size_bytes": len(pdf_bytes),
+            "page_count": 1,
+            "capture_source": "NATIVE_CAMERA",
+        },
+    )
+    assert c2.status_code == 200
+    victim_sub_id = c2.json()["submission_id"]
+
+    # Student 1 attempts BOLA by passing own roll_number + victim's student_id & storage_key
+    _as_student(current_user, "usr-s1", "stu-1", "001", "Student 1")
+    attack = client.post(
+        "/api/submissions/exam-e2e-1/confirm-upload",
+        json={
+            "roll_number": "001",
+            "student_name": "Student 1",
+            "student_id": "stu-2",
+            "batch_id": "bat_test",
+            "storage_key": victim_key,
+            "upload_session_id": "sess_spoof",
+            "file_size_bytes": len(pdf_bytes),
+            "page_count": 1,
+            "capture_source": "NATIVE_CAMERA",
+        },
+    )
+    assert attack.status_code == 403
+    assert fake_storage.file_exists(victim_key)
+    with sessions() as s:
+        assert s.get(Submission, victim_sub_id) is not None
+
+
+def test_close_after_natural_expiry_clamps_instead_of_extending(e2e_env):
+    """Regression: calling /close after natural expiry must not overwrite deadlines forward to now."""
+    from datetime import datetime, timedelta, timezone
+    from backend.app.db.models import SubmissionWindow
+
+    client, sessions, _fake_storage, current_user = e2e_env
+    _as_admin(current_user)
+    resp = client.post("/api/windows/exam-e2e-1/open", json={"duration_minutes": 15, "grace_minutes": 2})
+    assert resp.status_code == 200
+
+    past_deadline = (datetime.now(timezone.utc) - timedelta(hours=5)).isoformat()
+    past_grace = (datetime.now(timezone.utc) - timedelta(hours=4, minutes=58)).isoformat()
+    with sessions() as s:
+        w = s.scalar(select(SubmissionWindow).where(SubmissionWindow.exam_id == "exam-e2e-1"))
+        w.deadline_at = past_deadline
+        w.grace_deadline_at = past_grace
+        s.commit()
+
+    close_resp = client.post("/api/windows/exam-e2e-1/close", json={"reason": "Cleanup close"})
+    assert close_resp.status_code == 200
+    with sessions() as s:
+        w = s.scalar(select(SubmissionWindow).where(SubmissionWindow.exam_id == "exam-e2e-1"))
+        assert w.status == "CLOSED"
+        assert w.deadline_at == past_deadline
+        assert w.grace_deadline_at == past_grace
+

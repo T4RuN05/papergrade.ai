@@ -535,10 +535,12 @@ def close_submission_window(
     now_iso = now_dt.isoformat()
     clean_reason = (req.reason or "Manually closed by administrator").strip()
 
-    # Hard close: update status to CLOSED and truncate deadlines to now
+    # Hard close: update status to CLOSED and clamp deadlines to now (never extend past natural expiry)
+    curr_deadline = parse_iso(window.deadline_at)
+    curr_grace = parse_iso(window.grace_deadline_at)
     window.status = "CLOSED"
-    window.deadline_at = now_iso
-    window.grace_deadline_at = now_iso
+    window.deadline_at = min(curr_deadline, now_dt).isoformat()
+    window.grace_deadline_at = min(curr_grace, now_dt).isoformat()
 
     # Determine updated exam lifecycle status
     rubric = None

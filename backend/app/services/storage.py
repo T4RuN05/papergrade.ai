@@ -365,6 +365,24 @@ class CloudflareR2StorageService(StorageService):
                 body.close()
         return size, magic
 
+    def verify_pdf_trailer(self, key: str, size: int, tail_bytes: int = 1024) -> bool:
+        """Verify the trailing bytes of an R2 PDF contain %%EOF to catch truncated uploads."""
+        if size <= 0:
+            return False
+        clean_key = key.replace("\\", "/").lstrip("/")
+        start_byte = max(0, size - tail_bytes)
+        resp = self.s3_client.get_object(
+            Bucket=self.bucket_name,
+            Key=clean_key,
+            Range=f"bytes={start_byte}-{size - 1}",
+        )
+        body = resp["Body"]
+        try:
+            tail = body.read()
+        finally:
+            body.close()
+        return b"%%EOF" in tail
+
     def get_local_path_or_download(self, key: str) -> Path:
         clean_key = key.replace("\\", "/").lstrip("/")
         cached_path = self.cache_dir / clean_key

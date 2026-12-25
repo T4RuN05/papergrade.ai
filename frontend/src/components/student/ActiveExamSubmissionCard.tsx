@@ -173,6 +173,7 @@ export interface ActiveExamSubmissionCardProps {
   activeExamSubmission: any | null;
   user: any;
   onUploadSuccess: () => Promise<void>;
+  onUploadStateChange?: (state: { uploading: boolean; hasStagedPages: boolean }) => void;
 }
 
 export function ActiveExamSubmissionCard({
@@ -181,6 +182,7 @@ export function ActiveExamSubmissionCard({
   activeExamSubmission,
   user,
   onUploadSuccess,
+  onUploadStateChange,
 }: ActiveExamSubmissionCardProps) {
   const { toast } = useToast();
   const { confirm } = useConfirm();
@@ -272,15 +274,30 @@ export function ActiveExamSubmissionCard({
     if (prev.isActive && !nowActive) {
       const wasActivelyUploading =
         safeCameraOpen || Boolean(editingPageId) || scannedPagesRef.current.length > 0;
-      if (!realSubmission && wasActivelyUploading) {
+      if (wasActivelyUploading) {
         setSafeCameraOpen(false);
         setEditingPageId(null);
+      }
+      if (!realSubmission && wasActivelyUploading) {
         setWindowClosedWarningOpen(true);
+      } else if (realSubmission && isReplacingUpload) {
+        setIsReplacingUpload(false);
+        toast.warning(
+          "The submission window has closed. Your previously submitted answer sheet remains safely recorded.",
+          { title: "Window Closed" }
+        );
       }
     }
 
     prevWindowActiveRef.current = { examId, isActive: nowActive };
-  }, [activeExam?.id, windowStatus?.is_active, realSubmission, safeCameraOpen, editingPageId]);
+  }, [activeExam?.id, windowStatus?.is_active, realSubmission, safeCameraOpen, editingPageId, isReplacingUpload, toast]);
+
+  useEffect(() => {
+    onUploadStateChange?.({
+      uploading,
+      hasStagedPages: scannedPages.length > 0,
+    });
+  }, [uploading, scannedPages.length, onUploadStateChange]);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -908,8 +925,13 @@ export function ActiveExamSubmissionCard({
           });
         };
 
-        // P0-8: Retry direct-to-R2 upload (3 attempts with jitter) before falling back to VPS multipart
-        if (ticket.is_direct_cloud && ticket.fields && Object.keys(ticket.fields).length > 0) {
+        // P0-8: Retry direct-to-R2 upload (3 attempts with jitter) before falling back to VPS multipart.
+        // If backend returned a local/proxy ticket (is_direct_cloud: false), skip the raw XHR PUT
+        // (which lacks API_BASE + Bearer auth) and fall through cleanly to authenticated /upload-single.
+        if (!ticket.is_direct_cloud) {
+          throw new Error("Direct cloud upload unavailable; using server multipart upload.");
+        }
+        if (ticket.fields && Object.keys(ticket.fields).length > 0) {
           const ticketFields = ticket.fields;
           await retryWithBackoff(
             () => {

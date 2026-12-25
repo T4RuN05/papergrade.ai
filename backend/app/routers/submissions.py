@@ -1070,7 +1070,6 @@ def _do_confirm_presigned_upload(
         allowed_tags = {
             roll_token,
             roll_token.replace("/", "_").replace(" ", "_"),
-            (req.student_id or "").strip().upper(),
             (current_user.get("student_id") or "").strip().upper(),
         }
         allowed_tags.discard("")
@@ -1175,6 +1174,17 @@ def _do_confirm_presigned_upload(
         if file_size <= 0 or not remote_magic.startswith(b"%PDF-"):
             storage.delete_file(req.storage_key)
             raise HTTPException(status_code=400, detail="Uploaded file is not a valid PDF document.")
+        if hasattr(storage, "verify_pdf_trailer"):
+            try:
+                has_eof = storage.verify_pdf_trailer(req.storage_key, file_size)
+            except Exception:
+                has_eof = True
+            if not has_eof:
+                storage.delete_file(req.storage_key)
+                raise HTTPException(
+                    status_code=400,
+                    detail="Uploaded PDF is truncated or corrupted (missing PDF trailer). Please re-submit."
+                )
 
     max_bytes = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
     if file_size > max_bytes:
@@ -1198,20 +1208,64 @@ def _do_confirm_presigned_upload(
 
     with get_session() as db:
         s_name = req.student_name or f"Student {clean_roll}"
-        student_id = req.student_id
-        if not student_id:
-            if current_user and current_user.get("role") == "STUDENT":
-                student_id = current_user.get("student_id")
-                if not req.student_name and current_user.get("full_name"):
-                    s_name = current_user["full_name"]
+        if current_user and current_user.get("role") == "STUDENT":
+            # Never trust client-supplied student_id for authenticated students (prevents BOLA/IDOR)
+            student_id = current_user.get("student_id")
+            if not req.student_name and current_user.get("full_name"):
+                s_name = current_user["full_name"]
+            if not student_id:
+                stu_rec = db.scalar(
+                    select(Student).where(
+                        or_(
+                            Student.user_id == current_user.get("sub"),
+                            func.upper(Student.roll_number) == clean_roll,
+                        )
+                    ).limit(1)
+                )
+                if stu_rec:
+                    student_id = stu_rec.id
+                    if not req.student_name:
+                        s_name = stu_rec.full_name
+        else:
+            student_id = req.student_id
             if not student_id:
                 stu_rec = db.scalar(select(Student).where(func.upper(Student.roll_number) == clean_roll))
                 if stu_rec:
                     student_id = stu_rec.id
                     if not req.student_name:
                         s_name = stu_rec.full_name
-        elif not req.student_name and current_user and current_user.get("full_name"):
-            s_name = current_user["full_name"]
+            elif not req.student_name and current_user and current_user.get("full_name"):
+                s_name = current_user["full_name"]
+
+        # DB-level idempotency check: if a retry arrives after the 15s RAM cache expires
+        # (or after a server restart), return the already-committed submission instead of
+        # deleting its live storage_key during replacement cleanup.
+        idem_clauses = [Submission.original_file_path == req.storage_key]
+        if req.upload_session_id:
+            idem_clauses.append(Submission.upload_session_id == req.upload_session_id)
+        existing_idem = db.scalar(
+            select(Submission)
+            .where(
+                Submission.exam_id == exam_id,
+                Submission.submission_status == 'SUBMITTED',
+                func.upper(Submission.roll_number) == clean_roll,
+                or_(*idem_clauses),
+            )
+            .order_by(Submission.created_at.desc())
+            .limit(1)
+        )
+        if existing_idem:
+            return {
+                "status": "success",
+                "submission_id": existing_idem.id,
+                "student_name": existing_idem.student_name,
+                "roll_number": existing_idem.roll_number,
+                "page_count": existing_idem.page_count,
+                "file_size_bytes": existing_idem.file_size_bytes,
+                "is_replacement": False,
+                "submitted_at": existing_idem.submitted_at,
+                "student_status": "Submitted",
+            }
 
         replaced_count = _purge_and_replace_previous_submissions(
             cursor=db,
@@ -1292,7 +1346,9 @@ def _do_confirm_presigned_upload(
 
         db.commit()
 
-    # Step D: Delete superseded cloud files strictly after DB session has closed (and off HTTP response when queued)
+    # Step D: Delete superseded cloud files strictly after DB session has closed (and off HTTP response when queued).
+    # Never delete the storage_key we just committed on this request.
+    deferred_delete_keys = [k for k in deferred_delete_keys if k and k != req.storage_key]
     if deferred_delete_keys:
         if background_tasks is not None:
             background_tasks.add_task(_delete_storage_keys_bg, deferred_delete_keys)

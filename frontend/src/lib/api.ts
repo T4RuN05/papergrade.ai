@@ -1303,14 +1303,18 @@ export const api = {
     headers?: Record<string, string>;
     is_direct_cloud: boolean;
   }> {
-    const res = await fetch(`${API_BASE}/api/submissions/${examId}/request-upload`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...getAuthHeaders(),
+    const res = await fetchWithTimeout(
+      `${API_BASE}/api/submissions/${examId}/request-upload`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...getAuthHeaders(),
+        },
+        body: JSON.stringify(body),
       },
-      body: JSON.stringify(body),
-    });
+      25000
+    );
     return safeJson(res, "Failed to request upload authorization");
   },
 
@@ -1340,14 +1344,18 @@ export const api = {
     submitted_at: string;
     student_status: string;
   }> {
-    const res = await fetch(`${API_BASE}/api/submissions/${examId}/confirm-upload`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...getAuthHeaders(),
+    const res = await fetchWithTimeout(
+      `${API_BASE}/api/submissions/${examId}/confirm-upload`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...getAuthHeaders(),
+        },
+        body: JSON.stringify(body),
       },
-      body: JSON.stringify(body),
-    });
+      25000
+    );
     return safeJson(res, "Failed to confirm upload");
   },
 
