@@ -70,7 +70,7 @@ export function AdminHeader({ onOpenMobileSidebar }: AdminHeaderProps) {
     if (pathname.startsWith("/revaluation")) {
       return { group: "Academic Operations", segments: [{ label: "Revaluation Desk" }] };
     }
-    if (pathname.startsWith("/analytics")) {
+    if (pathname.startsWith("/telemetry") || pathname.startsWith("/analytics")) {
       return { group: "Intelligence & Quota", segments: [{ label: "Telemetry & Quota" }] };
     }
     if (pathname.startsWith("/student/revaluation")) {

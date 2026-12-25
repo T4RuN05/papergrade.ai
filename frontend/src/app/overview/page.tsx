@@ -203,7 +203,7 @@ export default function RootAdminOverviewPage() {
               <Building2 className="h-3.5 w-3.5 text-primary shrink-0" />
               <span className="truncate">Institutes</span>
             </Link>
-            <Link href="/analytics" className="notion-btn-utility justify-center">
+            <Link href="/telemetry" className="notion-btn-utility justify-center">
               <BarChart3 className="h-3.5 w-3.5 text-ink-secondary shrink-0" />
               <span className="truncate">Telemetry</span>
             </Link>
@@ -223,7 +223,7 @@ export default function RootAdminOverviewPage() {
             </p>
           </div>
           <Link
-            href="/analytics"
+            href="/telemetry"
             className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:text-primary-active transition-colors shrink-0 self-start sm:self-end"
           >
             <span>Open Telemetry</span>

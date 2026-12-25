@@ -162,7 +162,7 @@ export function RouteGuard({ children }: RouteGuardProps) {
 
     // 4. Role hierarchy barriers within Staff routes
     if (role === "BRANCH_MANAGER" || role === "INSTITUTE_DIRECTOR") {
-      if (pathname === "/overview" || pathname === "/admin/tenancy" || pathname === "/admin/campaigns") {
+      if (pathname === "/overview" || pathname === "/admin/tenancy" || pathname === "/admin/campaigns" || pathname.startsWith("/telemetry")) {
         return "/branch/batches";
       }
     }
@@ -222,7 +222,7 @@ export function RouteGuard({ children }: RouteGuardProps) {
         return;
       }
 
-      if ((liveRole === "BRANCH_MANAGER" || liveRole === "INSTITUTE_DIRECTOR") && (pathname === "/overview" || pathname === "/admin/tenancy" || pathname === "/admin/campaigns")) {
+      if ((liveRole === "BRANCH_MANAGER" || liveRole === "INSTITUTE_DIRECTOR") && (pathname === "/overview" || pathname === "/admin/tenancy" || pathname === "/admin/campaigns" || pathname.startsWith("/telemetry"))) {
         window.location.replace("/branch/batches");
         return;
       }
