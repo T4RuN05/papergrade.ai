@@ -392,6 +392,7 @@ def reopen_submission_window(
         opened_by_id=current_user["sub"],
         action="REOPEN",
         reason=clean_reason,
+        reopen_scope=scope,
     )
 
     return {
@@ -489,6 +490,7 @@ def extend_submission_window(
         opened_by_id=current_user["sub"],
         action="EXTEND",
         reason=req.reason,
+        reopen_scope=window.reopen_scope if (window.window_number or 1) > 1 else None,
     )
 
     return {
@@ -591,6 +593,7 @@ def close_submission_window(
         opened_by_id=current_user["sub"],
         action="CLOSE",
         reason=clean_reason,
+        reopen_scope=window.reopen_scope if (window.window_number or 1) > 1 else None,
     )
 
     return {

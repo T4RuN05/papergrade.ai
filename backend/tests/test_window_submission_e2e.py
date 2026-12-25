@@ -551,3 +551,69 @@ def test_close_after_natural_expiry_clamps_instead_of_extending(e2e_env):
         assert w.deadline_at == past_deadline
         assert w.grace_deadline_at == past_grace
 
+
+def test_reopen_unsubmitted_only_notifies_only_unsubmitted_students(e2e_env, monkeypatch):
+    """Regression: UNSUBMITTED_ONLY window alerts/WebPush must exclude students who already submitted."""
+    from backend.app.db.models import Notification
+    from backend.app.services import notification_service
+
+    client, sessions, fake_storage, current_user = e2e_env
+    pdf_bytes = _make_sample_pdf_bytes("Already submitted")
+
+    _as_admin(current_user)
+    client.post("/api/windows/exam-e2e-1/open", json={"duration_minutes": 15, "grace_minutes": 2})
+
+    # Student 1 submits; Student 2 does NOT submit
+    _as_student(current_user, "usr-s1", "stu-1", "001", "Student 1")
+    r1 = client.post(
+        "/api/submissions/exam-e2e-1/request-upload",
+        json={"roll_number": "001", "student_id": "stu-1", "batch_id": "bat_test"},
+    )
+    key1 = r1.json()["destination_key"]
+    fake_storage.put_simulated_r2_object(key1, pdf_bytes)
+    c1 = client.post(
+        "/api/submissions/exam-e2e-1/confirm-upload",
+        json={
+            "roll_number": "001",
+            "student_name": "Student 1",
+            "student_id": "stu-1",
+            "batch_id": "bat_test",
+            "storage_key": key1,
+            "upload_session_id": r1.json()["upload_session_id"],
+            "file_size_bytes": len(pdf_bytes),
+            "page_count": 1,
+            "capture_source": "NATIVE_CAMERA",
+        },
+    )
+    assert c1.status_code == 200
+
+    pushed_users = []
+    monkeypatch.setattr(notification_service, "_is_test_institute_scope", lambda *a, **kw: False)
+    monkeypatch.setattr(
+        notification_service,
+        "dispatch_webpush_for_users",
+        lambda uids, *a, **kw: pushed_users.extend(uids),
+    )
+
+    with sessions() as s:
+        count = notification_service.notify_branch_students(
+            cursor=s,
+            branch_id="br_test",
+            notif_type="WINDOW_REOPENED",
+            title="Submission Window Reopened",
+            message="Reopened for unsubmitted students",
+            link_url="/student/portal",
+            exam_id="exam-e2e-1",
+            unsubmitted_only=True,
+        )
+        s.commit()
+
+    assert count == 1
+    assert pushed_users == ["usr-s2"]
+    with sessions() as s:
+        reopen_notifs = s.scalars(
+            select(Notification).where(Notification.type == "WINDOW_REOPENED")
+        ).all()
+        assert [n.user_id for n in reopen_notifs] == ["usr-s2"]
+
+

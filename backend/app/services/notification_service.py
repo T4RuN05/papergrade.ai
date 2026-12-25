@@ -575,7 +575,8 @@ def notify_branch_students(
     link_url: Optional[str] = None,
     exam_id: Optional[str] = None,
     batch_ids: Optional[List[str]] = None,
-    image: Optional[str] = None
+    image: Optional[str] = None,
+    unsubmitted_only: bool = False,
 ) -> int:
     """
     Dispatch notifications strictly to students enrolled in a specific branch, exam, or batch(es).
@@ -639,6 +640,33 @@ def notify_branch_students(
             ).all()
 
         uids = _filter_non_c25_users_in_test(cursor, [uid for uid in uids if uid])
+
+        if unsubmitted_only and exam_id and uids:
+            sub_rows = cursor.execute(
+                select(Submission.student_id, func.upper(Submission.roll_number)).where(
+                    Submission.exam_id == exam_id,
+                    Submission.submission_status == "SUBMITTED",
+                )
+            ).all()
+            submitted_ids = {r[0] for r in sub_rows if r[0]}
+            submitted_rolls = {r[1] for r in sub_rows if r[1]}
+            excluded_uids = set(submitted_ids)
+            if submitted_ids or submitted_rolls:
+                stu_match = []
+                if submitted_ids:
+                    stu_match.append(Student.id.in_(list(submitted_ids)))
+                if submitted_rolls:
+                    stu_match.append(func.upper(Student.roll_number).in_(list(submitted_rolls)))
+                resolved_uids = cursor.scalars(
+                    select(Student.user_id).where(
+                        or_(*stu_match),
+                        Student.user_id.isnot(None),
+                    )
+                ).all()
+                excluded_uids.update(u for u in resolved_uids if u)
+            if excluded_uids:
+                uids = [uid for uid in uids if uid not in excluded_uids]
+
         if not uids:
             return 0
 
@@ -1001,7 +1029,8 @@ def background_dispatch_window_event(
     opened_by_role: str,
     opened_by_id: str,
     action: str = "OPEN",
-    reason: Optional[str] = None
+    reason: Optional[str] = None,
+    reopen_scope: Optional[str] = None,
 ):
     """FastAPI BackgroundTask: Dispatches submission window open/reopen/close alerts asynchronously."""
     try:
@@ -1041,6 +1070,7 @@ def background_dispatch_window_event(
                 manager_msg = f"Submission window for '{exam_title}' was opened by Root Administration ({duration} min)."
                 manager_link = f"/exams/{exam_id}"
 
+            is_unsubmitted_only = (reopen_scope or "").strip().upper() == "UNSUBMITTED_ONLY"
             notify_branch_students(
                 cursor=session,
                 branch_id=branch_id,
@@ -1048,7 +1078,8 @@ def background_dispatch_window_event(
                 title=title,
                 message=student_msg,
                 link_url="/student/portal",
-                exam_id=exam_id
+                exam_id=exam_id,
+                unsubmitted_only=is_unsubmitted_only,
             )
 
             if action == "CLOSE":

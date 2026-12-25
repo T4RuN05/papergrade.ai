@@ -582,8 +582,7 @@ export default function StudentPortalPage() {
 
   const handleUploadSuccess = useCallback(async () => {
     await refetchPortalState();
-    queryClient.invalidateQueries({ queryKey: queryKeys.submissions.studentPortalState() });
-  }, [refetchPortalState, queryClient]);
+  }, [refetchPortalState]);
 
   const isColdLoading = isPortalLoading && !portalState;
 

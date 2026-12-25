@@ -1047,14 +1047,28 @@ export function ActiveExamSubmissionCard({
         result = JSON.parse(rawJson);
       }
 
+      setAssemblyProgress({
+        currentPage: scannedPages.length,
+        totalPages: scannedPages.length,
+        percent: 100,
+        stage: "finalizing",
+        statusMessage: "Confirming submission...",
+      });
+
+      try {
+        await onUploadSuccess();
+      } catch {
+        // Upload is already confirmed on the server; do not fail the UX on a refresh hiccup.
+      }
+
       const successMsg = result.is_replacement
         ? "Answer sheet replaced successfully!"
         : "Answer sheet uploaded successfully!";
-      toast.success(successMsg, { title: "Submission Received" });
+      setUploading(false);
+      setAssemblyProgress(null);
       clearAllPagesSilent();
       setIsReplacingUpload(false);
-
-      await onUploadSuccess();
+      toast.success(successMsg, { title: "Submission Received" });
     } catch (err: any) {
       const errorMsg = err.message || "Failed to upload answer sheet.";
       setUploadError(errorMsg);
