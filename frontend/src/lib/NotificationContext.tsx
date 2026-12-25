@@ -8,6 +8,14 @@ import { useToast } from "@/lib/ToastContext";
 import { getSupabaseClient } from "@/lib/supabase";
 import { useTenant } from "@/lib/TenantContext";
 
+// Self-initiated confirmation notifications stay in the Notification Bell history
+// without popping a duplicate toast.info on top of the caller's immediate toast.success.
+const SELF_ACTION_SILENT_TOAST_TYPES = new Set([
+  "REVALUATION_REQUESTED",
+  "SUBMISSION_CONFIRMED",
+  "PASSWORD_RESET_SUCCESS",
+]);
+
 export interface AppNotification {
   id: string;
   user_id: string;
@@ -125,11 +133,13 @@ const isWindowLifecycleAlert = (
   useEffect(() => {
     if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
     const handleSwMessage = (event: MessageEvent) => {
+      if (!activeUserId) return;
       const payload = event.data;
       if (!payload || (payload.type !== "WEBPUSH_RECEIVED" && payload.type !== "WEBPUSH_CLICKED")) {
         return;
       }
-      if (isWindowLifecycleAlert(payload.notifType || payload.event_type, payload.title, payload.body)) {
+      const notifType = String(payload.notifType || payload.event_type || "").toUpperCase();
+      if (isWindowLifecycleAlert(notifType, payload.title, payload.body)) {
         refreshPortalForWindowAlert();
       }
       if (payload.type === "WEBPUSH_CLICKED" && payload.id) {
@@ -140,6 +150,9 @@ const isWindowLifecycleAlert = (
       }
       const sig = `${(payload.title || "").trim()}::${(payload.body || "").trim()}`;
       if (payload.shownInOs === false && payload.type === "WEBPUSH_RECEIVED") {
+        if (SELF_ACTION_SILENT_TOAST_TYPES.has(notifType)) {
+          return;
+        }
         if (sig !== "::") {
           const prevAt = recentWebPushRef.current.get(sig);
           if (!prevAt || Date.now() - prevAt >= 90000) {
@@ -155,7 +168,7 @@ const isWindowLifecycleAlert = (
     return () => {
       navigator.serviceWorker.removeEventListener("message", handleSwMessage);
     };
-  }, [queryClient, refreshPortalForWindowAlert, toast]);
+  }, [activeUserId, queryClient, refreshPortalForWindowAlert, toast]);
 
   // Synchronize device Web Push subscription token with backend (enables closed-app delivery)
   const syncWebPushSubscription = useCallback(async () => {
@@ -345,10 +358,6 @@ const isWindowLifecycleAlert = (
 
       await syncWebPushSubscription();
       await api.testClosedAppPush().catch(() => {});
-
-      toast.success("Cloud WebPush test dispatched! Alerts will trigger even when closed.", {
-        title: "Test Dispatched",
-      });
     } catch (err: any) {
       console.error("Test notification error:", err);
       toast.error(err.message || "Failed to dispatch notification", {
@@ -383,6 +392,9 @@ const isWindowLifecycleAlert = (
           }
           if (isTabFocused) {
             newUnread.forEach((n) => {
+              if (SELF_ACTION_SILENT_TOAST_TYPES.has((n.type || "").toUpperCase())) {
+                return;
+              }
               const sig = `${(n.title || "").trim()}::${(n.message || "").trim()}`;
               const pushAt = recentWebPushRef.current.get(sig);
               if (pushAt && nowMs - pushAt < 90000) {
@@ -466,7 +478,11 @@ const isWindowLifecycleAlert = (
           const alreadyShownInOs = Boolean(pushAt && Date.now() - pushAt < 90000);
           if (alreadyShownInOs) {
             recentWebPushRef.current.delete(sig);
-          } else if (typeof document !== "undefined" && !document.hidden) {
+          } else if (
+            typeof document !== "undefined" &&
+            !document.hidden &&
+            !SELF_ACTION_SILENT_TOAST_TYPES.has((newNotif.type || "").toUpperCase())
+          ) {
             if (sig !== "::") {
               recentWebPushRef.current.set(sig, Date.now());
             }

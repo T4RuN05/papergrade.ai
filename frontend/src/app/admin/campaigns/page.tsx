@@ -969,7 +969,6 @@ export default function CampaignsPage() {
     try {
       const id = await ensureSaved();
       await apiFetch(`/api/campaigns/${id}/test-send`, { method: "POST" });
-      toast("Test notification sent to your own account", "success");
     } catch (err) {
       toast(parseErrorDetail(err, "Test send failed"), "error");
     } finally {

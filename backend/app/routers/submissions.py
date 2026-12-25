@@ -1325,6 +1325,7 @@ def _do_confirm_presigned_upload(
             if stu and stu.user_id:
                 target_user_id = stu.user_id
 
+        current_sub = current_user.get("sub") if current_user else None
         if target_user_id:
             send_notification(
                 cursor=db,
@@ -1332,7 +1333,8 @@ def _do_confirm_presigned_upload(
                 notif_type="SUBMISSION_CONFIRMED",
                 title="Answer Sheet Submitted",
                 message=f"Your answer sheet for '{exam_title}' has been received. Status: Submitted.",
-                link_url="/student/portal"
+                link_url="/student/portal",
+                dispatch_push=(current_sub != target_user_id),
             )
 
         notify_branch_managers(
@@ -1341,7 +1343,8 @@ def _do_confirm_presigned_upload(
             notif_type="SUBMISSION_RECEIVED",
             title="New Student Submission",
             message=f"Student {clean_roll} submitted their answer script for '{exam_title}'.",
-            link_url=f"/exams/{exam_id}"
+            link_url=f"/exams/{exam_id}",
+            exclude_user_id=current_sub,
         )
 
         db.commit()
@@ -1505,7 +1508,8 @@ def _process_submission_sync(
                 notif_type="SUBMISSION_CONFIRMED",
                 title="Answer Sheet Submitted",
                 message=f"Your answer sheet for '{exam_title}' has been received. Status: Submitted.",
-                link_url="/student/portal"
+                link_url="/student/portal",
+                dispatch_push=(current_sub != target_user_id),
             )
 
         notify_branch_managers(
@@ -1514,7 +1518,8 @@ def _process_submission_sync(
             notif_type="SUBMISSION_RECEIVED",
             title="New Student Submission",
             message=f"Student {clean_roll} submitted their answer script for '{exam_title}'.",
-            link_url=f"/exams/{exam_id}"
+            link_url=f"/exams/{exam_id}",
+            exclude_user_id=current_sub,
         )
 
         session.commit()

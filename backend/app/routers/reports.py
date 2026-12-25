@@ -515,7 +515,8 @@ async def submit_technical_report(
             notif_type="REPORT_RECEIVED",
             title="New Technical Issue Reported",
             message=notif_msg,
-            link_url="/admin/reports"
+            link_url="/admin/reports",
+            exclude_user_id=user_id,
         )
 
         branch_name = None
@@ -872,14 +873,15 @@ def update_report_status(
         note_snip = f": {admin_notes}" if admin_notes else " - please refresh your portal."
         notif_msg = f"Your report '{report.subject[:45]}' has been marked resolved{note_snip}"
 
-        send_notification(
-            db,
-            user_id=reporter_id,
-            notif_type="REPORT_RESOLVED",
-            title="Technical Issue Resolved",
-            message=notif_msg,
-            link_url=link_target
-        )
+        if reporter_id and reporter_id != admin_id:
+            send_notification(
+                db,
+                user_id=reporter_id,
+                notif_type="REPORT_RESOLVED",
+                title="Technical Issue Resolved",
+                message=notif_msg,
+                link_url=link_target
+            )
 
     db.commit()
 

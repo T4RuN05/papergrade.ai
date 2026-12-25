@@ -899,7 +899,6 @@ function LoginForm() {
       });
 
       setClaimSuccess(true);
-      toast.success("Your student account is now active!", { title: "Account Claimed" });
       queueToast({
         type: "success",
         title: "Welcome Student",

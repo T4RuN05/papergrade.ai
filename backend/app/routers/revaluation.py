@@ -275,7 +275,8 @@ def request_revaluation(
         notif_type="REVALUATION_REQUESTED",
         title="Revaluation Appeal Lodged",
         message=f"Your appeal for '{exam_title}' on question(s) {q_str} has been received and is pending faculty review.",
-        link_url="/student/revaluation"
+        link_url="/student/revaluation",
+        dispatch_push=False,
     )
 
     effective_branch = exam.branch_id

@@ -552,7 +552,8 @@ def change_password(
         notif_type="PASSWORD_RESET_SUCCESS",
         title="Password Changed",
         message="Your account password was updated successfully.",
-        link_url="/overview"
+        link_url="/overview",
+        dispatch_push=False,
     )
 
     db.commit()
@@ -1360,6 +1361,7 @@ def complete_password_reset(req: ResetPasswordSubmission, db: Session = Depends(
         title="Password Changed Successfully",
         message="Your account password was successfully reset. You can now log in.",
         link_url="/auth/login",
+        dispatch_push=False,
     )
 
     db.commit()

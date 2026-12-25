@@ -514,9 +514,10 @@ def send_notification(
     title: str,
     message: str,
     link_url: Optional[str] = None,
-    image: Optional[str] = None
+    image: Optional[str] = None,
+    dispatch_push: bool = True,
 ) -> str:
-    """Insert a single notification into notifications table using active cursor or ORM session and dispatch WebPush."""
+    """Insert a single notification into notifications table using active cursor or ORM session and optionally dispatch WebPush."""
     if not user_id:
         return ""
     if not _filter_non_c25_users_in_test(cursor, [user_id]):
@@ -545,7 +546,8 @@ def send_notification(
     dispatch_async_prune_all(keep_limit=50)
     invalidate_notification_cache(user_id)
 
-    dispatch_webpush_for_user(user_id, title, message, link_url, image=image)
+    if dispatch_push:
+        dispatch_webpush_for_user(user_id, title, message, link_url, image=image)
     return notif_id
 
 
