@@ -37,7 +37,7 @@ import {
   MetricValue,
   RefetchProgressLine,
   Skeleton,
-  EvaluationViewerSkeleton,
+  DocumentCanvasSkeleton,
   PageBackBar,
 } from "@/components/ui";
 import { useToast } from "@/lib/ToastContext";
@@ -57,7 +57,7 @@ const DocumentViewer = dynamic(
   () => import("@/components/DocumentViewer").then((mod) => mod.DocumentViewer),
   {
     ssr: false,
-    loading: () => <EvaluationViewerSkeleton isStudent />,
+    loading: () => <DocumentCanvasSkeleton />,
   }
 );
 
@@ -569,7 +569,7 @@ export default function StudentSubmissionViewerPage() {
         ) : (
           <div className="lg:col-span-3 h-[380px] sm:h-[540px] md:h-[680px] lg:h-[820px] rounded-lg overflow-hidden border border-hairline bg-surface shadow-xs relative w-full max-w-full">
             {isColdLoading || !submission ? (
-              <EvaluationViewerSkeleton isStudent />
+              <DocumentCanvasSkeleton />
             ) : (
               <DocumentViewer
                 submissionId={submission.id}

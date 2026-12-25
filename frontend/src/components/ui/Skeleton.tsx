@@ -746,33 +746,86 @@ export function PastExamsCardsSkeleton({ count = 3 }: { count?: number }) {
 //     (/grading/[id] & /student/submissions/[id])
 // ==========================================
 
+export function DocumentCanvasSkeleton() {
+  return (
+    <div className="h-full w-full flex flex-col overflow-hidden bg-surface">
+      {/* Responsive compact toolbar skeleton */}
+      <div className="flex items-center justify-between gap-2 border-b border-hairline bg-canvas-soft px-3 py-2 shrink-0">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <Skeleton className="h-7 w-7 rounded shrink-0" />
+          <Skeleton className="h-4 w-14 sm:w-20 rounded shrink-0" />
+          <Skeleton className="h-7 w-7 rounded shrink-0" />
+          <div className="hidden sm:flex items-center gap-1 ml-1">
+            {[1, 2, 3, 4].map((p) => (
+              <Skeleton key={p} className="h-6 w-6 rounded shrink-0" />
+            ))}
+          </div>
+        </div>
+        <div className="flex items-center gap-1 bg-surface rounded-md p-0.5 border border-hairline shrink-0">
+          <Skeleton className="h-6 w-6 rounded shrink-0" />
+          <Skeleton className="h-4 w-8 rounded shrink-0" />
+          <Skeleton className="h-6 w-6 rounded shrink-0" />
+        </div>
+      </div>
+
+      {/* Centered fluid paper sheet skeleton */}
+      <div className="flex-1 bg-canvas-soft p-3 sm:p-6 overflow-hidden flex items-start justify-center min-h-0">
+        <div className="w-full max-w-[600px] h-full bg-surface rounded-lg border border-hairline p-4 sm:p-6 space-y-4 overflow-hidden">
+          <div className="flex items-start justify-between gap-3 pb-3 border-b border-hairline">
+            <div className="space-y-2 flex-1 min-w-0">
+              <Skeleton className="h-4 w-3/5 max-w-[180px] rounded" />
+              <Skeleton className="h-3 w-2/5 max-w-[120px] rounded" />
+            </div>
+            <Skeleton className="h-10 w-16 rounded-md shrink-0" />
+          </div>
+          <div className="space-y-3">
+            {[1, 2, 3].map((idx) => (
+              <div
+                key={idx}
+                className="p-3 rounded-lg bg-canvas-soft/60 border border-hairline space-y-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <Skeleton className="h-3.5 w-16 rounded" />
+                  <Skeleton className="h-3.5 w-10 rounded" />
+                </div>
+                <Skeleton className="h-2.5 w-full rounded" />
+                <Skeleton className="h-2.5 w-4/5 rounded" />
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function EvaluationViewerSkeleton({ isStudent = false }: { isStudent?: boolean }) {
   return (
-    <div className="space-y-6 max-w-7xl mx-auto pb-16 animate-in fade-in duration-200">
+    <div className="space-y-6 max-w-7xl mx-auto pb-16 animate-in fade-in duration-200 overflow-hidden">
       {/* Top Page Action (Export Button) */}
       {!isStudent && (
         <div className="flex items-center justify-end pb-1 border-b border-hairline">
-          <Skeleton className="h-8 w-56 rounded-full" />
+          <Skeleton className="h-8 w-44 sm:w-56 max-w-full rounded-full" />
         </div>
       )}
 
       {/* Student Overview Banner Card */}
-      <div className="p-6 rounded-lg border border-hairline bg-surface shadow-xs">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
+      <div className="p-4 sm:p-6 rounded-lg border border-hairline bg-surface shadow-xs">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 sm:gap-6">
           {/* Left Student Info */}
-          <div className="flex items-center gap-4">
-            <Skeleton className="h-12 w-12 rounded-lg shrink-0" />
-            <div className="space-y-2">
+          <div className="flex items-center gap-3 sm:gap-4 min-w-0 flex-1">
+            <Skeleton className="h-11 w-11 sm:h-12 sm:w-12 rounded-lg shrink-0" />
+            <div className="space-y-2 min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
-                <Skeleton className="h-6 w-36 rounded" />
-                <Skeleton className="h-5 w-24 rounded-md" />
+                <Skeleton className="h-5 sm:h-6 w-36 max-w-full rounded" />
+                <Skeleton className="h-5 w-20 sm:w-24 rounded-md" />
               </div>
-              <Skeleton className="h-3.5 w-64 rounded" />
+              <Skeleton className="h-3.5 w-full max-w-[16rem] rounded" />
             </div>
           </div>
 
           {/* Right Marks & Status Summary */}
-          <div className="flex flex-wrap items-center justify-start sm:justify-end gap-5 border-t md:border-t-0 md:border-l border-hairline pt-4 md:pt-0 md:pl-6">
+          <div className="flex flex-wrap items-center justify-start sm:justify-end gap-4 sm:gap-5 border-t md:border-t-0 md:border-l border-hairline pt-4 md:pt-0 md:pl-6 shrink-0">
             <div className="space-y-1.5 text-left sm:text-right">
               <Skeleton className="h-2.5 w-20 sm:ml-auto rounded" />
               <Skeleton className="h-7 w-24 rounded" />
@@ -783,9 +836,9 @@ export function EvaluationViewerSkeleton({ isStudent = false }: { isStudent?: bo
               <Skeleton className="h-7 w-16 rounded-full" />
             </div>
 
-            <div className="sm:pl-2 flex items-center gap-2">
+            <div className="sm:pl-2 flex flex-wrap items-center gap-2 max-w-full">
               <Skeleton className="h-7 w-28 rounded-full" />
-              {!isStudent && <Skeleton className="h-7 w-48 rounded-full" />}
+              {!isStudent && <Skeleton className="h-7 w-36 sm:w-48 max-w-full rounded-full" />}
             </div>
           </div>
         </div>

@@ -21,9 +21,11 @@ export function ExamDeleteConfirmModal({
 }: ExamDeleteConfirmModalProps) {
   const [confirmText, setConfirmText] = useState("");
 
+  const isMatched = confirmText.trim().toUpperCase() === "DELETE";
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (confirmText.trim() !== examTitle.trim() || isDeleting) return;
+    if (!isMatched || isDeleting) return;
     await onConfirm();
     setConfirmText("");
   };
@@ -34,13 +36,11 @@ export function ExamDeleteConfirmModal({
     onClose();
   };
 
-  const isMatched = confirmText.trim() === examTitle.trim();
-
   return (
     <ModalCard
       isOpen={isOpen}
       onClose={handleClose}
-      title="Delete Examination"
+      title="Delete Examination Permanently"
       disableClose={isDeleting}
       preventBackdropClose={isDeleting}
     >
@@ -50,19 +50,23 @@ export function ExamDeleteConfirmModal({
           <div className="space-y-1">
             <span className="font-semibold">Permanent Destruction Warning</span>
             <p className="text-xs leading-relaxed">
-              This will permanently delete this examination, its answer keys, rubric criteria, and all student submissions and awarded marks.
+              Deleting <strong className="underline">{examTitle}</strong> will permanently delete this examination, its answer keys, rubric criteria, and all student submissions and awarded marks.
             </p>
           </div>
         </div>
 
         <div className="space-y-1.5">
           <label className="text-xs text-ink-muted block">
-            Type <span className="font-semibold text-ink select-all">{examTitle}</span> to confirm:
+            Type{" "}
+            <span className="font-mono font-bold text-red-600 dark:text-[#f28b82] bg-red-50 dark:bg-[#2a1313] px-1.5 py-0.5 rounded-xs border border-red-200 dark:border-[#4a1f1f] select-all">
+              DELETE
+            </span>{" "}
+            to confirm:
           </label>
           <FormInput
             value={confirmText}
             onChange={(e) => setConfirmText(e.target.value)}
-            placeholder="Type exam title exact match..."
+            placeholder="Type DELETE to confirm"
             required
           />
         </div>

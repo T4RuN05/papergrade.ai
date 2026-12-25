@@ -40,7 +40,7 @@ import {
   MetricValue,
   RefetchProgressLine,
   Skeleton,
-  EvaluationViewerSkeleton,
+  DocumentCanvasSkeleton,
   MathText,
 } from "@/components/ui";
 import { GradedAnswer } from "@/lib/types";
@@ -49,7 +49,7 @@ const DocumentViewer = dynamic(
   () => import("@/components/DocumentViewer").then((mod) => mod.DocumentViewer),
   {
     ssr: false,
-    loading: () => <EvaluationViewerSkeleton />,
+    loading: () => <DocumentCanvasSkeleton />,
   }
 );
 
@@ -878,7 +878,7 @@ export default function RevaluationDeskPage() {
               className="lg:col-span-3 h-[480px] sm:h-[580px] md:h-[700px] lg:h-[840px] notion-card overflow-hidden relative w-full max-w-full scroll-mt-20"
             >
               {isSubmissionContentLoading || !submission ? (
-                <EvaluationViewerSkeleton />
+                <DocumentCanvasSkeleton />
               ) : (
                 <DocumentViewer
                   submissionId={submission.id}

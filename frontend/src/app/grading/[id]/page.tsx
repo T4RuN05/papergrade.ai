@@ -30,7 +30,7 @@ const GradingModal = dynamic(
 import {
   RefetchProgressLine,
   Skeleton,
-  EvaluationViewerSkeleton,
+  DocumentCanvasSkeleton,
   PageBackBar,
 } from "@/components/ui";
 
@@ -38,7 +38,7 @@ const DocumentViewer = dynamic(
   () => import("@/components/DocumentViewer").then((mod) => mod.DocumentViewer),
   {
     ssr: false,
-    loading: () => <EvaluationViewerSkeleton />,
+    loading: () => <DocumentCanvasSkeleton />,
   }
 );
 
@@ -597,7 +597,7 @@ export default function GradingPage() {
           className="lg:col-span-3 h-[480px] sm:h-[680px] lg:h-[820px] notion-card overflow-hidden relative w-full max-w-full"
         >
           {isColdLoading || !submission ? (
-            <EvaluationViewerSkeleton />
+            <DocumentCanvasSkeleton />
           ) : (
             <DocumentViewer
               submissionId={submission.id}

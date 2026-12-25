@@ -13,7 +13,6 @@ import {
   Square,
   FileSpreadsheet,
   Trash2,
-  AlertTriangle,
   Loader2,
   Users,
   Search,
@@ -31,12 +30,15 @@ import { useExamsList } from "@/lib/queries";
 import { queryKeys } from "@/lib/queryKeys";
 import { useWindowCountdown } from "@/hooks/useWindowCountdown";
 import {
-  ModalCard,
   useConfirm,
   AppleSelect,
   RefetchProgressLine,
   Skeleton,
 } from "@/components/ui";
+const ExamDeleteConfirmModal = dynamic(
+  () => import("@/components/exams/modals/ExamDeleteConfirmModal").then((m) => m.ExamDeleteConfirmModal),
+  { ssr: false }
+);
 const ExamSubmissionWindowModal = dynamic(
   () => import("@/components/exams/modals/ExamSubmissionWindowModal").then((m) => m.ExamSubmissionWindowModal),
   { ssr: false }
@@ -111,7 +113,6 @@ export default function ExamsPage() {
   // Delete Exam State
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [targetExamForDelete, setTargetExamForDelete] = useState<Exam | null>(null);
-  const [deleteConfirmText, setDeleteConfirmText] = useState("");
   const [isDeletingExam, setIsDeletingExam] = useState(false);
 
   // Search & Filter State
@@ -394,35 +395,14 @@ export default function ExamsPage() {
       return;
     }
     setTargetExamForDelete(exam);
-    setDeleteConfirmText("");
     setDeleteModalOpen(true);
   };
 
   const handleDeleteExam = async () => {
     if (!targetExamForDelete) return;
-    const isPublished = Boolean(
-      targetExamForDelete.is_published ||
-      ["PUBLISHED", "EVALUATED"].includes(targetExamForDelete.lifecycle_status || "")
-    );
-    const requiredConfirmation = isPublished ? targetExamForDelete.title.trim() : "DELETE";
-
-    if (isPublished) {
-      if (deleteConfirmText.trim() !== requiredConfirmation) {
-        toast.error(`Please type the exact exam title "${requiredConfirmation}" to confirm permanent destruction.`, {
-          title: "Confirmation Required",
-        });
-        return;
-      }
-    } else {
-      if (deleteConfirmText.trim().toUpperCase() !== "DELETE") {
-        toast.error("Please type DELETE to confirm deletion.", { title: "Confirmation Required" });
-        return;
-      }
-    }
-
     setIsDeletingExam(true);
     try {
-      const res = await api.deleteExam(targetExamForDelete.id, isPublished ? requiredConfirmation : undefined);
+      const res = await api.deleteExam(targetExamForDelete.id, targetExamForDelete.title);
       toast.success(
         res.message || `Exam "${targetExamForDelete.title}" and all associated files/evaluations permanently deleted.`,
         { title: "Exam Deleted" }
@@ -938,107 +918,14 @@ export default function ExamsPage() {
         />
       )}
 
-      {/* MODAL: Delete Exam Permanently */}
-      <ModalCard
+      {/* MODAL: Delete Exam Permanently (unified across /exams and /exams/[id]) */}
+      <ExamDeleteConfirmModal
         isOpen={deleteModalOpen && Boolean(targetExamForDelete)}
-        title="Delete Examination Permanently"
-        disableClose={isDeletingExam}
         onClose={() => !isDeletingExam && setDeleteModalOpen(false)}
-      >
-        {targetExamForDelete && (
-          <div className="space-y-4">
-            {/* Warning Banner */}
-            <div className="p-3.5 rounded-lg bg-red-50/80 dark:bg-[#2a1313] border border-red-200/80 dark:border-[#4a1f1f] text-red-900 dark:text-[#f28b82] space-y-2">
-              <div className="flex items-center gap-2 font-bold text-sm text-red-700 dark:text-[#f28b82]">
-                <AlertTriangle className="h-5 w-5 text-red-600 dark:text-[#f28b82] shrink-0" />
-                <span>CRITICAL WARNING: Irreversible Cascade Deletion</span>
-              </div>
-              <p className="text-xs leading-relaxed">
-                Deleting <span className="font-bold underline">{targetExamForDelete.title}</span> will permanently wipe out all related academic and evaluation assets across the entire system:
-              </p>
-              <ul className="text-xs list-disc list-inside space-y-1 pl-1">
-                <li><span className="font-semibold">All Uploaded Answer Sheets:</span> Physical PDF and rendered image files permanently purged from Database and Cloud Storage / CDN.</li>
-                <li><span className="font-semibold">All Evaluation Scores &amp; Marks:</span> Criterion-level marks, AI feedback, question breakdowns, and marks ledgers.</li>
-                <li><span className="font-semibold">Exam Artifacts:</span> Question paper, answer key master documents, and rubric matrices.</li>
-                <li><span className="font-semibold">Student Access &amp; Revaluations:</span> Submission windows, student portal publications, and dispute logs.</li>
-              </ul>
-              <p className="text-xs font-bold pt-1">
-                This action cannot be undone. No recovery or rollback is possible.
-              </p>
-            </div>
-
-            {/* Confirmation Input */}
-            <div className="space-y-2">
-              <label className="block text-xs font-semibold text-ink">
-                {targetExamForDelete.is_published ? (
-                  <>
-                    Because results are published, type the exact exam title{" "}
-                    <span className="font-mono font-bold text-red-600 dark:text-[#f28b82] bg-red-50 dark:bg-[#2a1313] px-1.5 py-0.5 rounded-xs border border-red-200 dark:border-[#4a1f1f]">
-                      {targetExamForDelete.title}
-                    </span>{" "}
-                    below to confirm permanent destruction of published academic records:
-                  </>
-                ) : (
-                  <>
-                    To proceed, type{" "}
-                    <span className="font-mono font-bold text-red-600 dark:text-[#f28b82] bg-red-50 dark:bg-[#2a1313] px-1.5 py-0.5 rounded-xs border border-red-200 dark:border-[#4a1f1f]">
-                      DELETE
-                    </span>{" "}
-                    in the box below:
-                  </>
-                )}
-              </label>
-              <input
-                type="text"
-                value={deleteConfirmText}
-                onChange={(e) => setDeleteConfirmText(e.target.value)}
-                placeholder={
-                  targetExamForDelete.is_published
-                    ? `Type "${targetExamForDelete.title}" to confirm`
-                    : "Type DELETE to confirm"
-                }
-                disabled={isDeletingExam}
-                className="w-full rounded-xs border border-[#dddddd] dark:border-[#333333] bg-surface px-3 py-2 text-xs sm:text-sm font-mono text-ink focus:border-red-500 focus:outline-none"
-              />
-            </div>
-
-            {/* Modal Actions */}
-            <div className="grid grid-cols-2 sm:flex sm:justify-end gap-2 pt-3 border-t border-hairline">
-              <button
-                type="button"
-                onClick={() => !isDeletingExam && setDeleteModalOpen(false)}
-                disabled={isDeletingExam}
-                className="notion-btn-utility justify-center"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleDeleteExam}
-                disabled={
-                  isDeletingExam ||
-                  (targetExamForDelete.is_published
-                    ? deleteConfirmText.trim() !== targetExamForDelete.title.trim()
-                    : deleteConfirmText.trim().toUpperCase() !== "DELETE")
-                }
-                className="notion-btn-danger justify-center font-semibold disabled:opacity-40 disabled:cursor-not-allowed"
-              >
-                {isDeletingExam ? (
-                  <>
-                    <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
-                    <span>Purging...</span>
-                  </>
-                ) : (
-                  <>
-                    <Trash2 className="h-3.5 w-3.5 shrink-0" />
-                    <span>Delete Exam</span>
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-        )}
-      </ModalCard>
+        examTitle={targetExamForDelete?.title || ""}
+        onConfirm={handleDeleteExam}
+        isDeleting={isDeletingExam}
+      />
     </div>
   );
 }
