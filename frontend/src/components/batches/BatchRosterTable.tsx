@@ -299,23 +299,7 @@ export function BatchRosterTable({
                       </div>
                     </div>
                   </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    {onEditParentPhone && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onEditParentPhone(stu);
-                        }}
-                        title="Edit student & parent details"
-                        aria-label={`Edit ${stu.full_name || stu.student_name || "student"}`}
-                        className="p-2 rounded-md text-ink-muted hover:text-ink hover:bg-canvas-soft transition-colors cursor-pointer"
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                    <ChevronRight className="h-4 w-4 text-ink-faint shrink-0" />
-                  </div>
+                  <ChevronRight className="h-4 w-4 text-ink-faint shrink-0" />
                 </div>
               );
             })

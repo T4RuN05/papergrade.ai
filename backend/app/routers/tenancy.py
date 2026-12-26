@@ -1025,7 +1025,7 @@ def get_student_performance_report(
     branch_exams = db.scalars(
         select(Exam)
         .where(Exam.branch_id == batch.branch_id)
-        .order_by(Exam.exam_date.desc(), Exam.created_at.desc())
+        .order_by(Exam.created_at.desc())
     ).all()
 
     exam_ids = [e.id for e in branch_exams]
@@ -1141,7 +1141,7 @@ def get_student_performance_report(
             "exam_is_published": s_exam.is_published or 0,
             "exam_title": s_exam.title,
             "exam_subject": s_exam.subject,
-            "exam_date": s_exam.exam_date or s_exam.created_at,
+            "exam_date": s_exam.created_at,
             "exam_total_marks": s_exam.total_marks,
             "submitted_at": s_sub.submitted_at,
             "graded_at": s_sub.graded_at,
@@ -1181,11 +1181,11 @@ def get_student_performance_report(
             "exam_is_published": ex.is_published or 0,
             "exam_title": ex.title,
             "exam_subject": ex.subject,
-            "exam_date": ex.exam_date or ex.created_at,
+            "exam_date": ex.created_at,
             "exam_total_marks": ex.total_marks,
             "submitted_at": None,
             "graded_at": None,
-            "created_at": ex.exam_date or ex.created_at,
+            "created_at": ex.created_at,
             "is_document_purged": False,
             "student_status": "Absent",
             "revaluation": None,
