@@ -959,12 +959,24 @@ def list_students_in_batch(
         ).all()
         last_active_by_user = {uid: last for uid, last in session_rows if last}
 
+    student_user_ids = list({s.user_id for s in students if s.user_id})
+    google_picture_by_user: Dict[str, str] = {}
+    if student_user_ids:
+        pic_rows = db.execute(
+            select(User.id, User.google_picture).where(
+                User.id.in_(student_user_ids),
+                User.google_picture.isnot(None),
+            )
+        ).all()
+        google_picture_by_user = {uid: pic for uid, pic in pic_rows if pic}
+
     formatted = []
     for s in students:
         item = _format_student_dict(s)
         parent_user_id = parent_user_by_student.get(s.id)
         item["parent_registered"] = bool(parent_user_id)
         item["parent_last_active_at"] = last_active_by_user.get(parent_user_id) if parent_user_id else None
+        item["google_picture"] = google_picture_by_user.get(s.user_id) if s.user_id else None
         formatted.append(item)
     return formatted
 

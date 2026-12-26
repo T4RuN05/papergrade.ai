@@ -33,6 +33,7 @@ export const StaffAvatar: React.FC<StaffAvatarProps> = ({
         <img
           src={pictureUrl}
           alt={name ? `${name} avatar` : "Staff avatar"}
+          loading="lazy"
           referrerPolicy="no-referrer"
           onError={() => setImgFailed(true)}
           className="h-full w-full object-cover"

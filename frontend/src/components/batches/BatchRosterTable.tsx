@@ -16,6 +16,7 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { Skeleton } from "@/components/ui";
+import { StaffAvatar } from "@/components/tenancy/StaffAvatar";
 
 interface StudentItem {
   id: string;
@@ -27,6 +28,7 @@ interface StudentItem {
   parent_phone?: string | null;
   parent_registered?: boolean;
   parent_last_active_at?: string | null;
+  google_picture?: string | null;
 }
 
 interface BatchRosterTableProps {
@@ -265,24 +267,32 @@ export function BatchRosterTable({
                   }}
                   className="p-3.5 hover:bg-canvas-soft/60 transition-colors flex items-center justify-between gap-3 cursor-pointer"
                 >
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="font-mono text-xs font-semibold text-ink shrink-0">
-                        {stu.roll_number}
-                      </span>
-                      <span className="font-medium text-xs text-ink truncate">
-                        {stu.full_name || stu.student_name}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-canvas-soft border border-hairline text-ink-secondary">
-                        <span className={`w-1.5 h-1.5 rounded-full ${isClaimed ? "bg-emerald-500" : "bg-ink-faint"}`} />
-                        {isClaimed ? "Claimed" : "Unclaimed"}
-                      </span>
-                      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-canvas-soft border border-hairline text-ink-secondary">
-                        <span className={`w-1.5 h-1.5 rounded-full ${stu.parent_registered ? "bg-emerald-500" : "bg-ink-faint"}`} />
-                        {stu.parent_registered ? "Parent linked" : stu.parent_phone ? `Parent ${stu.parent_phone}` : "No parent phone"}
-                      </span>
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <StaffAvatar
+                      name={stu.full_name || stu.student_name}
+                      pictureUrl={stu.google_picture}
+                      fallback="S"
+                      size="md"
+                    />
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-mono text-xs font-semibold text-ink shrink-0">
+                          {stu.roll_number}
+                        </span>
+                        <span className="font-medium text-xs text-ink truncate">
+                          {stu.full_name || stu.student_name}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-canvas-soft border border-hairline text-ink-secondary">
+                          <span className={`w-1.5 h-1.5 rounded-full ${isClaimed ? "bg-emerald-500" : "bg-ink-faint"}`} />
+                          {isClaimed ? "Claimed" : "Unclaimed"}
+                        </span>
+                        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-canvas-soft border border-hairline text-ink-secondary">
+                          <span className={`w-1.5 h-1.5 rounded-full ${stu.parent_registered ? "bg-emerald-500" : "bg-ink-faint"}`} />
+                          {stu.parent_registered ? "Parent linked" : stu.parent_phone ? `Parent ${stu.parent_phone}` : "No parent phone"}
+                        </span>
+                      </div>
                     </div>
                   </div>
                   <ChevronRight className="h-4 w-4 text-ink-faint shrink-0" />
@@ -351,7 +361,15 @@ export function BatchRosterTable({
                         {stu.roll_number}
                       </td>
                       <td className="px-4 py-3 font-medium text-ink">
-                        {stu.full_name || stu.student_name}
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <StaffAvatar
+                            name={stu.full_name || stu.student_name}
+                            pictureUrl={stu.google_picture}
+                            fallback="S"
+                            size="sm"
+                          />
+                          <span className="truncate">{stu.full_name || stu.student_name}</span>
+                        </div>
                       </td>
                       <td className="px-4 py-3">
                         <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-canvas-soft border border-hairline text-ink-secondary">
