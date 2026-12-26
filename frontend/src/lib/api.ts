@@ -2372,6 +2372,22 @@ export const api = {
     return safeJson(res, "Failed to load lost-marks details");
   },
 
+  async getStaffStudentAnalytics(studentId: string): Promise<any> {
+    const res = await fetch(
+      `${API_BASE}/api/analytics/staff/student/${encodeURIComponent(studentId)}`,
+      { headers: getAuthHeaders() }
+    );
+    return safeJson(res, "Failed to load student analytics");
+  },
+
+  async getStaffStudentAutopsy(studentId: string, bucket: string): Promise<any> {
+    const res = await fetch(
+      `${API_BASE}/api/analytics/staff/student/${encodeURIComponent(studentId)}/autopsy?bucket=${encodeURIComponent(bucket)}`,
+      { headers: getAuthHeaders() }
+    );
+    return safeJson(res, "Failed to load lost-marks details");
+  },
+
   async getBranchAnalytics(branchId?: string, batchId?: string): Promise<any> {
     const qs = new URLSearchParams();
     if (branchId) qs.set("branch_id", branchId);

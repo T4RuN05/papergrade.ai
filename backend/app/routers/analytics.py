@@ -215,6 +215,57 @@ from backend.app.services import analytics_service
 from backend.app.services.auth import get_current_user
 
 
+def _resolve_staff_student_access(db, current_user: Dict[str, Any], student_id: str):
+    from backend.app.db.models import Batch as BatchModel, Branch as BranchModel
+
+    role = current_user.get("role")
+    if role not in ("BRANCH_MANAGER", "INSTITUTE_DIRECTOR", "ROOT_ADMIN"):
+        raise HTTPException(status_code=403, detail="Staff access required")
+
+    stu = db.scalar(sa_select(StudentModel).where(StudentModel.id == student_id))
+    if not stu:
+        raise HTTPException(status_code=404, detail="Student not found")
+
+    batch = db.scalar(sa_select(BatchModel).where(BatchModel.id == stu.batch_id))
+    if not batch:
+        raise HTTPException(status_code=404, detail="Student batch not found")
+
+    branch = db.scalar(sa_select(BranchModel).where(BranchModel.id == batch.branch_id))
+    if not branch:
+        raise HTTPException(status_code=404, detail="Student branch not found")
+
+    if role == "BRANCH_MANAGER" and batch.branch_id != current_user.get("branch_id"):
+        raise HTTPException(status_code=403, detail="Cannot access student from another branch")
+    if role == "INSTITUTE_DIRECTOR" and branch.institute_id != current_user.get("institute_id"):
+        raise HTTPException(status_code=403, detail="Cannot access student from another institute")
+
+    return stu, batch, branch
+
+
+@router.get("/staff/student/{student_id}")
+def get_staff_student_analytics_endpoint(
+    student_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    with get_session() as db:
+        stu, _batch, _branch = _resolve_staff_student_access(db, current_user, student_id)
+        return {
+            "analytics": analytics_service.get_student_analytics(db, stu.id),
+            "topics": analytics_service.get_student_topic_revision(db, stu.id),
+        }
+
+
+@router.get("/staff/student/{student_id}/autopsy")
+def get_staff_student_autopsy_endpoint(
+    student_id: str,
+    bucket: str = Query(...),
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    with get_session() as db:
+        stu, _batch, _branch = _resolve_staff_student_access(db, current_user, student_id)
+        return analytics_service.get_student_autopsy_items(db, stu.id, bucket)
+
+
 @router.get("/student")
 def get_student_analytics_endpoint(
     current_user: Dict[str, Any] = Depends(get_current_user),
@@ -447,7 +498,41 @@ def get_ai_overview_endpoint(
                     .where(BatchModel.id == stu.batch_id)
                 ) or ""
         elif role in ("BRANCH_MANAGER", "INSTITUTE_DIRECTOR", "ROOT_ADMIN"):
-            if scope_type == "INSTITUTE_WEEKLY":
+            if scope_type == "STUDENT_EXAM":
+                stu, _batch, branch = _resolve_staff_student_access(db, current_user, scope_id)
+                inst_id = branch.institute_id or inst_id
+                scope_id = stu.id
+                payload = analytics_service.get_student_analytics(db, stu.id)
+                if isinstance(payload, dict):
+                    payload["student_name"] = stu.full_name
+                    payload.pop("data_hash", None)
+                    try:
+                        topic_rev = analytics_service.get_student_topic_revision(db, stu.id)
+                        payload["topic_revision_radar"] = [
+                            {
+                                "subject": t.get("subject"),
+                                "chapter_name": t.get("chapter_name"),
+                                "subtopic": t.get("subtopic"),
+                                "mastery_pct": t.get("mastery_pct"),
+                                "marks_lost": t.get("marks_lost"),
+                                "dominant_mistake": t.get("dominant_mistake"),
+                                "priority_tag": t.get("priority_tag"),
+                                "textbook_pages": t.get("textbook_pages"),
+                            }
+                            for t in (topic_rev.get("topics") or [])[:5]
+                        ]
+                        payload["topic_mastery_radar"] = [
+                            {
+                                "subject": t.get("subject"),
+                                "chapter_name": t.get("chapter_name"),
+                                "mastery_pct": t.get("mastery_pct"),
+                                "priority_tag": t.get("priority_tag"),
+                            }
+                            for t in (topic_rev.get("mastered_topics") or [])[:4]
+                        ]
+                    except Exception:
+                        pass
+            elif scope_type == "INSTITUTE_WEEKLY":
                 if role not in ("INSTITUTE_DIRECTOR", "ROOT_ADMIN"):
                     raise HTTPException(status_code=403, detail="Director access required")
                 exec_inst = current_user.get("institute_id") if role != "ROOT_ADMIN" else None

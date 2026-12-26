@@ -341,6 +341,15 @@ export function useStudentAnalytics() {
   });
 }
 
+export function useStaffStudentAnalytics(studentId: string | null, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.analytics.staffStudent(studentId || ""),
+    queryFn: () => api.getStaffStudentAnalytics(studentId!),
+    enabled: Boolean(studentId) && enabled,
+    staleTime: 60 * 1000,
+  });
+}
+
 export function useParentAnalytics(studentId?: string, enabled = true) {
   return useQuery({
     queryKey: queryKeys.analytics.parent(studentId),

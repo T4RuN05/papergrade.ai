@@ -43,6 +43,9 @@ function BranchBatchesPageInner() {
 
   const [selectedBatchId, setSelectedBatchId] = useState<string | null>(() => searchParams.get("batch"));
   const [performanceStudentId, setPerformanceStudentId] = useState<string | null>(() => searchParams.get("student"));
+  const [performanceTab, setPerformanceTab] = useState<"overview" | "analytics">(() =>
+    searchParams.get("tab") === "analytics" ? "analytics" : "overview"
+  );
   const [performanceInitialStudent, setPerformanceInitialStudent] = useState<any | null>(null);
   const [studentSearch, setStudentSearch] = useState<string>("");
   const [mounted, setMounted] = useState<boolean>(false);
@@ -114,42 +117,65 @@ function BranchBatchesPageInner() {
     refetch: refetchStudents,
   } = useBatchStudents(selectedBatch?.id || "");
 
-  const updateUrlParams = useCallback((batchId: string | null, studentId: string | null) => {
-    if (typeof window === "undefined") return;
-    const params = new URLSearchParams(window.location.search);
-    if (batchId) params.set("batch", batchId);
-    else params.delete("batch");
-    if (studentId) params.set("student", studentId);
-    else params.delete("student");
-    const qs = params.toString();
-    window.history.replaceState(null, "", qs ? `/branch/batches?${qs}` : "/branch/batches");
-  }, []);
+  const updateUrlParams = useCallback(
+    (batchId: string | null, studentId: string | null, tab: "overview" | "analytics" = "overview") => {
+      if (typeof window === "undefined") return;
+      const params = new URLSearchParams(window.location.search);
+      if (batchId) params.set("batch", batchId);
+      else params.delete("batch");
+      if (studentId) {
+        params.set("student", studentId);
+        if (tab === "analytics") params.set("tab", "analytics");
+        else params.delete("tab");
+      } else {
+        params.delete("student");
+        params.delete("tab");
+      }
+      const qs = params.toString();
+      window.history.replaceState(null, "", qs ? `/branch/batches?${qs}` : "/branch/batches");
+    },
+    []
+  );
 
   const handleOpenPerformance = useCallback(
     (stu: any) => {
       const bId = selectedBatch?.id || selectedBatchId;
       setPerformanceInitialStudent(stu);
       setPerformanceStudentId(stu.id);
-      updateUrlParams(bId, stu.id);
+      setPerformanceTab("overview");
+      updateUrlParams(bId, stu.id, "overview");
     },
     [selectedBatch?.id, selectedBatchId, updateUrlParams]
+  );
+
+  const handlePerformanceTabChange = useCallback(
+    (nextTab: "overview" | "analytics") => {
+      const bId = selectedBatch?.id || selectedBatchId;
+      setPerformanceTab(nextTab);
+      updateUrlParams(bId, performanceStudentId, nextTab);
+    },
+    [selectedBatch?.id, selectedBatchId, performanceStudentId, updateUrlParams]
   );
 
   const handleClosePerformance = useCallback(() => {
     const bId = selectedBatch?.id || selectedBatchId;
     setPerformanceStudentId(null);
     setPerformanceInitialStudent(null);
-    updateUrlParams(bId, null);
+    setPerformanceTab("overview");
+    updateUrlParams(bId, null, "overview");
   }, [selectedBatch?.id, selectedBatchId, updateUrlParams]);
 
   const performanceReturnUrl = useMemo(() => {
     const params = new URLSearchParams();
     const bId = selectedBatch?.id || selectedBatchId;
     if (bId) params.set("batch", bId);
-    if (performanceStudentId) params.set("student", performanceStudentId);
+    if (performanceStudentId) {
+      params.set("student", performanceStudentId);
+      if (performanceTab === "analytics") params.set("tab", "analytics");
+    }
     const qs = params.toString();
     return qs ? `/branch/batches?${qs}` : "/branch/batches";
-  }, [selectedBatch?.id, selectedBatchId, performanceStudentId]);
+  }, [selectedBatch?.id, selectedBatchId, performanceStudentId, performanceTab]);
 
   const pendingResets = useMemo(() => {
     return passwordResets.filter((r: any) => r.status === "PENDING");
@@ -693,6 +719,8 @@ function BranchBatchesPageInner() {
             null
           }
           returnUrl={performanceReturnUrl}
+          activeTab={performanceTab}
+          onTabChange={handlePerformanceTabChange}
           onClose={handleClosePerformance}
           onEditStudent={(stu) => {
             handleClosePerformance();

@@ -32,14 +32,16 @@ interface AutopsyDetailItem {
 
 interface LostMarksAutopsyCardProps {
   rows: AutopsyBucketRow[];
-  mode: "student" | "parent";
+  mode: "student" | "parent" | "staff";
   studentId?: string;
+  returnTo?: string;
 }
 
 export const LostMarksAutopsyCard = React.memo(function LostMarksAutopsyCard({
   rows,
   mode,
   studentId,
+  returnTo,
 }: LostMarksAutopsyCardProps) {
   const [barReady, setBarReady] = useState(false);
   const [activeBucket, setActiveBucket] = useState<string | null>(null);
@@ -72,9 +74,11 @@ export const LostMarksAutopsyCard = React.memo(function LostMarksAutopsyCard({
   const detailQuery = useQuery({
     queryKey: ["analytics", "autopsy", mode, studentId || "self", activeBucket],
     queryFn: () =>
-      mode === "parent" && studentId
-        ? api.getParentAutopsy(studentId, activeBucket!)
-        : api.getStudentAutopsy(activeBucket!),
+      mode === "staff" && studentId
+        ? api.getStaffStudentAutopsy(studentId, activeBucket!)
+        : mode === "parent" && studentId
+          ? api.getParentAutopsy(studentId, activeBucket!)
+          : api.getStudentAutopsy(activeBucket!),
     enabled: Boolean(activeBucket) && (mode === "student" || Boolean(studentId)),
     staleTime: 60_000,
   });
@@ -82,7 +86,12 @@ export const LostMarksAutopsyCard = React.memo(function LostMarksAutopsyCard({
   const detailItems: AutopsyDetailItem[] = Array.isArray(detailQuery.data?.items)
     ? detailQuery.data.items
     : [];
-  const submissionPrefix = mode === "parent" ? "/parent/submissions" : "/student/submissions";
+  const submissionPrefix =
+    mode === "staff"
+      ? "/grading"
+      : mode === "parent"
+        ? "/parent/submissions"
+        : "/student/submissions";
 
   return (
     <>
@@ -241,6 +250,7 @@ export const LostMarksAutopsyCard = React.memo(function LostMarksAutopsyCard({
                       </div>
                       {item.submission_id && (() => {
                         const qp = new URLSearchParams();
+                        if (mode === "staff" && returnTo) qp.set("returnTo", returnTo);
                         if (item.answer_id) qp.set("answer", item.answer_id);
                         if (item.question_number) qp.set("q", item.question_number);
                         if (item.page_number && item.page_number >= 1) qp.set("page", String(item.page_number));

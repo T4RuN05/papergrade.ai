@@ -14,19 +14,27 @@ import {
   TrendingUp,
   CheckCircle2,
   Pencil,
+  BookOpen,
+  Sparkles,
 } from "lucide-react";
-import { ModalCard, MetricValue, Skeleton } from "@/components/ui";
+import { AnimatedNumber, FeatureCard, ModalCard, MetricValue, NumberFlowGroup, Skeleton } from "@/components/ui";
 import { StaffAvatar } from "@/components/tenancy/StaffAvatar";
 import { StudentMarksTrajectory } from "@/components/student/StudentMarksTrajectory";
-import { useStudentPerformance } from "@/lib/queries";
+import { AiBriefingCard } from "@/components/analytics/AiBriefingCard";
+import { LostMarksAutopsyCard } from "@/components/analytics/LostMarksAutopsyCard";
+import { useAiOverview, useStaffStudentAnalytics, useStudentPerformance } from "@/lib/queries";
 import { api } from "@/lib/api";
 import { formatExamDate, resolveExamDate } from "@/lib/dateFormat";
+
+export type StudentPerformanceTab = "overview" | "analytics";
 
 export interface StudentPerformanceModalProps {
   isOpen: boolean;
   studentId: string | null;
   initialStudent?: any | null;
   returnUrl: string;
+  activeTab?: StudentPerformanceTab;
+  onTabChange?: (tab: StudentPerformanceTab) => void;
   onClose: () => void;
   onEditStudent?: (student: any) => void;
 }
@@ -201,11 +209,39 @@ export const StudentPerformanceModal = React.memo(function StudentPerformanceMod
   studentId,
   initialStudent,
   returnUrl,
+  activeTab,
+  onTabChange,
   onClose,
   onEditStudent,
 }: StudentPerformanceModalProps) {
   const router = useRouter();
+  const [localTab, setLocalTab] = useState<StudentPerformanceTab>("overview");
+  const tab = activeTab ?? localTab;
+  const setTab = useCallback(
+    (next: StudentPerformanceTab) => {
+      if (onTabChange) onTabChange(next);
+      else setLocalTab(next);
+    },
+    [onTabChange]
+  );
+
   const { data, isLoading, isError } = useStudentPerformance(isOpen ? studentId : null);
+  const analyticsEnabled = isOpen && tab === "analytics" && Boolean(studentId);
+  const staffAnalyticsQuery = useStaffStudentAnalytics(studentId, analyticsEnabled);
+  const overviewQuery = useAiOverview({
+    scope_type: "STUDENT_EXAM",
+    scope_id: studentId ?? undefined,
+    enabled: analyticsEnabled,
+  });
+
+  const analyticsData = staffAnalyticsQuery.data?.analytics ?? null;
+  const topicsData = staffAnalyticsQuery.data?.topics ?? null;
+  const weakTopics: any[] = Array.isArray(topicsData?.topics) ? topicsData.topics.slice(0, 6) : [];
+  const masteredTopics: any[] = Array.isArray(topicsData?.mastered_topics)
+    ? topicsData.mastered_topics.slice(0, 4)
+    : [];
+  const overview = overviewQuery.data ?? null;
+
   const [expandedExamId, setExpandedExamId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -290,7 +326,44 @@ export const StudentPerformanceModal = React.memo(function StudentPerformanceMod
           )}
         </div>
 
-        {/* Academic Snapshot KPI Grid */}
+        {/* 2-Tab Segmented Switcher */}
+        <div
+          role="tablist"
+          aria-label="Student report view"
+          className="grid grid-cols-2 p-1 rounded-lg bg-canvas-soft border border-hairline gap-1"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "overview"}
+            onClick={() => setTab("overview")}
+            className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+              tab === "overview"
+                ? "bg-surface text-ink border border-hairline shadow-xs"
+                : "text-ink-muted hover:text-ink border border-transparent"
+            }`}
+          >
+            Overview &amp; Exams
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "analytics"}
+            onClick={() => setTab("analytics")}
+            className={`inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+              tab === "analytics"
+                ? "bg-surface text-ink border border-hairline shadow-xs"
+                : "text-ink-muted hover:text-ink border border-transparent"
+            }`}
+          >
+            <Sparkles className="h-3 w-3 text-primary shrink-0" />
+            <span>Analytics &amp; AI Plan</span>
+          </button>
+        </div>
+
+        {tab === "overview" ? (
+          <>
+            {/* Academic Snapshot KPI Grid */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
           <div className="rounded-lg border border-hairline bg-surface p-3 space-y-1">
             <div className="flex items-center justify-between text-[11px] text-ink-muted">
@@ -409,6 +482,175 @@ export const StudentPerformanceModal = React.memo(function StudentPerformanceMod
             </div>
           )}
         </div>
+          </>
+        ) : (
+          <div className="space-y-4">
+            <AiBriefingCard
+              title="AI Action Plan"
+              overview={overview}
+              loading={overviewQuery.isPending}
+            />
+
+            {staffAnalyticsQuery.isPending ? (
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  {[1, 2, 3, 4].map((i) => (
+                    <Skeleton key={i} className="h-[72px] rounded-lg" />
+                  ))}
+                </div>
+                <Skeleton className="h-44 rounded-lg" />
+                <Skeleton className="h-36 rounded-lg" />
+              </div>
+            ) : staffAnalyticsQuery.isError ? (
+              <div className="p-4 rounded-lg border border-hairline bg-canvas-soft text-xs text-ink-muted text-center">
+                Could not load student analytics. Please try again.
+              </div>
+            ) : (
+              <>
+                <NumberFlowGroup>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    <FeatureCard className="p-3">
+                      <div className="text-[11px] text-ink-muted">Average Score</div>
+                      <div className="text-lg font-bold text-ink mt-0.5 font-mono tabular-nums">
+                        <AnimatedNumber
+                          value={Number(analyticsData?.average_pct ?? 0)}
+                          format={{ maximumFractionDigits: 1 }}
+                          suffix="%"
+                        />
+                      </div>
+                    </FeatureCard>
+                    <FeatureCard className="p-3">
+                      <div className="text-[11px] text-ink-muted">Consistency</div>
+                      <div className="text-lg font-bold text-ink mt-0.5 font-mono tabular-nums">
+                        <AnimatedNumber
+                          value={Number(analyticsData?.consistency_score ?? 0)}
+                          format={{ maximumFractionDigits: 1 }}
+                          suffix="%"
+                        />
+                      </div>
+                    </FeatureCard>
+                    <FeatureCard className="p-3">
+                      <div className="text-[11px] text-ink-muted">Attempt Rate</div>
+                      <div className="text-lg font-bold text-ink mt-0.5 font-mono tabular-nums">
+                        <AnimatedNumber
+                          value={Number(analyticsData?.attempt_rate_pct ?? 0)}
+                          format={{ maximumFractionDigits: 1 }}
+                          suffix="%"
+                        />
+                      </div>
+                    </FeatureCard>
+                    <FeatureCard className="p-3">
+                      <div className="text-[11px] text-ink-muted">Accuracy</div>
+                      <div className="text-lg font-bold text-ink mt-0.5 font-mono tabular-nums">
+                        <AnimatedNumber
+                          value={Number(analyticsData?.accuracy_pct ?? 0)}
+                          format={{ maximumFractionDigits: 1 }}
+                          suffix="%"
+                        />
+                      </div>
+                    </FeatureCard>
+                  </div>
+                </NumberFlowGroup>
+
+                <LostMarksAutopsyCard
+                  rows={analyticsData?.lost_marks_autopsy || []}
+                  mode="staff"
+                  studentId={studentId || undefined}
+                  returnTo={returnUrl}
+                />
+
+                {/* Inline Topic Revision Radar */}
+                <FeatureCard className="p-4 space-y-3 overflow-hidden">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-ink">
+                      <BookOpen className="h-4 w-4 text-primary shrink-0" />
+                      <span>Topic Revision Radar</span>
+                    </div>
+                    <span className="text-[10px] text-ink-faint">Weak &amp; mastered chapters</span>
+                  </div>
+
+                  {weakTopics.length === 0 && masteredTopics.length === 0 ? (
+                    <p className="text-xs text-ink-muted py-4 text-center">
+                      No chapter-level topic breakdown available yet.
+                    </p>
+                  ) : (
+                    <div className="space-y-3">
+                      {weakTopics.length > 0 && (
+                        <div className="space-y-2">
+                          <div className="text-[10px] font-semibold uppercase tracking-wide text-ink-muted">
+                            Needs Attention
+                          </div>
+                          <div className="space-y-1.5">
+                            {weakTopics.map((t: any, idx: number) => (
+                              <div
+                                key={`${t.subject || "sub"}-${t.chapter_name || idx}-${idx}`}
+                                className="flex items-center justify-between gap-3 rounded-md border border-hairline bg-canvas-soft/60 px-3 py-2 text-xs"
+                              >
+                                <div className="min-w-0 flex-1 space-y-0.5">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="font-medium text-ink truncate">
+                                      {t.chapter_name || t.subtopic || "Topic"}
+                                    </span>
+                                    {t.subject && (
+                                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-surface border border-hairline text-ink-muted">
+                                        {t.subject}
+                                      </span>
+                                    )}
+                                  </div>
+                                  {t.dominant_mistake && (
+                                    <div className="text-[10px] text-ink-muted truncate">
+                                      {t.dominant_mistake}
+                                    </div>
+                                  )}
+                                </div>
+                                <div className="text-right shrink-0 space-y-0.5">
+                                  <div className="font-mono tabular-nums text-[11px] font-semibold text-amber-600">
+                                    −{Number(t.marks_lost ?? 0)}m
+                                  </div>
+                                  {t.mastery_pct != null && (
+                                    <div className="font-mono tabular-nums text-[10px] text-ink-muted">
+                                      {Number(t.mastery_pct).toFixed(0)}% mastery
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {masteredTopics.length > 0 && (
+                        <div className="space-y-2">
+                          <div className="text-[10px] font-semibold uppercase tracking-wide text-ink-muted">
+                            Mastered
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {masteredTopics.map((t: any, idx: number) => (
+                              <span
+                                key={`m-${t.subject || "sub"}-${t.chapter_name || idx}-${idx}`}
+                                className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-canvas-soft px-2.5 py-1 text-[11px] text-ink-secondary"
+                              >
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                                <span className="truncate max-w-[180px]">
+                                  {t.chapter_name || "Chapter"}
+                                </span>
+                                {t.mastery_pct != null && (
+                                  <span className="font-mono tabular-nums text-[10px] text-ink-muted">
+                                    {Number(t.mastery_pct).toFixed(0)}%
+                                  </span>
+                                )}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </FeatureCard>
+              </>
+            )}
+          </div>
+        )}
       </div>
     </ModalCard>
   );
