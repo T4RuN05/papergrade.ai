@@ -35,6 +35,7 @@ interface LostMarksAutopsyCardProps {
   mode: "student" | "parent" | "staff";
   studentId?: string;
   returnTo?: string;
+  onSelectBucket?: (bucket: string) => void;
 }
 
 export const LostMarksAutopsyCard = React.memo(function LostMarksAutopsyCard({
@@ -42,6 +43,7 @@ export const LostMarksAutopsyCard = React.memo(function LostMarksAutopsyCard({
   mode,
   studentId,
   returnTo,
+  onSelectBucket,
 }: LostMarksAutopsyCardProps) {
   const [barReady, setBarReady] = useState(false);
   const [activeBucket, setActiveBucket] = useState<string | null>(null);
@@ -65,7 +67,7 @@ export const LostMarksAutopsyCard = React.memo(function LostMarksAutopsyCard({
     });
   }, [rows]);
 
-  const drawerOpen = Boolean(activeBucket);
+  const drawerOpen = Boolean(activeBucket) && !onSelectBucket;
   const { isRendered, isVisible } = useSlideDrawer(drawerOpen, 280);
   const { sheetRef, backdropRef, handleProps } = useDrawerDrag({
     onClose: () => setActiveBucket(null),
@@ -79,7 +81,7 @@ export const LostMarksAutopsyCard = React.memo(function LostMarksAutopsyCard({
         : mode === "parent" && studentId
           ? api.getParentAutopsy(studentId, activeBucket!)
           : api.getStudentAutopsy(activeBucket!),
-    enabled: Boolean(activeBucket) && (mode === "student" || Boolean(studentId)),
+    enabled: !onSelectBucket && Boolean(activeBucket) && (mode === "student" || Boolean(studentId)),
     staleTime: 60_000,
   });
 
@@ -115,7 +117,11 @@ export const LostMarksAutopsyCard = React.memo(function LostMarksAutopsyCard({
                   key={row.bucket}
                   type="button"
                   disabled={!clickable}
-                  onClick={() => clickable && setActiveBucket(row.bucket)}
+                  onClick={() => {
+                    if (!clickable) return;
+                    if (onSelectBucket) onSelectBucket(row.bucket);
+                    else setActiveBucket(row.bucket);
+                  }}
                   className={`w-full text-left space-y-1.5 rounded-md transition-opacity ${
                     clickable ? "cursor-pointer hover:opacity-90 active:scale-[0.995]" : "cursor-default opacity-70"
                   }`}
@@ -153,7 +159,7 @@ export const LostMarksAutopsyCard = React.memo(function LostMarksAutopsyCard({
       {isRendered &&
         typeof document !== "undefined" &&
         createPortal(
-          <div className="fixed inset-0 z-50 flex items-end sm:items-center sm:justify-center">
+          <div className="fixed inset-0 z-[110] flex items-end sm:items-center sm:justify-center">
             <div
               ref={backdropRef}
               onClick={() => setActiveBucket(null)}

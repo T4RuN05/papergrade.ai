@@ -3,9 +3,13 @@
 import React, { useMemo, useState, useCallback, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useQuery } from "@tanstack/react-query";
 import {
+  ArrowLeft,
+  ArrowUpRight,
   Calendar,
   ChevronDown,
+  ChevronRight,
   Download,
   Eye,
   FileText,
@@ -16,8 +20,22 @@ import {
   Pencil,
   BookOpen,
   Sparkles,
+  Target,
+  Loader2,
+  Save,
+  ShieldCheck,
+  Trash2,
 } from "lucide-react";
-import { AnimatedNumber, FeatureCard, ModalCard, MetricValue, NumberFlowGroup, Skeleton } from "@/components/ui";
+import {
+  AnimatedNumber,
+  FeatureCard,
+  FormInput,
+  MathText,
+  ModalCard,
+  MetricValue,
+  NumberFlowGroup,
+  Skeleton,
+} from "@/components/ui";
 import { StaffAvatar } from "@/components/tenancy/StaffAvatar";
 import { StudentMarksTrajectory } from "@/components/student/StudentMarksTrajectory";
 import { AiBriefingCard } from "@/components/analytics/AiBriefingCard";
@@ -25,8 +43,23 @@ import { LostMarksAutopsyCard } from "@/components/analytics/LostMarksAutopsyCar
 import { useAiOverview, useStaffStudentAnalytics, useStudentPerformance } from "@/lib/queries";
 import { api } from "@/lib/api";
 import { formatExamDate, resolveExamDate } from "@/lib/dateFormat";
+import type { StudentUpdatePayload } from "./ParentPhoneModal";
 
 export type StudentPerformanceTab = "overview" | "analytics";
+
+type ModalSlideView =
+  | { type: "main" }
+  | { type: "edit" }
+  | { type: "autopsy"; bucket: string }
+  | { type: "topic"; topic: any };
+
+const MISTAKE_LABEL: Record<string, string> = {
+  CONCEPT_GAP: "Concept Gap",
+  EXECUTION_SLIP: "Silly Slip",
+  UNATTEMPTED: "Skipped",
+  PRESENTATION: "Presentation",
+  MASTERED: "Mastered",
+};
 
 export interface StudentPerformanceModalProps {
   isOpen: boolean;
@@ -37,6 +70,8 @@ export interface StudentPerformanceModalProps {
   onTabChange?: (tab: StudentPerformanceTab) => void;
   onClose: () => void;
   onEditStudent?: (student: any) => void;
+  onSaveStudent?: (studentId: string, data: StudentUpdatePayload) => Promise<boolean>;
+  onDeleteStudent?: (studentId: string, studentName: string) => void;
 }
 
 const ExamAccordionRow = React.memo(function ExamAccordionRow({
@@ -213,6 +248,8 @@ export const StudentPerformanceModal = React.memo(function StudentPerformanceMod
   onTabChange,
   onClose,
   onEditStudent,
+  onSaveStudent,
+  onDeleteStudent,
 }: StudentPerformanceModalProps) {
   const router = useRouter();
   const [localTab, setLocalTab] = useState<StudentPerformanceTab>("overview");
@@ -225,6 +262,17 @@ export const StudentPerformanceModal = React.memo(function StudentPerformanceMod
     [onTabChange]
   );
 
+  // In-modal horizontal slide navigation (keeps single modal mounted on mobile & desktop)
+  const [slideView, setSlideView] = useState<ModalSlideView>({ type: "main" });
+
+  // Edit Details inline state (used when onSaveStudent is provided)
+  const [editFullName, setEditFullName] = useState("");
+  const [editEmail, setEditEmail] = useState("");
+  const [editPhone, setEditPhone] = useState("");
+  const [editParentPhone, setEditParentPhone] = useState("");
+  const [editSaving, setEditSaving] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+
   const { data, isLoading, isError } = useStudentPerformance(isOpen ? studentId : null);
   const analyticsEnabled = isOpen && tab === "analytics" && Boolean(studentId);
   const staffAnalyticsQuery = useStaffStudentAnalytics(studentId, analyticsEnabled);
@@ -232,6 +280,14 @@ export const StudentPerformanceModal = React.memo(function StudentPerformanceMod
     scope_type: "STUDENT_EXAM",
     scope_id: studentId ?? undefined,
     enabled: analyticsEnabled,
+  });
+
+  const activeAutopsyBucket = slideView.type === "autopsy" ? slideView.bucket : null;
+  const autopsyDetailQuery = useQuery({
+    queryKey: ["analytics", "autopsy", "staff", studentId || "self", activeAutopsyBucket],
+    queryFn: () => api.getStaffStudentAutopsy(studentId!, activeAutopsyBucket!),
+    enabled: Boolean(isOpen && studentId && activeAutopsyBucket),
+    staleTime: 60_000,
   });
 
   const analyticsData = staffAnalyticsQuery.data?.analytics ?? null;
@@ -246,11 +302,82 @@ export const StudentPerformanceModal = React.memo(function StudentPerformanceMod
 
   useEffect(() => {
     setExpandedExamId(null);
+    setSlideView({ type: "main" });
   }, [studentId, isOpen]);
 
   const student = data?.student || initialStudent;
   const summary = data?.summary;
   const submissions = useMemo(() => data?.submissions || [], [data?.submissions]);
+
+  const initialEditName = (student?.full_name || student?.student_name || "").trim();
+  const initialEditEmail = (student?.email || "").trim();
+  const initialEditPhone = (student?.phone || "").trim();
+  const initialEditParentPhone = (student?.parent_phone || "").trim();
+
+  const openEditSlide = useCallback(() => {
+    if (!student) return;
+    if (!onSaveStudent && onEditStudent) {
+      onEditStudent(student);
+      return;
+    }
+    setEditFullName(student.full_name || student.student_name || "");
+    setEditEmail(student.email || "");
+    setEditPhone(student.phone || "");
+    setEditParentPhone(student.parent_phone || "");
+    setEditError(null);
+    setEditSaving(false);
+    setSlideView({ type: "edit" });
+  }, [student, onSaveStudent, onEditStudent]);
+
+  const editParentDigits = editParentPhone.replace(/\D/g, "").slice(0, 10);
+  const editDirty =
+    editFullName.trim() !== initialEditName ||
+    editEmail.trim() !== initialEditEmail ||
+    editPhone.trim() !== initialEditPhone ||
+    editParentDigits !== initialEditParentPhone;
+
+  const handleSaveEdit = useCallback(async () => {
+    if (!student || !onSaveStudent || editSaving) return;
+    const nameTrim = editFullName.trim();
+    if (!nameTrim) {
+      setEditError("Student full name cannot be empty.");
+      return;
+    }
+    if (editParentDigits.length > 0 && editParentDigits.length !== 10) {
+      setEditError("Enter a 10-digit parent mobile number, or leave it blank to remove access.");
+      return;
+    }
+    const payload: StudentUpdatePayload = {};
+    if (nameTrim !== initialEditName) payload.full_name = nameTrim;
+    if (editEmail.trim() !== initialEditEmail) payload.email = editEmail.trim();
+    if (editPhone.trim() !== initialEditPhone) payload.phone = editPhone.trim();
+    if (editParentDigits !== initialEditParentPhone) payload.parent_phone = editParentDigits;
+
+    setEditSaving(true);
+    setEditError(null);
+    try {
+      const ok = await onSaveStudent(student.id, payload);
+      if (ok) {
+        setSlideView({ type: "main" });
+      } else {
+        setEditError("Could not save student details. Please try again.");
+      }
+    } finally {
+      setEditSaving(false);
+    }
+  }, [
+    student,
+    onSaveStudent,
+    editSaving,
+    editFullName,
+    editEmail,
+    editPhone,
+    editParentDigits,
+    initialEditName,
+    initialEditEmail,
+    initialEditPhone,
+    initialEditParentPhone,
+  ]);
 
   const handleToggleExam = useCallback((id: string) => {
     setExpandedExamId((prev) => (prev === id ? null : id));
@@ -271,16 +398,44 @@ export const StudentPerformanceModal = React.memo(function StudentPerformanceMod
 
   const studentName = student?.full_name || student?.student_name || "Student";
   const isClaimed = Boolean(student?.account_claimed);
+  const isDetailSlide = slideView.type !== "main";
+
+  const modalTitle =
+    slideView.type === "edit"
+      ? "Student & Parent Details"
+      : slideView.type === "autopsy"
+        ? slideView.bucket
+        : slideView.type === "topic"
+          ? slideView.topic?.chapter_name || "Topic Details"
+          : "Student Performance Report";
+
+  const autopsyItems: any[] = Array.isArray(autopsyDetailQuery.data?.items)
+    ? autopsyDetailQuery.data.items
+    : [];
 
   return (
     <ModalCard
       isOpen={isOpen}
-      onClose={onClose}
-      title="Student Performance Report"
+      onClose={() => {
+        if (editSaving) return;
+        if (isDetailSlide) setSlideView({ type: "main" });
+        else onClose();
+      }}
+      title={modalTitle}
       maxWidth="max-w-3xl"
+      disableClose={editSaving}
+      preventBackdropClose={editSaving}
     >
-      <div className="space-y-5">
-        {/* Profile Header Strip */}
+      <div className="relative overflow-hidden">
+        {/* Sliding 2-Pane Track (Main <-> Detail) */}
+        <div
+          className={`flex w-[200%] items-start transition-transform duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            isDetailSlide ? "-translate-x-1/2" : "translate-x-0"
+          }`}
+        >
+          {/* PANE 0: Main Student Performance Report */}
+          <div className={`w-1/2 shrink-0 pr-0.5 space-y-5 ${isDetailSlide ? "pointer-events-none select-none opacity-40" : ""}`}>
+            {/* Profile Header Strip */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-lg bg-canvas-soft border border-hairline">
           <div className="flex items-center gap-3 min-w-0">
             <StaffAvatar
@@ -314,10 +469,10 @@ export const StudentPerformanceModal = React.memo(function StudentPerformanceMod
             </div>
           </div>
 
-          {onEditStudent && student && (
+          {(onSaveStudent || onEditStudent) && student && (
             <button
               type="button"
-              onClick={() => onEditStudent(student)}
+              onClick={openEditSlide}
               className="notion-btn-utility justify-center text-xs shrink-0 w-full sm:w-auto"
             >
               <Pencil className="h-3.5 w-3.5 text-ink-secondary shrink-0" />
@@ -557,6 +712,7 @@ export const StudentPerformanceModal = React.memo(function StudentPerformanceMod
                   mode="staff"
                   studentId={studentId || undefined}
                   returnTo={returnUrl}
+                  onSelectBucket={(bucket) => setSlideView({ type: "autopsy", bucket })}
                 />
 
                 {/* Inline Topic Revision Radar */}
@@ -566,7 +722,7 @@ export const StudentPerformanceModal = React.memo(function StudentPerformanceMod
                       <BookOpen className="h-4 w-4 text-primary shrink-0" />
                       <span>Topic Revision Radar</span>
                     </div>
-                    <span className="text-[10px] text-ink-faint">Weak &amp; mastered chapters</span>
+                    <span className="text-[10px] text-ink-faint">Tap a topic to inspect</span>
                   </div>
 
                   {weakTopics.length === 0 && masteredTopics.length === 0 ? (
@@ -582,9 +738,11 @@ export const StudentPerformanceModal = React.memo(function StudentPerformanceMod
                           </div>
                           <div className="space-y-1.5">
                             {weakTopics.map((t: any, idx: number) => (
-                              <div
-                                key={`${t.subject || "sub"}-${t.chapter_name || idx}-${idx}`}
-                                className="flex items-center justify-between gap-3 rounded-md border border-hairline bg-canvas-soft/60 px-3 py-2 text-xs"
+                              <button
+                                key={`${t.subject || "sub"}-${t.chapter_name || idx}-${t.subtopic || idx}-${idx}`}
+                                type="button"
+                                onClick={() => setSlideView({ type: "topic", topic: t })}
+                                className="w-full text-left flex items-center justify-between gap-3 rounded-md border border-hairline bg-canvas-soft/60 hover:bg-canvas-soft px-3 py-2.5 text-xs transition-colors cursor-pointer"
                               >
                                 <div className="min-w-0 flex-1 space-y-0.5">
                                   <div className="flex flex-wrap items-center gap-1.5">
@@ -597,23 +755,29 @@ export const StudentPerformanceModal = React.memo(function StudentPerformanceMod
                                       </span>
                                     )}
                                   </div>
-                                  {t.dominant_mistake && (
-                                    <div className="text-[10px] text-ink-muted truncate">
-                                      {t.dominant_mistake}
-                                    </div>
-                                  )}
-                                </div>
-                                <div className="text-right shrink-0 space-y-0.5">
-                                  <div className="font-mono tabular-nums text-[11px] font-semibold text-amber-600">
-                                    −{Number(t.marks_lost ?? 0)}m
+                                  <div className="text-[10px] text-ink-muted truncate">
+                                    {[
+                                      t.subtopic && t.subtopic !== t.chapter_name ? t.subtopic : null,
+                                      MISTAKE_LABEL[t.dominant_mistake] || t.dominant_mistake || null,
+                                    ]
+                                      .filter(Boolean)
+                                      .join(" · ")}
                                   </div>
-                                  {t.mastery_pct != null && (
-                                    <div className="font-mono tabular-nums text-[10px] text-ink-muted">
-                                      {Number(t.mastery_pct).toFixed(0)}% mastery
-                                    </div>
-                                  )}
                                 </div>
-                              </div>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <div className="text-right space-y-0.5">
+                                    <div className="font-mono tabular-nums text-[11px] font-semibold text-amber-600">
+                                      −{Number(t.marks_lost ?? 0)}m
+                                    </div>
+                                    {t.mastery_pct != null && (
+                                      <div className="font-mono tabular-nums text-[10px] text-ink-muted">
+                                        {Number(t.mastery_pct).toFixed(0)}% mastery
+                                      </div>
+                                    )}
+                                  </div>
+                                  <ChevronRight className="h-3.5 w-3.5 text-ink-muted shrink-0" />
+                                </div>
+                              </button>
                             ))}
                           </div>
                         </div>
@@ -626,20 +790,24 @@ export const StudentPerformanceModal = React.memo(function StudentPerformanceMod
                           </div>
                           <div className="flex flex-wrap gap-1.5">
                             {masteredTopics.map((t: any, idx: number) => (
-                              <span
+                              <button
                                 key={`m-${t.subject || "sub"}-${t.chapter_name || idx}-${idx}`}
-                                className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-canvas-soft px-2.5 py-1 text-[11px] text-ink-secondary"
+                                type="button"
+                                onClick={() => setSlideView({ type: "topic", topic: t })}
+                                className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-canvas-soft hover:border-ink-faint/60 px-2.5 py-1 text-[11px] text-ink-secondary transition-colors cursor-pointer"
                               >
                                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
                                 <span className="truncate max-w-[180px]">
-                                  {t.chapter_name || "Chapter"}
+                                  {t.subtopic && t.subtopic !== t.chapter_name
+                                    ? `${t.chapter_name} · ${t.subtopic}`
+                                    : t.chapter_name || "Chapter"}
                                 </span>
                                 {t.mastery_pct != null && (
                                   <span className="font-mono tabular-nums text-[10px] text-ink-muted">
                                     {Number(t.mastery_pct).toFixed(0)}%
                                   </span>
                                 )}
-                              </span>
+                              </button>
                             ))}
                           </div>
                         </div>
@@ -651,6 +819,333 @@ export const StudentPerformanceModal = React.memo(function StudentPerformanceMod
             )}
           </div>
         )}
+          </div>
+
+          {/* PANE 1: Slide-in Detail View (Edit Details / Autopsy / Topic Radar) */}
+          <div className={`w-1/2 shrink-0 pl-0.5 space-y-4 ${!isDetailSlide ? "pointer-events-none select-none opacity-0 h-0 overflow-hidden" : ""}`}>
+            <button
+              type="button"
+              disabled={editSaving}
+              onClick={() => setSlideView({ type: "main" })}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted hover:text-ink transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
+              <span>Back to Report</span>
+            </button>
+
+            {slideView.type === "edit" && student && (
+              <div className="space-y-4">
+                <div className="rounded-lg border border-hairline bg-canvas-soft p-3.5 space-y-1.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-mono text-xs font-semibold text-ink">{student.roll_number}</div>
+                      <div className="text-sm font-semibold text-ink truncate mt-0.5">{studentName}</div>
+                    </div>
+                    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-surface border border-hairline text-ink-secondary shrink-0">
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${isClaimed ? "bg-emerald-500" : "bg-ink-faint"}`}
+                      />
+                      {isClaimed ? "Claimed" : "Unclaimed"}
+                    </span>
+                  </div>
+                  {!isClaimed && student.student_id_num && (
+                    <div className="text-[11px] text-ink-muted">
+                      Claim ID: <span className="font-mono font-semibold text-ink">{student.student_id_num}</span>
+                    </div>
+                  )}
+                  <div className="text-[11px] text-ink-muted">
+                    {student.parent_registered
+                      ? "Parent portal active (parent has signed in)."
+                      : "Parent has not signed in to the portal yet."}
+                  </div>
+                </div>
+
+                <div className="space-y-3">
+                  <FormInput
+                    label="Full Name"
+                    required
+                    value={editFullName}
+                    onChange={(e) => {
+                      setEditFullName(e.target.value);
+                      setEditError(null);
+                    }}
+                    placeholder="Student full name"
+                  />
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <FormInput
+                      label="Student Email"
+                      type="email"
+                      value={editEmail}
+                      onChange={(e) => {
+                        setEditEmail(e.target.value);
+                        setEditError(null);
+                      }}
+                      placeholder="student@example.com"
+                    />
+                    <FormInput
+                      label="Student Phone"
+                      type="tel"
+                      inputMode="numeric"
+                      value={editPhone}
+                      onChange={(e) => {
+                        setEditPhone(e.target.value);
+                        setEditError(null);
+                      }}
+                      placeholder="Optional phone"
+                    />
+                  </div>
+
+                  <FormInput
+                    label="Parent Mobile Number"
+                    type="tel"
+                    inputMode="numeric"
+                    placeholder="10-digit mobile number"
+                    value={editParentPhone}
+                    maxLength={10}
+                    onChange={(e) => {
+                      setEditParentPhone(e.target.value.replace(/\D/g, "").slice(0, 10));
+                      setEditError(null);
+                    }}
+                  />
+                </div>
+
+                <p className="flex gap-1.5 text-[11px] text-ink-muted leading-relaxed">
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-primary mt-0.5" />
+                  <span>
+                    The parent signs in at <code className="font-mono text-ink">/parent/login</code> using this
+                    student&apos;s roll number and parent mobile number. Changing or clearing the parent number
+                    immediately revokes the previous parent&apos;s access.
+                  </span>
+                </p>
+
+                {editError && <p className="text-xs text-red-600 dark:text-[#f28b82]">{editError}</p>}
+
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pt-3 border-t border-hairline">
+                  {onDeleteStudent ? (
+                    <button
+                      type="button"
+                      disabled={editSaving}
+                      onClick={() => {
+                        onClose();
+                        onDeleteStudent(student.id, studentName);
+                      }}
+                      className="notion-btn-danger justify-center text-xs disabled:opacity-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                      <span>Remove Student</span>
+                    </button>
+                  ) : (
+                    <div />
+                  )}
+                  <div className="grid grid-cols-2 sm:flex sm:items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSlideView({ type: "main" })}
+                      disabled={editSaving}
+                      className="notion-btn-utility justify-center"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSaveEdit}
+                      disabled={!editDirty || editSaving}
+                      className="notion-btn-primary justify-center disabled:opacity-50"
+                    >
+                      {editSaving ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                      ) : (
+                        <Save className="h-3.5 w-3.5 shrink-0" />
+                      )}
+                      <span>{editSaving ? "Saving..." : "Save Changes"}</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {slideView.type === "autopsy" && (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-canvas-soft border border-hairline">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-ink min-w-0">
+                    <Target className="h-4 w-4 text-amber-600 shrink-0" />
+                    <span className="truncate">{slideView.bucket}</span>
+                  </div>
+                  <span className="text-[11px] font-mono tabular-nums text-amber-600 shrink-0">
+                    {autopsyDetailQuery.isPending
+                      ? "Loading..."
+                      : `${autopsyItems.length} item${autopsyItems.length === 1 ? "" : "s"} · −${autopsyDetailQuery.data?.total_lost_marks ?? 0}m`}
+                  </span>
+                </div>
+
+                {autopsyDetailQuery.isPending ? (
+                  <div className="space-y-2.5">
+                    {[1, 2, 3].map((i) => (
+                      <div key={i} className="rounded-lg border border-hairline p-3 space-y-2">
+                        <Skeleton className="h-4 w-40 rounded" />
+                        <Skeleton className="h-3 w-full rounded" />
+                      </div>
+                    ))}
+                  </div>
+                ) : autopsyDetailQuery.isError ? (
+                  <p className="text-xs text-rose-600 text-center py-8">
+                    Could not load lost-marks details. Please try again.
+                  </p>
+                ) : autopsyItems.length === 0 ? (
+                  <p className="text-xs text-ink-muted text-center py-8">
+                    No deductions found in this category.
+                  </p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {autopsyItems.map((item, idx) => {
+                      const qp = new URLSearchParams();
+                      if (returnUrl) qp.set("returnTo", returnUrl);
+                      if (item.answer_id) qp.set("answer", item.answer_id);
+                      if (item.question_number) qp.set("q", item.question_number);
+                      if (item.page_number && item.page_number >= 1) qp.set("page", String(item.page_number));
+                      const qs = qp.toString();
+                      return (
+                        <div
+                          key={`${item.submission_id || "sub"}-${idx}`}
+                          className="rounded-lg border border-hairline bg-canvas-soft/60 p-3 space-y-1.5 text-xs"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {item.question_number && (
+                                  <span className="font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded bg-surface border border-hairline text-ink">
+                                    {item.question_number}
+                                  </span>
+                                )}
+                                <span className="font-medium text-ink truncate">{item.exam_title}</span>
+                              </div>
+                              {item.subject && (
+                                <div className="text-[10px] text-ink-muted mt-0.5">{item.subject}</div>
+                              )}
+                            </div>
+                            <span className="font-mono tabular-nums text-[11px] font-semibold text-amber-600 shrink-0 whitespace-nowrap">
+                              −{item.lost_marks}m
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-ink-secondary leading-relaxed break-words">
+                            <MathText text={String(item.reason || "")} />
+                          </div>
+                          {item.submission_id && (
+                            <div className="pt-0.5 flex justify-end">
+                              <Link
+                                href={`/grading/${item.submission_id}${qs ? `?${qs}` : ""}`}
+                                className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
+                              >
+                                <span>Inspect Script</span>
+                                <ArrowUpRight className="h-3 w-3" />
+                              </Link>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {slideView.type === "topic" && slideView.topic && (
+              <div className="space-y-3">
+                <div className="rounded-lg border border-hairline bg-canvas-soft p-3 space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-ink min-w-0">
+                      <BookOpen className="h-4 w-4 text-primary shrink-0" />
+                      <span className="truncate">{slideView.topic.chapter_name}</span>
+                    </div>
+                    {slideView.topic.subject && (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-surface border border-hairline text-ink-muted shrink-0">
+                        {slideView.topic.subject}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-ink-muted leading-snug">
+                    {[
+                      slideView.topic.subtopic && slideView.topic.subtopic !== slideView.topic.chapter_name
+                        ? slideView.topic.subtopic
+                        : null,
+                      slideView.topic.book_title,
+                      slideView.topic.textbook_pages,
+                      slideView.topic.mastery_pct != null
+                        ? `${Number(slideView.topic.mastery_pct).toFixed(0)}% mastery`
+                        : null,
+                      Number(slideView.topic.marks_lost ?? 0) > 0
+                        ? `−${slideView.topic.marks_lost}m lost`
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </p>
+                </div>
+
+                {(slideView.topic.items || []).length === 0 ? (
+                  <p className="text-xs text-ink-muted text-center py-8">
+                    No question-level details available for this topic.
+                  </p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {(slideView.topic.items || []).map((item: any, idx: number) => {
+                      const qp = new URLSearchParams();
+                      if (returnUrl) qp.set("returnTo", returnUrl);
+                      if (item.answer_id) qp.set("answer", item.answer_id);
+                      if (item.question_id) qp.set("q", item.question_id);
+                      if (item.page_number && item.page_number >= 1) qp.set("page", String(item.page_number));
+                      const qs = qp.toString();
+                      return (
+                        <div
+                          key={`${item.submission_id || "sub"}-${item.question_id || idx}-${idx}`}
+                          className="rounded-lg border border-hairline bg-canvas-soft/60 p-3.5 space-y-2 text-xs"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {item.question_label && (
+                                  <span className="font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded bg-surface border border-hairline text-ink whitespace-nowrap">
+                                    {item.question_label}
+                                  </span>
+                                )}
+                                {item.mistake_type && (
+                                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-surface border border-hairline text-ink-muted whitespace-nowrap">
+                                    {MISTAKE_LABEL[item.mistake_type] || item.mistake_type}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="font-medium text-ink leading-snug">{item.exam_title}</div>
+                            </div>
+                            <span className="font-mono tabular-nums text-[11px] font-semibold text-amber-600 shrink-0 whitespace-nowrap">
+                              {item.awarded_marks}/{item.max_marks}m
+                            </span>
+                          </div>
+                          {item.rationale && (
+                            <div className="text-[11px] text-ink-secondary leading-relaxed break-words">
+                              <MathText text={String(item.rationale)} />
+                            </div>
+                          )}
+                          {item.submission_id && (
+                            <div className="pt-0.5 flex justify-end">
+                              <Link
+                                href={`/grading/${item.submission_id}${qs ? `?${qs}` : ""}`}
+                                className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline whitespace-nowrap"
+                              >
+                                <span>Inspect Script</span>
+                                <ArrowUpRight className="h-3 w-3" />
+                              </Link>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
       </div>
     </ModalCard>
   );

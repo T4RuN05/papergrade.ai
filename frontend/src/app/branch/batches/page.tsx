@@ -198,6 +198,7 @@ function BranchBatchesPageInner() {
       if (selectedBatch?.id) {
         queryClient.invalidateQueries({ queryKey: queryKeys.batches.students(selectedBatch.id) });
       }
+      queryClient.invalidateQueries({ queryKey: queryKeys.batches.studentPerformance(studentId) });
       setParentPhoneStudent(null);
       return true;
     } catch (err: any) {
@@ -722,10 +723,8 @@ function BranchBatchesPageInner() {
           activeTab={performanceTab}
           onTabChange={handlePerformanceTabChange}
           onClose={handleClosePerformance}
-          onEditStudent={(stu) => {
-            handleClosePerformance();
-            setParentPhoneStudent(stu);
-          }}
+          onSaveStudent={handleSaveParentPhone}
+          onDeleteStudent={handleDeleteStudent}
         />
       )}
     </div>
