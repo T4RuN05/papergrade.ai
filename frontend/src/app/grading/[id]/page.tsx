@@ -340,11 +340,19 @@ export default function GradingPage() {
     );
   }
 
-  const backHref = submission?.exam_id
-    ? `/exams/${submission.exam_id}`
-    : submission?.batch_id
-      ? `/batches/${submission.batch_id}`
-      : "/branch/batches";
+  const rawReturnTo = searchParams.get("returnTo");
+  const safeReturnTo =
+    rawReturnTo && rawReturnTo.startsWith("/") && !rawReturnTo.startsWith("//")
+      ? rawReturnTo
+      : null;
+
+  const backHref = safeReturnTo
+    ? safeReturnTo
+    : submission?.exam_id
+      ? `/exams/${submission.exam_id}`
+      : submission?.batch_id
+        ? `/batches/${submission.batch_id}`
+        : "/branch/batches";
 
   const statusUpper = (submission?.status || "").toUpperCase();
   const isProcessing = ["QUEUED", "PROCESSING", "EVALUATING"].includes(statusUpper);
@@ -399,7 +407,9 @@ export default function GradingPage() {
   const missingAnswers = submission?.missing_answers || [];
   const pct = submission?.percentage || 0;
 
-  const backLabel = submission?.exam_id
+  const backLabel = safeReturnTo
+    ? "Back to Student Report"
+    : submission?.exam_id
     ? "Back to Examination"
     : submission?.batch_id
     ? "Back to Batch"

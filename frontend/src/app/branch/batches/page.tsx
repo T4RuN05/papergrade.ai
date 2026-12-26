@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useEffect, useState, useMemo } from "react";
+import React, { Suspense, useEffect, useState, useMemo, useCallback } from "react";
 import dynamic from "next/dynamic";
+import { useSearchParams } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus, KeyRound, Layers, Users, CheckCircle2 } from "lucide-react";
 import { api, getAuthToken } from "@/lib/api";
@@ -31,14 +32,18 @@ const RosterCsvImportModal = dynamic(() => import("@/components/batches/modals/R
 const ParentPhoneModal = dynamic(() => import("@/components/batches/modals/ParentPhoneModal").then((m) => m.ParentPhoneModal), { ssr: false });
 const ParentPhoneImportModal = dynamic(() => import("@/components/batches/modals/ParentPhoneImportModal").then((m) => m.ParentPhoneImportModal), { ssr: false });
 const PasswordResetRequestsModal = dynamic(() => import("@/components/batches/modals/PasswordResetRequestsModal").then((m) => m.PasswordResetRequestsModal), { ssr: false });
+const StudentPerformanceModal = dynamic(() => import("@/components/batches/modals/StudentPerformanceModal").then((m) => m.StudentPerformanceModal), { ssr: false });
 
-export default function BranchBatchesPage() {
+function BranchBatchesPageInner() {
+  const searchParams = useSearchParams();
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const { confirm } = useConfirm();
   const { selectedBranch, currentUser } = useTenant();
 
-  const [selectedBatchId, setSelectedBatchId] = useState<string | null>(null);
+  const [selectedBatchId, setSelectedBatchId] = useState<string | null>(() => searchParams.get("batch"));
+  const [performanceStudentId, setPerformanceStudentId] = useState<string | null>(() => searchParams.get("student"));
+  const [performanceInitialStudent, setPerformanceInitialStudent] = useState<any | null>(null);
   const [studentSearch, setStudentSearch] = useState<string>("");
   const [mounted, setMounted] = useState<boolean>(false);
 
@@ -108,6 +113,43 @@ export default function BranchBatchesPage() {
     isLoading: loadingStudents,
     refetch: refetchStudents,
   } = useBatchStudents(selectedBatch?.id || "");
+
+  const updateUrlParams = useCallback((batchId: string | null, studentId: string | null) => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (batchId) params.set("batch", batchId);
+    else params.delete("batch");
+    if (studentId) params.set("student", studentId);
+    else params.delete("student");
+    const qs = params.toString();
+    window.history.replaceState(null, "", qs ? `/branch/batches?${qs}` : "/branch/batches");
+  }, []);
+
+  const handleOpenPerformance = useCallback(
+    (stu: any) => {
+      const bId = selectedBatch?.id || selectedBatchId;
+      setPerformanceInitialStudent(stu);
+      setPerformanceStudentId(stu.id);
+      updateUrlParams(bId, stu.id);
+    },
+    [selectedBatch?.id, selectedBatchId, updateUrlParams]
+  );
+
+  const handleClosePerformance = useCallback(() => {
+    const bId = selectedBatch?.id || selectedBatchId;
+    setPerformanceStudentId(null);
+    setPerformanceInitialStudent(null);
+    updateUrlParams(bId, null);
+  }, [selectedBatch?.id, selectedBatchId, updateUrlParams]);
+
+  const performanceReturnUrl = useMemo(() => {
+    const params = new URLSearchParams();
+    const bId = selectedBatch?.id || selectedBatchId;
+    if (bId) params.set("batch", bId);
+    if (performanceStudentId) params.set("student", performanceStudentId);
+    const qs = params.toString();
+    return qs ? `/branch/batches?${qs}` : "/branch/batches";
+  }, [selectedBatch?.id, selectedBatchId, performanceStudentId]);
 
   const pendingResets = useMemo(() => {
     return passwordResets.filter((r: any) => r.status === "PENDING");
@@ -561,6 +603,7 @@ export default function BranchBatchesPage() {
               deletingBatch={Boolean(selectedBatch && deletingBatchId === selectedBatch.id)}
               deletingStudentId={deletingStudentId}
               onEditParentPhone={setParentPhoneStudent}
+              onViewPerformance={handleOpenPerformance}
               onBulkParentPhonesClick={() => setParentPhonesOpen(true)}
               onDownloadInvitesPdf={handleDownloadParentInvites}
               onCopyInvitesCaption={handleCopyInvitesCaption}
@@ -639,6 +682,38 @@ export default function BranchBatchesPage() {
           onReject={handleRejectReset}
         />
       )}
+
+      {Boolean(performanceStudentId) && (
+        <StudentPerformanceModal
+          isOpen={Boolean(performanceStudentId)}
+          studentId={performanceStudentId}
+          initialStudent={
+            performanceInitialStudent ||
+            students.find((s: any) => s.id === performanceStudentId) ||
+            null
+          }
+          returnUrl={performanceReturnUrl}
+          onClose={handleClosePerformance}
+          onEditStudent={(stu) => {
+            handleClosePerformance();
+            setParentPhoneStudent(stu);
+          }}
+        />
+      )}
     </div>
+  );
+}
+
+export default function BranchBatchesPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="space-y-8 max-w-6xl mx-auto pb-16">
+          <BatchesRosterSkeleton />
+        </div>
+      }
+    >
+      <BranchBatchesPageInner />
+    </Suspense>
   );
 }

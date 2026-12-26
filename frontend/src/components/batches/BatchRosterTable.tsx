@@ -14,6 +14,7 @@ import {
   Copy,
   Upload,
   ChevronRight,
+  Pencil,
 } from "lucide-react";
 import { Skeleton } from "@/components/ui";
 import { StaffAvatar } from "@/components/tenancy/StaffAvatar";
@@ -44,6 +45,7 @@ interface BatchRosterTableProps {
   deletingBatch?: boolean;
   deletingStudentId?: string | null;
   onEditParentPhone?: (student: StudentItem) => void;
+  onViewPerformance?: (student: StudentItem) => void;
   onBulkParentPhonesClick?: () => void;
   onDownloadInvitesPdf?: () => void;
   onCopyInvitesCaption?: () => void;
@@ -62,6 +64,7 @@ export function BatchRosterTable({
   deletingBatch = false,
   deletingStudentId = null,
   onEditParentPhone,
+  onViewPerformance,
   onBulkParentPhonesClick,
   onDownloadInvitesPdf,
   onCopyInvitesCaption,
@@ -258,11 +261,12 @@ export function BatchRosterTable({
                   key={stu.id}
                   role="button"
                   tabIndex={0}
-                  onClick={() => onEditParentPhone?.(stu)}
+                  onClick={() => (onViewPerformance ? onViewPerformance(stu) : onEditParentPhone?.(stu))}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault();
-                      onEditParentPhone?.(stu);
+                      if (onViewPerformance) onViewPerformance(stu);
+                      else onEditParentPhone?.(stu);
                     }
                   }}
                   className="p-3.5 hover:bg-canvas-soft/60 transition-colors flex items-center justify-between gap-3 cursor-pointer"
@@ -295,7 +299,23 @@ export function BatchRosterTable({
                       </div>
                     </div>
                   </div>
-                  <ChevronRight className="h-4 w-4 text-ink-faint shrink-0" />
+                  <div className="flex items-center gap-1 shrink-0">
+                    {onEditParentPhone && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onEditParentPhone(stu);
+                        }}
+                        title="Edit student & parent details"
+                        aria-label={`Edit ${stu.full_name || stu.student_name || "student"}`}
+                        className="p-2 rounded-md text-ink-muted hover:text-ink hover:bg-canvas-soft transition-colors cursor-pointer"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                    <ChevronRight className="h-4 w-4 text-ink-faint shrink-0" />
+                  </div>
                 </div>
               );
             })
@@ -355,7 +375,8 @@ export function BatchRosterTable({
                   return (
                     <tr
                       key={stu.id}
-                      className="hover:bg-canvas-soft/60 transition-colors"
+                      onClick={() => onViewPerformance?.(stu)}
+                      className={`hover:bg-canvas-soft/60 transition-colors ${onViewPerformance ? "cursor-pointer" : ""}`}
                     >
                       <td className="px-4 py-3 font-mono font-semibold text-ink">
                         {stu.roll_number}
@@ -378,44 +399,35 @@ export function BatchRosterTable({
                         </span>
                       </td>
                       <td className="px-4 py-3">
-                        <button
-                          type="button"
-                          onClick={() => onEditParentPhone?.(stu)}
-                          disabled={!onEditParentPhone}
+                        <span
                           title={
                             stu.parent_phone
-                              ? `Manage parent portal access · ${stu.parent_phone}`
-                              : "Manage parent portal access"
+                              ? `Parent phone: ${stu.parent_phone}`
+                              : "Parent phone not set"
                           }
-                          className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium border border-hairline transition-colors cursor-pointer disabled:cursor-default ${
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium border border-hairline ${
                             stu.parent_registered
-                              ? "bg-emerald-50/60 dark:bg-[#10241a] text-emerald-700 dark:text-emerald-300 hover:border-emerald-400"
-                              : "bg-canvas-soft text-ink-muted hover:border-primary hover:text-ink"
+                              ? "bg-emerald-50/60 dark:bg-[#10241a] text-emerald-700 dark:text-emerald-300"
+                              : "bg-canvas-soft text-ink-muted"
                           }`}
                         >
                           <span className={`w-1.5 h-1.5 rounded-full ${stu.parent_registered ? "bg-emerald-500" : "bg-ink-faint"}`} />
                           {stu.parent_registered ? "Active" : stu.parent_phone ? "Not joined" : "Not set"}
-                        </button>
+                        </span>
                       </td>
                       <td className="px-4 py-3 text-right">
                         <button
                           type="button"
-                          disabled={deletingStudentId === stu.id}
-                          onClick={() =>
-                            onDeleteStudent(
-                              stu.id,
-                              stu.full_name || stu.student_name || ""
-                            )
-                          }
-                          className="p-1.5 rounded-md text-ink-muted hover:text-red-600 dark:hover:text-[#f28b82] hover:bg-red-50/70 dark:hover:bg-[#2a1313] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:pointer-events-none"
-                          title="Remove student from batch"
-                          aria-busy={deletingStudentId === stu.id}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onEditParentPhone?.(stu);
+                          }}
+                          disabled={!onEditParentPhone}
+                          className="p-1.5 rounded-md text-ink-muted hover:text-ink hover:bg-canvas-soft transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                          title="Edit student & parent details"
+                          aria-label={`Edit ${stu.full_name || stu.student_name || "student"}`}
                         >
-                          {deletingStudentId === stu.id ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0 text-red-500" />
-                          ) : (
-                            <Trash2 className="h-3.5 w-3.5 shrink-0" />
-                          )}
+                          <Pencil className="h-3.5 w-3.5 shrink-0" />
                         </button>
                       </td>
                     </tr>

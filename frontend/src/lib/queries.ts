@@ -214,6 +214,15 @@ export function useBatchStudents(batchId: string) {
   });
 }
 
+export function useStudentPerformance(studentId: string | null) {
+  return useQuery({
+    queryKey: queryKeys.batches.studentPerformance(studentId || ""),
+    queryFn: () => api.getStudentPerformance(studentId!),
+    enabled: Boolean(studentId),
+    staleTime: 30 * 1000,
+  });
+}
+
 export function usePasswordResets(statusFilter = "PENDING", targetType: "staff" | "student" = "student") {
   return useQuery({
     queryKey: queryKeys.batches.passwordResets(targetType),

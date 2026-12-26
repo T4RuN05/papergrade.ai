@@ -981,6 +981,245 @@ def list_students_in_batch(
     return formatted
 
 
+@router.get("/students/{student_id}/performance")
+def get_student_performance_report(
+    student_id: str,
+    current_user: Dict[str, Any] = Depends(require_branch_manager),
+    db: Session = Depends(get_db),
+):
+    """
+    Consolidated individual student performance report for Branch Managers, Directors, and Root Admins.
+    Returns profile metadata, summary KPIs, full submission history, and synthetic ABSENT rows
+    for closed/published exams so the frontend can reuse StudentMarksTrajectory directly.
+    """
+    from sqlalchemy.orm import defer
+    from backend.app.db.models import ParentStudent, RevaluationQuestionDecision
+    from backend.app.services.revaluation_service import (
+        question_progress,
+        request_question_tokens,
+        select_preferred_revaluation_requests,
+        serialize_decision,
+    )
+
+    student = db.scalar(select(Student).where(Student.id == student_id))
+    if not student:
+        raise HTTPException(status_code=404, detail="Student not found")
+
+    batch = db.scalar(select(Batch).where(Batch.id == student.batch_id))
+    if not batch:
+        raise HTTPException(status_code=404, detail="Student batch not found")
+    if not _verify_batch_access(db, current_user, batch):
+        raise HTTPException(status_code=403, detail="Forbidden: student belongs to another branch/institute.")
+
+    google_picture = None
+    if student.user_id:
+        google_picture = db.scalar(select(User.google_picture).where(User.id == student.user_id))
+
+    parent_link = db.scalar(
+        select(ParentStudent.id)
+        .where(ParentStudent.student_id == student.id, ParentStudent.is_active == 1)
+        .limit(1)
+    )
+
+    # Load exams scoped to this student's branch and batch
+    branch_exams = db.scalars(
+        select(Exam)
+        .where(Exam.branch_id == batch.branch_id)
+        .order_by(Exam.exam_date.desc(), Exam.created_at.desc())
+    ).all()
+
+    exam_ids = [e.id for e in branch_exams]
+    exam_batches_map: Dict[str, set] = {}
+    if exam_ids:
+        for eb_eid, eb_bid in db.execute(
+            select(ExamBatch.exam_id, ExamBatch.batch_id).where(ExamBatch.exam_id.in_(exam_ids))
+        ).all():
+            exam_batches_map.setdefault(eb_eid, set()).add(eb_bid)
+
+    applicable_exams: List[Exam] = []
+    for ex in branch_exams:
+        scope = (getattr(ex, "batch_scope", None) or "ALL").strip().upper()
+        if scope in ("SPECIFIC", "BATCHES"):
+            allowed = set(exam_batches_map.get(ex.id, set()))
+            if not allowed and getattr(ex, "batch_ids", None):
+                try:
+                    parsed = json.loads(ex.batch_ids)
+                    if isinstance(parsed, list):
+                        allowed = {str(x).strip() for x in parsed if str(x).strip()}
+                except Exception:
+                    allowed = {x.strip() for x in str(ex.batch_ids).split(",") if x.strip()}
+            if batch.id not in allowed:
+                continue
+        applicable_exams.append(ex)
+
+    # Load all SUBMITTED rows for this student
+    sub_filters = [Submission.student_id == student.id]
+    if student.roll_number:
+        sub_filters.append(func.upper(Submission.roll_number) == student.roll_number.strip().upper())
+
+    sub_rows = db.execute(
+        select(Submission, Exam)
+        .options(defer(Submission.stage1_extraction_json))
+        .join(Exam, Submission.exam_id == Exam.id)
+        .where(or_(*sub_filters), Submission.submission_status == "SUBMITTED")
+        .order_by(Submission.created_at.desc())
+    ).all()
+
+    seen_exam_ids: set = set()
+    deduped_pairs = []
+    for s_sub, s_exam in sub_rows:
+        if s_sub.exam_id in seen_exam_ids:
+            continue
+        seen_exam_ids.add(s_sub.exam_id)
+        deduped_pairs.append((s_sub, s_exam))
+
+    sub_ids = [s_sub.id for s_sub, _ in deduped_pairs]
+    reval_by_sub: Dict[str, Dict[str, Any]] = {}
+    if sub_ids:
+        rev_rows = db.scalars(
+            select(RevaluationRequest)
+            .where(RevaluationRequest.submission_id.in_(sub_ids))
+            .order_by(RevaluationRequest.requested_at.desc())
+        ).all()
+        rev_ids = [r.id for r in rev_rows]
+        if rev_ids:
+            dec_by_req: Dict[str, List[Any]] = {}
+            for d in db.scalars(
+                select(RevaluationQuestionDecision)
+                .where(RevaluationQuestionDecision.request_id.in_(rev_ids))
+                .order_by(RevaluationQuestionDecision.resolved_at.asc())
+            ).all():
+                dec_by_req.setdefault(d.request_id, []).append(d)
+            for r in select_preferred_revaluation_requests(rev_rows, dec_by_req):
+                if r.submission_id not in reval_by_sub:
+                    decisions = dec_by_req.get(r.id, [])
+                    progress = question_progress(request_question_tokens(r), decisions)
+                    reval_by_sub[r.submission_id] = {
+                        "id": r.id,
+                        "submission_id": r.submission_id,
+                        "student_id": r.student_id,
+                        "status": r.status,
+                        "student_reason": r.student_reason,
+                        "decision": r.decision,
+                        "requested_at": r.requested_at,
+                        "resolved_at": r.resolved_at,
+                        "question_decisions": [serialize_decision(d) for d in decisions],
+                        "resolved_question_count": progress["resolved_questions"],
+                        "total_question_count": progress["total_questions"],
+                        "fully_resolved": progress["fully_resolved"],
+                    }
+
+    submissions: List[Dict[str, Any]] = []
+    published_pcts: List[float] = []
+    published_count = 0
+    active_revals_count = 0
+
+    for s_sub, s_exam in deduped_pairs:
+        is_pub = bool(s_sub.publication_status == "PUBLISHED" or s_exam.is_published == 1)
+        if is_pub:
+            published_count += 1
+            if s_sub.percentage is not None:
+                published_pcts.append(float(s_sub.percentage))
+        rev = reval_by_sub.get(s_sub.id)
+        if rev and str(rev.get("status") or "").upper() in ("SUBMITTED", "UNDER_REVIEW", "IN_REVIEW", "PENDING") and not rev.get("fully_resolved"):
+            active_revals_count += 1
+
+        submissions.append({
+            "id": s_sub.id,
+            "exam_id": s_sub.exam_id,
+            "batch_id": s_sub.batch_id,
+            "student_id": s_sub.student_id,
+            "student_name": s_sub.student_name,
+            "roll_number": s_sub.roll_number,
+            "total_awarded_marks": s_sub.total_awarded_marks,
+            "max_marks": s_sub.max_marks or s_exam.total_marks,
+            "percentage": s_sub.percentage,
+            "status": s_sub.status,
+            "submission_status": s_sub.submission_status,
+            "publication_status": "PUBLISHED" if is_pub else "UNPUBLISHED",
+            "is_published": is_pub,
+            "exam_is_published": s_exam.is_published or 0,
+            "exam_title": s_exam.title,
+            "exam_subject": s_exam.subject,
+            "exam_date": s_exam.exam_date or s_exam.created_at,
+            "exam_total_marks": s_exam.total_marks,
+            "submitted_at": s_sub.submitted_at,
+            "graded_at": s_sub.graded_at,
+            "created_at": s_sub.created_at,
+            "is_document_purged": bool(s_sub.is_document_purged),
+            "student_status": "Results Published" if is_pub else "Under Evaluation",
+            "revaluation": rev,
+            "is_absent": False,
+        })
+
+    # Append synthetic ABSENT entries for closed/published exams the student missed
+    absent_count = 0
+    for ex in applicable_exams:
+        if ex.id in seen_exam_ids:
+            continue
+        is_closed_or_pub = bool(
+            ex.is_published == 1
+            or (ex.lifecycle_status or "").upper() in ("PUBLISHED", "EVALUATED", "EVALUATING", "SUBMISSION_CLOSED")
+        )
+        if not is_closed_or_pub:
+            continue
+        absent_count += 1
+        submissions.append({
+            "id": f"absent_{ex.id}_{student.id}",
+            "exam_id": ex.id,
+            "batch_id": batch.id,
+            "student_id": student.id,
+            "student_name": student.full_name,
+            "roll_number": student.roll_number,
+            "total_awarded_marks": None,
+            "max_marks": ex.total_marks,
+            "percentage": None,
+            "status": "ABSENT",
+            "submission_status": "ABSENT",
+            "publication_status": "PUBLISHED" if ex.is_published == 1 else "UNPUBLISHED",
+            "is_published": bool(ex.is_published == 1),
+            "exam_is_published": ex.is_published or 0,
+            "exam_title": ex.title,
+            "exam_subject": ex.subject,
+            "exam_date": ex.exam_date or ex.created_at,
+            "exam_total_marks": ex.total_marks,
+            "submitted_at": None,
+            "graded_at": None,
+            "created_at": ex.exam_date or ex.created_at,
+            "is_document_purged": False,
+            "student_status": "Absent",
+            "revaluation": None,
+            "is_absent": True,
+        })
+
+    # Sort newest first by exam_date / created_at
+    submissions.sort(key=lambda r: str(r.get("exam_date") or r.get("created_at") or ""), reverse=True)
+
+    submitted_count = len(deduped_pairs)
+    total_exams = submitted_count + absent_count
+    attendance_pct = round((submitted_count / total_exams) * 100, 1) if total_exams > 0 else 0.0
+    average_pct = round(sum(published_pcts) / len(published_pcts), 1) if published_pcts else 0.0
+
+    student_dict = _format_student_dict(student)
+    student_dict["google_picture"] = google_picture
+    student_dict["parent_registered"] = bool(parent_link)
+    student_dict["batch_name"] = batch.name
+
+    return {
+        "student": student_dict,
+        "summary": {
+            "submitted_count": submitted_count,
+            "published_count": published_count,
+            "absent_count": absent_count,
+            "total_exams": total_exams,
+            "attendance_pct": attendance_pct,
+            "average_pct": average_pct,
+            "active_revals_count": active_revals_count,
+        },
+        "submissions": submissions,
+    }
+
+
 @router.post("/batches/{batch_id}/students")
 def add_single_student(
     batch_id: str,

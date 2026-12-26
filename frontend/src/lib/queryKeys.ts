@@ -76,6 +76,7 @@ export const queryKeys = {
     list: (branchId?: string) => ["batches", "list", branchId || "all"] as const,
     detail: (id: string) => ["batches", "detail", id] as const,
     students: (batchId: string) => ["batches", "students", batchId] as const,
+    studentPerformance: (studentId: string) => ["batches", "student-performance", studentId] as const,
     passwordResets: (branchId?: string) => ["batches", "passwordResets", branchId || "all"] as const,
   },
 

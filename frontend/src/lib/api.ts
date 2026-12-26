@@ -1162,6 +1162,14 @@ export const api = {
     return safeJson<any[]>(res, "Failed to list batch students");
   },
 
+  async getStudentPerformance(studentId: string): Promise<any> {
+    const res = await fetch(`${API_BASE}/api/tenancy/students/${studentId}/performance`, {
+      headers: { ...getAuthHeaders() },
+      cache: "no-store",
+    });
+    return safeJson(res, "Failed to load student performance report");
+  },
+
   // -------------------------------------------------------------
   // Submission Windows (30-min window, 2-min grace)
   // -------------------------------------------------------------
