@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState, useCallback, useEffect } from "react";
+import React, { useMemo, useState, useCallback, useEffect, useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
@@ -264,6 +264,13 @@ export const StudentPerformanceModal = React.memo(function StudentPerformanceMod
 
   // In-modal horizontal slide navigation (keeps single modal mounted on mobile & desktop)
   const [slideView, setSlideView] = useState<ModalSlideView>({ type: "main" });
+  const slideContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (slideView.type !== "main") {
+      slideContainerRef.current?.parentElement?.scrollTo({ top: 0 });
+    }
+  }, [slideView.type]);
 
   // Edit Details inline state (used when onSaveStudent is provided)
   const [editFullName, setEditFullName] = useState("");
@@ -426,7 +433,7 @@ export const StudentPerformanceModal = React.memo(function StudentPerformanceMod
       disableClose={editSaving}
       preventBackdropClose={editSaving}
     >
-      <div className="relative overflow-hidden">
+      <div ref={slideContainerRef} className="relative overflow-x-clip shrink-0">
         {/* Sliding 2-Pane Track (Main <-> Detail) */}
         <div
           className={`flex w-[200%] items-start transition-transform duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
@@ -434,7 +441,7 @@ export const StudentPerformanceModal = React.memo(function StudentPerformanceMod
           }`}
         >
           {/* PANE 0: Main Student Performance Report */}
-          <div className={`w-1/2 shrink-0 pr-0.5 space-y-5 ${isDetailSlide ? "pointer-events-none select-none opacity-40" : ""}`}>
+          <div className={`w-1/2 shrink-0 pr-0.5 space-y-5 ${isDetailSlide ? "pointer-events-none select-none opacity-0 h-0 overflow-hidden" : ""}`}>
             {/* Profile Header Strip */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-lg bg-canvas-soft border border-hairline">
           <div className="flex items-center gap-3 min-w-0">
