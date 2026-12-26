@@ -19,6 +19,7 @@ export interface InstituteCardProps {
   onAddBranch: (instituteId: string) => void;
   onEditBranch: (branch: any) => void;
   onAppointDirector: (instituteId: string) => void;
+  onEditDirector: (director: any) => void;
   onAddSubject: (instituteId: string) => void;
   onDeleteInstitute: (institute: any) => void;
   onEditManager: (manager: any) => void;
@@ -35,6 +36,7 @@ export const InstituteCard: React.FC<InstituteCardProps> = ({
   onAddBranch,
   onEditBranch,
   onAppointDirector,
+  onEditDirector,
   onAddSubject,
   onDeleteInstitute,
   onEditManager,
@@ -223,7 +225,7 @@ export const InstituteCard: React.FC<InstituteCardProps> = ({
                 <button
                   key={dir.id}
                   type="button"
-                  onClick={() => onEditManager(dir)}
+                  onClick={() => onEditDirector(dir)}
                   className="w-full text-left flex items-center justify-between gap-2 p-2.5 rounded-md bg-surface border border-hairline hover:border-primary/40 hover:bg-canvas-soft/40 transition-colors text-xs min-w-0 cursor-pointer"
                 >
                   <div className="flex items-center gap-2.5 min-w-0">

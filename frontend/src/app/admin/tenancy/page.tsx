@@ -27,6 +27,7 @@ const DeleteBranchModal = dynamic(() => import("@/components/tenancy/modals/Dele
 const AppointDirectorModal = dynamic(() => import("@/components/tenancy/modals/AppointDirectorModal").then((m) => m.AppointDirectorModal), { ssr: false });
 const ProvisionManagerModal = dynamic(() => import("@/components/tenancy/modals/ProvisionManagerModal").then((m) => m.ProvisionManagerModal), { ssr: false });
 const AddCurriculumSubjectModal = dynamic(() => import("@/components/tenancy/modals/AddCurriculumSubjectModal").then((m) => m.AddCurriculumSubjectModal), { ssr: false });
+const EditDirectorModal = dynamic(() => import("@/components/tenancy/modals/EditDirectorModal").then((m) => m.EditDirectorModal), { ssr: false });
 const EditManagerModal = dynamic(() => import("@/components/tenancy/modals/EditManagerModal").then((m) => m.EditManagerModal), { ssr: false });
 const DeleteManagerModal = dynamic(() => import("@/components/tenancy/modals/DeleteManagerModal").then((m) => m.DeleteManagerModal), { ssr: false });
 const CascadeDeleteInstituteModal = dynamic(() => import("@/components/tenancy/modals/CascadeDeleteInstituteModal").then((m) => m.CascadeDeleteInstituteModal), { ssr: false });
@@ -56,6 +57,7 @@ export default function TenancyManagementPage() {
   const [isDirectorModalOpen, setIsDirectorModalOpen] = useState(false);
   const [isManagerModalOpen, setIsManagerModalOpen] = useState(false);
   const [isSubjectModalOpen, setIsSubjectModalOpen] = useState(false);
+  const [isEditDirectorModalOpen, setIsEditDirectorModalOpen] = useState(false);
   const [isEditMgrModalOpen, setIsEditMgrModalOpen] = useState(false);
   const [isDeleteMgrModalOpen, setIsDeleteMgrModalOpen] = useState(false);
   const [isDeleteInstModalOpen, setIsDeleteInstModalOpen] = useState(false);
@@ -66,6 +68,7 @@ export default function TenancyManagementPage() {
   const [targetBranchId, setTargetBranchId] = useState("");
   const [editingBranch, setEditingBranch] = useState<any | null>(null);
   const [branchToDelete, setBranchToDelete] = useState<any | null>(null);
+  const [editingDirector, setEditingDirector] = useState<any | null>(null);
   const [editingMgr, setEditingMgr] = useState<any | null>(null);
   const [mgrToDelete, setMgrToDelete] = useState<any | null>(null);
   const [instToDelete, setInstToDelete] = useState<any | null>(null);
@@ -331,6 +334,26 @@ export default function TenancyManagementPage() {
     }
   };
 
+  const handleUpdateDirector = async (directorId: string, payload: any) => {
+    setIsSubmitting(true);
+    setActionError(null);
+    try {
+      await api.updateUser(directorId, payload);
+      toast.success(`Institute Director "${payload.full_name}" updated successfully!`, {
+        title: "Director Updated",
+      });
+      setIsEditDirectorModalOpen(false);
+      setEditingDirector(null);
+      await loadStaffUsers();
+    } catch (err: any) {
+      const msg = err.message || "Failed to update institute director";
+      setActionError(msg);
+      toast.error(msg, { title: "Update Failed" });
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   const handleUpdateManager = async (managerId: string, payload: any) => {
     setIsSubmitting(true);
     setActionError(null);
@@ -351,14 +374,17 @@ export default function TenancyManagementPage() {
 
   const handleDeleteManager = async (managerId: string) => {
     setIsDeletingMgr(true);
+    const isDirector = mgrToDelete?.role === "INSTITUTE_DIRECTOR";
     try {
       await api.deleteUser(managerId);
-      toast.success("Branch Manager removed.", { title: "Manager Removed" });
+      toast.success(isDirector ? "Institute Director removed." : "Branch Manager removed.", {
+        title: isDirector ? "Director Removed" : "Manager Removed",
+      });
       setIsDeleteMgrModalOpen(false);
       setMgrToDelete(null);
       await loadStaffUsers();
     } catch (err: any) {
-      toast.error(err.message || "Failed to delete manager", { title: "Deletion Failed" });
+      toast.error(err.message || "Failed to delete account", { title: "Deletion Failed" });
     } finally {
       setIsDeletingMgr(false);
     }
@@ -598,6 +624,11 @@ export default function TenancyManagementPage() {
                   setTargetInstId(instId);
                   setIsDirectorModalOpen(true);
                 }}
+                onEditDirector={(director) => {
+                  setActionError(null);
+                  setEditingDirector(director);
+                  setIsEditDirectorModalOpen(true);
+                }}
                 onAddSubject={(instId) => {
                   setActionError(null);
                   setTargetInstId(instId);
@@ -711,6 +742,25 @@ export default function TenancyManagementPage() {
           isOpen={isSubjectModalOpen}
           onClose={() => setIsSubjectModalOpen(false)}
           onSubmit={handleAddSubject}
+          isSubmitting={isSubmitting}
+          error={actionError}
+        />
+      )}
+
+      {isEditDirectorModalOpen && (
+        <EditDirectorModal
+          isOpen={isEditDirectorModalOpen}
+          director={editingDirector}
+          institutes={institutes}
+          onClose={() => {
+            setIsEditDirectorModalOpen(false);
+            setEditingDirector(null);
+          }}
+          onSubmit={handleUpdateDirector}
+          onDelete={(d) => {
+            setMgrToDelete(d);
+            setIsDeleteMgrModalOpen(true);
+          }}
           isSubmitting={isSubmitting}
           error={actionError}
         />
