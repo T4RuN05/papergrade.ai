@@ -1750,7 +1750,7 @@ def publish_results(
     for s in subs:
         s.publication_status = "PUBLISHED"
         s.graded_at = s.graded_at or now
-        s.ttl_days = s.ttl_days or 15
+        s.ttl_days = s.ttl_days or settings.SUBMISSION_RETENTION_DAYS
         s.retention_expires_at = s.retention_expires_at or retention_expiry
         s.updated_at = now
 

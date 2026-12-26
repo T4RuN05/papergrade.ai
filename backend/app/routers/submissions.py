@@ -1768,7 +1768,7 @@ def get_submission_details(
                 "is_document_purged": is_purged,
                 "purged_at": sub.get("purged_at"),
                 "graded_at": sub.get("graded_at"),
-                "ttl_days": sub.get("ttl_days") or 15,
+                "ttl_days": sub.get("ttl_days") or settings.SUBMISSION_RETENTION_DAYS,
                 "retention_expires_at": retention_info.get("retention_expires_at") or sub.get("retention_expires_at"),
                 "days_remaining": retention_info.get("days_remaining"),
                 "seconds_remaining": retention_info.get("seconds_remaining"),
