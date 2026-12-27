@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState, useCallback, useMemo } from "react";
+import React, { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useQueryClient } from "@tanstack/react-query";
@@ -85,6 +85,107 @@ function ExamWindowCountdownLabel({
     );
   }
   return <span className="text-ink-muted font-medium whitespace-nowrap">Closed</span>;
+}
+
+function ScopedBatchesBadge({ exam }: { exam: Exam }) {
+  const [hovered, setHovered] = useState(false);
+  const [pinned, setPinned] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  const isMultiBatch =
+    exam.batch_scope === "SPECIFIC" &&
+    Array.isArray(exam.scoped_batches) &&
+    exam.scoped_batches.length > 1;
+  const batches = isMultiBatch ? exam.scoped_batches! : [];
+  const isOpen = hovered || pinned;
+
+  useEffect(() => {
+    if (!pinned) return;
+
+    const handlePointerDown = (e: PointerEvent) => {
+      if (!containerRef.current?.contains(e.target as Node)) {
+        setPinned(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setPinned(false);
+        setHovered(false);
+      }
+    };
+
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [pinned]);
+
+  if (!isMultiBatch) {
+    const label =
+      exam.batch_scope === "SPECIFIC" && exam.scoped_batches && exam.scoped_batches.length === 1
+        ? exam.scoped_batches[0].name
+        : "Whole Branch";
+    return (
+      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-xs bg-canvas-soft border border-hairline text-ink-muted max-w-full">
+        <Users className="h-3 w-3 text-ink-secondary shrink-0" />
+        <span className="truncate max-w-[200px] sm:max-w-none">{label}</span>
+      </span>
+    );
+  }
+
+  return (
+    <div
+      ref={containerRef}
+      className="relative inline-flex max-w-full"
+      onPointerEnter={(e) => {
+        if (e.pointerType === "mouse") setHovered(true);
+      }}
+      onPointerLeave={(e) => {
+        if (e.pointerType === "mouse") setHovered(false);
+      }}
+    >
+      <button
+        type="button"
+        aria-expanded={isOpen}
+        aria-haspopup="true"
+        onClick={(e) => {
+          e.stopPropagation();
+          setPinned((prev) => !prev);
+        }}
+        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-xs bg-canvas-soft border border-hairline text-ink-muted hover:text-ink hover:border-ink-faint transition-colors cursor-pointer max-w-full"
+      >
+        <Users className="h-3 w-3 text-ink-secondary shrink-0" />
+        <span className="truncate max-w-[200px] sm:max-w-none">{batches.length} Batches</span>
+      </button>
+
+      {isOpen && (
+        <div
+          role="dialog"
+          aria-label="Scoped batches"
+          className="absolute left-0 top-full pt-1.5 z-40 w-max max-w-[min(280px,calc(100vw-3rem))]"
+        >
+          <div className="rounded-lg bg-surface border border-hairline shadow-lg p-2.5">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted mb-1.5 flex items-center justify-between gap-3">
+              <span>Scoped Batches</span>
+              <span className="tabular-nums">{batches.length}</span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {batches.map((batch) => (
+                <span
+                  key={batch.id}
+                  className="inline-flex items-center px-2 py-0.5 rounded-md bg-canvas-soft border border-hairline text-xs font-medium text-ink whitespace-nowrap"
+                >
+                  {batch.name}
+                </span>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 export default function ExamsPage() {
@@ -710,16 +811,7 @@ export default function ExamsPage() {
                       <span className="inline-flex items-center px-2 py-0.5 rounded-xs bg-canvas-soft border border-hairline font-medium text-ink-secondary">
                         {exam.subject}
                       </span>
-                      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-xs bg-canvas-soft border border-hairline text-ink-muted max-w-full">
-                        <Users className="h-3 w-3 text-ink-secondary shrink-0" />
-                        <span className="truncate max-w-[200px] sm:max-w-none">
-                          {exam.batch_scope === "SPECIFIC" && exam.scoped_batches && exam.scoped_batches.length > 0
-                            ? exam.scoped_batches.length === 1
-                              ? exam.scoped_batches[0].name
-                              : `${exam.scoped_batches.length} Batches`
-                            : "Whole Branch"}
-                        </span>
-                      </span>
+                      <ScopedBatchesBadge exam={exam} />
                       {formatExamDate(resolveExamDate(exam)) && (
                         <span
                           className="inline-flex items-center gap-1 px-2 py-0.5 rounded-xs bg-canvas-soft border border-hairline text-ink-secondary tabular-nums whitespace-nowrap"
