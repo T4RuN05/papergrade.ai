@@ -440,7 +440,8 @@ def claim_account(
         select(SubmissionWindow, Exam.title)
         .join(Exam, SubmissionWindow.exam_id == Exam.id)
         .where(
-            SubmissionWindow.status == "OPEN",
+            SubmissionWindow.status.in_(("OPEN", "GRACE")),
+            SubmissionWindow.grace_deadline_at > get_iso_now(),
             or_(
                 SubmissionWindow.branch_id == branch_id,
                 Exam.branch_id == branch_id,

@@ -1036,7 +1036,8 @@ def _tool_live_system_health(_args: Dict[str, Any]) -> Dict[str, Any]:
         active_windows = int(
             db.scalar(
                 select(func.count(SubmissionWindow.id)).where(
-                    SubmissionWindow.status.in_(("OPEN", "GRACE"))
+                    SubmissionWindow.status.in_(("OPEN", "GRACE")),
+                    SubmissionWindow.grace_deadline_at > datetime.now(timezone.utc).isoformat(),
                 )
             )
             or 0

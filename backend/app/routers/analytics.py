@@ -1128,7 +1128,7 @@ def get_admin_command_center_endpoint(
             for d in day_keys
         ]
 
-        # 4. Live submission windows
+        # 4. Live submission windows (strictly exclude expired lazy-OPEN windows)
         open_window_exam_ids = set()
         live_windows = []
         if allowed_exam_ids:
@@ -1137,14 +1137,18 @@ def get_admin_command_center_endpoint(
                     SubmissionWindow.id,
                     SubmissionWindow.exam_id,
                     SubmissionWindow.deadline_at,
+                    SubmissionWindow.grace_deadline_at,
                 )
                 .where(
                     SubmissionWindow.exam_id.in_(allowed_exam_ids),
-                    SubmissionWindow.status == "OPEN",
+                    SubmissionWindow.status.in_(("OPEN", "GRACE")),
                 )
                 .order_by(SubmissionWindow.opened_at.desc())
             ).all()
             for w in win_rows:
+                grace_dt = _cc_parse_iso(w.grace_deadline_at or w.deadline_at)
+                if grace_dt is None or grace_dt <= now_utc:
+                    continue
                 open_window_exam_ids.add(w.exam_id)
                 ex = exam_map.get(w.exam_id)
                 br_info = branch_map.get(ex.branch_id, {}) if ex else {}
@@ -1422,7 +1426,7 @@ def get_admin_command_center_endpoint(
         artifacts_count = 0
         for cm in cm_rows:
             day = str(cm.created_at or "")[:10]
-            if cm.sender == "user":
+            if str(cm.sender or "").upper() == "USER":
                 total_chat_messages += 1
                 if cm.user_id:
                     all_chat_users.add(cm.user_id)

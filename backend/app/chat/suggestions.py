@@ -387,7 +387,11 @@ def _build_student_or_parent_pool(
         open_win = db.execute(
             select(SubmissionWindow, Exam)
             .join(Exam, Exam.id == SubmissionWindow.exam_id)
-            .where(Exam.branch_id == batch.branch_id, SubmissionWindow.status == "OPEN")
+            .where(
+                Exam.branch_id == batch.branch_id,
+                SubmissionWindow.status.in_(("OPEN", "GRACE")),
+                SubmissionWindow.grace_deadline_at > datetime.now(timezone.utc).isoformat(),
+            )
             .limit(1)
         ).first()
         if open_win:
