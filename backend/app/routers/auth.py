@@ -1655,7 +1655,7 @@ def refresh_access_token(
         )
         if sess is not None and not getattr(sess, "revoked_at", None):
             sess.expires_at = new_exp_iso
-            sess.last_seen_at = now_iso
+            sess.last_active_at = now_iso
             db.commit()
 
     return {
