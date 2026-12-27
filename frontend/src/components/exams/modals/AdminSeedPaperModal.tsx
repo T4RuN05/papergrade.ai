@@ -14,8 +14,11 @@ import {
   AlertTriangle,
   CheckCircle2,
   Loader2,
+  Camera,
+  ShieldCheck,
 } from "lucide-react";
 import { ModalCard } from "@/components/ui";
+import { InAppCameraModal, type SafeCameraCaptureMeta } from "@/components/student/InAppCameraModal";
 import { SafeCropDrawerModal, type CropRect } from "@/components/student/SafeCropDrawerModal";
 import { api } from "@/lib/api";
 import {
@@ -122,11 +125,34 @@ export function AdminSeedPaperModal({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [seededCount, setSeededCount] = useState(0);
   const [isDragOver, setIsDragOver] = useState(false);
+  const [safeCameraOpen, setSafeCameraOpen] = useState(false);
+  const [safeCameraStartSlots, setSafeCameraStartSlots] = useState(15);
+  const [processingCamera, setProcessingCamera] = useState(false);
+  const [canUseSafeCamera, setCanUseSafeCamera] = useState(false);
+  const [isTouchDevice, setIsTouchDevice] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const nativeCameraInputRef = useRef<HTMLInputElement | null>(null);
+  const safeQueueRef = useRef<Array<{ file: File; meta?: SafeCameraCaptureMeta }>>([]);
+  const safeQueueRunningRef = useRef(false);
+  const sessionGenRef = useRef(0);
+  const mountedRef = useRef(true);
   const sortableRef = useRef<HTMLDivElement | null>(null);
   const sortableInstanceRef = useRef<any>(null);
   const dragDepthRef = useRef(0);
+
+  // Detect browser camera & touch capabilities once on mount
+  useEffect(() => {
+    setCanUseSafeCamera(
+      typeof navigator !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia)
+    );
+    setIsTouchDevice(
+      typeof window !== "undefined" &&
+        ("ontouchstart" in window ||
+          navigator.maxTouchPoints > 0 ||
+          Boolean(window.matchMedia?.("(pointer: coarse)").matches))
+    );
+  }, []);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -151,11 +177,15 @@ export function AdminSeedPaperModal({
       .finally(() => setLoadingCandidates(false));
   }, [isOpen, examId, toast]);
 
-  // Clean up object URLs on close/unmount
+  // Clean up object URLs and invalidate in-flight capture queues on close/unmount
   const itemsRef = useRef(items);
   itemsRef.current = items;
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
+      sessionGenRef.current += 1;
+      safeQueueRef.current = [];
       itemsRef.current.forEach((it) => {
         if (it.previewUrl) URL.revokeObjectURL(it.previewUrl);
       });
@@ -163,6 +193,12 @@ export function AdminSeedPaperModal({
   }, []);
   useEffect(() => {
     if (isOpen) return;
+    sessionGenRef.current += 1;
+    safeQueueRef.current = [];
+    setSafeCameraOpen(false);
+    setProcessingCamera(false);
+    setEditingItemId(null);
+    if (nativeCameraInputRef.current) nativeCameraInputRef.current.value = "";
     setItems((prev) => {
       prev.forEach((it) => {
         if (it.previewUrl) URL.revokeObjectURL(it.previewUrl);
@@ -267,10 +303,21 @@ export function AdminSeedPaperModal({
   const handleFilesSelected = useCallback(
     async (fileList: FileList | File[] | null) => {
       if (!fileList || fileList.length === 0) return;
+      const gen = sessionGenRef.current;
       const incoming = Array.from(fileList);
       const added: SeedFileItem[] = [];
 
+      const revokeAdded = () => {
+        added.forEach((it) => {
+          if (it.previewUrl) URL.revokeObjectURL(it.previewUrl);
+        });
+      };
+
       for (const file of incoming) {
+        if (!mountedRef.current || gen !== sessionGenRef.current) {
+          revokeAdded();
+          return;
+        }
         const isPdf =
           file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
         const isImg = file.type.startsWith("image/");
@@ -284,7 +331,9 @@ export function AdminSeedPaperModal({
           try {
             pageCount = await getPdfPageCount(file);
           } catch {
-            toast.error(`Skipped "${file.name}": encrypted or unreadable PDF.`);
+            if (mountedRef.current && gen === sessionGenRef.current) {
+              toast.error(`Skipped "${file.name}": encrypted or unreadable PDF.`);
+            }
             continue;
           }
         } else {
@@ -304,6 +353,10 @@ export function AdminSeedPaperModal({
               (await createThumbnailFromFile(preparedFile).catch(() => null)) || undefined;
           }
         }
+        if (!mountedRef.current || gen !== sessionGenRef.current) {
+          revokeAdded();
+          return;
+        }
         added.push({
           id: `seed_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
           file: preparedFile,
@@ -316,6 +369,10 @@ export function AdminSeedPaperModal({
         });
       }
 
+      if (!mountedRef.current || gen !== sessionGenRef.current) {
+        revokeAdded();
+        return;
+      }
       if (added.length > 0) {
         setItems((prev) => [...prev, ...added]);
       }
@@ -326,7 +383,7 @@ export function AdminSeedPaperModal({
 
   // Desktop Ctrl+V / Cmd+V clipboard paste for copied screenshots, images, or PDFs
   useEffect(() => {
-    if (!isOpen || editingItemId || isSubmitting) return;
+    if (!isOpen || editingItemId || isSubmitting || safeCameraOpen || processingCamera) return;
 
     const onPaste = (e: ClipboardEvent) => {
       const data = e.clipboardData;
@@ -380,13 +437,13 @@ export function AdminSeedPaperModal({
 
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
-  }, [isOpen, editingItemId, isSubmitting, handleFilesSelected]);
+  }, [isOpen, editingItemId, isSubmitting, safeCameraOpen, processingCamera, handleFilesSelected]);
 
   const hasDraggedFiles = (e: React.DragEvent) =>
     Array.from(e.dataTransfer?.types || []).includes("Files");
 
   const handleDropzoneDragEnter = (e: React.DragEvent) => {
-    if (isSubmitting || !hasDraggedFiles(e)) return;
+    if (isSubmitting || safeCameraOpen || processingCamera || !hasDraggedFiles(e)) return;
     e.preventDefault();
     e.stopPropagation();
     dragDepthRef.current += 1;
@@ -394,7 +451,7 @@ export function AdminSeedPaperModal({
   };
 
   const handleDropzoneDragOver = (e: React.DragEvent) => {
-    if (isSubmitting || !hasDraggedFiles(e)) return;
+    if (isSubmitting || safeCameraOpen || processingCamera || !hasDraggedFiles(e)) return;
     e.preventDefault();
     e.stopPropagation();
     if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
@@ -402,7 +459,7 @@ export function AdminSeedPaperModal({
   };
 
   const handleDropzoneDragLeave = (e: React.DragEvent) => {
-    if (isSubmitting || !hasDraggedFiles(e)) return;
+    if (isSubmitting || safeCameraOpen || processingCamera || !hasDraggedFiles(e)) return;
     e.preventDefault();
     e.stopPropagation();
     dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
@@ -415,7 +472,7 @@ export function AdminSeedPaperModal({
     e.stopPropagation();
     dragDepthRef.current = 0;
     setIsDragOver(false);
-    if (isSubmitting) return;
+    if (isSubmitting || safeCameraOpen || processingCamera) return;
     void handleFilesSelected(e.dataTransfer?.files || null);
   };
 
@@ -441,6 +498,103 @@ export function AdminSeedPaperModal({
   const totalEstimatedPages = useMemo(
     () => items.reduce((sum, it) => sum + (it.pageCount || 1), 0),
     [items]
+  );
+
+  // Serialized FIFO queue for Safe Camera captures (prevents out-of-order pages & OOM bursts)
+  const drainSafeCameraQueue = useCallback(async () => {
+    if (safeQueueRunningRef.current) return;
+    safeQueueRunningRef.current = true;
+    const gen = sessionGenRef.current;
+    if (mountedRef.current) setProcessingCamera(true);
+    try {
+      while (safeQueueRef.current.length > 0) {
+        if (!mountedRef.current || gen !== sessionGenRef.current) break;
+        const entry = safeQueueRef.current.shift();
+        if (!entry) continue;
+        const { file: rawFile, meta } = entry;
+        let preparedFile = rawFile;
+        let dhash: string | undefined;
+        let thumbnailBlob: Blob | undefined;
+        try {
+          try {
+            const downscaled = await downscaleImageFile(rawFile, {
+              maxDimension: 1800,
+              quality: 0.8,
+            });
+            preparedFile = downscaled.file;
+            dhash = downscaled.dhash || undefined;
+            thumbnailBlob = downscaled.thumbnailBlob || undefined;
+          } catch {
+            // Fall back to raw captured file if pre-downscale fails
+          }
+          if (!thumbnailBlob) {
+            thumbnailBlob =
+              (await createThumbnailFromFile(preparedFile).catch(() => null)) || undefined;
+          }
+          if (!mountedRef.current || gen !== sessionGenRef.current) break;
+
+          const previewUrl = thumbnailBlob ? URL.createObjectURL(thumbnailBlob) : undefined;
+          const newItem: SeedFileItem = {
+            id: `seed_cam_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+            file: preparedFile,
+            originalFile: meta?.originalFile || preparedFile,
+            cropRotation: meta?.cropRotation,
+            cropRect: meta?.cropRect,
+            dhash,
+            kind: "image",
+            thumbnailBlob,
+            previewUrl,
+            pageCount: 1,
+          };
+
+          setItems((prev) => {
+            const currentPages = prev.reduce((sum, it) => sum + (it.pageCount || 1), 0);
+            if (currentPages >= 15) {
+              if (previewUrl) URL.revokeObjectURL(previewUrl);
+              return prev;
+            }
+            return [...prev, newItem];
+          });
+        } catch (err: any) {
+          if (mountedRef.current && gen === sessionGenRef.current) {
+            toast.error(err?.message || `Failed to process captured page ${rawFile.name}.`);
+          }
+        }
+      }
+    } finally {
+      safeQueueRunningRef.current = false;
+      if (mountedRef.current) setProcessingCamera(false);
+    }
+  }, [toast]);
+
+  const openSafeCamera = useCallback(() => {
+    if (isSubmitting || processingCamera || Boolean(editingItemId)) return;
+    const remaining = Math.max(0, 15 - totalEstimatedPages);
+    if (remaining <= 0) {
+      toast.error("15-page limit reached. Remove a page before scanning more.");
+      return;
+    }
+    setSafeCameraStartSlots(remaining);
+    setSafeCameraOpen(true);
+  }, [isSubmitting, processingCamera, editingItemId, totalEstimatedPages, toast]);
+
+  const closeSafeCamera = useCallback(() => setSafeCameraOpen(false), []);
+
+  const handleSafeCameraCapture = useCallback(
+    (file: File, meta?: SafeCameraCaptureMeta) => {
+      safeQueueRef.current.push({ file, meta });
+      void drainSafeCameraQueue();
+    },
+    [drainSafeCameraQueue]
+  );
+
+  const handleNativeCameraSelected = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      const files = e.target.files;
+      void handleFilesSelected(files);
+      if (nativeCameraInputRef.current) nativeCameraInputRef.current.value = "";
+    },
+    [handleFilesSelected]
   );
 
   const handleSeedSubmit = async (e: React.FormEvent) => {
@@ -541,6 +695,10 @@ export function AdminSeedPaperModal({
         .then((res) => setCandidates(res.candidates || []))
         .catch(() => {});
 
+      sessionGenRef.current += 1;
+      safeQueueRef.current = [];
+      setSafeCameraOpen(false);
+      setProcessingCamera(false);
       setItems((prev) => {
         prev.forEach((it) => {
           if (it.previewUrl) URL.revokeObjectURL(it.previewUrl);
@@ -553,6 +711,7 @@ export function AdminSeedPaperModal({
       setProgressPct(0);
       setSeededCount((c) => c + 1);
       if (fileInputRef.current) fileInputRef.current.value = "";
+      if (nativeCameraInputRef.current) nativeCameraInputRef.current.value = "";
     } catch (err: any) {
       toast.error(err.message || "Failed to seed answer sheet.", {
         title: "Seeding Failed",
@@ -568,8 +727,8 @@ export function AdminSeedPaperModal({
         isOpen={isOpen}
         onClose={onClose}
         title="Manual Paper Seeding (Root Admin)"
-        disableClose={isSubmitting}
-        preventBackdropClose={isSubmitting}
+        disableClose={isSubmitting || safeCameraOpen || processingCamera}
+        preventBackdropClose={isSubmitting || safeCameraOpen || processingCamera}
         maxWidth="max-w-2xl"
       >
         <form onSubmit={handleSeedSubmit} className="space-y-4">
@@ -664,20 +823,65 @@ export function AdminSeedPaperModal({
               isDragOver ? "ring-2 ring-primary/30 bg-primary/5 p-2 -m-2" : ""
             }`}
           >
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
               <label className="text-xs font-semibold text-ink">
                 2. Import &amp; Order Pages ({items.length} file{items.length === 1 ? "" : "s"} ·{" "}
                 {totalEstimatedPages} page{totalEstimatedPages === 1 ? "" : "s"})
               </label>
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                disabled={isSubmitting}
-                className="notion-btn-utility min-h-0 h-7 px-2.5 text-xs"
-              >
-                <Upload className="h-3 w-3 shrink-0" />
-                <span>Add Images / PDFs</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {canUseSafeCamera && (
+                  <button
+                    type="button"
+                    onClick={openSafeCamera}
+                    disabled={
+                      isSubmitting ||
+                      safeCameraOpen ||
+                      processingCamera ||
+                      Boolean(editingItemId) ||
+                      totalEstimatedPages >= 15
+                    }
+                    className="notion-btn-utility min-h-0 h-7 px-2.5 text-xs disabled:opacity-45"
+                    title="Scan multiple pages inside the Safe Camera drawer with review & crop"
+                  >
+                    <ShieldCheck className="h-3 w-3 text-primary shrink-0" />
+                    <span>Safe Camera</span>
+                  </button>
+                )}
+                {isTouchDevice && (
+                  <button
+                    type="button"
+                    onClick={() => nativeCameraInputRef.current?.click()}
+                    disabled={
+                      isSubmitting ||
+                      safeCameraOpen ||
+                      processingCamera ||
+                      totalEstimatedPages >= 15
+                    }
+                    className="notion-btn-utility min-h-0 h-7 px-2.5 text-xs disabled:opacity-45"
+                    title="Take a photo using the native device camera"
+                  >
+                    <Camera className="h-3 w-3 shrink-0" />
+                    <span>Camera</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={isSubmitting || safeCameraOpen || processingCamera}
+                  className="notion-btn-utility min-h-0 h-7 px-2.5 text-xs disabled:opacity-45"
+                >
+                  <Upload className="h-3 w-3 shrink-0" />
+                  <span>Add Images / PDFs</span>
+                </button>
+              </div>
+              <input
+                ref={nativeCameraInputRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                onChange={handleNativeCameraSelected}
+                className="hidden"
+              />
               <input
                 ref={fileInputRef}
                 type="file"
@@ -688,11 +892,19 @@ export function AdminSeedPaperModal({
               />
             </div>
 
+            {processingCamera && (
+              <div className="flex items-center gap-2 rounded-md border border-hairline bg-canvas-soft px-3 py-2 text-xs text-ink-secondary">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-primary shrink-0" />
+                <span>Processing captured pages...</span>
+              </div>
+            )}
+
             {items.length === 0 ? (
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className={`w-full rounded-lg border border-dashed p-6 text-center transition-colors cursor-pointer ${
+                disabled={isSubmitting || safeCameraOpen || processingCamera}
+                className={`w-full rounded-lg border border-dashed p-6 text-center transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                   isDragOver
                     ? "border-primary bg-primary/10"
                     : "border-hairline bg-canvas-soft/40 hover:bg-canvas-soft/80"
@@ -832,8 +1044,8 @@ export function AdminSeedPaperModal({
               <button
                 type="button"
                 onClick={onClose}
-                disabled={isSubmitting}
-                className="notion-btn-utility"
+                disabled={isSubmitting || safeCameraOpen || processingCamera}
+                className="notion-btn-utility disabled:opacity-45"
               >
                 {seededCount > 0 ? "Done" : "Close"}
               </button>
@@ -841,6 +1053,8 @@ export function AdminSeedPaperModal({
                 type="submit"
                 disabled={
                   isSubmitting ||
+                  safeCameraOpen ||
+                  processingCamera ||
                   !selectedCandidate ||
                   items.length === 0 ||
                   totalEstimatedPages > 15 ||
@@ -908,6 +1122,14 @@ export function AdminSeedPaperModal({
               .catch(() => {});
           }
         }}
+      />
+
+      <InAppCameraModal
+        isOpen={safeCameraOpen}
+        remainingSlots={safeCameraStartSlots}
+        onCapture={handleSafeCameraCapture}
+        onDone={closeSafeCamera}
+        onClose={closeSafeCamera}
       />
     </>
   );
