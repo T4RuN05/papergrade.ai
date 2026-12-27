@@ -221,7 +221,7 @@ export const HELP_ROLE_TRACKS: RoleTrack[] = [
         prerequisites: {
           who: "Students submitting handwritten answer sheets during a scheduled test.",
           where: "Student Portal (/student/portal) -> Active Exam Submission Card.",
-          rules: "Camera-only capture (no gallery/device PDF uploads). Max 15 pages / 7 MB. Mark AI pauses automatically while the window is open.",
+          rules: "Camera-only capture (no gallery/device PDF uploads). Max 25 pages / 12 MB. Mark AI pauses automatically while the window is open.",
         },
         video: {
           youtubeId: STUDENT_YT_ID,
@@ -259,7 +259,7 @@ export const HELP_ROLE_TRACKS: RoleTrack[] = [
           {
             title: "2. Capture Pages Live with Your Camera",
             description:
-              "Tap 'Scan Page (Camera)' to open your device camera and photograph Page 1 in bright, even lighting. Tap 'Scan Next Page' for each additional sheet (up to 15 pages, 7 MB total). Gallery uploads and pre-saved device PDFs are disabled during live exams.",
+              "Tap 'Scan Page (Camera)' to open your device camera and photograph Page 1 in bright, even lighting. Tap 'Scan Next Page' for each additional sheet (up to 25 pages, 12 MB total). Gallery uploads and pre-saved device PDFs are disabled during live exams.",
             uiPills: [
               { label: "Scan Page (Camera)", variant: "primary" },
               { label: "Scan Next Page", variant: "utility" },

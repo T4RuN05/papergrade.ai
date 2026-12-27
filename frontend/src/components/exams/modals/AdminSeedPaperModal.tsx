@@ -31,6 +31,8 @@ import {
 import { clearRegisteredPdfCaches } from "@/lib/pdfCacheRegistry";
 import { useToast } from "@/lib/ToastContext";
 
+const MAX_SEED_PAGES = 25;
+
 interface SeedCandidate {
   student_id: string;
   roll_number: string;
@@ -126,7 +128,7 @@ export function AdminSeedPaperModal({
   const [seededCount, setSeededCount] = useState(0);
   const [isDragOver, setIsDragOver] = useState(false);
   const [safeCameraOpen, setSafeCameraOpen] = useState(false);
-  const [safeCameraStartSlots, setSafeCameraStartSlots] = useState(15);
+  const [safeCameraStartSlots, setSafeCameraStartSlots] = useState(MAX_SEED_PAGES);
   const [processingCamera, setProcessingCamera] = useState(false);
   const [canUseSafeCamera, setCanUseSafeCamera] = useState(false);
   const [isTouchDevice, setIsTouchDevice] = useState(false);
@@ -549,7 +551,7 @@ export function AdminSeedPaperModal({
 
           setItems((prev) => {
             const currentPages = prev.reduce((sum, it) => sum + (it.pageCount || 1), 0);
-            if (currentPages >= 15) {
+            if (currentPages >= MAX_SEED_PAGES) {
               if (previewUrl) URL.revokeObjectURL(previewUrl);
               return prev;
             }
@@ -569,9 +571,9 @@ export function AdminSeedPaperModal({
 
   const openSafeCamera = useCallback(() => {
     if (isSubmitting || processingCamera || Boolean(editingItemId)) return;
-    const remaining = Math.max(0, 15 - totalEstimatedPages);
+    const remaining = Math.max(0, MAX_SEED_PAGES - totalEstimatedPages);
     if (remaining <= 0) {
-      toast.error("15-page limit reached. Remove a page before scanning more.");
+      toast.error(`${MAX_SEED_PAGES}-page limit reached. Remove a page before scanning more.`);
       return;
     }
     setSafeCameraStartSlots(remaining);
@@ -611,8 +613,8 @@ export function AdminSeedPaperModal({
       toast.error("Import at least one image or PDF.");
       return;
     }
-    if (totalEstimatedPages > 15) {
-      toast.error(`Total pages (${totalEstimatedPages}) exceeds the 15-page limit.`);
+    if (totalEstimatedPages > MAX_SEED_PAGES) {
+      toast.error(`Total pages (${totalEstimatedPages}) exceeds the ${MAX_SEED_PAGES}-page limit.`);
       return;
     }
 
@@ -838,7 +840,7 @@ export function AdminSeedPaperModal({
                       safeCameraOpen ||
                       processingCamera ||
                       Boolean(editingItemId) ||
-                      totalEstimatedPages >= 15
+                      totalEstimatedPages >= MAX_SEED_PAGES
                     }
                     className="notion-btn-utility min-h-0 h-7 px-2.5 text-xs disabled:opacity-45"
                     title="Scan multiple pages inside the Safe Camera drawer with review & crop"
@@ -855,7 +857,7 @@ export function AdminSeedPaperModal({
                       isSubmitting ||
                       safeCameraOpen ||
                       processingCamera ||
-                      totalEstimatedPages >= 15
+                      totalEstimatedPages >= MAX_SEED_PAGES
                     }
                     className="notion-btn-utility min-h-0 h-7 px-2.5 text-xs disabled:opacity-45"
                     title="Take a photo using the native device camera"
@@ -1057,7 +1059,7 @@ export function AdminSeedPaperModal({
                   processingCamera ||
                   !selectedCandidate ||
                   items.length === 0 ||
-                  totalEstimatedPages > 15 ||
+                  totalEstimatedPages > MAX_SEED_PAGES ||
                   (selectedCandidate.has_submission && !replaceConfirmed)
                 }
                 className="notion-btn-primary disabled:opacity-50"

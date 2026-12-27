@@ -44,6 +44,8 @@ import {
   clearDraftPages,
 } from "@/lib/scanDraftStore";
 
+const MAX_SCAN_PAGES = 25;
+
 interface ScannedPage {
   id: string;
   file: File;
@@ -230,7 +232,7 @@ export function ActiveExamSubmissionCard({
   const [editingPageId, setEditingPageId] = useState<string | null>(null);
   const [isAndroidDevice, setIsAndroidDevice] = useState(false);
   const [safeCameraOpen, setSafeCameraOpen] = useState(false);
-  const [safeCameraStartSlots, setSafeCameraStartSlots] = useState(15);
+  const [safeCameraStartSlots, setSafeCameraStartSlots] = useState(MAX_SCAN_PAGES);
   const [showLowMemoryBanner, setShowLowMemoryBanner] = useState(false);
   const [windowClosedWarningOpen, setWindowClosedWarningOpen] = useState(false);
   const prevWindowActiveRef = useRef<{ examId: string; isActive: boolean }>({
@@ -373,8 +375,8 @@ export function ActiveExamSubmissionCard({
         const queued = safeQueueRef.current.shift()!;
         const rawFile = queued.file;
         const meta = queued.meta;
-        if (scannedPagesRef.current.length >= 15) {
-          toast.warning("Maximum 15 pages allowed per answer sheet.");
+        if (scannedPagesRef.current.length >= MAX_SCAN_PAGES) {
+          toast.warning(`Maximum ${MAX_SCAN_PAGES} pages allowed per answer sheet.`);
           safeQueueRef.current = [];
           break;
         }
@@ -405,7 +407,7 @@ export function ActiveExamSubmissionCard({
           }
           draftHydratedKeyRef.current = draftKey;
           setScannedPages((prev) => {
-            if (prev.length >= 15) {
+            if (prev.length >= MAX_SCAN_PAGES) {
               if (newPage.thumbnailUrl) URL.revokeObjectURL(newPage.thumbnailUrl);
               return prev;
             }
@@ -424,7 +426,7 @@ export function ActiveExamSubmissionCard({
   }, [draftKey, toast]);
 
   const openSafeCamera = () => {
-    setSafeCameraStartSlots(Math.max(0, 15 - scannedPagesRef.current.length));
+    setSafeCameraStartSlots(Math.max(0, MAX_SCAN_PAGES - scannedPagesRef.current.length));
     setSafeCameraOpen(true);
   };
 
@@ -480,7 +482,7 @@ export function ActiveExamSubmissionCard({
         if (!saved || saved.length === 0) return;
 
         const restored = saved
-          .slice(0, 15)
+          .slice(0, MAX_SCAN_PAGES)
           .filter(
             (item) =>
               (item?.blob && item.blob.size > 0) ||
@@ -703,15 +705,15 @@ export function ActiveExamSubmissionCard({
     );
     if (imageFiles.length === 0) return;
 
-    const remainingSlots = Math.max(0, 15 - scannedPagesRef.current.length);
+    const remainingSlots = Math.max(0, MAX_SCAN_PAGES - scannedPagesRef.current.length);
     if (remainingSlots === 0) {
-      toast.warning("Maximum 15 pages allowed per answer sheet.");
+      toast.warning(`Maximum ${MAX_SCAN_PAGES} pages allowed per answer sheet.`);
       return;
     }
 
     const filesToProcess = imageFiles.slice(0, remainingSlots);
     if (imageFiles.length > remainingSlots) {
-      toast.warning("Maximum 15 pages allowed per answer sheet.");
+      toast.warning(`Maximum ${MAX_SCAN_PAGES} pages allowed per answer sheet.`);
     }
 
     setProcessingCamera(true);
@@ -744,7 +746,7 @@ export function ActiveExamSubmissionCard({
       if (processed.length > 0) {
         draftHydratedKeyRef.current = draftKey;
         setScannedPages((prev) => {
-          const available = Math.max(0, 15 - prev.length);
+          const available = Math.max(0, MAX_SCAN_PAGES - prev.length);
           const accepted = processed.slice(0, available);
           processed.slice(available).forEach((unused) => {
             if (unused.thumbnailUrl) URL.revokeObjectURL(unused.thumbnailUrl);
@@ -1303,7 +1305,7 @@ export function ActiveExamSubmissionCard({
                 </div>
                 <h3 className="text-sm font-bold text-ink">Capture Answer Sheet</h3>
                 <p className="text-xs text-ink-muted max-w-sm mx-auto mt-1 mb-5">
-                  Snap pages sequentially with your phone camera (Max 15 pages, 7 MB). Direct file or gallery uploads are disabled.
+                  Snap pages sequentially with your phone camera (Max {MAX_SCAN_PAGES} pages, 12 MB). Direct file or gallery uploads are disabled.
                 </p>
 
                 <div className="flex flex-col items-center justify-center gap-2.5">
@@ -1335,7 +1337,7 @@ export function ActiveExamSubmissionCard({
                   <div className="flex items-center gap-2">
                     <FileCheck2 className="h-4 w-4 text-emerald-600" />
                     <span className="text-xs font-bold text-ink">
-                      {`Scanned Pages (${scannedPages.length} of 15)`}
+                      {`Scanned Pages (${scannedPages.length} of ${MAX_SCAN_PAGES})`}
                     </span>
                   </div>
                   <button
@@ -1455,7 +1457,7 @@ export function ActiveExamSubmissionCard({
                     ))}
                   </div>
 
-                  {scannedPages.length < 15 && (
+                  {scannedPages.length < MAX_SCAN_PAGES && (
                     <div className="pt-1 flex flex-col items-center gap-2">
                       <button
                         type="button"

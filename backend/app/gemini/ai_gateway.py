@@ -60,7 +60,7 @@ class AiGatewayClient:
             getattr(settings, "AI_GATEWAY_BASE_URL", "https://ai-gateway.vercel.sh/v1") or ""
         ).strip().rstrip("/")
         self.timeout_s: float = float(getattr(settings, "AI_GATEWAY_TIMEOUT_S", 600))
-        self.max_pages: int = int(getattr(settings, "AI_GATEWAY_MAX_PAGES", 15))
+        self.max_pages: int = int(getattr(settings, "AI_GATEWAY_MAX_PAGES", 25))
         self.dpi: int = int(getattr(settings, "AI_GATEWAY_DPI", 120))
         # Hidden reasoning is billed as completion tokens. A positive budget caps
         # it via the gateway's `reasoning.max_tokens`; 0 keeps it uncapped.

@@ -63,7 +63,7 @@ class Settings:
     # One multimodal grading call can take minutes on a reasoning model.
     AI_GATEWAY_TIMEOUT_S: int = int(os.getenv("AI_GATEWAY_TIMEOUT_S", "600"))
     # Gateway providers reject PDFs, so pages are rasterized; cap at the upload limit.
-    AI_GATEWAY_MAX_PAGES: int = int(os.getenv("AI_GATEWAY_MAX_PAGES", "15"))
+    AI_GATEWAY_MAX_PAGES: int = int(os.getenv("AI_GATEWAY_MAX_PAGES", "25"))
     AI_GATEWAY_DPI: int = int(os.getenv("AI_GATEWAY_DPI", "120"))
     # Thinking-token budget sent as `reasoning.max_tokens`. 0 leaves reasoning
     # uncapped (pre-2026-12 behaviour); a positive value caps hidden reasoning,
@@ -215,8 +215,8 @@ class Settings:
     # Submission & Evaluation Lifecycle Constraints
     WINDOW_DURATION_MINUTES: int = int(os.getenv("WINDOW_DURATION_MINUTES", "30"))
     GRACE_PERIOD_MINUTES: int = int(os.getenv("GRACE_PERIOD_MINUTES", "2"))
-    MAX_UPLOAD_SIZE_MB: int = int(os.getenv("MAX_UPLOAD_SIZE_MB", "7"))
-    MAX_PAGE_COUNT: int = int(os.getenv("MAX_PAGE_COUNT", "15"))
+    MAX_UPLOAD_SIZE_MB: int = int(os.getenv("MAX_UPLOAD_SIZE_MB", "12"))
+    MAX_PAGE_COUNT: int = int(os.getenv("MAX_PAGE_COUNT", "25"))
     REVALUATION_WINDOW_DAYS: int = int(os.getenv("REVALUATION_WINDOW_DAYS", "7"))
     SUBMISSION_RETENTION_DAYS: int = int(os.getenv("SUBMISSION_RETENTION_DAYS", "360"))
 
