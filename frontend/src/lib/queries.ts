@@ -350,6 +350,17 @@ export function useStaffStudentAnalytics(studentId: string | null, enabled = tru
   });
 }
 
+export function useAdminCommandCenter(days: number, excludeTest: boolean, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.analytics.adminCommandCenter(days, excludeTest),
+    queryFn: () => api.getAdminCommandCenter({ days, excludeTest }),
+    enabled,
+    placeholderData: keepPreviousData,
+    staleTime: 45 * 1000,
+    refetchOnWindowFocus: false,
+  });
+}
+
 export function useParentAnalytics(studentId?: string, enabled = true) {
   return useQuery({
     queryKey: queryKeys.analytics.parent(studentId),

@@ -114,6 +114,8 @@ export const queryKeys = {
     all: () => ["analytics"] as const,
     student: () => ["analytics", "student"] as const,
     staffStudent: (studentId: string) => ["analytics", "staff", "student", studentId] as const,
+    adminCommandCenter: (days: number, excludeTest: boolean) =>
+      ["analytics", "admin-command-center", days, excludeTest] as const,
     parent: (studentId?: string) => ["analytics", "parent", studentId || "active"] as const,
     parentPortalState: (studentId?: string) =>
       ["analytics", "parent-portal-state", studentId || "active"] as const,

@@ -2388,6 +2388,22 @@ export const api = {
     return safeJson(res, "Failed to load lost-marks details");
   },
 
+  async getAdminCommandCenter(params: {
+    days: number;
+    excludeTest: boolean;
+    force?: boolean;
+  }): Promise<any> {
+    const qs = new URLSearchParams({
+      days: String(params.days),
+      exclude_test: String(params.excludeTest),
+    });
+    if (params.force) qs.set("force", "true");
+    const res = await fetch(`${API_BASE}/api/analytics/admin/command-center?${qs}`, {
+      headers: getAuthHeaders(),
+    });
+    return safeJson(res, "Failed to load admin command center");
+  },
+
   async getBranchAnalytics(branchId?: string, batchId?: string): Promise<any> {
     const qs = new URLSearchParams();
     if (branchId) qs.set("branch_id", branchId);
