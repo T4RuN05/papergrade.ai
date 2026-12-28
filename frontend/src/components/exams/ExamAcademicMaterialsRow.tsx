@@ -12,6 +12,7 @@ interface ExamAcademicMaterialsRowProps {
   isRubricApproved?: boolean;
   questionCount?: number;
   isRootAdmin?: boolean;
+  canUploadQp?: boolean;
   isLoading?: boolean;
   onViewQp: () => void;
   onViewAk: () => void;
@@ -26,6 +27,7 @@ export function ExamAcademicMaterialsRow({
   isRubricApproved = false,
   questionCount = 0,
   isRootAdmin = false,
+  canUploadQp = false,
   isLoading = false,
   onViewQp,
   onViewAk,
@@ -71,7 +73,7 @@ export function ExamAcademicMaterialsRow({
                   <span>View PDF</span>
                 </button>
               )}
-              {isRootAdmin && (
+              {(canUploadQp || isRootAdmin) && (
                 <button
                   type="button"
                   onClick={onUploadQp}

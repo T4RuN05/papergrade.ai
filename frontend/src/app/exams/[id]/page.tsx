@@ -60,7 +60,7 @@ export default function ExamDetailPage() {
   const { toast } = useToast();
   const { confirm } = useConfirm();
   const examId = params.id as string;
-  const { selectedBranch, isRootAdmin } = useTenant();
+  const { selectedBranch, isRootAdmin, isBranchManager, isInstituteDirector } = useTenant();
 
   // Modal states
   const [uploadQpOpen, setUploadQpOpen] = useState(false);
@@ -779,6 +779,7 @@ export default function ExamDetailPage() {
           isRubricApproved={isRubricApproved}
           questionCount={questionCount}
           isRootAdmin={isRootAdmin}
+          canUploadQp={isRootAdmin || isBranchManager || isInstituteDirector}
           isLoading={isExamLoading}
           onViewQp={() => handleViewArtifact("QUESTION_PAPER")}
           onViewAk={() => handleViewArtifact("ANSWER_KEY")}

@@ -18,6 +18,7 @@ import {
 } from "@/components/ui";
 import { useTenant } from "@/lib/TenantContext";
 import { useToast } from "@/lib/ToastContext";
+import { broadcastPasswordResetResolved } from "@/lib/NotificationContext";
 import { InstituteCard } from "@/components/tenancy/InstituteCard";
 
 const CreateInstituteModal = dynamic(() => import("@/components/tenancy/modals/CreateInstituteModal").then((m) => m.CreateInstituteModal), { ssr: false });
@@ -120,6 +121,7 @@ export default function TenancyManagementPage() {
     setActingResetId(reqId);
     try {
       await api.approvePasswordReset(reqId);
+      broadcastPasswordResetResolved(reqId, "APPROVED");
       toast.success(`Password reset approved for ${name}. They can now enter their new password!`, {
         title: "Request Authorized",
       });
@@ -135,6 +137,7 @@ export default function TenancyManagementPage() {
     setActingResetId(reqId);
     try {
       await api.rejectPasswordReset(reqId);
+      broadcastPasswordResetResolved(reqId, "REJECTED");
       toast.info(`Password reset request rejected for ${name}.`, { title: "Request Rejected" });
       await refetchStaffResets();
     } catch (err: any) {

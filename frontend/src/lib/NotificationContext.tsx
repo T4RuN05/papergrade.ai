@@ -16,6 +16,27 @@ const SELF_ACTION_SILENT_TOAST_TYPES = new Set([
   "PASSWORD_RESET_SUCCESS",
 ]);
 
+const STAFF_RESET_SYNC_ROLES = new Set([
+  "ROOT_ADMIN",
+  "INSTITUTE_DIRECTOR",
+  "BRANCH_MANAGER",
+]);
+
+let activePasswordResetSyncChannel: ReturnType<NonNullable<ReturnType<typeof getSupabaseClient>>["channel"]> | null = null;
+
+export function broadcastPasswordResetResolved(
+  requestId: string,
+  action: "APPROVED" | "REJECTED"
+): void {
+  const ch = activePasswordResetSyncChannel;
+  if (!ch) return;
+  ch.send({
+    type: "broadcast",
+    event: "resolved",
+    payload: { requestId, action, ts: Date.now() },
+  }).catch(() => {});
+}
+
 export interface AppNotification {
   id: string;
   user_id: string;
@@ -473,6 +494,10 @@ const isWindowLifecycleAlert = (
             refreshPortalForWindowAlert();
           }
 
+          if ((newNotif.type || "").toUpperCase() === "PASSWORD_RESET_REQUEST") {
+            queryClient.invalidateQueries({ queryKey: ["batches", "passwordResets"] });
+          }
+
           const sig = `${(newNotif.title || "").trim()}::${(newNotif.message || "").trim()}`;
           const pushAt = recentWebPushRef.current.get(sig);
           const alreadyShownInOs = Boolean(pushAt && Date.now() - pushAt < 90000);
@@ -506,6 +531,41 @@ const isWindowLifecycleAlert = (
       }
     };
   }, [activeUserId, refreshPortalForWindowAlert, toast, sendSystemNotification, queryClient]);
+
+  // Lightweight Realtime Broadcast sync for password reset approvals/rejections across staff sessions
+  useEffect(() => {
+    const supabase = getSupabaseClient();
+    const token = getAuthToken();
+    const role = (currentUser?.role || "").toUpperCase();
+
+    if (!supabase || !token || !activeUserId || !STAFF_RESET_SYNC_ROLES.has(role)) {
+      return;
+    }
+
+    let isSubscribed = true;
+    const ch = supabase
+      .channel("password_resets_sync", {
+        config: { broadcast: { self: false } },
+      })
+      .on("broadcast", { event: "resolved" }, () => {
+        if (!isSubscribed) return;
+        queryClient.invalidateQueries({ queryKey: ["batches", "passwordResets"] });
+      })
+      .subscribe((status) => {
+        if (!isSubscribed) return;
+        if (status === "SUBSCRIBED") {
+          activePasswordResetSyncChannel = ch;
+        }
+      });
+
+    return () => {
+      isSubscribed = false;
+      if (activePasswordResetSyncChannel === ch) {
+        activePasswordResetSyncChannel = null;
+      }
+      supabase.removeChannel(ch).catch(() => {});
+    };
+  }, [activeUserId, currentUser?.role, queryClient]);
 
   // Adaptive poller: runs ONLY when authenticated; reads isRealtimeActiveRef to avoid double-fetch on connect
   useEffect(() => {

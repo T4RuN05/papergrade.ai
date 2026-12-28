@@ -14,6 +14,7 @@ import {
 } from "@/lib/queries";
 import { useTenant } from "@/lib/TenantContext";
 import { useToast } from "@/lib/ToastContext";
+import { broadcastPasswordResetResolved } from "@/lib/NotificationContext";
 import {
   BatchesRosterSkeleton,
   MetricValue,
@@ -242,6 +243,7 @@ function BranchBatchesPageInner() {
     setActionLoadingId(id);
     try {
       await api.approvePasswordReset(id);
+      broadcastPasswordResetResolved(id, "APPROVED");
       toast.success(
         `Password reset approved for ${name}. The student can now enter their new password!`,
         { title: "Request Approved", duration: 5000 }
@@ -258,6 +260,7 @@ function BranchBatchesPageInner() {
     setActionLoadingId(id);
     try {
       await api.rejectPasswordReset(id);
+      broadcastPasswordResetResolved(id, "REJECTED");
       toast.info(`Password reset request rejected for ${name}.`, { title: "Request Rejected" });
       await refetchResets();
     } catch (err: any) {

@@ -481,43 +481,20 @@ export function ActiveExamSubmissionCard({
         draftHydratedKeyRef.current = draftKey;
         if (!saved || saved.length === 0) return;
 
-        const restored = saved
-          .slice(0, MAX_SCAN_PAGES)
-          .filter(
-            (item) =>
-              (item?.blob && item.blob.size > 0) ||
-              (item?.bytes && item.bytes.byteLength > 0)
-          )
-          .map((item) => {
-            const mime = item.mimeType || item.blob?.type || "image/jpeg";
-            const file =
-              item.blob && item.blob.size > 0
-                ? new File([item.blob], item.name || "scan.jpg", { type: mime })
-                : new File([item.bytes!], item.name || "scan.jpg", { type: mime });
-            const origMime = item.originalMimeType || item.originalBlob?.type || "image/jpeg";
-            const originalFile =
-              item.originalBlob && item.originalBlob.size > 0
-                ? new File([item.originalBlob], item.name || "scan_orig.jpg", { type: origMime })
-                : item.originalBytes
-                  ? new File([item.originalBytes], item.name || "scan_orig.jpg", { type: origMime })
-                  : undefined;
-            const thumbnailBlob =
-              item.thumbnailBlob && item.thumbnailBlob.size > 0
-                ? item.thumbnailBlob
-                : undefined;
-            return {
-              id: item.id,
-              file,
-              originalFile,
-              cropRotation: item.cropRotation,
-              cropRect: item.cropRect,
-              name: file.name,
-              size: file.size,
-              thumbnailBlob,
-              thumbnailUrl: thumbnailBlob ? URL.createObjectURL(thumbnailBlob) : undefined,
-              dhash: item.dhash || "",
-            };
-          });
+        const restored = saved.slice(0, MAX_SCAN_PAGES).map((item) => ({
+          id: item.id,
+          file: item.file,
+          originalFile: item.originalFile,
+          cropRotation: item.cropRotation,
+          cropRect: item.cropRect,
+          name: item.file.name,
+          size: item.file.size,
+          thumbnailBlob: item.thumbnailBlob,
+          thumbnailUrl: item.thumbnailBlob
+            ? URL.createObjectURL(item.thumbnailBlob)
+            : undefined,
+          dhash: item.dhash || "",
+        }));
         if (restored.length === 0) return;
         if (activeExamSubmission) {
           setIsReplacingUpload(true);
@@ -575,14 +552,12 @@ export function ActiveExamSubmissionCard({
       id: p.id,
       name: p.name,
       size: p.size,
-      mimeType: p.file.type || "image/jpeg",
-      blob: p.file,
+      dhash: p.dhash,
+      file: p.file,
+      originalFile: p.originalFile,
       thumbnailBlob: p.thumbnailBlob,
-      originalMimeType: p.originalFile ? p.originalFile.type || "image/jpeg" : undefined,
-      originalBlob: p.originalFile,
       cropRotation: p.cropRotation,
       cropRect: p.cropRect,
-      dhash: p.dhash,
     }));
     saveDraftPages(draftKey, serialized).catch(() => { });
   }, [scannedPages, draftKey]);
