@@ -17,6 +17,9 @@ import {
   tokensOverlap,
 } from "@/lib/revaluationTokens";
 
+const MAX_REVAL_QUESTIONS_PER_REQUEST = 5;
+const MAX_REVAL_QUESTIONS_PER_SUBMISSION = 8;
+
 export interface StudentRevaluationModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -211,12 +214,15 @@ export function StudentRevaluationModal({
     ? new Date(latestPendingRequestedAt).toLocaleString()
     : null;
   const hasPendingRequests = pendingRequests.length > 0;
-  const selectableQuestionTokens = questionItems
-    .filter((item) => !isLockedQuestionToken(item.token, item.ans))
-    .map((item) => item.token);
-  const allSelectableSelected =
-    selectableQuestionTokens.length > 0 &&
-    selectableQuestionTokens.every((token) => selectedQuestions.includes(token));
+  const alreadyChallengedCount = new Set([...pendingTokens, ...resolvedTokens]).size;
+  const remainingExamQuota = Math.max(
+    0,
+    MAX_REVAL_QUESTIONS_PER_SUBMISSION - alreadyChallengedCount
+  );
+  const maxSelectableNow = Math.min(
+    MAX_REVAL_QUESTIONS_PER_REQUEST,
+    remainingExamQuota
+  );
   const hasSelectedLocked = selectedQuestions.some((token) =>
     isLockedQuestionToken(token, questionByToken.get(token)?.ans)
   );
@@ -226,6 +232,7 @@ export function StudentRevaluationModal({
     if (
       !submission ||
       selectedQuestions.length === 0 ||
+      selectedQuestions.length > maxSelectableNow ||
       !revalReason.trim() ||
       hasSelectedLocked
     ) {
@@ -380,15 +387,13 @@ export function StudentRevaluationModal({
             <label className="font-semibold text-ink">
               Select Question(s) to Challenge:
             </label>
-            {!isLoadingAnswers && questionItems.length > 0 && selectableQuestionTokens.length > 0 && (
+            {selectedQuestions.length > 0 && (
               <button
                 type="button"
-                onClick={() =>
-                  setSelectedQuestions(allSelectableSelected ? [] : selectableQuestionTokens)
-                }
+                onClick={() => setSelectedQuestions([])}
                 className="text-[11px] text-primary hover:underline font-medium cursor-pointer"
               >
-                {allSelectableSelected ? "Deselect All" : "Select All"}
+                Clear
               </button>
             )}
           </div>
@@ -405,35 +410,48 @@ export function StudentRevaluationModal({
                 const isPendingQuestion = isPendingQuestionToken(token, ans);
                 const isResolvedQuestion = isResolvedQuestionToken(token, ans);
                 const isLockedQuestion = isPendingQuestion || isResolvedQuestion;
-                const isSelected = !isLockedQuestion && selectedQuestions.includes(token);
+                const isFullMarks =
+                  Number(ans.max_marks || 0) > 0 &&
+                  Number(ans.awarded_marks || 0) >= Number(ans.max_marks || 0);
+                const isSelected = !isLockedQuestion && !isFullMarks && selectedQuestions.includes(token);
+                const isCapReached = !isSelected && selectedQuestions.length >= maxSelectableNow;
+                const isDisabled = isLockedQuestion || isFullMarks || isCapReached;
                 const reactKey = ans.id ? String(ans.id) : `${token}_${idx}`;
                 return (
                   <button
                     type="button"
                     key={reactKey}
-                    disabled={isLockedQuestion}
+                    disabled={isDisabled}
                     title={
                       isResolvedQuestion
                         ? "This question has already been revaluated and resolved."
                         : isPendingQuestion
                         ? "A revaluation request is already pending for this question."
+                        : isFullMarks
+                        ? "Full marks already awarded."
+                        : isCapReached
+                        ? `Maximum ${maxSelectableNow} question(s) allowed for this request.`
                         : undefined
                     }
                     onClick={() => {
-                      if (isLockedQuestion) return;
-                      setSelectedQuestions((prev) =>
-                        prev.includes(token)
-                          ? prev.filter((x) => x !== token)
-                          : [...prev, token]
-                      );
+                      if (isLockedQuestion || isFullMarks) return;
+                      setSelectedQuestions((prev) => {
+                        if (prev.includes(token)) {
+                          return prev.filter((x) => x !== token);
+                        }
+                        if (prev.length >= maxSelectableNow) return prev;
+                        return [...prev, token];
+                      });
                     }}
                     className={`flex items-center justify-between p-2.5 rounded-md border text-left transition-colors ${
-                      isResolvedQuestion
+                      isResolvedQuestion || isFullMarks
                         ? "bg-canvas-soft border-hairline text-ink-muted opacity-70 cursor-not-allowed"
                         : isPendingQuestion
                         ? "bg-canvas-soft border-amber-300/60 text-ink-muted opacity-70 cursor-not-allowed"
                         : isSelected
                         ? "bg-surface border-primary ring-1 ring-primary/40 text-ink font-semibold shadow-2xs cursor-pointer"
+                        : isCapReached
+                        ? "bg-canvas-soft border-hairline text-ink-muted opacity-50 cursor-not-allowed"
                         : "bg-surface border-hairline text-ink hover:bg-canvas-soft cursor-pointer"
                     }`}
                   >
@@ -451,10 +469,10 @@ export function StudentRevaluationModal({
                     </div>
                     <span
                       className={`text-[10px] font-mono px-1.5 py-0.5 rounded border shrink-0 ${
-                        isResolvedQuestion
+                        isResolvedQuestion || isFullMarks
                           ? "bg-emerald-50 border-emerald-200 text-emerald-700 dark:bg-emerald-950/40 dark:border-emerald-900/50 dark:text-emerald-300"
                           : isPendingQuestion
-                          ? "bg-amber-50 border-amber-300/60 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300"
+                          ? "bg-amber-50 border-amber-300/60 text-amber-700 dark:bg-amber-950/40 dark:border-amber-900/50 dark:text-amber-300"
                           : "bg-canvas-soft border-hairline text-ink-muted"
                       }`}
                     >
@@ -462,6 +480,8 @@ export function StudentRevaluationModal({
                         ? "Resolved"
                         : isPendingQuestion
                         ? "Pending"
+                        : isFullMarks
+                        ? "Full"
                         : `${Number(ans.awarded_marks || 0).toFixed(1)}/${ans.max_marks || 1}m`}
                     </span>
                   </button>
@@ -498,7 +518,12 @@ export function StudentRevaluationModal({
 
         <div className="flex items-center justify-between pt-3 border-t border-hairline">
           <div className="text-[11px] text-ink-muted">
-            Selected: <strong className="text-ink">{selectedQuestions.length}</strong> question(s)
+            Selected: <strong className="text-ink">{selectedQuestions.length}</strong> / {maxSelectableNow}
+            {remainingExamQuota < MAX_REVAL_QUESTIONS_PER_SUBMISSION && (
+              <span className="ml-1.5 text-ink-faint">
+                · {remainingExamQuota} left for this exam
+              </span>
+            )}
           </div>
           <div className="flex items-center gap-2">
             <ButtonUtility type="button" onClick={onClose}>
@@ -507,7 +532,12 @@ export function StudentRevaluationModal({
             <ButtonPrimary
               type="submit"
               isLoading={revalLoading}
-              disabled={selectedQuestions.length === 0 || !revalReason.trim() || hasSelectedLocked}
+              disabled={
+                selectedQuestions.length === 0 ||
+                selectedQuestions.length > maxSelectableNow ||
+                !revalReason.trim() ||
+                hasSelectedLocked
+              }
             >
               Submit Appeal
             </ButtonPrimary>

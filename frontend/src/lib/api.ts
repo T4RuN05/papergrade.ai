@@ -1828,6 +1828,21 @@ export const api = {
     return result;
   },
 
+  async upholdRemainingRevaluation(
+    requestId: string,
+    reviewerNotes?: string
+  ): Promise<any> {
+    const res = await fetch(`${API_BASE}/api/revaluation/${requestId}/uphold-remaining`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...getAuthHeaders() },
+      body: JSON.stringify({ reviewer_notes: reviewerNotes || undefined }),
+    });
+    const result = await safeJson(res, "Failed to uphold remaining questions");
+    clearApiCache("submissions:");
+    clearApiCache("revaluation:");
+    return result;
+  },
+
   // -------------------------------------------------------------
   // In-App Notifications
   // -------------------------------------------------------------

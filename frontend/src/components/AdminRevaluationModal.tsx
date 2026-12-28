@@ -22,7 +22,7 @@ import {
   parseQuestionIds,
   tokenForAnswer,
 } from "@/lib/revaluationTokens";
-import { ModalCard, MathText, KatexTextarea } from "./ui";
+import { ModalCard, MathText, KatexTextarea, useConfirm } from "./ui";
 import { ClippedAnswerCrop } from "./ClippedAnswerCrop";
 import { useToast } from "@/lib/ToastContext";
 
@@ -59,6 +59,8 @@ export function AdminRevaluationModal({
   onResolved,
 }: AdminRevaluationModalProps) {
   const { toast } = useToast();
+  const { confirm } = useConfirm();
+  const [isUpholdingRemaining, setIsUpholdingRemaining] = useState(false);
 
   const [decision, setDecision] = useState<"MARKS_REVISED" | "MARKS_UPHELD">("MARKS_REVISED");
   const [revisedMarks, setRevisedMarks] = useState<number>(0);
@@ -674,13 +676,71 @@ export function AdminRevaluationModal({
                   Cancel
                 </button>
 
-                <button
-                  type="submit"
-                  disabled={isSubmitting || !reviewerNotes.trim()}
-                  className="notion-btn-primary w-full sm:w-auto disabled:opacity-50"
-                >
-                  {isSubmitting ? "Finalizing..." : "Finalize & Publish"}
-                </button>
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  {revaluationRequest &&
+                    !revaluationRequest.fully_resolved &&
+                    Math.max(
+                      0,
+                      Number(revaluationRequest.total_question_count ?? 0) -
+                        Number(revaluationRequest.resolved_question_count ?? 0)
+                    ) >= 2 && (
+                      <button
+                        type="button"
+                        disabled={isSubmitting || isUpholdingRemaining}
+                        onClick={async () => {
+                          const remCount = Math.max(
+                            0,
+                            Number(revaluationRequest.total_question_count ?? 0) -
+                              Number(revaluationRequest.resolved_question_count ?? 0)
+                          );
+                          const ok = await confirm({
+                            title: `Uphold Remaining ${remCount} Questions?`,
+                            message:
+                              "All undecided questions on this appeal will be marked as Marks Upheld with no change, and the appeal will be closed with a single summary notification.",
+                            confirmText: `Uphold ${remCount} Questions`,
+                            variant: "primary",
+                          });
+                          if (!ok) return;
+                          setIsUpholdingRemaining(true);
+                          try {
+                            await api.upholdRemainingRevaluation(reval.id);
+                            toast.success(
+                              `Upheld remaining ${remCount} question(s) and closed appeal.`,
+                              { title: "Appeal Resolved" }
+                            );
+                            onResolved?.(
+                              reval.id,
+                              "MARKS_UPHELD",
+                              answer.awarded_marks,
+                              "Original evaluation upheld for remaining questions."
+                            );
+                            onClose();
+                          } catch (err: any) {
+                            toast.error(err?.message || "Failed to uphold remaining questions.");
+                          } finally {
+                            setIsUpholdingRemaining(false);
+                          }
+                        }}
+                        className="notion-btn-utility w-full sm:w-auto disabled:opacity-50"
+                      >
+                        {isUpholdingRemaining
+                          ? "Closing..."
+                          : `Uphold All Remaining (${Math.max(
+                              0,
+                              Number(revaluationRequest.total_question_count ?? 0) -
+                                Number(revaluationRequest.resolved_question_count ?? 0)
+                            )})`}
+                      </button>
+                    )}
+
+                  <button
+                    type="submit"
+                    disabled={isSubmitting || isUpholdingRemaining || !reviewerNotes.trim()}
+                    className="notion-btn-primary w-full sm:w-auto disabled:opacity-50"
+                  >
+                    {isSubmitting ? "Finalizing..." : "Finalize & Publish"}
+                  </button>
+                </div>
               </div>
             </form>
           )}

@@ -13,6 +13,10 @@ import {
 import { api, getAuthToken } from "@/lib/api";
 import { parseQuestionIds } from "@/lib/revaluationTokens";
 import {
+  RevaluationDecisionList,
+  formatCompactQuestionList,
+} from "@/components/revaluation/RevaluationDecisionList";
+import {
   FeatureCard,
   ButtonPrimary,
   ButtonUtility,
@@ -376,9 +380,7 @@ export default function ParentRevaluationPage() {
                         <span className="text-ink-faint">•</span>
                         <span>Submitted {formatDate(req.requested_at)}</span>
                         <span className="text-ink-faint">•</span>
-                        <span>
-                          {qids.length === 0 ? "Entire Paper" : `Question ${qids.join(", ")}`}
-                        </span>
+                        <span>{formatCompactQuestionList(qids)}</span>
                       </div>
                     </div>
 
@@ -422,52 +424,12 @@ export default function ParentRevaluationPage() {
                   )}
 
                   {decisions.length > 0 ? (
-                    <div className="p-3.5 rounded-md border border-hairline bg-canvas-soft text-xs space-y-2">
-                      <div className="flex items-center justify-between font-semibold text-ink">
-                        <span className="flex items-center gap-1.5">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
-                          <span>Faculty Review Decisions</span>
-                        </span>
-                        <span className="text-[11px] font-normal text-ink-muted">
-                          {resolvedQuestions} of {totalQuestions} questions
-                        </span>
-                      </div>
-                      <div className="space-y-2">
-                        {decisions.map((d) => (
-                          <div
-                            key={d.id || d.question_id}
-                            className="rounded-xs border border-hairline bg-surface p-2.5 space-y-1"
-                          >
-                            <div className="flex items-center justify-between gap-2 font-medium text-ink">
-                              <span className="flex items-center gap-1.5">
-                                <span
-                                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                                    d.decision === "MARKS_REVISED" ? "bg-emerald-500" : "bg-ink-faint"
-                                  }`}
-                                />
-                                <span>Question {d.question_id}</span>
-                                <span className="text-[11px] font-normal text-ink-muted">
-                                  {d.decision === "MARKS_REVISED" ? "Marks Revised" : "Marks Upheld"}
-                                </span>
-                              </span>
-                              {d.revised_marks != null && (
-                                <span className="font-mono text-[11px] text-ink-secondary">
-                                  {Number(d.revised_marks).toFixed(1)}m
-                                </span>
-                              )}
-                            </div>
-                            {d.reviewer_notes && (
-                              <div className="text-ink-secondary leading-relaxed overflow-x-auto">
-                                <MathText text={d.reviewer_notes} rich />
-                              </div>
-                            )}
-                            {d.resolved_at && (
-                              <p className="text-[11px] text-ink-muted">{formatDate(d.resolved_at)}</p>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    </div>
+                    <RevaluationDecisionList
+                      decisions={decisions}
+                      resolvedQuestions={resolvedQuestions}
+                      totalQuestions={totalQuestions}
+                      formatDate={formatDate}
+                    />
                   ) : (
                     isResolved &&
                     (req.reviewer_notes || req.resolution_notes) && (

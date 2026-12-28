@@ -52,6 +52,14 @@ from backend.app.services.revaluation_service import (
 
 router = APIRouter(prefix="/api/revaluation", tags=["Manual Revaluation (Strictly Human)"])
 
+MAX_REVAL_QUESTIONS_PER_REQUEST = 5
+MAX_REVAL_QUESTIONS_PER_SUBMISSION = 8
+DEFAULT_BULK_UPHELD_NOTE = "No change — original evaluation upheld."
+
+
+class UpholdRemainingRequest(BaseModel):
+    reviewer_notes: Optional[str] = None
+
 
 class SubmitRevaluationRequest(BaseModel):
     question_ids: List[str]
@@ -101,6 +109,15 @@ def request_revaluation(
         raise HTTPException(status_code=400, detail="A justification reason is required for revaluation.")
     if not req.question_ids:
         raise HTTPException(status_code=400, detail="At least one question must be selected for revaluation.")
+
+    unique_q_ids = list(dict.fromkeys(q.strip() for q in req.question_ids if q and q.strip()))
+    if not unique_q_ids:
+        raise HTTPException(status_code=400, detail="At least one valid question must be selected for revaluation.")
+    if len(unique_q_ids) > MAX_REVAL_QUESTIONS_PER_REQUEST:
+        raise HTTPException(
+            status_code=400,
+            detail=f"You can challenge at most {MAX_REVAL_QUESTIONS_PER_REQUEST} questions per request."
+        )
 
     result = db.execute(
         select(Submission, Exam)
@@ -154,6 +171,20 @@ def request_revaluation(
     resolved_tokens = resolved_question_tokens(
         submission_requests, decisions_by_request
     )
+    existing_challenged_tokens = set(resolved_tokens)
+    for r_existing in submission_requests:
+        if r_existing.status in ("SUBMITTED", "UNDER_REVIEW"):
+            for tok in request_question_tokens(r_existing):
+                existing_challenged_tokens.add(tok)
+    if len(existing_challenged_tokens) + len(unique_q_ids) > MAX_REVAL_QUESTIONS_PER_SUBMISSION:
+        remaining_quota = max(0, MAX_REVAL_QUESTIONS_PER_SUBMISSION - len(existing_challenged_tokens))
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"You can challenge at most {MAX_REVAL_QUESTIONS_PER_SUBMISSION} questions per exam "
+                f"(remaining: {remaining_quota})."
+            ),
+        )
     resolved_conflicts = overlapping_tokens(req.question_ids, resolved_tokens)
     if resolved_conflicts:
         raise HTTPException(
@@ -896,5 +927,162 @@ def resolve_revaluation_request(
         "fully_resolved": fully_resolved,
         "resolved_question_count": progress["resolved_questions"],
         "total_question_count": progress["total_questions"],
+        "resolved_at": now,
+    }
+
+
+@router.post("/{request_id}/uphold-remaining")
+def uphold_remaining_revaluation(
+    request_id: str,
+    body: UpholdRemainingRequest = UpholdRemainingRequest(),
+    current_user: Dict[str, Any] = Depends(require_branch_manager),
+    db: Session = Depends(get_db),
+):
+    """
+    Bulk-uphold all remaining undecided questions on an open revaluation request
+    and resolve the request in one click with a single summary notification.
+    """
+    result = db.execute(
+        select(RevaluationRequest, Submission, Exam)
+        .join(Submission, RevaluationRequest.submission_id == Submission.id)
+        .join(Exam, Submission.exam_id == Exam.id)
+        .where(RevaluationRequest.id == request_id)
+    ).first()
+
+    if not result:
+        raise HTTPException(status_code=404, detail="Revaluation request not found.")
+
+    reval, sub, exam = result
+
+    user_role = current_user.get("role")
+    if user_role == "BRANCH_MANAGER":
+        if exam.branch_id != current_user.get("branch_id") or (
+            current_user.get("institute_id") and exam.institute_id != current_user.get("institute_id")
+        ):
+            raise HTTPException(status_code=403, detail="Forbidden: Request belongs to another branch/institute.")
+    elif user_role == "INSTITUTE_DIRECTOR":
+        if current_user.get("institute_id") and exam.institute_id != current_user.get("institute_id"):
+            raise HTTPException(status_code=403, detail="Forbidden: Request belongs to another institute.")
+
+    if reval.status == "RESOLVED":
+        raise HTTPException(status_code=400, detail="Revaluation request is already resolved.")
+
+    tokens = request_question_tokens(reval)
+    existing_decisions = db.scalars(
+        select(RevaluationQuestionDecision).where(
+            RevaluationQuestionDecision.request_id == request_id
+        )
+    ).all()
+    decided_set = {canonical_token(d.question_id) for d in existing_decisions if d.question_id}
+    remaining = [t for t in tokens if canonical_token(t) not in decided_set]
+
+    if not remaining:
+        raise HTTPException(status_code=400, detail="No remaining undecided questions on this request.")
+
+    now = get_iso_now()
+    note_text = (body.reviewer_notes or "").strip() or DEFAULT_BULK_UPHELD_NOTE
+
+    new_decisions = []
+    for tok in remaining:
+        d = RevaluationQuestionDecision(
+            id=f"rqd_{uuid.uuid4().hex[:12]}",
+            request_id=request_id,
+            question_id=tok,
+            decision="MARKS_UPHELD",
+            revised_marks=None,
+            reviewer_notes=note_text,
+            delta_marks=0.0,
+            resolved_by=current_user["sub"],
+            resolved_at=now,
+            created_at=now,
+        )
+        db.add(d)
+        new_decisions.append(d)
+
+    all_decisions = list(existing_decisions) + new_decisions
+    has_revised = any(d.decision == "MARKS_REVISED" for d in all_decisions)
+    agg_decision = "MARKS_REVISED" if has_revised else "MARKS_UPHELD"
+    summary_note = (
+        f"Revised question(s) updated; original marks upheld for the remaining {len(remaining)} question(s)."
+        if has_revised
+        else note_text
+    )
+
+    reval.status = "RESOLVED"
+    reval.decision = agg_decision
+    reval.reviewer_notes = summary_note
+    reval.resolved_by = current_user["sub"]
+    reval.resolved_at = now
+
+    student_user_id = None
+    audit_submitter = db.scalar(
+        select(AuditLog.user_id)
+        .where(
+            AuditLog.action == "SUBMIT_REVALUATION_REQUEST",
+            or_(
+                AuditLog.resource_id == sub.id,
+                AuditLog.details_json.like(f'%"{request_id}"%'),
+            ),
+        )
+        .order_by(AuditLog.created_at.desc())
+        .limit(1)
+    )
+    if audit_submitter and db.scalar(select(User.id).where(User.id == audit_submitter)):
+        student_user_id = audit_submitter
+    if not student_user_id:
+        stu_claim = db.scalar(
+            select(Student.user_id)
+            .where(
+                or_(
+                    Student.id == sub.student_id,
+                    func.upper(Student.roll_number) == (sub.roll_number or "").strip().upper(),
+                ),
+                Student.user_id.isnot(None),
+            )
+            .order_by(Student.account_claimed.desc(), Student.claimed_at.desc())
+            .limit(1)
+        )
+        if stu_claim:
+            student_user_id = stu_claim
+
+    if student_user_id:
+        outcome_label = "Marks Revised" if has_revised else "Evaluation Upheld"
+        send_notification(
+            cursor=db,
+            user_id=student_user_id,
+            notif_type="REVALUATION_DECIDED",
+            title=f"Revaluation Completed: {exam.title or 'Exam'}",
+            message=f"{outcome_label}. {summary_note}",
+            link_url="/student/revaluation",
+        )
+
+    db.add(
+        AuditLog(
+            id=f"aud_{uuid.uuid4().hex[:12]}",
+            user_id=current_user["sub"],
+            action="UPHOLD_REMAINING_REVALUATION",
+            resource_type="REVALUATION_REQUEST",
+            resource_id=request_id,
+            details_json=json.dumps({
+                "upheld_count": len(remaining),
+                "decision": agg_decision,
+                "notes": note_text,
+            }),
+            created_at=now,
+        )
+    )
+
+    db.commit()
+
+    if student_user_id:
+        PortalStateEpochManager.bump_user(student_user_id)
+    if exam.branch_id:
+        PortalStateEpochManager.bump_branch(exam.branch_id)
+
+    return {
+        "status": "RESOLVED",
+        "decision": agg_decision,
+        "upheld_count": len(remaining),
+        "request_id": request_id,
         "resolved_at": now,
     }
