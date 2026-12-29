@@ -1000,35 +1000,55 @@ body {
 
 /* ==========================================================================
    Post-Submit Verification Wave Pulse (Student Portal)
-   Short-span outward-radiating wave rings + subtle blink on "View Submitted Sheet"
-   until the student clicks once to verify their upload.
+   Two continuous outward-radiating rings + subtle highlight pulse on
+   "View Submitted Sheet" until the student clicks once to verify their upload.
+   Uses universal rgba() values so older mobile WebViews/Safari render identically,
+   and stays active even under OS Reduce Motion / Battery Saver.
    ========================================================================== */
 @keyframes verifyWaveRing {
   0% {
-    opacity: 0.65;
-    transform: scale(1, 1);
+    opacity: 0.9;
+    box-shadow: 0 0 0 0px rgba(0, 117, 222, 0.75);
+  }
+  70% {
+    opacity: 0.35;
+    box-shadow: 0 0 0 10px rgba(0, 117, 222, 0.22);
   }
   100% {
     opacity: 0;
-    transform: scale(1.07, 1.42);
+    box-shadow: 0 0 0 14px rgba(0, 117, 222, 0);
+  }
+}
+
+@keyframes verifyWaveRingDark {
+  0% {
+    opacity: 0.9;
+    box-shadow: 0 0 0 0px rgba(35, 131, 226, 0.75);
+  }
+  70% {
+    opacity: 0.35;
+    box-shadow: 0 0 0 10px rgba(35, 131, 226, 0.24);
+  }
+  100% {
+    opacity: 0;
+    box-shadow: 0 0 0 14px rgba(35, 131, 226, 0);
   }
 }
 
 @keyframes verifyBtnPulse {
   0%,
   100% {
-    box-shadow: 0 0 0 0 rgba(35, 131, 226, 0.45);
+    filter: brightness(1);
   }
   50% {
-    box-shadow: 0 0 0 4px rgba(35, 131, 226, 0.16);
+    filter: brightness(1.1);
   }
 }
 
 .btn-verify-wave {
   position: relative;
-  isolation: isolate;
   overflow: visible !important;
-  animation: verifyBtnPulse 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  animation: verifyBtnPulse 1.6s ease-in-out infinite;
 }
 
 .btn-verify-wave::before,
@@ -1037,29 +1057,18 @@ body {
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  border: 2px solid var(--primary);
   pointer-events: none;
-  z-index: -1;
-  animation: verifyWaveRing 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  z-index: 1;
+  animation: verifyWaveRing 1.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.dark .btn-verify-wave::before,
+.dark .btn-verify-wave::after {
+  animation-name: verifyWaveRingDark;
 }
 
 .btn-verify-wave::after {
-  animation-delay: 0.65s;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .btn-verify-wave,
-  .btn-verify-wave::before,
-  .btn-verify-wave::after {
-    animation: none !important;
-  }
-  .btn-verify-wave {
-    box-shadow: 0 0 0 3px rgba(35, 131, 226, 0.3);
-  }
-  .btn-verify-wave::before,
-  .btn-verify-wave::after {
-    display: none;
-  }
+  animation-delay: 0.8s;
 }
 
 .animate-landing-hero {

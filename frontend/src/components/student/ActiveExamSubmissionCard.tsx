@@ -193,10 +193,11 @@ export function ActiveExamSubmissionCard({
   const queryClient = useQueryClient();
   const [isReplacingUpload, setIsReplacingUpload] = useState(false);
   const verifyStorageKey = `pg_verify_sheet_pending_${activeExam.id}`;
+  const activeSubmissionId = activeExamSubmission?.id ?? null;
   const [needsSheetVerify, setNeedsSheetVerify] = useState(false);
 
   useEffect(() => {
-    if (!activeExamSubmission) {
+    if (!activeSubmissionId) {
       setNeedsSheetVerify(false);
       return;
     }
@@ -205,7 +206,7 @@ export function ActiveExamSubmissionCard({
     } catch {
       setNeedsSheetVerify(false);
     }
-  }, [verifyStorageKey, activeExamSubmission?.id]);
+  }, [verifyStorageKey, activeSubmissionId]);
   const handleWindowExpire = useCallback(() => {
     queryClient.invalidateQueries({ queryKey: queryKeys.submissions.studentPortalState() });
   }, [queryClient]);
@@ -1051,6 +1052,15 @@ export function ActiveExamSubmissionCard({
         statusMessage: "Confirming submission...",
       });
 
+      // Persist verify-sheet flag BEFORE refetching portal state so the
+      // useEffect sees "1" immediately when activeExamSubmission updates.
+      setNeedsSheetVerify(true);
+      try {
+        localStorage.setItem(verifyStorageKey, "1");
+      } catch {
+        // Ignore storage errors
+      }
+
       try {
         await onUploadSuccess();
       } catch {
@@ -1064,12 +1074,6 @@ export function ActiveExamSubmissionCard({
       setAssemblyProgress(null);
       clearAllPagesSilent();
       setIsReplacingUpload(false);
-      setNeedsSheetVerify(true);
-      try {
-        localStorage.setItem(verifyStorageKey, "1");
-      } catch {
-        // Ignore storage errors
-      }
       if (typeof window !== "undefined") {
         window.requestAnimationFrame(() => {
           window.requestAnimationFrame(() => {
