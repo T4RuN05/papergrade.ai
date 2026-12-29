@@ -664,6 +664,18 @@ export default function StudentPortalPage() {
     if (lastAutoScrolledExamIdRef.current === activeExam.id) return;
     lastAutoScrolledExamIdRef.current = activeExam.id;
 
+    // Skip auto-scroll once the student has submitted AND clicked "View Submitted Sheet"
+    if (activeExamSubmission) {
+      let pendingVerify = false;
+      try {
+        pendingVerify =
+          localStorage.getItem(`pg_verify_sheet_pending_${activeExam.id}`) === "1";
+      } catch {
+        pendingVerify = false;
+      }
+      if (!pendingVerify) return;
+    }
+
     let raf2 = 0;
     const raf1 = window.requestAnimationFrame(() => {
       raf2 = window.requestAnimationFrame(() => {
@@ -678,6 +690,7 @@ export default function StudentPortalPage() {
     shouldShowExamWindowCard,
     windowStatus?.is_active,
     activeExam?.id,
+    activeExamSubmission,
     activeTab,
     isColdLoading,
     smoothScrollToLiveExam,
