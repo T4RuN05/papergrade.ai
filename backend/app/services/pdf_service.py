@@ -4,7 +4,7 @@ import gc
 import json
 import os
 from pathlib import Path
-from typing import List, Tuple, Optional
+from typing import List, Tuple, Optional, Dict, Any
 import fitz  # PyMuPDF
 from PIL import Image, ImageOps
 
@@ -277,6 +277,146 @@ class PDFService:
         finally:
             doc.close()
             gc.collect()
+
+    @staticmethod
+    def normalize_landscape_pages_if_needed(
+        pdf_path: Path,
+        submission_id: str,
+        storage_key: Optional[str] = None,
+        exam_id: Optional[str] = None,
+        aspect_threshold: float = 1.15,
+    ) -> Dict[str, Any]:
+        """
+        Deterministically normalize genuinely sideways landscape PDF pages to upright
+        portrait (baked pixels, rotation=0) BEFORE fresh grading runs.
+
+        Skips submissions that already have `answer_regions` so manually-adjusted boxes
+        are never shifted. Fail-open on any orientation-API error.
+        """
+        try:
+            if not pdf_path or not pdf_path.exists():
+                return {"rotated_pages": [], "skipped": "missing_pdf"}
+
+            # Guard 1: never rotate a submission that already has persisted answer_regions
+            from sqlalchemy import select, func
+            from backend.app.db.session import get_session
+            from backend.app.db.models import Answer, AnswerRegion, Submission
+
+            with get_session() as db:
+                existing_region_cnt = db.scalar(
+                    select(func.count(AnswerRegion.id))
+                    .join(Answer, Answer.id == AnswerRegion.answer_id)
+                    .where(Answer.submission_id == submission_id)
+                ) or 0
+                if existing_region_cnt > 0:
+                    return {"rotated_pages": [], "skipped": "existing_regions"}
+
+            # Guard 2: scan for landscape pages (width > height * threshold)
+            doc = fitz.open(str(pdf_path))
+            thumbnails: List[Tuple[int, bytes]] = []
+            try:
+                for idx in range(len(doc)):
+                    page = doc[idx]
+                    rect = page.rect
+                    if rect.width > rect.height * aspect_threshold:
+                        scale = min(1.0, 512.0 / max(rect.width, rect.height))
+                        pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale))
+                        if pix.alpha:
+                            pix = fitz.Pixmap(fitz.csRGB, pix)
+                        img = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+                        buf = io.BytesIO()
+                        img.save(buf, format="JPEG", quality=80)
+                        thumbnails.append((idx + 1, buf.getvalue()))
+                        del img, pix
+            finally:
+                doc.close()
+
+            if not thumbnails:
+                return {"rotated_pages": [], "skipped": "no_landscape_pages"}
+
+            from backend.app.gemini.client import gemini_client
+
+            orientations = gemini_client.detect_landscape_page_orientations(
+                thumbnails,
+                exam_id=exam_id,
+                submission_id=submission_id,
+            )
+            to_rotate = {
+                pnum: deg
+                for pnum, deg in orientations.items()
+                if deg in (90, 180, 270)
+            }
+            if not to_rotate:
+                return {"rotated_pages": [], "checked": [p for p, _ in thumbnails]}
+
+            # Bake rotation physically into upright portrait pages (rotation=0)
+            src_doc = fitz.open(str(pdf_path))
+            out_doc = fitz.open()
+            tmp_pdf = pdf_path.with_suffix(".upright.tmp.pdf")
+            try:
+                for idx in range(len(src_doc)):
+                    pnum = idx + 1
+                    deg = to_rotate.get(pnum, 0)
+                    src_page = src_doc[idx]
+                    if deg in (90, 180, 270):
+                        # Render page at ~144 DPI (capped at 1920px), rotate pixels with PIL, insert upright
+                        rect = src_page.rect
+                        scale = min(2.0, 1920.0 / max(rect.width, rect.height, 1.0))
+                        pix = src_page.get_pixmap(matrix=fitz.Matrix(scale, scale))
+                        if pix.alpha:
+                            pix = fitz.Pixmap(fitz.csRGB, pix)
+                        im = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+                        # PIL rotate() is counter-clockwise, so clockwise `deg` is `-deg`
+                        im_rot = im.rotate(-deg, expand=True)
+                        rw, rh = im_rot.size
+                        buf = io.BytesIO()
+                        im_rot.save(buf, format="JPEG", quality=85)
+                        jpg_bytes = buf.getvalue()
+                        new_page = out_doc.new_page(width=float(rw), height=float(rh))
+                        new_page.insert_image(fitz.Rect(0, 0, float(rw), float(rh)), stream=jpg_bytes)
+                        del im, im_rot, pix
+                    else:
+                        out_doc.insert_pdf(src_doc, from_page=idx, to_page=idx)
+                out_doc.save(str(tmp_pdf), deflate=True)
+            finally:
+                out_doc.close()
+                src_doc.close()
+
+            os.replace(str(tmp_pdf), str(pdf_path))
+            new_size = pdf_path.stat().st_size
+            import hashlib
+            new_sha256 = hashlib.sha256(pdf_path.read_bytes()).hexdigest()
+
+            # Sync normalized PDF back to R2 under the same key
+            if storage_key:
+                try:
+                    from backend.app.services.storage import get_storage_service
+                    storage = get_storage_service()
+                    storage.upload_file(pdf_path, storage_key)
+                except Exception as up_exc:
+                    print(f"[OrientationNormalize] R2 re-upload warning for {submission_id}: {up_exc}")
+
+            # Clear stale local renders for this submission
+            render_dir = settings.RENDERS_DIR / submission_id
+            if render_dir.exists():
+                shutil.rmtree(render_dir, ignore_errors=True)
+
+            # Update DB size + sha256
+            with get_session() as db:
+                sub = db.scalar(select(Submission).where(Submission.id == submission_id))
+                if sub:
+                    sub.file_size_bytes = new_size
+                    sub.sha256_hash = new_sha256
+                    db.commit()
+
+            print(
+                f"[OrientationNormalize] Rotated pages {to_rotate} for {submission_id} "
+                f"(new_size={new_size}B)"
+            )
+            return {"rotated_pages": sorted(to_rotate.items()), "new_size": new_size}
+        except Exception as exc:
+            print(f"[OrientationNormalize] Fail-open for {submission_id}: {exc}")
+            return {"rotated_pages": [], "error": str(exc)}
 
     @staticmethod
     def crop_answer_region(

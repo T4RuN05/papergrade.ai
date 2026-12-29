@@ -130,10 +130,9 @@ class StudentGradingExtractionResult(BaseModel):
 
 class CompactAnswerRegion(BaseModel):
     p: int = Field(ge=1, description="1-indexed PDF page")
-    x: float = Field(ge=0.0, le=1.0, description="Normalized left coordinate")
-    y: float = Field(ge=0.0, le=1.0, description="Normalized top coordinate")
-    w: float = Field(ge=0.0, le=1.0, description="Normalized width")
-    h: float = Field(ge=0.0, le=1.0, description="Normalized height")
+    box_2d: List[int] = Field(
+        description="Native Gemini bounding box [ymin, xmin, ymax, xmax] as integers in [0, 1000]"
+    )
 
 
 class CompactCriterionScore(BaseModel):
@@ -202,6 +201,35 @@ class CompactStudentGradingResult(BaseModel):
     sn: Optional[str] = Field(default=None, description="Detected student name")
     rn: Optional[str] = Field(default=None, description="Detected roll number")
     a: List[CompactGradedAnswer] = Field(description="Graded answers")
+
+
+class QwenCompactAnswerRegion(BaseModel):
+    p: int = Field(ge=1, description="1-indexed PDF page")
+    x1: int = Field(ge=0, le=1000, description="Left edge in [0, 1000]")
+    y1: int = Field(ge=0, le=1000, description="Top edge in [0, 1000]")
+    x2: int = Field(ge=0, le=1000, description="Right edge in [0, 1000]")
+    y2: int = Field(ge=0, le=1000, description="Bottom edge in [0, 1000]")
+
+
+class QwenCompactGradedAnswer(CompactGradedAnswer):
+    b: List[QwenCompactAnswerRegion] = Field(
+        description="Answer regions with integer [0, 1000] corner coordinates"
+    )
+
+
+class QwenCompactStudentGradingResult(BaseModel):
+    sn: Optional[str] = Field(default=None, description="Detected student name")
+    rn: Optional[str] = Field(default=None, description="Detected roll number")
+    a: List[QwenCompactGradedAnswer] = Field(description="Graded answers")
+
+
+class PageOrientationItem(BaseModel):
+    page: int = Field(ge=1, description="1-indexed PDF page number")
+    rotate_cw: int = Field(description="Clockwise rotation in degrees needed: 0, 90, 180, or 270")
+
+
+class LandscapeOrientationResult(BaseModel):
+    pages: List[PageOrientationItem] = Field(description="Detected orientation correction per landscape page")
 
 
 # ====================================================================

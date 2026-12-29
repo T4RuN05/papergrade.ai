@@ -5,7 +5,7 @@ import logging
 import random
 import uuid
 import threading
-from typing import Optional, Dict, Any, Tuple, List, Callable
+from typing import Optional, Dict, Any, Tuple, List, Callable, Union
 from pathlib import Path
 from google import genai
 from google.genai import types
@@ -20,6 +20,8 @@ from backend.app.schemas import (
     CompactStudentGradingResult,
     CompactGradedAnswer,
     CompactCriterionScore,
+    QwenCompactStudentGradingResult,
+    LandscapeOrientationResult,
     RubricQuestion,
     RubricCriterion,
     GradedAnswerItem,
@@ -35,6 +37,7 @@ from backend.app.gemini.prompts import (
     RUBRIC_EXTRACTION_SYSTEM_INSTRUCTION,
     STUDENT_GRADING_SYSTEM_INSTRUCTION,
     STUDENT_GRADING_COMPACT_OUTPUT_INSTRUCTION,
+    QWEN_GRADING_COMPACT_OUTPUT_INSTRUCTION,
     SECONDARY_REEVALUATION_SYSTEM_INSTRUCTION,
     build_rubric_extraction_prompt,
     build_student_grading_prompt,
@@ -1006,6 +1009,7 @@ class GeminiGradingClient:
                     "Realtime engine AI_GATEWAY_QWEN is selected but the AI Gateway is "
                     "not configured on this server (AI_GATEWAY_ENABLED/API_KEY/MODEL)."
                 )
+            gateway_schema = QwenCompactStudentGradingResult if compact_output else StudentGradingExtractionResult
             gateway_grading = self._grade_via_ai_gateway(
                 exam_id=exam_id,
                 batch_id=batch_id,
@@ -1014,7 +1018,7 @@ class GeminiGradingClient:
                 page_count=page_count,
                 file_size=file_size,
                 prompt_text=prompt_text,
-                response_schema=response_schema,
+                response_schema=gateway_schema,
                 compact_output=compact_output,
                 rubric_json=rubric_json,
                 strict=True,
@@ -1061,7 +1065,7 @@ class GeminiGradingClient:
     def _gateway_grading_system_instruction(compact_output: bool) -> str:
         if compact_output:
             return (
-                f"{STUDENT_GRADING_SYSTEM_INSTRUCTION}\n{STUDENT_GRADING_COMPACT_OUTPUT_INSTRUCTION}"
+                f"{STUDENT_GRADING_SYSTEM_INSTRUCTION}\n{QWEN_GRADING_COMPACT_OUTPUT_INSTRUCTION}"
             )
         return STUDENT_GRADING_SYSTEM_INSTRUCTION
 
@@ -1260,7 +1264,7 @@ Emit exactly one compact answer object per rubric entry listed above, using the 
                     submission_id=submission_id,
                     system_instruction=self._gateway_grading_system_instruction(True),
                     prompt_text=prompt_text,
-                    response_schema=CompactStudentGradingResult,
+                    response_schema=QwenCompactStudentGradingResult,
                     max_output_tokens=8000,
                 )
             except Exception as repair_error:
@@ -1323,7 +1327,7 @@ Emit exactly one compact answer object per rubric entry listed above, using the 
                     continue
                 merged.append(answer)
                 already.add(key)
-            compact = CompactStudentGradingResult(
+            compact = type(compact)(
                 sn=compact.sn or (repaired.sn if repaired else None),
                 rn=compact.rn or (repaired.rn if repaired else None),
                 a=merged,
@@ -1489,6 +1493,21 @@ Emit exactly one compact answer object per rubric entry listed above, using the 
                 )
                 print(f"[AiGateway] {note}")
 
+            regions: List[AnswerRegionItem] = []
+            has_degenerate_region = False
+            for region in answer.b:
+                item, was_deg = GeminiGradingClient._normalize_region_to_item(region)
+                regions.append(item)
+                if was_deg:
+                    has_degenerate_region = True
+
+            if has_degenerate_region and not answer.x:
+                answer_needs_review = True
+                deg_note = "Bounding box collapsed or malformed; please verify region."
+                answer_review_reason = (
+                    f"{answer_review_reason}; {deg_note}" if answer_review_reason else deg_note
+                )
+
             expanded_answers.append(
                 GradedAnswerItem(
                     question_id=question_id,
@@ -1498,16 +1517,7 @@ Emit exactly one compact answer object per rubric entry listed above, using the 
                     page_number=answer.p,
                     is_missing=answer.x,
                     extracted_student_answer=answer.t,
-                    regions=[
-                        AnswerRegionItem(
-                            page_number=region.p,
-                            x=region.x,
-                            y=region.y,
-                            width=region.w,
-                            height=region.h,
-                        )
-                        for region in answer.b
-                    ],
+                    regions=regions,
                     max_marks=float(rubric_question.get("max_marks", 0.0)),
                     criterion_scores=criterion_scores,
                     grading_rationale=answer.g,
@@ -1525,6 +1535,126 @@ Emit exactly one compact answer object per rubric entry listed above, using the 
             roll_number_detected=compact.rn,
             answers=expanded_answers,
         )
+
+    @staticmethod
+    def _normalize_region_to_item(region: Any) -> Tuple[AnswerRegionItem, bool]:
+        """Convert Gemini box_2d, Qwen x1/y1/x2/y2, or legacy float x/y/w/h into normalized [0, 1] AnswerRegionItem."""
+        p = max(1, int(getattr(region, "p", 1) or 1))
+        was_degenerate = False
+
+        if hasattr(region, "box_2d") and getattr(region, "box_2d") is not None:
+            coords = list(getattr(region, "box_2d"))
+            if len(coords) != 4:
+                return AnswerRegionItem(page_number=p, x=0.05, y=0.05, width=0.90, height=0.10), True
+            ymin, xmin, ymax, xmax = (max(0.0, min(1000.0, float(v))) for v in coords)
+            if xmin > xmax:
+                xmin, xmax = xmax, xmin
+            if ymin > ymax:
+                ymin, ymax = ymax, ymin
+            x = xmin / 1000.0
+            y = ymin / 1000.0
+            raw_w = (xmax - xmin) / 1000.0
+            raw_h = (ymax - ymin) / 1000.0
+        elif hasattr(region, "x1"):
+            x1 = max(0.0, min(1000.0, float(getattr(region, "x1", 0))))
+            y1 = max(0.0, min(1000.0, float(getattr(region, "y1", 0))))
+            x2 = max(0.0, min(1000.0, float(getattr(region, "x2", 0))))
+            y2 = max(0.0, min(1000.0, float(getattr(region, "y2", 0))))
+            if x1 > x2:
+                x1, x2 = x2, x1
+            if y1 > y2:
+                y1, y2 = y2, y1
+            x = x1 / 1000.0
+            y = y1 / 1000.0
+            raw_w = (x2 - x1) / 1000.0
+            raw_h = (y2 - y1) / 1000.0
+        else:
+            x = max(0.0, min(1.0, float(getattr(region, "x", 0.0))))
+            y = max(0.0, min(1.0, float(getattr(region, "y", 0.0))))
+            raw_w = max(0.0, min(1.0 - x, float(getattr(region, "w", 0.0))))
+            raw_h = max(0.0, min(1.0 - y, float(getattr(region, "h", 0.0))))
+
+        if raw_w < 0.005 or raw_h < 0.005:
+            was_degenerate = True
+
+        x = max(0.0, min(0.98, x))
+        y = max(0.0, min(0.985, y))
+        w = max(0.02, min(raw_w, 1.0 - x))
+        h = max(0.015, min(raw_h, 1.0 - y))
+        return AnswerRegionItem(
+            page_number=p,
+            x=round(x, 4),
+            y=round(y, 4),
+            width=round(w, 4),
+            height=round(h, 4),
+        ), was_degenerate
+
+    def detect_landscape_page_orientations(
+        self,
+        page_thumbnails: List[Tuple[int, bytes]],
+        exam_id: Optional[str] = None,
+        submission_id: Optional[str] = None,
+    ) -> Dict[int, int]:
+        """Classify clockwise rotation needed (0/90/180/270) for landscape PDF pages using gemini-3.5-flash-lite."""
+        if not page_thumbnails or not self.is_configured:
+            return {}
+
+        contents: List[Any] = [
+            (
+                "For each handwritten answer sheet page image below (numbered 1 to N in order), "
+                "determine the clockwise rotation in degrees needed to make the handwriting upright and readable left-to-right:\n"
+                "- 0: handwriting is ALREADY upright (including upright cropped half-pages that are wider than tall).\n"
+                "- 90: handwriting is rotated 90 degrees counter-clockwise (top of page points left; rotate 90° CW to fix).\n"
+                "- 180: handwriting is upside down.\n"
+                "- 270: handwriting is rotated 90 degrees clockwise (top of page points right; rotate 270° CW / 90° CCW to fix).\n"
+                "Do NOT rotate upright cropped half-pages; they MUST return 0. "
+                "Return exactly one entry per image in the same order."
+            )
+        ]
+        for idx, (_page_num, img_bytes) in enumerate(page_thumbnails, 1):
+            contents.append(f"Image {idx}:")
+            contents.append(types.Part.from_bytes(data=img_bytes, mime_type="image/jpeg"))
+
+        config = types.GenerateContentConfig(
+            temperature=0.0,
+            max_output_tokens=512,
+            response_mime_type="application/json",
+            response_schema=LandscapeOrientationResult,
+        )
+
+        primary_model = getattr(settings, "GEMINI_REEVAL_MODEL", "gemini-3.5-flash-lite")
+        fallback_model = getattr(settings, "GEMINI_REEVAL_FALLBACK", "gemini-3.5-flash")
+        models_to_try = list(dict.fromkeys([primary_model, fallback_model]))
+
+        try:
+            result, _event_id = self._execute_with_failover(
+                models_to_try=models_to_try,
+                response_schema=LandscapeOrientationResult,
+                contents=contents,
+                config=config,
+                request_purpose="ORIENTATION_CHECK",
+                exam_id=exam_id,
+                batch_id=None,
+                submission_id=submission_id,
+                page_count=len(page_thumbnails),
+                file_size_bytes=sum(len(b) for _, b in page_thumbnails),
+                backoff_sec=1.0,
+                failover_jitter_max=0.25,
+                include_thinking_tokens=False,
+            )
+            out: Dict[int, int] = {}
+            returned = list(getattr(result, "pages", []) or [])
+            # Map positionally back to actual 1-indexed PDF page numbers (never trust echoed labels)
+            for (real_pnum, _), item in zip(page_thumbnails, returned):
+                deg = int(getattr(item, "rotate_cw", 0) or 0)
+                if deg in (0, 90, 180, 270):
+                    out[int(real_pnum)] = deg
+            return out
+        except Exception as exc:
+            logging.getLogger(__name__).warning(
+                f"[OrientationCheck] Failed for submission={submission_id}: {exc}"
+            )
+            return {}
 
     def reevaluate_single_answer(
         self,

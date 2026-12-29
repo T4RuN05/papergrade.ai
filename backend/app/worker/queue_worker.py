@@ -461,6 +461,18 @@ class PersistentQueueWorker:
             self._update_exam_evaluation_status(exam_id)
             return True
 
+        # 2b. Deterministically normalize genuinely sideways landscape pages before grading
+        try:
+            from backend.app.services.pdf_service import PDFService
+            PDFService.normalize_landscape_pages_if_needed(
+                pdf_path=Path(pdf_path),
+                submission_id=submission_id,
+                storage_key=raw_pdf,
+                exam_id=exam_id,
+            )
+        except Exception as orient_exc:
+            print(f"[QueueWorker-{worker_id}] Orientation check skipped (fail-open): {orient_exc}")
+
         # 3. Single-Pass Multimodal Grading Call & Invariant Enforcement
         try:
             # Heartbeat: touch updated_at right before calling model so watchdog recognizes active processing

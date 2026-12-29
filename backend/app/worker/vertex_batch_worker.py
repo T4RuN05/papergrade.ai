@@ -317,6 +317,21 @@ class VertexBatchWorker:
                     raise FileNotFoundError(
                         f"Canonical PDF missing or unreadable for submission {submission_id}."
                     )
+                try:
+                    from backend.app.services.pdf_service import PDFService
+                    PDFService.normalize_landscape_pages_if_needed(
+                        pdf_path=pdf_path,
+                        submission_id=submission_id,
+                        storage_key=raw_pdf_path,
+                        exam_id=exam_id,
+                    )
+                except Exception as orient_exc:
+                    logger.warning(
+                        "Orientation check skipped for submission %s in Vertex Batch run %s (fail-open): %s",
+                        submission_id,
+                        run_id,
+                        orient_exc,
+                    )
                 staged_inputs.append(
                     VertexBatchSubmission(
                         submission_id=submission_id,

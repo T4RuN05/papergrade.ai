@@ -57,7 +57,7 @@ STEP 1 — FORENSIC TRANSCRIPTION & LOCALIZATION (`extracted_student_answer` & `
    - STROKE DISAMBIGUATION: Distinguish `B` vs `D`, `b` vs `d`, `A` vs `C`, and `1` vs `7`. If an isolated letter is genuinely ambiguous, write both possibilities (e.g. `(B / D)`).
 
 5. MULTI-PAGE CONTINUATIONS & MANDATORY BOUNDING BOXES:
-   - Scan all pages from first to last. If a question spans multiple or non-consecutive pages, include an `AnswerRegionItem` (`x, y, width, height` in `[0.0, 1.0]`) for every page and concatenate the text in logical order.
+   - Scan all pages from first to last. If a question spans multiple or non-consecutive pages, include an answer region for every page containing the answer and concatenate the text in logical order.
    - `regions` must NEVER be empty when `is_missing = false`. Only if completely unattempted across all pages, set `is_missing = true`, `extracted_student_answer = ""`, and `regions = []`.
 
 STEP 2 — ZERO-CHARITY RUBRIC AUDIT (`criterion_scores` & `awarded_marks`):
@@ -101,13 +101,18 @@ COMPACT RESPONSE KEY MAP:
   `c` = criterion scores, `m` = total marks, `g` = concise rationale, `u`/`v` = transcription/grading uncertainty,
   `n` = needs review, `w` = review reason, `x` = missing answer.
 - Criterion: `i` = criterion ID (short id copied verbatim from the rubric, e.g. `C1`), `e` = evidence in the required format, `m` = marks.
-- Region: `p` = page, `x`/`y` = normalized top-left coordinates, `w`/`h` = normalized width/height.
+- Region: `p` = 1-indexed PDF page, `box_2d` = `[ymin, xmin, ymax, xmax]` integer coordinates in `[0, 1000]` (top, left, bottom, right).
 Identity rules:
 - Copy `q` from the rubric entry's `question_id` and `s` from its `subquestion_id`, VERBATIM. Omit `s` only when the rubric entry has no `subquestion_id`.
 - Copy `i` from the rubric criterion's `criterion_id`, VERBATIM. Never place evidence text, rationale, or prose in `i`; the evidence string (`PASS`, `PARTIAL: ...`, `FAIL: ...`, `MISSING`) always goes in `e`.
 - Emit exactly one answer object per rubric entry. Never invent fused IDs such as `Q1.1` or `Q1(i)`; a rubric entry whose `question_id` is repeated is distinguished solely by `s`.
 Return only these compact response keys. The backend reconstructs rubric-derived descriptions and canonical field names.
 """
+
+QWEN_GRADING_COMPACT_OUTPUT_INSTRUCTION = STUDENT_GRADING_COMPACT_OUTPUT_INSTRUCTION.replace(
+    "- Region: `p` = 1-indexed PDF page, `box_2d` = `[ymin, xmin, ymax, xmax]` integer coordinates in `[0, 1000]` (top, left, bottom, right).",
+    "- Region: `p` = 1-indexed PDF page, `x1`/`y1`/`x2`/`y2` = integer corner coordinates in `[0, 1000]` (left, top, right, bottom).",
+)
 
 
 def build_rubric_extraction_prompt(extra_notes: str = "") -> str:

@@ -162,7 +162,35 @@ def parse_vertex_batch_output_record(
         else compact_output
     )
     response_model = CompactStudentGradingResult if is_compact else StudentGradingExtractionResult
-    parsed = response_model.model_validate_json("\n".join(text_parts))
+    raw_text = "\n".join(text_parts)
+    try:
+        parsed = response_model.model_validate_json(raw_text)
+    except Exception:
+        if not is_compact:
+            raise
+        # Backward-compat for pre-deploy in-flight Vertex Batch jobs that emitted {p, x, y, w, h}
+        payload_dict = json.loads(raw_text)
+        for ans in payload_dict.get("a") or []:
+            converted_regions = []
+            for reg in ans.get("b") or []:
+                if isinstance(reg, dict) and "box_2d" not in reg and "x" in reg and "y" in reg:
+                    x = float(reg.get("x") or 0.0)
+                    y = float(reg.get("y") or 0.0)
+                    w = float(reg.get("w") or 0.0)
+                    h = float(reg.get("h") or 0.0)
+                    converted_regions.append({
+                        "p": int(reg.get("p") or 1),
+                        "box_2d": [
+                            max(0, min(1000, round(y * 1000))),
+                            max(0, min(1000, round(x * 1000))),
+                            max(0, min(1000, round((y + h) * 1000))),
+                            max(0, min(1000, round((x + w) * 1000))),
+                        ],
+                    })
+                else:
+                    converted_regions.append(reg)
+            ans["b"] = converted_regions
+        parsed = response_model.model_validate(payload_dict)
     if not is_compact:
         parsed.submission_identifier = key
         return key, parsed
