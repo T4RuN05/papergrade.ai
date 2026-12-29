@@ -1596,7 +1596,7 @@ Emit exactly one compact answer object per rubric entry listed above, using the 
         submission_id: Optional[str] = None,
     ) -> Dict[int, int]:
         """Classify clockwise rotation needed (0/90/180/270) for landscape PDF pages using gemini-3.5-flash-lite."""
-        if not page_thumbnails or not self.is_configured:
+        if not page_thumbnails or not self.is_live:
             return {}
 
         contents: List[Any] = [
