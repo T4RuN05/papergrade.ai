@@ -224,8 +224,10 @@ class QwenCompactStudentGradingResult(BaseModel):
 
 
 class PageOrientationItem(BaseModel):
-    page: int = Field(ge=1, description="1-indexed PDF page number")
-    rotate_cw: int = Field(description="Clockwise rotation in degrees needed: 0, 90, 180, or 270")
+    page: int = Field(ge=1, description="1-indexed image number in input order")
+    choice: Literal["A", "B", "C"] = Field(
+        description="Panel letter showing upright, right-side-up handwriting: A (original), B (90 CW), or C (270 CW)"
+    )
 
 
 class LandscapeOrientationResult(BaseModel):

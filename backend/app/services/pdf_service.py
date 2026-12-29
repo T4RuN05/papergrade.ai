@@ -279,6 +279,43 @@ class PDFService:
             gc.collect()
 
     @staticmethod
+    def _build_orientation_triptych(im: Image.Image) -> bytes:
+        """
+        Build a side-by-side 3-panel composite image (PANEL A = 0 deg original,
+        PANEL B = 90 deg CW, PANEL C = 270 deg CW) so the vision model performs
+        a purely visual upright-panel comparison instead of mental CW/CCW rotation.
+        """
+        from PIL import ImageDraw
+
+        panels = [
+            ("PANEL A", im),
+            ("PANEL B", im.rotate(-90, expand=True)),
+            ("PANEL C", im.rotate(-270, expand=True)),
+        ]
+        cell_w, cell_h = 336, 400
+        header_h = 32
+        gap = 6
+        total_w = 3 * cell_w + 4 * gap
+        total_h = cell_h + header_h + 2 * gap
+        canvas = Image.new("RGB", (total_w, total_h), (24, 24, 28))
+        draw = ImageDraw.Draw(canvas)
+
+        for idx, (label, pim) in enumerate(panels):
+            x0 = gap + idx * (cell_w + gap)
+            y0 = gap
+            draw.rectangle([x0, y0, x0 + cell_w, y0 + header_h], fill=(42, 42, 52))
+            draw.text((x0 + cell_w // 2 - 22, y0 + 10), label, fill=(255, 255, 255))
+            thumb = pim.copy()
+            thumb.thumbnail((cell_w - 8, cell_h - 8))
+            px = x0 + (cell_w - thumb.width) // 2
+            py = y0 + header_h + (cell_h - thumb.height) // 2
+            canvas.paste(thumb, (px, py))
+
+        buf = io.BytesIO()
+        canvas.save(buf, format="JPEG", quality=82)
+        return buf.getvalue()
+
+    @staticmethod
     def normalize_landscape_pages_if_needed(
         pdf_path: Path,
         submission_id: str,
@@ -319,14 +356,12 @@ class PDFService:
                     page = doc[idx]
                     rect = page.rect
                     if rect.width > rect.height * aspect_threshold:
-                        scale = min(1.0, 512.0 / max(rect.width, rect.height))
+                        scale = min(1.0, 640.0 / max(rect.width, rect.height))
                         pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale))
                         if pix.alpha:
                             pix = fitz.Pixmap(fitz.csRGB, pix)
                         img = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
-                        buf = io.BytesIO()
-                        img.save(buf, format="JPEG", quality=80)
-                        thumbnails.append((idx + 1, buf.getvalue()))
+                        thumbnails.append((idx + 1, PDFService._build_orientation_triptych(img)))
                         del img, pix
             finally:
                 doc.close()

@@ -1595,19 +1595,18 @@ Emit exactly one compact answer object per rubric entry listed above, using the 
         exam_id: Optional[str] = None,
         submission_id: Optional[str] = None,
     ) -> Dict[int, int]:
-        """Classify clockwise rotation needed (0/90/180/270) for landscape PDF pages using gemini-3.5-flash-lite."""
+        """Classify clockwise rotation needed (0/90/270) using a 3-panel visual A/B/C comparison."""
         if not page_thumbnails or not self.is_live:
             return {}
 
         contents: List[Any] = [
             (
-                "For each handwritten answer sheet page image below (numbered 1 to N in order), "
-                "determine the clockwise rotation in degrees needed to make the handwriting upright and readable left-to-right:\n"
-                "- 0: handwriting is ALREADY upright (including upright cropped half-pages that are wider than tall).\n"
-                "- 90: handwriting is rotated 90 degrees counter-clockwise (top of page points left; rotate 90° CW to fix).\n"
-                "- 180: handwriting is upside down.\n"
-                "- 270: handwriting is rotated 90 degrees clockwise (top of page points right; rotate 270° CW / 90° CCW to fix).\n"
-                "Do NOT rotate upright cropped half-pages; they MUST return 0. "
+                "Each image below (numbered 1 to N) shows 3 side-by-side panels labeled PANEL A, PANEL B, and PANEL C "
+                "of the SAME handwritten exam answer sheet page.\n"
+                "Choose the single panel letter (\"A\", \"B\", or \"C\") where the handwriting AND any printed header/logo "
+                "are RIGHT-SIDE UP and readable normally from left to right (NOT sideways and NOT upside down).\n"
+                "- If PANEL A is already right-side up (including upright cropped half-pages), choose \"A\".\n"
+                "- Otherwise, compare PANEL B and PANEL C carefully and choose whichever one is right-side up (NOT upside down).\n"
                 "Return exactly one entry per image in the same order."
             )
         ]
@@ -1625,6 +1624,7 @@ Emit exactly one compact answer object per rubric entry listed above, using the 
         primary_model = getattr(settings, "GEMINI_REEVAL_MODEL", "gemini-3.5-flash-lite")
         fallback_model = getattr(settings, "GEMINI_REEVAL_FALLBACK", "gemini-3.5-flash")
         models_to_try = list(dict.fromkeys([primary_model, fallback_model]))
+        choice_to_deg = {"A": 0, "B": 90, "C": 270}
 
         try:
             result, _event_id = self._execute_with_failover(
@@ -1646,9 +1646,8 @@ Emit exactly one compact answer object per rubric entry listed above, using the 
             returned = list(getattr(result, "pages", []) or [])
             # Map positionally back to actual 1-indexed PDF page numbers (never trust echoed labels)
             for (real_pnum, _), item in zip(page_thumbnails, returned):
-                deg = int(getattr(item, "rotate_cw", 0) or 0)
-                if deg in (0, 90, 180, 270):
-                    out[int(real_pnum)] = deg
+                choice = str(getattr(item, "choice", "A") or "A").strip().upper()
+                out[int(real_pnum)] = choice_to_deg.get(choice, 0)
             return out
         except Exception as exc:
             logging.getLogger(__name__).warning(
