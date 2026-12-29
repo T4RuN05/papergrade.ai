@@ -1595,28 +1595,23 @@ Emit exactly one compact answer object per rubric entry listed above, using the 
         exam_id: Optional[str] = None,
         submission_id: Optional[str] = None,
     ) -> Dict[int, int]:
-        """Classify clockwise rotation needed (0/90/270) using a 3-panel visual A/B/C comparison."""
+        """Classify clockwise rotation needed (0/90/270) using one 3-panel visual A/B/C call per page."""
         if not page_thumbnails or not self.is_live:
             return {}
 
-        contents: List[Any] = [
-            (
-                "Each image below (numbered 1 to N) shows 3 side-by-side panels labeled PANEL A, PANEL B, and PANEL C "
-                "of the SAME handwritten exam answer sheet page.\n"
-                "Choose the single panel letter (\"A\", \"B\", or \"C\") where the handwriting AND any printed header/logo "
-                "are RIGHT-SIDE UP and readable normally from left to right (NOT sideways and NOT upside down).\n"
-                "- If PANEL A is already right-side up (including upright cropped half-pages), choose \"A\".\n"
-                "- Otherwise, compare PANEL B and PANEL C carefully and choose whichever one is right-side up (NOT upside down).\n"
-                "Return exactly one entry per image in the same order."
-            )
-        ]
-        for idx, (_page_num, img_bytes) in enumerate(page_thumbnails, 1):
-            contents.append(f"Image {idx}:")
-            contents.append(types.Part.from_bytes(data=img_bytes, mime_type="image/jpeg"))
+        prompt_text = (
+            "This image shows 3 side-by-side panels labeled PANEL A, PANEL B, and PANEL C "
+            "of the SAME handwritten exam answer sheet page.\n"
+            "Choose the single panel letter (\"A\", \"B\", or \"C\") where the handwriting AND any printed header/logo "
+            "are RIGHT-SIDE UP and readable normally from left to right (NOT sideways and NOT upside down).\n"
+            "- If PANEL A is already right-side up (including upright cropped half-pages), choose \"A\".\n"
+            "- Otherwise, compare PANEL B and PANEL C carefully and choose whichever one is right-side up (NOT upside down).\n"
+            "Return exactly one entry with page=1 and your chosen panel letter."
+        )
 
         config = types.GenerateContentConfig(
             temperature=0.0,
-            max_output_tokens=512,
+            max_output_tokens=128,
             response_mime_type="application/json",
             response_schema=LandscapeOrientationResult,
         )
@@ -1625,35 +1620,38 @@ Emit exactly one compact answer object per rubric entry listed above, using the 
         fallback_model = getattr(settings, "GEMINI_REEVAL_FALLBACK", "gemini-3.5-flash")
         models_to_try = list(dict.fromkeys([primary_model, fallback_model]))
         choice_to_deg = {"A": 0, "B": 90, "C": 270}
+        out: Dict[int, int] = {}
 
-        try:
-            result, _event_id = self._execute_with_failover(
-                models_to_try=models_to_try,
-                response_schema=LandscapeOrientationResult,
-                contents=contents,
-                config=config,
-                request_purpose="ORIENTATION_CHECK",
-                exam_id=exam_id,
-                batch_id=None,
-                submission_id=submission_id,
-                page_count=len(page_thumbnails),
-                file_size_bytes=sum(len(b) for _, b in page_thumbnails),
-                backoff_sec=1.0,
-                failover_jitter_max=0.25,
-                include_thinking_tokens=False,
-            )
-            out: Dict[int, int] = {}
-            returned = list(getattr(result, "pages", []) or [])
-            # Map positionally back to actual 1-indexed PDF page numbers (never trust echoed labels)
-            for (real_pnum, _), item in zip(page_thumbnails, returned):
-                choice = str(getattr(item, "choice", "A") or "A").strip().upper()
-                out[int(real_pnum)] = choice_to_deg.get(choice, 0)
-            return out
-        except Exception as exc:
-            logging.getLogger(__name__).warning(
-                f"[OrientationCheck] Failed for submission={submission_id}: {exc}"
-            )
-            return {}
+        for real_pnum, img_bytes in page_thumbnails:
+            try:
+                contents: List[Any] = [
+                    prompt_text,
+                    types.Part.from_bytes(data=img_bytes, mime_type="image/jpeg"),
+                ]
+                result, _event_id = self._execute_with_failover(
+                    models_to_try=models_to_try,
+                    response_schema=LandscapeOrientationResult,
+                    contents=contents,
+                    config=config,
+                    request_purpose="ORIENTATION_CHECK",
+                    exam_id=exam_id,
+                    batch_id=None,
+                    submission_id=submission_id,
+                    page_count=1,
+                    file_size_bytes=len(img_bytes),
+                    backoff_sec=1.0,
+                    failover_jitter_max=0.25,
+                    include_thinking_tokens=False,
+                )
+                returned = list(getattr(result, "pages", []) or [])
+                if returned:
+                    choice = str(getattr(returned[0], "choice", "A") or "A").strip().upper()
+                    out[int(real_pnum)] = choice_to_deg.get(choice, 0)
+            except Exception as exc:
+                logging.getLogger(__name__).warning(
+                    f"[OrientationCheck] Failed for submission={submission_id} page={real_pnum}: {exc}"
+                )
+        return out
 
     def reevaluate_single_answer(
         self,
