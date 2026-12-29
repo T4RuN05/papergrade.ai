@@ -14,8 +14,9 @@
 ## 2. Dedicated Paid VPS Infrastructure Specs (Permanent Core Invariant)
 * **Dedicated High-Performance VPS (GigaNodes)**:
   * **Provider**: GigaNodes VPS
-  * **CPU**: 1.0 Dedicated AMD EPYC Core
-  * **RAM**: 2,048 MB (2 GB) RAM
+  * **CPU**: 2 vCPUs (Intel Xeon Platinum 8269CY @ 2.50GHz)
+  * **RAM**: 8 GB (7,941 MB usable) + 2 GB Swap
+  * **Storage**: 40 GB SSD
   * **Bandwidth**: 2 TB / month high-speed transit
   * **Runtime**: Linux systemd service (`papergrade-backend`), running persistent Python FastAPI process with Uvicorn.
   * **Always-On, Never Sleeps**: This is a dedicated, paid, permanently active virtual private server. It **NEVER spins down or sleeps due to inactivity** (not serverless, not a free container). Cold start latency is 0 ms.

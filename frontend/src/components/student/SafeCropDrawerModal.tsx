@@ -37,6 +37,7 @@ export function SafeCropDrawerModal({
   file,
   initialRotation = 0,
   initialCrop,
+  title,
   onClose,
   onSave,
 }: SafeCropDrawerModalProps) {
@@ -220,25 +221,28 @@ export function SafeCropDrawerModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[9999] flex items-end justify-center"
+      className="fixed inset-0 z-[9999] flex items-end sm:items-center justify-center sm:p-6"
       role="dialog"
       aria-modal="true"
-      aria-label="Crop and rotate page"
+      aria-label={title || "Crop and rotate page"}
     >
       <div
         onClick={beginClose}
         aria-hidden="true"
-        className={`absolute inset-0 bg-black/70 transition-opacity duration-250 ease-out will-change-[opacity] ${
+        className={`absolute inset-0 bg-black/70 sm:bg-black/60 sm:backdrop-blur-[2px] transition-opacity duration-250 ease-out will-change-[opacity] ${
           isEntered ? "opacity-100" : "opacity-0"
         }`}
       />
       <div
-        className={`relative w-full max-w-lg h-[75dvh] max-h-[760px] rounded-t-3xl bg-surface text-ink shadow-2xl overflow-hidden transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform ${
-          isEntered ? "translate-y-0" : "translate-y-full"
+        className={`relative w-full max-w-lg sm:max-w-3xl lg:max-w-4xl h-[75dvh] sm:h-[82dvh] max-h-[760px] sm:max-h-[840px] rounded-t-3xl sm:rounded-2xl sm:border sm:border-hairline bg-surface text-ink shadow-2xl overflow-hidden transition-[transform,opacity] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform ${
+          isEntered
+            ? "translate-y-0 sm:scale-100 sm:opacity-100"
+            : "translate-y-full sm:translate-y-0 sm:scale-95 sm:opacity-0"
         }`}
       >
         <SafeCameraCropView
           shot={shot}
+          title={title}
           onSave={(id, f, t, c, r) => void handleSave(id, f, t, c, r)}
           onCancel={beginClose}
         />

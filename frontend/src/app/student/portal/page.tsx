@@ -21,6 +21,7 @@ import {
   ChevronDown,
 } from "lucide-react";
 import { api, getAuthToken } from "@/lib/api";
+import { isPageScrollLocked } from "@/lib/scrollLock";
 import { useToast } from "@/lib/ToastContext";
 import { queryKeys } from "@/lib/queryKeys";
 import { useQueryClient } from "@tanstack/react-query";
@@ -587,11 +588,108 @@ export default function StudentPortalPage() {
   const isColdLoading = isPortalLoading && !portalState;
 
   const liveExamSectionRef = useRef<HTMLElement>(null);
+  const scrollGuardCleanupRef = useRef<(() => void) | null>(null);
+  const lastAutoScrolledExamIdRef = useRef<string | null>(null);
 
-  const handleScrollToLiveExam = useCallback((examId: string) => {
-    setSelectedExamId(examId);
-    liveExamSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  useEffect(() => {
+    return () => {
+      scrollGuardCleanupRef.current?.();
+      scrollGuardCleanupRef.current = null;
+    };
   }, []);
+
+  const smoothScrollToLiveExam = useCallback(() => {
+    const el = liveExamSectionRef.current;
+    if (!el || typeof window === "undefined") return;
+
+    scrollGuardCleanupRef.current?.();
+    scrollGuardCleanupRef.current = null;
+
+    const headerOffset = 72;
+    const viewportH = window.innerHeight || document.documentElement.clientHeight || 800;
+    const availH = Math.max(200, viewportH - headerOffset);
+    const rect = el.getBoundingClientRect();
+    const rawTarget =
+      rect.height >= availH
+        ? window.scrollY + rect.top - headerOffset - 8
+        : window.scrollY + rect.top - headerOffset - (availH - rect.height) / 2;
+    const maxScroll = Math.max(0, document.documentElement.scrollHeight - viewportH);
+    const clampedTop = Math.max(0, Math.min(maxScroll, Math.round(rawTarget)));
+
+    const hasOverlayOpen = isPageScrollLocked() || isAnyModalOpen;
+    window.scrollTo({ top: clampedTop, behavior: "smooth" });
+
+    // Lock touch/wheel only when no drawer/modal overlay is open so active overlays stay interactive
+    if (!hasOverlayOpen && Math.abs(window.scrollY - clampedTop) >= 8) {
+      const block = (ev: Event) => {
+        if (ev.cancelable) ev.preventDefault();
+      };
+      let timerId = 0;
+      const cleanup = () => {
+        window.removeEventListener("touchmove", block, { capture: true } as EventListenerOptions);
+        window.removeEventListener("wheel", block, { capture: true } as EventListenerOptions);
+        window.removeEventListener("scroll", onScroll);
+        window.clearTimeout(timerId);
+        if (scrollGuardCleanupRef.current === cleanup) {
+          scrollGuardCleanupRef.current = null;
+        }
+      };
+      const onScroll = () => {
+        if (Math.abs(window.scrollY - clampedTop) <= 6) {
+          cleanup();
+        }
+      };
+      window.addEventListener("touchmove", block, { passive: false, capture: true });
+      window.addEventListener("wheel", block, { passive: false, capture: true });
+      window.addEventListener("scroll", onScroll, { passive: true });
+      timerId = window.setTimeout(cleanup, 700);
+      scrollGuardCleanupRef.current = cleanup;
+    }
+  }, [isAnyModalOpen]);
+
+  // Auto smooth-scroll to the live submission window when open and student is on Overview tab
+  useEffect(() => {
+    if (!windowStatus?.is_active) {
+      lastAutoScrolledExamIdRef.current = null;
+      return;
+    }
+    if (
+      !shouldShowExamWindowCard ||
+      !activeExam?.id ||
+      activeTab !== "dashboard" ||
+      isColdLoading
+    ) {
+      return;
+    }
+    if (lastAutoScrolledExamIdRef.current === activeExam.id) return;
+    lastAutoScrolledExamIdRef.current = activeExam.id;
+
+    let raf2 = 0;
+    const raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        smoothScrollToLiveExam();
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      window.cancelAnimationFrame(raf2);
+    };
+  }, [
+    shouldShowExamWindowCard,
+    windowStatus?.is_active,
+    activeExam?.id,
+    activeTab,
+    isColdLoading,
+    smoothScrollToLiveExam,
+  ]);
+
+  const handleScrollToLiveExam = useCallback(
+    (examId: string) => {
+      setSelectedExamId(examId);
+      requestAnimationFrame(() => smoothScrollToLiveExam());
+    },
+    [smoothScrollToLiveExam]
+  );
 
   // Summary Metrics (exclude synthetic ABSENT rows from Submitted count)
   const totalSubmissionsCount = localSubmissions.filter(
@@ -755,6 +853,7 @@ export default function StudentPortalPage() {
                   user={user}
                   onUploadSuccess={handleUploadSuccess}
                   onUploadStateChange={setLiveUploadState}
+                  onPostSubmitScroll={smoothScrollToLiveExam}
                 />
               </section>
             )}

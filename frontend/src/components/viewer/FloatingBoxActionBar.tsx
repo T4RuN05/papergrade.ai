@@ -1,9 +1,10 @@
 "use client";
 
-import React from "react";
+import React, { useLayoutEffect, useRef, useState } from "react";
 import { Check, RotateCcw, Trash2, X, Loader2 } from "lucide-react";
 
 interface FloatingBoxActionBarProps {
+  coords: { x: number; y: number; width: number; height: number };
   isModified: boolean;
   isNearBottom: boolean;
   invScale: number;
@@ -17,6 +18,7 @@ interface FloatingBoxActionBarProps {
 }
 
 export function FloatingBoxActionBar({
+  coords,
   isModified,
   isNearBottom,
   invScale,
@@ -28,17 +30,93 @@ export function FloatingBoxActionBar({
   onDelete,
   onExit,
 }: FloatingBoxActionBarProps) {
+  const barRef = useRef<HTMLDivElement>(null);
+  const [nudge, setNudge] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+
+  const hasSpaceBelow = coords.y + coords.height <= 0.86;
+  const hasSpaceAbove = coords.y >= 0.14;
+  const verticalMode: "below" | "above" | "inside-bottom" =
+    !isNearBottom && hasSpaceBelow
+      ? "below"
+      : hasSpaceAbove
+      ? "above"
+      : "inside-bottom";
+
+  const centerX = coords.x + coords.width / 2;
+  const horizontalAlign: "left" | "right" | "center" =
+    centerX < 0.34 ? "left" : centerX > 0.66 ? "right" : "center";
+
+  const offsetY =
+    verticalMode === "below"
+      ? `${8 * invScale}px`
+      : verticalMode === "above"
+      ? `-${8 * invScale}px`
+      : "0px";
+
+  const positionStyle: React.CSSProperties = {
+    ...(verticalMode === "below"
+      ? { top: "100%" }
+      : verticalMode === "above"
+      ? { bottom: "100%" }
+      : { bottom: "8px" }),
+    ...(horizontalAlign === "left"
+      ? { left: 0 }
+      : horizontalAlign === "right"
+      ? { right: 0 }
+      : { left: "50%" }),
+    transformOrigin: `${verticalMode === "below" ? "top" : "bottom"} ${horizontalAlign}`,
+    transform: `translate(${nudge.x}px, ${nudge.y}px) ${
+      horizontalAlign === "center" ? "translateX(-50%) " : ""
+    }translateY(${offsetY}) scale(${invScale})`,
+  };
+
+  useLayoutEffect(() => {
+    const bar = barRef.current;
+    if (!bar) return;
+    const sheet = bar.closest("[data-sheet-frame]");
+    if (!sheet) {
+      if (nudge.x !== 0 || nudge.y !== 0) {
+        setNudge({ x: 0, y: 0 });
+      }
+      return;
+    }
+
+    const pad = 6;
+    const barRect = bar.getBoundingClientRect();
+    const sheetRect = sheet.getBoundingClientRect();
+
+    // Un-nudge current rect to calculate exact correction from natural anchor
+    const naturalLeft = barRect.left - nudge.x;
+    const naturalRight = barRect.right - nudge.x;
+    const naturalTop = barRect.top - nudge.y;
+    const naturalBottom = barRect.bottom - nudge.y;
+
+    let nx = 0;
+    if (naturalLeft < sheetRect.left + pad) {
+      nx = sheetRect.left + pad - naturalLeft;
+    } else if (naturalRight > sheetRect.right - pad) {
+      nx = sheetRect.right - pad - naturalRight;
+    }
+
+    let ny = 0;
+    if (naturalTop < sheetRect.top + pad) {
+      ny = sheetRect.top + pad - naturalTop;
+    } else if (naturalBottom > sheetRect.bottom - pad) {
+      ny = sheetRect.bottom - pad - naturalBottom;
+    }
+
+    const roundedX = Math.round(nx);
+    const roundedY = Math.round(ny);
+    if (roundedX !== nudge.x || roundedY !== nudge.y) {
+      setNudge({ x: roundedX, y: roundedY });
+    }
+  }, [coords.x, coords.y, coords.width, coords.height, invScale, isModified, canDelete, nudge.x, nudge.y]);
+
   return (
     <div
+      ref={barRef}
       className="absolute flex items-center gap-1.5 bg-surface border border-hairline shadow-notion-modal px-2.5 py-1.5 rounded-lg text-xs z-50 pointer-events-auto select-none whitespace-nowrap"
-      style={{
-        [isNearBottom ? "bottom" : "top"]: "100%",
-        left: "50%",
-        transformOrigin: isNearBottom ? "bottom center" : "top center",
-        transform: `translateX(-50%) translateY(${
-          isNearBottom ? `-${8 * invScale}px` : `${8 * invScale}px`
-        }) scale(${invScale})`,
-      }}
+      style={positionStyle}
       onClick={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
     >

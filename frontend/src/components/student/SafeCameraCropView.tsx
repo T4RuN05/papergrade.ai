@@ -48,6 +48,7 @@ const FULL_CROP: CropRect = { x: 0, y: 0, w: 1, h: 1 };
 
 interface SafeCameraCropViewProps {
   shot: SafeCameraShot;
+  title?: string;
   onSave: (
     shotId: number,
     file: File,
@@ -86,6 +87,7 @@ function rotateCropRectCW(c: CropRect): CropRect {
  */
 export function SafeCameraCropView({
   shot,
+  title,
   onSave,
   onCancel,
 }: SafeCameraCropViewProps) {
@@ -561,31 +563,53 @@ export function SafeCameraCropView({
 
   const hasEdit = rotation !== 0 || !isFullCrop(crop);
 
+  useEffect(() => {
+    if (!imgEl || isSaving) return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      const target = ev.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (ev.key === "r" || ev.key === "R") {
+        ev.preventDefault();
+        handleRotateCW();
+      } else if (ev.key === "Enter" && tag !== "BUTTON" && tag !== "A") {
+        ev.preventDefault();
+        void handleApply();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
+
   return (
     <div
       className="flex flex-col h-full w-full bg-surface text-ink select-none"
       data-testid="safe-cam-crop-view"
     >
       {/* Clean Single-Image Top Toolbar: Cancel · Title · Single Clockwise Rotate */}
-      <div className="shrink-0 px-3 pt-2.5 pb-2 flex items-center justify-between gap-2 border-b border-hairline bg-surface">
+      <div className="shrink-0 px-3 pt-2.5 pb-2 sm:px-5 sm:py-3 flex items-center justify-between gap-2 border-b border-hairline bg-surface">
         <button
           type="button"
           onClick={onCancel}
           disabled={isSaving}
           aria-label="Cancel crop"
-          className="h-8 w-8 rounded-full bg-canvas-soft hover:bg-canvas-hover border border-hairline text-ink flex items-center justify-center cursor-pointer disabled:opacity-40"
+          className="h-8 w-8 rounded-full sm:rounded-lg bg-canvas-soft hover:bg-canvas-hover border border-hairline text-ink flex items-center justify-center cursor-pointer disabled:opacity-40"
         >
           <X className="h-4 w-4" />
         </button>
 
-        <span className="text-xs font-semibold text-ink">Crop & Rotate</span>
+        <span className="text-xs sm:text-sm font-semibold text-ink">
+          {title || "Crop & Rotate"}
+        </span>
 
         <button
           type="button"
           onClick={handleRotateCW}
           disabled={!imgEl || isSaving}
           aria-label="Rotate clockwise"
-          className="inline-flex items-center gap-1 h-8 px-2.5 rounded-full bg-canvas-soft hover:bg-canvas-hover border border-hairline text-xs font-medium text-ink cursor-pointer disabled:opacity-40"
+          title="Rotate 90° clockwise (R)"
+          className="inline-flex items-center gap-1.5 h-8 px-2.5 sm:px-3 rounded-full sm:rounded-lg bg-canvas-soft hover:bg-canvas-hover border border-hairline text-xs font-medium text-ink cursor-pointer disabled:opacity-40"
         >
           <RotateCw className="h-3.5 w-3.5" />
           <span>Rotate</span>
@@ -595,7 +619,7 @@ export function SafeCameraCropView({
       {/* Main Crop Stage (generous space, zero bottom thumbnail tray) */}
       <div
         ref={stageRef}
-        className="relative flex-1 min-h-0 flex items-center justify-center bg-canvas-soft dark:bg-zinc-950 p-4 overflow-hidden"
+        className="relative flex-1 min-h-0 flex items-center justify-center bg-canvas-soft dark:bg-zinc-950 p-4 sm:p-6 overflow-hidden"
       >
         {loadError ? (
           <p className="text-xs text-amber-600 dark:text-amber-300 text-center px-4">
@@ -733,24 +757,28 @@ export function SafeCameraCropView({
         )}
       </div>
 
-      {/* Minimal Bottom Action Bar: Reset (left) · Done (right) */}
-      <div className="shrink-0 px-4 pt-2.5 pb-[max(0.95rem,env(safe-area-inset-bottom))] bg-surface border-t border-hairline flex items-center justify-between gap-3">
+      {/* Minimal Bottom Action Bar: Reset (left) · Keyboard hint (desktop) · Done (right) */}
+      <div className="shrink-0 px-4 pt-2.5 pb-[max(0.95rem,env(safe-area-inset-bottom))] sm:px-5 sm:py-3.5 bg-surface border-t border-hairline flex items-center justify-between gap-3">
         <button
           type="button"
           onClick={handleReset}
           disabled={!hasEdit || isSaving}
-          className="inline-flex items-center gap-1.5 h-9 px-3 rounded-full bg-canvas-soft hover:bg-canvas-hover border border-hairline text-xs font-medium text-ink cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+          className="inline-flex items-center gap-1.5 h-9 px-3 rounded-full sm:rounded-lg bg-canvas-soft hover:bg-canvas-hover border border-hairline text-xs font-medium text-ink cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
         >
           <Maximize2 className="h-3.5 w-3.5" />
           <span>Reset</span>
         </button>
+
+        <span className="hidden sm:inline text-[11px] text-ink-muted">
+          R to rotate · Enter to apply · Esc to cancel
+        </span>
 
         <button
           type="button"
           onClick={() => void handleApply()}
           disabled={isSaving || !imgEl}
           data-testid="safe-cam-crop-save"
-          className="inline-flex items-center gap-1.5 h-10 px-5 rounded-full bg-primary hover:bg-primary-hover text-xs font-semibold text-white shadow-lg active:scale-95 transition-transform cursor-pointer disabled:opacity-60"
+          className="inline-flex items-center gap-1.5 h-10 sm:h-9 px-5 sm:px-4 rounded-full sm:rounded-lg bg-primary hover:bg-primary-hover text-xs font-semibold text-white shadow-lg sm:shadow-sm active:scale-95 transition-transform cursor-pointer disabled:opacity-60"
         >
           {isSaving ? (
             <Loader2 className="h-4 w-4 animate-spin" />

@@ -176,6 +176,7 @@ export interface ActiveExamSubmissionCardProps {
   user: any;
   onUploadSuccess: () => Promise<void>;
   onUploadStateChange?: (state: { uploading: boolean; hasStagedPages: boolean }) => void;
+  onPostSubmitScroll?: () => void;
 }
 
 export function ActiveExamSubmissionCard({
@@ -185,11 +186,26 @@ export function ActiveExamSubmissionCard({
   user,
   onUploadSuccess,
   onUploadStateChange,
+  onPostSubmitScroll,
 }: ActiveExamSubmissionCardProps) {
   const { toast } = useToast();
   const { confirm } = useConfirm();
   const queryClient = useQueryClient();
   const [isReplacingUpload, setIsReplacingUpload] = useState(false);
+  const verifyStorageKey = `pg_verify_sheet_pending_${activeExam.id}`;
+  const [needsSheetVerify, setNeedsSheetVerify] = useState(false);
+
+  useEffect(() => {
+    if (!activeExamSubmission) {
+      setNeedsSheetVerify(false);
+      return;
+    }
+    try {
+      setNeedsSheetVerify(localStorage.getItem(verifyStorageKey) === "1");
+    } catch {
+      setNeedsSheetVerify(false);
+    }
+  }, [verifyStorageKey, activeExamSubmission?.id]);
   const handleWindowExpire = useCallback(() => {
     queryClient.invalidateQueries({ queryKey: queryKeys.submissions.studentPortalState() });
   }, [queryClient]);
@@ -1048,6 +1064,19 @@ export function ActiveExamSubmissionCard({
       setAssemblyProgress(null);
       clearAllPagesSilent();
       setIsReplacingUpload(false);
+      setNeedsSheetVerify(true);
+      try {
+        localStorage.setItem(verifyStorageKey, "1");
+      } catch {
+        // Ignore storage errors
+      }
+      if (typeof window !== "undefined") {
+        window.requestAnimationFrame(() => {
+          window.requestAnimationFrame(() => {
+            onPostSubmitScroll?.();
+          });
+        });
+      }
       toast.success(successMsg, { title: "Submission Received" });
     } catch (err: any) {
       const errorMsg = err.message || "Failed to upload answer sheet.";
@@ -1192,7 +1221,17 @@ export function ActiveExamSubmissionCard({
             <div className="grid grid-cols-1 sm:flex sm:items-center sm:justify-between gap-2.5 pt-1">
               <Link
                 href={`/student/submissions/${activeExamSubmission.id}`}
-                className="notion-btn-primary justify-center px-4 py-2 text-xs"
+                onClick={() => {
+                  setNeedsSheetVerify(false);
+                  try {
+                    localStorage.removeItem(verifyStorageKey);
+                  } catch {
+                    // Ignore storage errors
+                  }
+                }}
+                className={`notion-btn-primary justify-center px-4 py-2 text-xs ${
+                  needsSheetVerify ? "btn-verify-wave" : ""
+                }`}
               >
                 <Eye className="h-3.5 w-3.5" />
                 <span>View Submitted Sheet →</span>

@@ -43,3 +43,7 @@ export function lockPageScroll(): () => void {
     }
   };
 }
+
+export function isPageScrollLocked(): boolean {
+  return lockCount > 0;
+}

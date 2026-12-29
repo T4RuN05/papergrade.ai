@@ -294,6 +294,21 @@ export function DocumentViewer({
     setPageAspects({});
   }, [submissionId]);
 
+  // Reset page swipe state whenever box edit mode is entered so pages stay locked
+  const isAnyBoxEditing = Boolean(editingRegionId || propEditingAnswerId);
+  useEffect(() => {
+    if (isAnyBoxEditing) {
+      setIsSwiping(false);
+      isSwipingRef.current = false;
+      setTouchOffset(0);
+      touchOffsetRef.current = 0;
+      touchStartXRef.current = null;
+      touchStartYRef.current = null;
+      touchAxisRef.current = null;
+      isMouseDownRef.current = false;
+    }
+  }, [isAnyBoxEditing]);
+
   // Reset zoom & pan on page change so newly selected page is cleanly framed
   useEffect(() => {
     setPan({ x: 0, y: 0 });
@@ -389,6 +404,10 @@ export function DocumentViewer({
         if (targetScale <= 1.05) {
           setPan({ x: 0, y: 0 });
         }
+        return;
+      }
+
+      if (isAnyBoxEditingRef.current) {
         return;
       }
 
@@ -520,12 +539,14 @@ export function DocumentViewer({
     };
   }, [clampPan, handleResetZoom]);
 
-  // Desktop mouse dragging & panning handlers
+  // Desktop mouse panning handler (pan ONLY when zoomed in and not editing a box; never slide pages on desktop)
   const handleMouseDown = (e: React.MouseEvent) => {
     if (e.button !== 0) return;
+    if (zoomScaleRef.current <= 1.05 || isAnyBoxEditingRef.current) return;
     const target = e.target as HTMLElement;
     if (
       target.closest("[data-handle]") ||
+      target.closest("[data-box-editing]") ||
       target.closest("button") ||
       target.closest("input") ||
       target.closest("[data-prevent-swipe]") ||
@@ -540,13 +561,17 @@ export function DocumentViewer({
     mouseStartXRef.current = e.clientX;
     mouseStartYRef.current = e.clientY;
     panStartRef.current = { ...panRef.current };
-    setIsSwiping(false);
-    setTouchOffset(0);
   };
 
   useEffect(() => {
     const handleMouseMove = (e: MouseEvent) => {
       if (!isMouseDownRef.current || mouseStartXRef.current === null || mouseStartYRef.current === null) {
+        return;
+      }
+      if (isAnyBoxEditingRef.current || zoomScaleRef.current <= 1.05) {
+        isMouseDownRef.current = false;
+        mouseStartXRef.current = null;
+        mouseStartYRef.current = null;
         return;
       }
 
@@ -557,43 +582,14 @@ export function DocumentViewer({
         didPanRef.current = true;
       }
 
-      if (zoomScaleRef.current > 1.05) {
-        const newX = panStartRef.current.x + deltaX;
-        const newY = panStartRef.current.y + deltaY;
-        setPan(clampPan(newX, newY, zoomScaleRef.current));
-      } else {
-        if (!isSwiping && Math.abs(deltaX) > 8) {
-          if (Math.abs(deltaX) > Math.abs(deltaY) * 1.1) {
-            setIsSwiping(true);
-          }
-        }
-
-        if (isSwiping) {
-          const isAtStart = currentPageRef.current <= 1 && deltaX > 0;
-          const isAtEnd = currentPageRef.current >= totalPagesRef.current && deltaX < 0;
-          const damped = isAtStart || isAtEnd ? deltaX * 0.25 : deltaX;
-          setTouchOffset(damped);
-        }
-      }
+      const newX = panStartRef.current.x + deltaX;
+      const newY = panStartRef.current.y + deltaY;
+      setPan(clampPan(newX, newY, zoomScaleRef.current));
     };
 
     const handleMouseUp = () => {
       if (!isMouseDownRef.current) return;
       isMouseDownRef.current = false;
-
-      if (isSwiping) {
-        const threshold = 45;
-        if (touchOffset < -threshold && currentPageRef.current < totalPagesRef.current) {
-          setIsPageImageLoading(true);
-          setCurrentPageRef.current((p) => p + 1);
-        } else if (touchOffset > threshold && currentPageRef.current > 1) {
-          setIsPageImageLoading(true);
-          setCurrentPageRef.current((p) => p - 1);
-        }
-        setTouchOffset(0);
-        setIsSwiping(false);
-      }
-
       mouseStartXRef.current = null;
       mouseStartYRef.current = null;
     };
@@ -604,12 +600,13 @@ export function DocumentViewer({
       window.removeEventListener("mousemove", handleMouseMove);
       window.removeEventListener("mouseup", handleMouseUp);
     };
-  }, [clampPan, isSwiping, touchOffset]);
+  }, [clampPan]);
 
   // Keyboard navigation
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (
+        isAnyBoxEditingRef.current ||
         document.activeElement?.tagName === "INPUT" ||
         document.activeElement?.tagName === "TEXTAREA"
       ) {
@@ -954,6 +951,7 @@ export function DocumentViewer({
                 {isAdjacent ? (
                   <div
                     ref={isCurrent ? activeSheetRef : undefined}
+                    data-sheet-frame="true"
                     className="relative bg-white shadow-notion-card border border-hairline rounded-lg overflow-hidden flex items-center justify-center select-none"
                     style={{
                       ...sheetDimStyle,

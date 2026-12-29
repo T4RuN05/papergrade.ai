@@ -348,6 +348,7 @@ export function AnnotationBoundingBox({
       {!readOnly && (isModified || isEditing) && (
         <div className="hidden sm:block">
           <FloatingBoxActionBar
+            coords={coords}
             isModified={isModified}
             isNearBottom={isNearBottom}
             invScale={invScale}

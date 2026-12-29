@@ -792,7 +792,7 @@ export default function GradingPage() {
               <p className="text-xs text-ink-muted leading-relaxed">
                 Questions where the model could not detect a student handwriting region.
               </p>
-              <div className="space-y-1.5 pt-1">
+              <div className="space-y-1.5 pt-1 max-h-[320px] overflow-y-auto sleek-scrollbar pr-0.5">
                 {missingAnswers.map((mAns) => (
                   <div
                     key={mAns.id}

@@ -290,6 +290,7 @@ function ToastCard({
   depth,
   totalCount,
   frontHeight,
+  isDesktop,
   onFrontResize,
   onDismiss,
 }: {
@@ -297,10 +298,13 @@ function ToastCard({
   depth: number;
   totalCount: number;
   frontHeight: number;
+  isDesktop: boolean;
   onFrontResize: (height: number) => void;
   onDismiss: (id: string) => void;
 }) {
   const isFront = depth === 0;
+  const isLocked =
+    toast.type === "loading" || toast.duration === 0 || toast.duration === Infinity;
   const cardRef = useRef<HTMLDivElement | null>(null);
   const [isHovered, setIsHovered] = useState(false);
   const [isExiting, setIsExiting] = useState(false);
@@ -327,10 +331,10 @@ function ToastCard({
     return () => cancelAnimationFrame(raf);
   }, []);
 
-  // Measure the front toast height so behind cards always match its silhouette
+  // Measure the front toast height on mobile so behind cards always match its silhouette
   // and can never hide completely behind a taller front toast.
   useEffect(() => {
-    if (!isFront) return;
+    if (isDesktop || !isFront) return;
     const el = cardRef.current;
     if (!el) return;
     const measure = () => onFrontResize(Math.ceil(el.getBoundingClientRect().height));
@@ -339,9 +343,10 @@ function ToastCard({
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [isFront, onFrontResize, toast.message, toast.title]);
+  }, [isDesktop, isFront, onFrontResize, toast.message, toast.title]);
 
-  const isPaused = !isFront || isHovered || isDragging;
+  const isActive = isDesktop || isFront;
+  const isPaused = !isActive || isHovered || isDragging;
 
   const triggerDismiss = useCallback(
     (dir: -1 | 0 | 1 = 0) => {
@@ -386,8 +391,8 @@ function ToastCard({
   }, [isPaused, toast.duration, toast.id, triggerDismiss]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!isFront || isExiting) return;
-    if (e.pointerType === "mouse" && e.button !== 0) return;
+    if (isDesktop || isLocked || !isFront || isExiting) return;
+    if (e.pointerType === "mouse") return;
     const target = e.target as HTMLElement | null;
     if (target?.closest("button, a, input, select, textarea")) return;
     dragRef.current = {
@@ -508,7 +513,18 @@ function ToastCard({
   let transform: string;
   let opacity: number;
 
-  if (isExiting) {
+  if (isDesktop) {
+    if (isExiting) {
+      transform = "translate3d(0px, 8px, 0) scale(0.98)";
+      opacity = 0;
+    } else if (!hasEntered) {
+      transform = "translate3d(0px, 12px, 0) scale(0.98)";
+      opacity = 0;
+    } else {
+      transform = "translate3d(0px, 0px, 0) scale(1)";
+      opacity = 1;
+    }
+  } else if (isExiting) {
     if (exitDir !== 0) {
       transform = `translate3d(${exitDir * 120}%, 0px, 0) rotate(${exitDir * 4}deg) scale(0.96)`;
     } else {
@@ -530,24 +546,30 @@ function ToastCard({
   return (
     <div
       ref={cardRef}
-      onMouseEnter={() => isFront && setIsHovered(true)}
+      onMouseEnter={() => isActive && setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerEnd}
       onPointerCancel={handlePointerEnd}
       role="alert"
-      aria-hidden={!isFront}
+      aria-hidden={isDesktop ? false : !isFront}
       data-toast-depth={depth}
       data-toast-id={toast.id}
       style={{
-        position: "absolute",
-        bottom: 0,
-        left: 0,
-        right: 0,
-        height: !isFront && frontHeight > 0 ? `${frontHeight}px` : undefined,
-        zIndex: Math.max(0, 30 - depth * 10),
-        transformOrigin: "center bottom",
+        ...(isDesktop
+          ? {
+              position: "relative" as const,
+            }
+          : {
+              position: "absolute" as const,
+              bottom: 0,
+              left: 0,
+              right: 0,
+              height: !isFront && frontHeight > 0 ? `${frontHeight}px` : undefined,
+              zIndex: Math.max(0, 30 - depth * 10),
+              transformOrigin: "center bottom",
+            }),
         transform,
         opacity,
         transition: isDragging
@@ -555,10 +577,10 @@ function ToastCard({
           : isExiting
           ? "transform 200ms cubic-bezier(0.4, 0, 1, 1), opacity 180ms ease"
           : "transform 280ms cubic-bezier(0.22, 1, 0.36, 1), opacity 240ms ease",
-        touchAction: isFront ? "pan-y" : "none",
-        pointerEvents: isFront && !isExiting ? "auto" : "none",
+        touchAction: !isDesktop && isFront && !isLocked ? "pan-y" : "auto",
+        pointerEvents: (isDesktop || isFront) && !isExiting ? "auto" : "none",
       }}
-      className="w-full overflow-hidden rounded-xl border border-hairline bg-surface p-3.5 shadow-[0_8px_24px_rgba(0,0,0,0.08),0_2px_6px_rgba(0,0,0,0.03)] select-none will-change-transform"
+      className="relative w-full overflow-hidden rounded-xl border border-hairline bg-surface p-3.5 shadow-[0_8px_24px_rgba(0,0,0,0.08),0_2px_6px_rgba(0,0,0,0.03)] select-none will-change-transform"
     >
       <div className="flex items-start gap-3">
         {/* Notion sticker icon pill */}
@@ -583,7 +605,7 @@ function ToastCard({
             <div className="mt-2">
               <button
                 type="button"
-                tabIndex={isFront ? 0 : -1}
+                tabIndex={isActive ? 0 : -1}
                 onClick={() => {
                   toast.action?.onClick();
                   triggerDismiss(0);
@@ -596,9 +618,9 @@ function ToastCard({
           )}
         </div>
 
-        {/* Right slot: queued count pill + dismiss button */}
+        {/* Right slot: queued count pill (mobile deck only) + dismiss button */}
         <div className="flex items-center gap-1 shrink-0">
-          {isFront && totalCount > 1 && (
+          {!isDesktop && isFront && totalCount > 1 && (
             <span
               className="rounded-full border border-hairline bg-canvas-soft px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-ink-muted"
               aria-label={`${totalCount - 1} more queued`}
@@ -609,7 +631,7 @@ function ToastCard({
           {toast.type !== "loading" && (
             <button
               type="button"
-              tabIndex={isFront ? 0 : -1}
+              tabIndex={isActive ? 0 : -1}
               onClick={() => triggerDismiss(0)}
               className="shrink-0 p-1 rounded-md text-ink-faint hover:text-ink hover:bg-canvas-soft transition-colors"
               aria-label="Dismiss toast"
@@ -620,10 +642,10 @@ function ToastCard({
         </div>
       </div>
 
-      {/* Auto-dismiss progress track — animates ONLY while this toast is at the front */}
+      {/* Auto-dismiss progress track — animates while active (all toasts on desktop, front on mobile) */}
       {toast.duration && toast.duration > 0 ? (
         <div className="absolute bottom-0 left-0 right-0 h-[3px] bg-black/[0.05] overflow-hidden rounded-b-xl">
-          {isFront ? (
+          {isActive ? (
             <div
               key={`progress-${toast.id}`}
               className={`h-full w-full bg-gradient-to-r ${style.barGradient} ${originClass}`}
@@ -655,25 +677,28 @@ function ToastCard({
         </div>
       ) : null}
 
-      {/* Depth-shading overlay: darkens cards further back while keeping them 100% opaque.
+      {/* Depth-shading overlay (mobile deck only): darkens cards further back while keeping them 100% opaque.
           Stronger in dark mode so #202020 surfaces remain unmistakably separated. */}
-      <div
-        aria-hidden="true"
-        className={`pointer-events-none absolute inset-0 z-10 rounded-xl bg-black transition-opacity duration-200 ease-out ${
-          clampedDepth === 0
-            ? "opacity-0"
-            : clampedDepth === 1
-            ? "opacity-[0.12] dark:opacity-[0.35]"
-            : "opacity-[0.22] dark:opacity-[0.55]"
-        }`}
-      />
+      {!isDesktop && (
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-0 z-10 rounded-xl bg-black transition-opacity duration-200 ease-out ${
+            clampedDepth === 0
+              ? "opacity-0"
+              : clampedDepth === 1
+              ? "opacity-[0.12] dark:opacity-[0.35]"
+              : "opacity-[0.22] dark:opacity-[0.55]"
+          }`}
+        />
+      )}
     </div>
   );
 }
 
 /**
- * Stacked toast viewport container, horizontally centered on mobile/PWA viewports,
- * anchored at bottom-right on desktop viewports with safe-area support.
+ * Toast viewport container:
+ * - Desktop (>= 640px): vertical bottom-right stack, no swipe-to-dismiss, dismiss via close button.
+ * - Mobile/PWA (< 640px): centered bottom stacked-under card deck with swipe-to-dismiss on non-locked toasts.
  */
 function ToastContainer({
   toasts,
@@ -683,11 +708,48 @@ function ToastContainer({
   onDismiss: (id: string) => void;
 }) {
   const [frontHeight, setFrontHeight] = useState(0);
+  const [isDesktop, setIsDesktop] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.matchMedia("(min-width: 640px)").matches : false
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mq = window.matchMedia("(min-width: 640px)");
+    const update = () => setIsDesktop(mq.matches);
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, []);
+
   const handleFrontResize = useCallback((h: number) => {
     setFrontHeight((prev) => (prev === h ? prev : h));
   }, []);
 
   if (toasts.length === 0) return null;
+
+  if (isDesktop) {
+    return (
+      <div
+        aria-live="polite"
+        aria-atomic="false"
+        className="fixed z-[99999] pointer-events-none right-4 bottom-4 w-full max-w-md flex flex-col gap-2.5"
+        style={{ zIndex: 99999 }}
+      >
+        {toasts.map((t, index) => (
+          <ToastCard
+            key={t.id}
+            toast={t}
+            depth={index}
+            totalCount={toasts.length}
+            frontHeight={frontHeight}
+            isDesktop={true}
+            onFrontResize={handleFrontResize}
+            onDismiss={onDismiss}
+          />
+        ))}
+      </div>
+    );
+  }
 
   // Lift container bottom slightly when cards peek downward so they stay above safe-area
   const peekPx = Math.min(2, toasts.length - 1) * 10;
@@ -696,7 +758,7 @@ function ToastContainer({
     <div
       aria-live="polite"
       aria-atomic="false"
-      className="fixed z-[99999] pointer-events-none left-0 right-0 sm:left-auto sm:right-4 mx-auto sm:mx-0 px-4 sm:px-0 w-full max-w-md transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
+      className="fixed z-[99999] pointer-events-none left-0 right-0 mx-auto px-4 w-full max-w-md transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
       style={{
         zIndex: 99999,
         bottom: "max(1rem, calc(0.75rem + env(safe-area-inset-bottom, 0px)))",
@@ -711,6 +773,7 @@ function ToastContainer({
             depth={index}
             totalCount={toasts.length}
             frontHeight={frontHeight}
+            isDesktop={false}
             onFrontResize={handleFrontResize}
             onDismiss={onDismiss}
           />
