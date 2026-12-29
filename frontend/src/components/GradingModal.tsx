@@ -268,20 +268,24 @@ export function GradingModal({
     }
   };
 
-  const handleApplyReevaluation = () => {
-    if (!reevalResult || !answer) return;
-    setAwardedMarks(Number(reevalResult.proposed_awarded_marks));
-    setExtractedText(reevalResult.proposed_extracted_text || extractedText);
-    setRationale(reevalResult.proposed_rationale || rationale);
-    setRevaluationNote(reevalResult.proposed_guidance_explanation || revaluationNote);
-    setEditReason(
-      `AI Second Opinion (Gemini 3.5 Flash Lite): ${reevalResult.adjustment_summary || "Adjusted with teacher guidance"}`
-    );
+  const handleApplyReevaluation = async () => {
+    if (!reevalResult || !answer || isSaving) return;
 
-    if (reevalResult.proposed_criteria_scores && reevalResult.proposed_criteria_scores.length > 0) {
-      const updatedCriteria = criterionScores.map((cs) => {
+    const nextMarks = Number(reevalResult.proposed_awarded_marks);
+    const nextText = reevalResult.proposed_extracted_text || extractedText;
+    const nextRationale = reevalResult.proposed_rationale || rationale;
+    const nextRevalNote = reevalResult.proposed_guidance_explanation || revaluationNote;
+    const nextReason = `AI Second Opinion (Gemini 3.5 Flash Lite): ${reevalResult.adjustment_summary || "Adjusted with teacher guidance"}`;
+
+    let mergedCriteria: CriterionScore[] = [...criterionScores];
+    if (
+      Array.isArray(reevalResult.proposed_criteria_scores) &&
+      reevalResult.proposed_criteria_scores.length > 0
+    ) {
+      const existingIds = new Set(criterionScores.map((cs) => String(cs.criterion_id)));
+      mergedCriteria = criterionScores.map((cs) => {
         const found = reevalResult.proposed_criteria_scores.find(
-          (p: any) => p.criterion_id === cs.criterion_id
+          (p: any) => String(p.criterion_id) === String(cs.criterion_id)
         );
         if (found) {
           return {
@@ -292,13 +296,55 @@ export function GradingModal({
         }
         return cs;
       });
-      setCriterionScores(updatedCriteria);
+      for (const p of reevalResult.proposed_criteria_scores) {
+        const cid = String(p.criterion_id || "");
+        if (!cid || existingIds.has(cid)) continue;
+        mergedCriteria.push({
+          criterion_id: cid,
+          description: String(p.description || cid),
+          max_marks: Number(p.max_marks || 0),
+          awarded_marks: Number(p.awarded_marks || 0),
+          evidence: String(p.evidence || ""),
+          is_manual_override: true,
+        });
+      }
     }
 
-    toast.success("Applied AI proposal to modal! Review and click 'Save & Update Marks' to save.", {
-      title: "Proposal Applied",
-    });
-    setActiveTab("rubric");
+    setAwardedMarks(nextMarks);
+    setExtractedText(nextText);
+    setRationale(nextRationale);
+    setRevaluationNote(nextRevalNote);
+    setEditReason(nextReason);
+    setCriterionScores(mergedCriteria);
+
+    setIsSaving(true);
+    try {
+      const updatedSubmission = await api.editAnswer(submission.id, answer.id, {
+        awarded_marks: nextMarks,
+        extracted_text: nextText,
+        grading_rationale: nextRationale,
+        revaluation_note: nextRevalNote,
+        needs_review: needsReview,
+        reason: nextReason,
+        criterion_scores: mergedCriteria,
+      });
+      setSaveSuccess(true);
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = setTimeout(() => setSaveSuccess(false), 2000);
+      toast.success(
+        `AI proposal applied & saved for Question ${answer.question_id}: ${nextMarks}/${answer.max_marks} marks`,
+        { title: "Proposal Saved" }
+      );
+      onUpdated(updatedSubmission);
+      setActiveTab("rubric");
+    } catch (err: any) {
+      toast.error(
+        err?.message || "Failed to save AI proposal. Click 'Save & Update Marks' to retry.",
+        { title: "Save Failed" }
+      );
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const relevantAuditLogs = (submission.audit_logs || []).filter(
@@ -1082,11 +1128,12 @@ export function GradingModal({
                     </button>
                     <button
                       type="button"
+                      disabled={isSaving}
                       onClick={handleApplyReevaluation}
-                      className="notion-btn-primary w-full sm:w-auto"
+                      className="notion-btn-primary w-full sm:w-auto disabled:opacity-50"
                     >
                       <Check className="h-3.5 w-3.5" />
-                      <span>Apply Proposal</span>
+                      <span>{isSaving ? "Saving..." : "Apply & Save Proposal"}</span>
                     </button>
                   </div>
                 </div>

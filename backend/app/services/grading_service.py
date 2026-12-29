@@ -1661,24 +1661,41 @@ class GradingService:
         max_marks: float,
         explicit_criteria: Optional[List[Any]] = None,
     ) -> None:
-        """Persist explicit criterion overrides or auto-sync criteria on unambiguous 0 / max_marks boundaries."""
+        """Persist explicit criterion overrides (inserting missing rows) or auto-sync criteria on 0 / max_marks."""
         crits = session.scalars(
             select(CriterionScore).where(CriterionScore.answer_id == answer_id)
         ).all()
-        if not crits:
-            return
 
         if explicit_criteria:
-            by_id = {str(c.criterion_id): c for c in explicit_criteria}
-            for crit in crits:
-                upd = by_id.get(str(crit.criterion_id))
-                if upd is None:
-                    continue
-                crit_max = float(crit.max_marks or 0.0)
-                crit.awarded_marks = max(0.0, min(float(upd.awarded_marks), crit_max))
-                if getattr(upd, "evidence", None) is not None:
-                    crit.evidence = upd.evidence
-                crit.is_manual_override = 1
+            by_id = {str(crit.criterion_id): crit for crit in crits}
+            now = get_iso_now()
+            for upd in explicit_criteria:
+                cid = str(upd.criterion_id)
+                existing = by_id.get(cid)
+                if existing is not None:
+                    crit_max = float(existing.max_marks or 0.0)
+                    existing.awarded_marks = max(0.0, min(float(upd.awarded_marks), crit_max))
+                    if getattr(upd, "evidence", None) is not None:
+                        existing.evidence = upd.evidence
+                    existing.is_manual_override = 1
+                else:
+                    crit_max = float(getattr(upd, "max_marks", 0.0) or 0.0)
+                    aw = float(upd.awarded_marks or 0.0)
+                    clamped = max(0.0, min(aw, crit_max)) if crit_max > 0.0 else max(0.0, aw)
+                    session.add(CriterionScore(
+                        id=str(uuid.uuid4()),
+                        answer_id=answer_id,
+                        criterion_id=cid,
+                        description=str(getattr(upd, "description", "") or cid),
+                        max_marks=crit_max,
+                        awarded_marks=clamped,
+                        evidence=str(getattr(upd, "evidence", "") or ""),
+                        is_manual_override=1,
+                        created_at=now,
+                    ))
+            return
+
+        if not crits:
             return
 
         if new_awarded <= 0.0:
