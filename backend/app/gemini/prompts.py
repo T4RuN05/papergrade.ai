@@ -22,6 +22,10 @@ STRICT EXTRACTION & CALIBRATION RULES:
 
 4. KATEX MATHEMATICAL NOTATION:
    - Format all mathematical expressions, equations, formulas, fractions, square roots, and Greek symbols using standard LaTeX / KaTeX notation (e.g. `\cos x = \frac{\sqrt{3}}{2}`, `\frac{\pi}{6}`, `\sqrt{5}`, `\theta`).
+
+5. OPEN-ENDED LIST, EXAMPLE & PROPERTY QUESTIONS:
+   - When a question asks to name, list, state, or give *any N* examples, uses, properties, advantages, disadvantages, causes, applications, or differences (where multiple valid syllabus answers exist beyond the official answer key's illustrative items), phrase the criterion generically as: `"Any N valid <items> (<mark> each; e.g., <key items>; other factually valid syllabus examples accepted)"`.
+   - Do NOT lock credit strictly to the specific examples printed in the official answer key unless the question asks for a fixed closed set (e.g., "State Newton's three laws of motion" or "Name the four chambers of the human heart").
 """
 
 
@@ -89,7 +93,11 @@ STEP 2 — ZERO-CHARITY RUBRIC AUDIT (`criterion_scores` & `awarded_marks`):
    - OPTION TEXT SUPERIORITY: If the option letter is ambiguous (e.g. `(B / D) Short range order`) or missing, but the written text/value matches the official key, award full marks (`PASS`).
    - If an isolated letter is ambiguous (e.g. `(B / D)`) and one option matches the key, award full marks and set `needs_review = true`.
 
-5. SCORING INVARIANTS:
+5. OPEN-ENDED LIST & VALID ALTERNATIVE EXAMPLES:
+   - For criteria asking for *any N* valid examples, uses, properties, applications, causes, or differences (non-closed sets), award full `PASS` for any factually/scientifically accurate syllabus point even if it differs from the illustrative items listed in `official_answer`.
+   - Still strictly award `FAIL` (`0.0` marks) for vague/generic filler, factually incorrect statements, off-topic items, or duplicate/reworded repetitions of the same point.
+
+6. SCORING INVARIANTS:
    - Use discrete `0.5` increments only (`0.0, 0.5, 1.0, 1.5, ...`).
    - Question `awarded_marks` must equal the sum of `criterion_scores[].awarded_marks` clamped to `max_marks`.
 """
