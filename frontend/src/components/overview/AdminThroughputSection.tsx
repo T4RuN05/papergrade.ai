@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   Bar,
@@ -17,6 +17,7 @@ import { Skeleton } from "@/components/ui";
 
 export interface ThroughputPoint {
   date: string;
+  endDate?: string;
   submitted: number;
   graded: number;
   published: number;
@@ -85,9 +86,13 @@ function formatCompact(num: number): string {
 const ThroughputTooltip = ({ active, payload, label }: any) => {
   if (!active || !payload || payload.length === 0) return null;
   const row = payload[0]?.payload as ThroughputPoint;
+  const title =
+    row?.endDate && row.endDate !== row.date
+      ? `${shortDateLabel(row.date)} – ${shortDateLabel(row.endDate)}`
+      : shortDateLabel(String(label || ""));
   return (
     <div className="rounded-lg border border-hairline bg-surface px-3 py-2 shadow-lg text-xs space-y-1">
-      <div className="font-semibold text-ink">{shortDateLabel(String(label || ""))}</div>
+      <div className="font-semibold text-ink">{title}</div>
       <div className="flex items-center justify-between gap-4">
         <span className="inline-flex items-center gap-1.5 text-ink-muted">
           <span className="h-2 w-2 rounded-xs bg-[#0075de]" /> Submitted
@@ -120,16 +125,36 @@ export const AdminThroughputSection = React.memo(function AdminThroughputSection
   days,
   isLoading,
 }: AdminThroughputSectionProps) {
+  const [isMobile, setIsMobile] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(max-width: 639px)");
+    const sync = () => setIsMobile(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
+
   const chartData = useMemo(() => {
     const raw = throughput?.daily_series || [];
-    if (days <= 30) return raw;
-    // Bucket 90D into 3-day windows for crisp bar legibility on all viewports
+    const bucketSize = isMobile
+      ? days > 30
+        ? 7
+        : days > 14
+          ? 3
+          : 1
+      : days > 30
+        ? 3
+        : 1;
+    if (bucketSize <= 1) return raw;
     const buckets: ThroughputPoint[] = [];
-    for (let i = 0; i < raw.length; i += 3) {
-      const slice = raw.slice(i, i + 3);
+    for (let i = 0; i < raw.length; i += bucketSize) {
+      const slice = raw.slice(i, i + bucketSize);
       const scores = slice.map((x) => x.avg_score_pct).filter((v): v is number => v != null);
       buckets.push({
         date: slice[0].date,
+        endDate: slice[slice.length - 1].date,
         submitted: slice.reduce((a, b) => a + b.submitted, 0),
         graded: slice.reduce((a, b) => a + b.graded, 0),
         published: slice.reduce((a, b) => a + b.published, 0),
@@ -141,7 +166,7 @@ export const AdminThroughputSection = React.memo(function AdminThroughputSection
       });
     }
     return buckets;
-  }, [throughput?.daily_series, days]);
+  }, [throughput?.daily_series, days, isMobile]);
 
   const funnelRows = useMemo(() => {
     const f = funnel || {
@@ -231,7 +256,12 @@ export const AdminThroughputSection = React.memo(function AdminThroughputSection
 
         <div className="w-full h-[230px] sm:h-[260px] min-w-0">
           <ResponsiveContainer width="100%" height="100%">
-            <ComposedChart data={chartData} margin={{ top: 8, right: 4, left: -18, bottom: 0 }}>
+            <ComposedChart
+              data={chartData}
+              margin={{ top: 8, right: 4, left: -18, bottom: 0 }}
+              barGap={2}
+              barCategoryGap={isMobile ? "18%" : "22%"}
+            >
               <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--color-hairline, #e6e6e6)" opacity={0.55} />
               <XAxis
                 dataKey="date"
@@ -259,8 +289,8 @@ export const AdminThroughputSection = React.memo(function AdminThroughputSection
                 width={38}
               />
               <Tooltip content={<ThroughputTooltip />} cursor={{ fill: "rgba(0, 117, 222, 0.06)" }} />
-              <Bar yAxisId="left" dataKey="submitted" fill="#0075de" radius={[3, 3, 0, 0]} maxBarSize={18} />
-              <Bar yAxisId="left" dataKey="graded" fill="#1aae39" radius={[3, 3, 0, 0]} maxBarSize={18} />
+              <Bar yAxisId="left" dataKey="submitted" fill="#0075de" radius={[3, 3, 0, 0]} maxBarSize={isMobile ? 16 : 18} />
+              <Bar yAxisId="left" dataKey="graded" fill="#1aae39" radius={[3, 3, 0, 0]} maxBarSize={isMobile ? 16 : 18} />
               <Line
                 yAxisId="right"
                 type="monotone"

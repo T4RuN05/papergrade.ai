@@ -316,13 +316,25 @@ export const AdminAdoptionAndInfraSection = React.memo(function AdminAdoptionAnd
                 />
                 <YAxis allowDecimals={false} tick={{ fontSize: 10, fill: "#888" }} axisLine={false} tickLine={false} />
                 <Tooltip
-                  formatter={(value: any) => [value, "Messages"]}
-                  labelFormatter={(label) => shortDate(String(label || ""))}
-                  contentStyle={{
-                    fontSize: "12px",
-                    borderRadius: "8px",
-                    border: "1px solid var(--color-hairline, #e6e6e6)",
-                    backgroundColor: "var(--color-surface, #fff)",
+                  cursor={{ stroke: "#0075de", strokeOpacity: 0.35, strokeWidth: 1 }}
+                  content={({ active, payload, label }) => {
+                    if (!active || !payload || payload.length === 0) return null;
+                    const value = payload[0]?.value ?? 0;
+                    return (
+                      <div className="rounded-lg border border-hairline bg-surface px-3 py-2 shadow-lg text-xs space-y-1">
+                        <div className="font-semibold text-ink">
+                          {shortDate(String(label || ""))}
+                        </div>
+                        <div className="flex items-center justify-between gap-4">
+                          <span className="inline-flex items-center gap-1.5 text-ink-muted">
+                            <span className="h-2 w-2 rounded-full bg-[#0075de]" /> Messages
+                          </span>
+                          <span className="font-mono font-semibold text-ink tabular-nums">
+                            {value}
+                          </span>
+                        </div>
+                      </div>
+                    );
                   }}
                 />
                 <Area
