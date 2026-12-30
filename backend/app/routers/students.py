@@ -13,13 +13,14 @@ import json
 import asyncio
 import threading
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional, Dict, Any, List, Set
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select, or_, func, update
 from sqlalchemy.orm import defer
 
+from backend.app.config import settings
 from backend.app.db.base import get_iso_now
 from backend.app.services.portal_cache import PortalStateEpochManager, register_window_cache_invalidator
 from backend.app.services.authorization import parse_iso_utc
@@ -449,6 +450,61 @@ def _fetch_portal_state_sync(user_id: str, user_role: str) -> Dict[str, Any]:
         # D-28: Answers are intentionally stripped from portal-state overview summary cards to reduce
         # payload size by 80% and eliminate heavy relational over-fetching. Detailed answer criteria
         # and bounding boxes are loaded on-demand when student opens /student/submissions/[id].
+
+        # Track earliest submission per exam in the CURRENT window (across SUBMITTED & SUPERSEDED)
+        # so the student's 7-minute replacement grace clock is anchored to their first upload.
+        active_window_exam_ids = [item["exam"]["id"] for item in active_windows if item.get("exam")]
+        if active_window_exam_ids:
+            first_sub_rows = session.execute(
+                select(Submission.exam_id, Submission.submitted_at)
+                .where(
+                    Submission.exam_id.in_(active_window_exam_ids),
+                    or_(*sub_filters),
+                    Submission.submission_status.in_(["SUBMITTED", "SUPERSEDED"]),
+                    Submission.submitted_at.isnot(None),
+                )
+            ).all()
+            grace_minutes = max(1, int(settings.STUDENT_REPLACEMENT_GRACE_MINUTES))
+            now_utc = datetime.now(timezone.utc)
+            for item in active_windows:
+                ex_id = item["exam"]["id"]
+                ws = item.get("window_status") or {}
+                opened_at = ws.get("opened_at")
+                opened_dt = None
+                if opened_at:
+                    try:
+                        opened_dt = parse_iso_utc(opened_at)
+                    except Exception:
+                        opened_dt = None
+                earliest_dt = None
+                earliest_iso = None
+                for row_eid, row_sub_at in first_sub_rows:
+                    if row_eid != ex_id or not row_sub_at:
+                        continue
+                    try:
+                        dt = parse_iso_utc(row_sub_at)
+                    except Exception:
+                        continue
+                    if opened_dt is not None and dt < opened_dt:
+                        continue
+                    if earliest_dt is None or dt < earliest_dt:
+                        earliest_dt = dt
+                        earliest_iso = row_sub_at
+                if earliest_dt is not None:
+                    replace_deadline_dt = earliest_dt + timedelta(minutes=grace_minutes)
+                    if ws.get("deadline_at"):
+                        try:
+                            win_deadline_dt = parse_iso_utc(ws["deadline_at"])
+                            if win_deadline_dt < replace_deadline_dt:
+                                replace_deadline_dt = win_deadline_dt
+                        except Exception:
+                            pass
+                    rem_sec = max(0, int((replace_deadline_dt - now_utc).total_seconds()))
+                    ws["first_submitted_at"] = earliest_iso
+                    ws["replace_deadline_at"] = replace_deadline_dt.isoformat()
+                    ws["replace_seconds_remaining"] = rem_sec
+                    ws["replace_grace_minutes"] = grace_minutes
+                    ws["can_replace"] = rem_sec > 0
 
         # Attach revaluation, artifact, and retention info
         for s, ex in deduped_sub_pairs:

@@ -15,6 +15,7 @@ import {
   Cpu,
   Eye,
   RotateCcw,
+  Lock,
   AlertCircle,
   Info,
   GripVertical,
@@ -171,6 +172,11 @@ export interface ActiveExamSubmissionCardProps {
     window_number?: number;
     reopen_scope?: string | null;
     reopen_reason?: string | null;
+    first_submitted_at?: string | null;
+    replace_deadline_at?: string | null;
+    replace_seconds_remaining?: number | null;
+    replace_grace_minutes?: number | null;
+    can_replace?: boolean;
   } | null;
   activeExamSubmission: any | null;
   user: any;
@@ -239,11 +245,83 @@ export function ActiveExamSubmissionCard({
     realSubmission && isUnsubmittedOnlyReopen && submittedBeforeCurrentWindow
   );
   const showActiveWindowToStudent = Boolean(windowStatus?.is_active && !isLockedForSubmittedStudent);
+  const replaceGraceMinutes = windowStatus?.replace_grace_minutes ?? 7;
+
+  // Per-student 7-minute replacement countdown anchored to server `replace_deadline_at`
+  // (absolute UTC timestamp so 304 ETag responses after expiry immediately lock the UI)
+  const [replaceSecondsLeft, setReplaceSecondsLeft] = useState<number | null>(() => {
+    if (windowStatus?.replace_deadline_at) {
+      const parsedMs = Date.parse(windowStatus.replace_deadline_at);
+      if (Number.isFinite(parsedMs)) {
+        return Math.max(0, Math.ceil((parsedMs - Date.now()) / 1000));
+      }
+    }
+    if (typeof windowStatus?.replace_seconds_remaining === "number") {
+      return Math.max(0, windowStatus.replace_seconds_remaining);
+    }
+    return null;
+  });
+
+  useEffect(() => {
+    let deadlineMs: number | null = null;
+    if (windowStatus?.replace_deadline_at) {
+      const parsedMs = Date.parse(windowStatus.replace_deadline_at);
+      if (Number.isFinite(parsedMs)) {
+        deadlineMs = parsedMs;
+      }
+    }
+    if (deadlineMs === null && typeof windowStatus?.replace_seconds_remaining === "number") {
+      deadlineMs = Date.now() + Math.max(0, windowStatus.replace_seconds_remaining) * 1000;
+    }
+    if (deadlineMs === null) {
+      if (!realSubmission) setReplaceSecondsLeft(null);
+      return;
+    }
+    const targetDeadlineMs = deadlineMs;
+    const tick = () => {
+      const rem = Math.max(0, Math.ceil((targetDeadlineMs - Date.now()) / 1000));
+      setReplaceSecondsLeft(rem);
+    };
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [
+    windowStatus?.replace_seconds_remaining,
+    windowStatus?.replace_deadline_at,
+    realSubmission,
+  ]);
+
+  const canStudentReplace = Boolean(
+    showActiveWindowToStudent &&
+    (!realSubmission || replaceSecondsLeft === null || replaceSecondsLeft > 0)
+  );
+
+  const formatReplaceTimer = (totalSec: number) => {
+    const mins = Math.floor(totalSec / 60);
+    const secs = totalSec % 60;
+    return `${mins}:${String(secs).padStart(2, "0")}`;
+  };
 
   // Multi-page Scanning & Upload state
   const [scannedPages, setScannedPages] = useState<ScannedPage[]>([]);
   const [processingCamera, setProcessingCamera] = useState(false);
   const [uploading, setUploading] = useState(false);
+
+  // Auto-exit replace mode when the 7-minute grace timer expires while idle
+  useEffect(() => {
+    if (isReplacingUpload && !uploading && realSubmission && !canStudentReplace) {
+      setIsReplacingUpload(false);
+      setScannedPages((prev) => {
+        prev.forEach((p) => {
+          if (p.thumbnailUrl) URL.revokeObjectURL(p.thumbnailUrl);
+        });
+        return [];
+      });
+      toast.info(`Your ${replaceGraceMinutes}-minute replacement window has ended.`, {
+        title: "Submission Locked",
+      });
+    }
+  }, [isReplacingUpload, uploading, realSubmission, canStudentReplace, replaceGraceMinutes, toast]);
   const [assemblyProgress, setAssemblyProgress] = useState<AssemblyProgress | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [editingPageId, setEditingPageId] = useState<string | null>(null);
@@ -1060,6 +1138,14 @@ export function ActiveExamSubmissionCard({
       } catch {
         // Ignore storage errors
       }
+      if (!result.is_replacement) {
+        const graceSec = replaceGraceMinutes * 60;
+        const winRem =
+          typeof windowStatus?.seconds_remaining === "number"
+            ? windowStatus.seconds_remaining
+            : graceSec;
+        setReplaceSecondsLeft(Math.max(0, Math.min(graceSec, winRem)));
+      }
 
       try {
         await onUploadSuccess();
@@ -1242,17 +1328,31 @@ export function ActiveExamSubmissionCard({
               </Link>
 
               {showActiveWindowToStudent && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsReplacingUpload(true);
-                    clearAllPagesSilent();
-                  }}
-                  className="notion-btn-utility justify-center px-3.5 py-2 text-xs"
-                >
-                  <RotateCcw className="h-3.5 w-3.5 text-ink-muted" />
-                  <span>Replace Answer Sheet</span>
-                </button>
+                canStudentReplace ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsReplacingUpload(true);
+                      clearAllPagesSilent();
+                    }}
+                    className="notion-btn-utility justify-center px-3.5 py-2 text-xs tabular-nums"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5 text-ink-muted" />
+                    <span>
+                      {replaceSecondsLeft !== null
+                        ? `Replace Answer Sheet (${formatReplaceTimer(replaceSecondsLeft)})`
+                        : "Replace Answer Sheet"}
+                    </span>
+                  </button>
+                ) : (
+                  <span
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md border border-hairline bg-canvas-soft text-xs font-medium text-ink-muted"
+                    title={`${replaceGraceMinutes}-minute replacement window ended`}
+                  >
+                    <Lock className="h-3.5 w-3.5 shrink-0" />
+                    <span>Submission Locked</span>
+                  </span>
+                )
               )}
             </div>
           </div>

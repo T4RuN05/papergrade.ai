@@ -27,7 +27,7 @@ export interface NotificationItemRowProps {
   isClearing: boolean;
   cascadeDelay?: string;
   onMarkRead: (id: string) => void;
-  onLinkClick: (url: string) => void;
+  onLinkClick: (url: string, notification: AppNotification) => void;
 }
 
 function formatRelativeTime(dateString: string): string {
@@ -263,7 +263,7 @@ export const NotificationItemRow: React.FC<NotificationItemRowProps> = ({
           {notification.link_url ? (
             <button
               type="button"
-              onClick={() => onLinkClick(notification.link_url!)}
+              onClick={() => onLinkClick(notification.link_url!, notification)}
               className="inline-flex items-center gap-1 text-[11px] font-semibold text-primary hover:text-primary-active hover:underline"
             >
               View Details <ExternalLink className="h-3 w-3" />

@@ -319,13 +319,24 @@ def request_revaluation(
     branch_name = get_branch_name(db, effective_branch)
     roll = sub.roll_number or "Student"
 
+    reval_params = []
+    if effective_branch:
+        reval_params.append(f"branch_id={effective_branch}")
+    if exam.institute_id:
+        reval_params.append(f"institute_id={exam.institute_id}")
+    if submission_id:
+        reval_params.append(f"submission_id={submission_id}")
+    if req_id:
+        reval_params.append(f"request_id={req_id}")
+    reval_link = f"/revaluation?{'&'.join(reval_params)}" if reval_params else "/revaluation"
+
     notify_branch_managers(
         cursor=db,
         branch_id=effective_branch,
         notif_type="REVALUATION_REQUESTED",
         title="New Revaluation Request",
         message=f"Student {roll} requested revaluation for '{exam_title}' on question(s) {q_str}.",
-        link_url="/revaluation"
+        link_url=reval_link,
     )
 
     notify_institute_directors(
@@ -334,7 +345,7 @@ def request_revaluation(
         notif_type="REVALUATION_REQUESTED",
         title="New Revaluation Request",
         message=f"{branch_name} • Student {roll} requested revaluation for '{exam_title}' on question(s) {q_str}.",
-        link_url="/revaluation",
+        link_url=reval_link,
     )
 
     notify_root_admins(
@@ -342,7 +353,7 @@ def request_revaluation(
         notif_type="REVALUATION_REQUESTED",
         title="Revaluation Appeal Submitted",
         message=f"{branch_name} • Student {roll} submitted an appeal for '{exam_title}' (Questions: {q_str}).",
-        link_url="/revaluation"
+        link_url=reval_link,
     )
 
     db.add(AuditLog(
@@ -859,6 +870,17 @@ def resolve_revaluation_request(
                 link_url="/student/revaluation"
             )
 
+        resolve_params = []
+        if exam_branch:
+            resolve_params.append(f"branch_id={exam_branch}")
+        if e_obj and e_obj.institute_id:
+            resolve_params.append(f"institute_id={e_obj.institute_id}")
+        if reval.submission_id:
+            resolve_params.append(f"submission_id={reval.submission_id}")
+        if request_id:
+            resolve_params.append(f"request_id={request_id}")
+        resolve_link = f"/revaluation?{'&'.join(resolve_params)}" if resolve_params else "/revaluation"
+
         notify_branch_managers(
             cursor=db,
             branch_id=exam_branch,
@@ -868,7 +890,7 @@ def resolve_revaluation_request(
                 f"Revaluation for student {roll_num} on '{exam_title}', question {matched_token}, "
                 f"was decided: {outcome_text}."
             ),
-            link_url="/revaluation",
+            link_url=resolve_link,
             exclude_user_id=current_user["sub"]
         )
 
@@ -882,7 +904,7 @@ def resolve_revaluation_request(
                     f"{b_name} • Revaluation for student {roll_num} on '{exam_title}' was fully resolved "
                     f"as {reval.decision.replace('_', ' ')}."
                 ),
-                link_url="/revaluation",
+                link_url=resolve_link,
                 exclude_user_id=current_user["sub"]
             )
 

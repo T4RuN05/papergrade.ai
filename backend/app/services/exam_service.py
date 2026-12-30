@@ -136,6 +136,13 @@ class ExamService:
                 exam_dict["is_rubric_approved"] = False
                 exam_dict["has_approved_rubric"] = False
 
+            # Attach own branch name (so detail page never borrows active top-bar branch)
+            if exam_dict.get("branch_id"):
+                branch_name = session.scalar(
+                    select(Branch.name).where(Branch.id == exam_dict["branch_id"])
+                )
+                exam_dict["branch_name"] = branch_name
+
             # Attach scoped batches if specific batch scope
             if exam_dict.get("batch_scope") in ("SPECIFIC", "BATCHES"):
                 batches = session.execute(

@@ -60,7 +60,7 @@ export default function ExamDetailPage() {
   const { toast } = useToast();
   const { confirm } = useConfirm();
   const examId = params.id as string;
-  const { selectedBranch, isRootAdmin, isBranchManager, isInstituteDirector } = useTenant();
+  const { allBranches, isRootAdmin, isBranchManager, isInstituteDirector } = useTenant();
 
   // Modal states
   const [uploadQpOpen, setUploadQpOpen] = useState(false);
@@ -691,7 +691,12 @@ export default function ExamDetailPage() {
         title={exam?.title}
         subject={exam?.subject}
         totalMarks={exam?.total_marks}
-        branchName={selectedBranch?.name}
+        branchName={
+          exam?.branch_name ||
+          (exam?.branch_id ? allBranches.find((b) => b.id === exam.branch_id)?.name : undefined)
+        }
+        batchScope={exam?.batch_scope}
+        scopedBatches={exam?.scoped_batches}
         examDate={exam?.exam_date || windowStatus?.opened_at || exam?.created_at}
         isPublished={isPublished}
         isPublishing={isPublishing}

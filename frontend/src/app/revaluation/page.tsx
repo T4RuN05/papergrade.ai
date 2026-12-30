@@ -74,7 +74,9 @@ interface StudentPaperGroup {
 export default function RevaluationDeskPage() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const { selectedBranch, loading: tenantLoading } = useTenant();
+  const { selectedBranch, allBranches, switchTenancy, loading: tenantLoading } = useTenant();
+  const urlSyncedRef = useRef<string | null>(null);
+  const urlSelectionAppliedRef = useRef<string | null>(null);
 
   // Guard: token check
   useEffect(() => {
@@ -83,6 +85,29 @@ export default function RevaluationDeskPage() {
       window.location.replace("/auth/login?role=staff&redirect=/revaluation");
     }
   }, []);
+
+  // Auto-sync operational branch/institute when deep-linked from a notification
+  useEffect(() => {
+    if (tenantLoading || typeof window === "undefined") return;
+    const search = window.location.search;
+    if (!search || urlSyncedRef.current === search) return;
+    const params = new URLSearchParams(search);
+    const urlBranchId = params.get("branch_id");
+    const urlInstId = params.get("institute_id");
+    if (!urlBranchId && !urlInstId) {
+      urlSyncedRef.current = search;
+      return;
+    }
+    if (allBranches.length === 0 && !selectedBranch) return;
+    urlSyncedRef.current = search;
+    const res = switchTenancy(urlInstId || undefined, urlBranchId || undefined);
+    if (res.switched) {
+      toast.info(
+        `Switched operational branch to ${res.branchName || "target branch"}.`,
+        { title: "Branch Changed" }
+      );
+    }
+  }, [tenantLoading, allBranches.length, selectedBranch, switchTenancy, toast]);
 
   // TanStack Query: SWR cached revaluations list
   const {
@@ -99,6 +124,75 @@ export default function RevaluationDeskPage() {
   // Active selection state
   const [selectedSubmissionId, setSelectedSubmissionId] = useState<string | null>(null);
   const [selectedReqId, setSelectedReqId] = useState<string | null>(null);
+  const [pendingDeepLink, setPendingDeepLink] = useState<{
+    submissionId: string | null;
+    requestId: string | null;
+  } | null>(null);
+
+  // Listen for same-route notification deep-links when already on /revaluation
+  useEffect(() => {
+    const handleDeepLink = (event: Event) => {
+      const detail = (event as CustomEvent<{
+        submissionId?: string | null;
+        requestId?: string | null;
+      }>).detail;
+      if (!detail?.submissionId && !detail?.requestId) return;
+      urlSelectionAppliedRef.current = null;
+      setPendingDeepLink({
+        submissionId: detail.submissionId || null,
+        requestId: detail.requestId || null,
+      });
+    };
+    window.addEventListener("papergrade:revaluation-deeplink", handleDeepLink);
+    return () => {
+      window.removeEventListener("papergrade:revaluation-deeplink", handleDeepLink);
+    };
+  }, []);
+
+  // Auto-select target submission/request when arriving via notification deep-link
+  useEffect(() => {
+    if (typeof window === "undefined" || requests.length === 0) return;
+
+    if (pendingDeepLink) {
+      const matchedReq = pendingDeepLink.requestId
+        ? requests.find((r: any) => r.id === pendingDeepLink.requestId)
+        : null;
+      const resolvedSubId =
+        matchedReq?.submission_id ||
+        (pendingDeepLink.submissionId &&
+        requests.some((r: any) => r.submission_id === pendingDeepLink.submissionId)
+          ? pendingDeepLink.submissionId
+          : null);
+      if (resolvedSubId) {
+        setSelectedSubmissionId(resolvedSubId);
+        if (matchedReq) setSelectedReqId(matchedReq.id);
+        urlSelectionAppliedRef.current = window.location.search || "__event__";
+        setPendingDeepLink(null);
+      }
+      return;
+    }
+
+    const search = window.location.search;
+    if (!search || urlSelectionAppliedRef.current === search) return;
+    const params = new URLSearchParams(search);
+    const targetSubId = params.get("submission_id");
+    const targetReqId = params.get("request_id");
+    if (!targetSubId && !targetReqId) return;
+
+    const matchedReq = targetReqId
+      ? requests.find((r: any) => r.id === targetReqId)
+      : null;
+    const resolvedSubId = matchedReq?.submission_id || (
+      targetSubId && requests.some((r: any) => r.submission_id === targetSubId)
+        ? targetSubId
+        : null
+    );
+    if (resolvedSubId) {
+      setSelectedSubmissionId(resolvedSubId);
+      if (matchedReq) setSelectedReqId(matchedReq.id);
+      urlSelectionAppliedRef.current = search;
+    }
+  }, [requests, pendingDeepLink]);
 
   // Group revaluation requests by student paper (submission_id)
   const studentGroups = useMemo<StudentPaperGroup[]>(() => {

@@ -3,7 +3,7 @@ import json
 import shutil
 import hashlib
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Optional, List, Dict, Any, Tuple
@@ -175,6 +175,50 @@ def parse_iso(iso_str: str) -> datetime:
     return parse_iso_utc(iso_str) or datetime.now(timezone.utc)
 
 
+def _get_first_window_submission_at(
+    db: Session,
+    exam_id: str,
+    clean_roll: str,
+    student_id: Optional[str],
+    window_opened_at: Optional[str],
+) -> Optional[str]:
+    """Return the earliest submitted_at in the current window across SUBMITTED and SUPERSEDED rows."""
+    rows = db.scalars(
+        select(Submission.submitted_at).where(
+            Submission.exam_id == exam_id,
+            or_(
+                func.upper(Submission.roll_number) == clean_roll,
+                Submission.student_id == (student_id or ""),
+            ),
+            Submission.submission_status.in_(["SUBMITTED", "SUPERSEDED"]),
+            Submission.submitted_at.isnot(None),
+        )
+    ).all()
+
+    opened_dt: Optional[datetime] = None
+    if window_opened_at:
+        try:
+            opened_dt = parse_iso_utc(window_opened_at)
+        except Exception:
+            opened_dt = None
+
+    earliest_dt: Optional[datetime] = None
+    earliest_iso: Optional[str] = None
+    for submitted_at in rows:
+        if not submitted_at:
+            continue
+        try:
+            sub_dt = parse_iso_utc(submitted_at)
+        except Exception:
+            continue
+        if opened_dt is not None and sub_dt < opened_dt:
+            continue
+        if earliest_dt is None or sub_dt < earliest_dt:
+            earliest_dt = sub_dt
+            earliest_iso = submitted_at
+    return earliest_iso
+
+
 def _verify_student_exam_eligibility(
     exam: Exam,
     window_reopen_scope: Optional[str],
@@ -186,6 +230,8 @@ def _verify_student_exam_eligibility(
     window_number: int = 1,
     window_reopen_reason: Optional[str] = None,
     window_opened_at: Optional[str] = None,
+    current_user_role: Optional[str] = None,
+    allow_confirm_buffer: bool = False,
 ) -> None:
     """Shared eligibility validator across request-upload, confirm-upload, and direct multipart upload."""
     is_reopened_window = (window_number or 1) > 1 or bool(window_reopen_reason)
@@ -206,6 +252,38 @@ def _verify_student_exam_eligibility(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="This submission window was reopened for unsubmitted students only. Re-submissions are not permitted.",
             )
+
+    # Enforce per-student 7-minute replacement grace window anchored to the FIRST submission in this window
+    # (prevents infinite timer-reset chaining while exempting staff/admin seeding & replacements).
+    if (current_user_role or "").upper() == "STUDENT":
+        first_submitted_at = _get_first_window_submission_at(
+            db=db,
+            exam_id=exam.id,
+            clean_roll=clean_roll,
+            student_id=student_id,
+            window_opened_at=window_opened_at,
+        )
+        if first_submitted_at:
+            try:
+                first_dt = parse_iso_utc(first_submitted_at)
+            except Exception:
+                first_dt = None
+            if first_dt is not None:
+                grace_minutes = max(1, int(settings.STUDENT_REPLACEMENT_GRACE_MINUTES))
+                buffer_sec = (
+                    max(0, int(settings.STUDENT_REPLACEMENT_CONFIRM_BUFFER_SECONDS))
+                    if allow_confirm_buffer
+                    else 0
+                )
+                replace_deadline = first_dt + timedelta(minutes=grace_minutes, seconds=buffer_sec)
+                if datetime.now(timezone.utc) > replace_deadline:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail=(
+                            f"Your {grace_minutes}-minute replacement window has ended. "
+                            "Please contact your branch invigilator if you need to update your answer sheet."
+                        ),
+                    )
 
     # Enforce strict branch/institute isolation regardless of batch_scope="ALL"
     exam_branch_id = getattr(exam, "branch_id", None)
@@ -948,6 +1026,8 @@ def request_presigned_upload(
         window_number=getattr(window, "window_number", 1) or 1,
         window_reopen_reason=getattr(window, "reopen_reason", None),
         window_opened_at=getattr(window, "opened_at", None),
+        current_user_role=(current_user or {}).get("role"),
+        allow_confirm_buffer=False,
     )
 
     upload_session_id = f"upsess_{uuid.uuid4().hex}"
@@ -1123,6 +1203,8 @@ def _do_confirm_presigned_upload(
                 window_number=getattr(window, "window_number", 1) or 1,
                 window_reopen_reason=getattr(window, "reopen_reason", None),
                 window_opened_at=getattr(window, "opened_at", None),
+                current_user_role=current_user.get("role"),
+                allow_confirm_buffer=True,
             )
     except Exception:
         try:
@@ -1416,6 +1498,8 @@ def _process_submission_sync(
             window_number=getattr(window, "window_number", 1) or 1,
             window_reopen_reason=getattr(window, "reopen_reason", None),
             window_opened_at=getattr(window, "opened_at", None),
+            current_user_role=current_role,
+            allow_confirm_buffer=False,
         )
 
     sub_id = f"sub_{uuid.uuid4().hex[:12]}"

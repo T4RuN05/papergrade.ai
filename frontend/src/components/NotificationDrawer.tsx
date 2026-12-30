@@ -2,7 +2,8 @@
 
 import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { useNotifications } from "@/lib/NotificationContext";
+import { useNotifications, type AppNotification } from "@/lib/NotificationContext";
+import { useTenant } from "@/lib/TenantContext";
 import { useSlideDrawer } from "@/hooks/useSlideDrawer";
 import { NotificationDrawerSkeleton } from "./ui";
 import { useToast } from "@/lib/ToastContext";
@@ -14,6 +15,7 @@ import { NotificationEmptyState } from "./notifications/NotificationEmptyState";
 export function NotificationDrawer() {
   const router = useRouter();
   const { toast } = useToast();
+  const { allBranches, switchTenancy } = useTenant();
   const {
     notifications,
     unreadCount,
@@ -111,7 +113,62 @@ export function NotificationDrawer() {
     return true;
   });
 
-  const handleLinkClick = (url: string) => {
+  const handleLinkClick = (url: string, notification: AppNotification) => {
+    try {
+      let targetBranchId: string | null = null;
+      let targetInstituteId: string | null = null;
+      let targetBranchName: string | null = null;
+
+      if (url.startsWith("/revaluation")) {
+        const parsed = new URL(url, window.location.origin);
+        targetBranchId = parsed.searchParams.get("branch_id");
+        targetInstituteId = parsed.searchParams.get("institute_id");
+
+        // Legacy fallback for notifications persisted before query params were added:
+        // messages from cross-branch revaluation events are prefixed "<Branch Name> • ..."
+        if (!targetBranchId && typeof notification.message === "string" && notification.message.includes(" • ")) {
+          const candidateName = notification.message.split(" • ")[0].trim().toLowerCase();
+          const matchedBranch = allBranches.find(
+            (b) => (b.name || "").trim().toLowerCase() === candidateName
+          );
+          if (matchedBranch) {
+            targetBranchId = matchedBranch.id;
+            targetInstituteId = matchedBranch.institute_id || targetInstituteId;
+            targetBranchName = matchedBranch.name;
+          }
+        }
+
+        if (targetBranchId || targetInstituteId) {
+          const result = switchTenancy(
+            targetInstituteId || undefined,
+            targetBranchId || undefined,
+            undefined,
+            targetBranchName
+          );
+          if (result.switched) {
+            toast.info(
+              `Switched operational branch to ${result.branchName || "target branch"}.`,
+              { title: "Branch Changed" }
+            );
+          }
+        }
+
+        const submissionId = parsed.searchParams.get("submission_id");
+        const requestId = parsed.searchParams.get("request_id");
+        closeDrawer();
+        router.push(url);
+        if (submissionId || requestId) {
+          window.dispatchEvent(
+            new CustomEvent("papergrade:revaluation-deeplink", {
+              detail: { submissionId, requestId },
+            })
+          );
+        }
+        return;
+      }
+    } catch {
+      // Navigation should still proceed even if URL parsing fails
+    }
     closeDrawer();
     router.push(url);
   };

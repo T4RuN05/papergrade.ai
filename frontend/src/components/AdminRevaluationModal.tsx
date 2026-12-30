@@ -677,22 +677,113 @@ export function AdminRevaluationModal({
                 </button>
 
                 <div className="flex flex-wrap items-center justify-end gap-2">
-                  {revaluationRequest &&
-                    !revaluationRequest.fully_resolved &&
-                    Math.max(
+                  {(() => {
+                    if (!revaluationRequest || revaluationRequest.fully_resolved) return null;
+                    const remCount = Math.max(
                       0,
                       Number(revaluationRequest.total_question_count ?? 0) -
                         Number(revaluationRequest.resolved_question_count ?? 0)
-                    ) >= 2 && (
+                    );
+                    if (remCount < 2) return null;
+                    const otherCount = Math.max(0, remCount - 1);
+                    const qLabel = activeQuestionToken || answer.question_id;
+
+                    if (decision === "MARKS_REVISED") {
+                      return (
+                        <button
+                          type="button"
+                          disabled={isSubmitting || isUpholdingRemaining || !reviewerNotes.trim()}
+                          onClick={async () => {
+                            if (!reval || !reval.id) {
+                              toast.error("No active revaluation request associated with this question.", {
+                                title: "Missing Request",
+                              });
+                              return;
+                            }
+                            if (!reviewerNotes.trim()) {
+                              toast.warning("Please provide official evaluator audit notes before committing.", {
+                                title: "Notes Required",
+                              });
+                              return;
+                            }
+                            const ok = await confirm({
+                              title: `Revise ${qLabel} & Uphold Other ${otherCount} Question${otherCount === 1 ? "" : "s"}?`,
+                              message: `${qLabel} will be revised to ${Number(revisedMarks)} / ${answer.max_marks} marks with your audit notes, and the remaining ${otherCount} undecided question${otherCount === 1 ? "" : "s"} will be marked as Marks Upheld to close the appeal.`,
+                              confirmText: `Revise & Uphold (${otherCount})`,
+                              variant: "primary",
+                            });
+                            if (!ok) return;
+                            setIsUpholdingRemaining(true);
+                            try {
+                              await api.resolveRevaluation(reval.id, {
+                                decision: "MARKS_REVISED",
+                                reviewer_notes: reviewerNotes.trim(),
+                                question_id: activeQuestionToken || undefined,
+                                revised_answers: [
+                                  {
+                                    question_id: answer.question_id,
+                                    subquestion_id: answer.subquestion_id,
+                                    revised_marks: Number(revisedMarks),
+                                    comment: reviewerNotes.trim(),
+                                    criterion_scores:
+                                      criterionScores.length > 0
+                                        ? criterionScores.map((c) => ({
+                                            criterion_id: c.criterion_id,
+                                            awarded_marks: Number(c.awarded_marks || 0),
+                                          }))
+                                        : undefined,
+                                  },
+                                ],
+                              });
+
+                              try {
+                                await api.upholdRemainingRevaluation(reval.id);
+                              } catch (upholdErr: any) {
+                                toast.error(
+                                  upholdErr?.message ||
+                                    `${qLabel} was revised, but upholding the remaining ${otherCount} question(s) failed.`,
+                                  { title: "Partial Update" }
+                                );
+                                onResolved?.(
+                                  reval.id,
+                                  "MARKS_REVISED",
+                                  Number(revisedMarks),
+                                  reviewerNotes.trim()
+                                );
+                                return;
+                              }
+
+                              toast.success(
+                                `Revised ${qLabel} to ${revisedMarks} / ${answer.max_marks} and upheld remaining ${otherCount} question(s).`,
+                                { title: "Appeal Resolved" }
+                              );
+                              onResolved?.(
+                                reval.id,
+                                "MARKS_REVISED",
+                                Number(revisedMarks),
+                                reviewerNotes.trim()
+                              );
+                              onClose();
+                            } catch (err: any) {
+                              toast.error(err?.message || "Failed to revise question marks.");
+                            } finally {
+                              setIsUpholdingRemaining(false);
+                            }
+                          }}
+                          className="notion-btn-utility w-full sm:w-auto disabled:opacity-50"
+                        >
+                          {isUpholdingRemaining
+                            ? "Finalizing..."
+                            : `Revise ${qLabel} & Uphold Other (${otherCount})`}
+                        </button>
+                      );
+                    }
+
+                    return (
                       <button
                         type="button"
                         disabled={isSubmitting || isUpholdingRemaining}
                         onClick={async () => {
-                          const remCount = Math.max(
-                            0,
-                            Number(revaluationRequest.total_question_count ?? 0) -
-                              Number(revaluationRequest.resolved_question_count ?? 0)
-                          );
                           const ok = await confirm({
                             title: `Uphold Remaining ${remCount} Questions?`,
                             message:
@@ -725,13 +816,10 @@ export function AdminRevaluationModal({
                       >
                         {isUpholdingRemaining
                           ? "Closing..."
-                          : `Uphold All Remaining (${Math.max(
-                              0,
-                              Number(revaluationRequest.total_question_count ?? 0) -
-                                Number(revaluationRequest.resolved_question_count ?? 0)
-                            )})`}
+                          : `Uphold All Remaining (${remCount})`}
                       </button>
-                    )}
+                    );
+                  })()}
 
                   <button
                     type="submit"

@@ -16,6 +16,7 @@ import {
   Upload,
 } from "lucide-react";
 import { Skeleton } from "@/components/ui";
+import { ScopedBatchesBadge } from "@/components/exams/ScopedBatchesBadge";
 import { formatExamDate } from "@/lib/dateFormat";
 import type { EvaluationMode, RealtimeEngine } from "@/lib/types";
 
@@ -24,6 +25,8 @@ interface ExamActionHeaderProps {
   subject?: string;
   totalMarks?: number;
   branchName?: string;
+  batchScope?: string | null;
+  scopedBatches?: Array<{ id: string; name: string; academic_year?: string | null }> | null;
   examDate?: string | null;
   isPublished?: boolean;
   isPublishing?: boolean;
@@ -65,6 +68,8 @@ export function ExamActionHeader({
   subject,
   totalMarks,
   branchName,
+  batchScope,
+  scopedBatches,
   examDate,
   isPublished = false,
   isPublishing = false,
@@ -156,6 +161,12 @@ export function ExamActionHeader({
                 <span className="text-xs text-ink-muted font-medium truncate max-w-[160px] sm:max-w-none">
                   {branchName}
                 </span>
+              )}
+              {(batchScope || (scopedBatches && scopedBatches.length > 0)) && (
+                <ScopedBatchesBadge
+                  batchScope={batchScope}
+                  scopedBatches={scopedBatches}
+                />
               )}
               {formatExamDate(examDate) && (
                 <span

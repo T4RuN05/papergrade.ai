@@ -354,6 +354,7 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
       queryClient.invalidateQueries({ queryKey: queryKeys.exams.all() });
       queryClient.invalidateQueries({ queryKey: queryKeys.batches.all() });
       queryClient.invalidateQueries({ queryKey: queryKeys.submissions.all() });
+      queryClient.invalidateQueries({ queryKey: queryKeys.revaluations.all() });
     }
   }, [isRootAdmin, institutes, allBranches, queryClient]);
 
@@ -375,6 +376,7 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
       queryClient.invalidateQueries({ queryKey: queryKeys.exams.all() });
       queryClient.invalidateQueries({ queryKey: queryKeys.batches.all() });
       queryClient.invalidateQueries({ queryKey: queryKeys.submissions.all() });
+      queryClient.invalidateQueries({ queryKey: queryKeys.revaluations.all() });
     }
   }, [isRootAdmin, isInstituteDirector, allBranches, selectedInstitute, institutes, queryClient]);
 
@@ -426,6 +428,7 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
       queryClient.invalidateQueries({ queryKey: queryKeys.exams.all() });
       queryClient.invalidateQueries({ queryKey: queryKeys.batches.all() });
       queryClient.invalidateQueries({ queryKey: queryKeys.submissions.all() });
+      queryClient.invalidateQueries({ queryKey: queryKeys.revaluations.all() });
       return {
         instituteName: inst?.name || targetInstituteName || undefined,
         branchName: branch?.name || targetBranchName || undefined,
