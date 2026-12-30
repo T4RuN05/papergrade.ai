@@ -13,8 +13,8 @@ from backend.app.gemini.pricing import calculate_paid_equivalent_cost
 def test_pricing_calculation():
     # 2,000 input tokens, 500 output tokens, 0 cached
     cost = calculate_paid_equivalent_cost(input_tokens=2000, output_tokens=500)
-    # Vertex realtime Flash rates: (2000 / 1M) * 0.75 + (500 / 1M) * 3.75
-    assert cost == pytest.approx(0.003375)
+    # Verified GCP realtime Flash rates: (2000 / 1M) * 1.50 + (500 / 1M) * 7.50
+    assert cost == pytest.approx(0.00675)
 
 def test_batch_projections_40_and_50(monkeypatch):
     engine = create_engine("sqlite:///:memory:")

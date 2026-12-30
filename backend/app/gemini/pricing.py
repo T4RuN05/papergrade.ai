@@ -14,11 +14,11 @@ from datetime import date, datetime
 from typing import Dict, Optional, Tuple
 
 # Model-tier pricing per million tokens (USD)
-# Vertex AI realtime Model Garden rates (USD / million tokens), checked 2026-11-29.
-# Gemini 3.6/3.7/3.8 Flash intro input/output; cached input is a 95% discount.
+# Verified against actual GCP Billing Reports CSV (Oct–Dec 2026, ~Rs 92.8/USD):
+# Gemini 3.6/3.7/3.8 Flash Global Online = $1.50 in / $7.50 out; cached input is 95% off.
 MODEL_PRICING_PER_M: Dict[str, Dict[str, float]] = {
     "flash-lite": {"input": 0.30, "output": 2.50, "cached": 0.015},
-    "flash": {"input": 0.75, "output": 3.75, "cached": 0.0375},
+    "flash": {"input": 1.50, "output": 7.50, "cached": 0.075},
     "pro": {"input": 1.250, "output": 5.000, "cached": 0.3125},
 }
 
@@ -41,7 +41,7 @@ FLASH_OUTPUT_PRICE_PER_M = MODEL_PRICING_PER_M[DEFAULT_TIER]["output"]
 FLASH_CACHED_PRICE_PER_M = MODEL_PRICING_PER_M[DEFAULT_TIER]["cached"]
 
 
-_REALTIME_PRICING_TABLE_VERSION = "2026-11-29"
+_REALTIME_PRICING_TABLE_VERSION = "2026-12-31"
 
 
 def is_ai_gateway_model(model_name: str) -> bool:
@@ -112,12 +112,14 @@ def calculate_paid_equivalent_cost(
     return round(cost, 6)
 
 
-# Google Cloud Model Garden pricing, checked 2026-11-29. Batch inference is 50% off
-# real-time rates; supported Gemini 3+ cached input receives a 95% total discount.
+# Verified against actual GCP Billing Reports CSV (Oct–Dec 2026):
+# Gemini 3.6/3.7/3.8 Flash online standard = $1.50 / $7.50 per 1M.
+# Batch inference is 50% off real-time rates ($0.75 / $3.75 per 1M global);
+# supported Gemini 3+ cached input receives a 95% total discount.
 _VERTEX_BATCH_RATES_PER_M: Dict[str, Tuple[float, float]] = {
-    "gemini-3.8-flash": (0.75, 3.75),
-    "gemini-3.7-flash": (0.75, 3.75),
-    "gemini-3.6-flash": (0.75, 3.75),
+    "gemini-3.8-flash": (1.50, 7.50),
+    "gemini-3.7-flash": (1.50, 7.50),
+    "gemini-3.6-flash": (1.50, 7.50),
     "gemini-3.5-flash": (1.50, 9.00),
     "gemini-3.5-flash-lite": (0.30, 2.50),
     "gemini-3.1-flash-lite": (0.25, 1.50),
@@ -127,7 +129,7 @@ _VERTEX_INTRO_PRICING_MODELS = {
     "gemini-3.7-flash",
     "gemini-3.6-flash",
 }
-_VERTEX_BATCH_PRICING_TABLE_VERSION = "2026-11-29"
+_VERTEX_BATCH_PRICING_TABLE_VERSION = "2026-12-31"
 
 
 def estimate_vertex_batch_cost(
@@ -168,14 +170,7 @@ def estimate_vertex_batch_cost(
     is_global = location.strip().lower() == "global"
     region_multiplier = 1.0 if is_global else 1.1
     input_rate, output_rate = rates
-    if model in _VERTEX_INTRO_PRICING_MODELS and pricing_date >= date(2027, 1, 1):
-        input_rate *= 2
-        output_rate *= 2
-        schedule = "standard"
-    elif model in _VERTEX_INTRO_PRICING_MODELS:
-        schedule = "intro"
-    else:
-        schedule = "listed"
+    schedule = "standard" if model in _VERTEX_INTRO_PRICING_MODELS else "listed"
 
     non_cached_input = input_tokens - cached_tokens
     billable_output = output_tokens + (thinking_tokens or 0)

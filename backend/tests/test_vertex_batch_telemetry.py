@@ -61,16 +61,17 @@ def test_vertex_batch_cost_uses_batch_cache_and_regional_rates():
         location="us-central1",
     )
 
-    assert global_cost == 0.00008025
-    assert regional_cost == 0.000088275
+    assert global_cost == 0.0001605
+    assert regional_cost == 0.00017655
     assert "global" in global_version
+    assert "standard" in global_version
     assert "regional" in regional_version
 
     future_cost, future_version = estimate_vertex_batch_cost(
         **{**common, "submitted_at": "2027-01-01T00:00:00+00:00"},
         location="global",
     )
-    assert future_cost == global_cost * 2
+    assert future_cost == global_cost
     assert "standard" in future_version
 
 
