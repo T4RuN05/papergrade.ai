@@ -241,6 +241,15 @@ class VertexBatchWorker:
                 .order_by(Submission.roll_number.asc(), Submission.created_at.asc())
                 .with_for_update(of=Submission, skip_locked=True)
             ).all()
+            seen_sub_ids = set()
+            unique_submissions = []
+            for sub in submissions:
+                if sub.id not in seen_sub_ids:
+                    seen_sub_ids.add(sub.id)
+                    unique_submissions.append(sub)
+            submissions = unique_submissions
+            if not submissions:
+                return False
             rubric_row = session.scalar(
                 select(RubricVersion)
                 .where(RubricVersion.exam_id == exam_id, RubricVersion.is_approved == 1)
@@ -390,6 +399,11 @@ class VertexBatchWorker:
                 run_id=run_id,
                 compact_output=bool(run.compact_output),
             )
+        except (ValueError, FileNotFoundError) as error:
+            logger.exception("Pre-flight error submitting Vertex Batch run %s.", run_id)
+            self._fail_unsubmitted_run(run_id, str(error), unknown=False)
+            self._refresh_exam_and_batches(exam_id, batch_ids)
+            return True
         except Exception as error:
             logger.exception("Unable to submit Vertex Batch run %s.", run_id)
             self._fail_unsubmitted_run(run_id, str(error), unknown=True)
