@@ -47,7 +47,11 @@ from backend.app.services.auth import (
     require_branch_manager,
     invalidate_user_auth_cache,
 )
-from backend.app.services.authorization import PROD_INSTITUTE_ID
+from backend.app.services.authorization import (
+    PROD_INSTITUTE_ID,
+    derive_window_is_open,
+    is_exam_absent_eligible,
+)
 from backend.app.utils.phone import normalize_phone_number
 from backend.app.services.storage import get_storage_service
 
@@ -1153,13 +1157,35 @@ def get_student_performance_report(
         })
 
     # Append synthetic ABSENT entries for closed/published exams the student missed
+    unseen_exam_ids = [ex.id for ex in applicable_exams if ex.id not in seen_exam_ids]
+    latest_win_by_exam: Dict[str, Any] = {}
+    if unseen_exam_ids:
+        win_rows = db.execute(
+            select(
+                SubmissionWindow.exam_id,
+                SubmissionWindow.status,
+                SubmissionWindow.deadline_at,
+                SubmissionWindow.grace_deadline_at,
+            )
+            .where(SubmissionWindow.exam_id.in_(unseen_exam_ids))
+            .order_by(SubmissionWindow.created_at.desc())
+        ).all()
+        for wr in win_rows:
+            if wr.exam_id not in latest_win_by_exam:
+                latest_win_by_exam[wr.exam_id] = wr
+
     absent_count = 0
     for ex in applicable_exams:
         if ex.id in seen_exam_ids:
             continue
-        is_closed_or_pub = bool(
-            ex.is_published == 1
-            or (ex.lifecycle_status or "").upper() in ("PUBLISHED", "EVALUATED", "EVALUATING", "SUBMISSION_CLOSED")
+        lw = latest_win_by_exam.get(ex.id)
+        window_is_open = bool(lw and derive_window_is_open(lw.status, lw.deadline_at, lw.grace_deadline_at))
+        has_closed_window = bool(lw is not None and not window_is_open)
+        is_closed_or_pub = is_exam_absent_eligible(
+            raw_lifecycle=ex.lifecycle_status,
+            is_published=bool(ex.is_published == 1),
+            window_is_open=window_is_open,
+            has_closed_window=has_closed_window,
         )
         if not is_closed_or_pub:
             continue

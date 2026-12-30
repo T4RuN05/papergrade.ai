@@ -127,8 +127,8 @@ export default function ExamsPage() {
     exam.has_approved_rubric ||
     exam.status === "RUBRIC_APPROVED" ||
     exam.lifecycle_status === "APPROVED" ||
-    ["RUBRIC_APPROVED", "SUBMISSION_OPEN", "EVALUATING", "EVALUATED", "COMPLETED", "PUBLISHED"].includes(exam.status) ||
-    ["RUBRIC_APPROVED", "SUBMISSION_OPEN", "EVALUATING", "EVALUATED", "COMPLETED", "PUBLISHED", "APPROVED"].includes(exam.lifecycle_status || "")
+    ["RUBRIC_APPROVED", "EVALUATING", "EVALUATED", "COMPLETED", "PUBLISHED"].includes(exam.status) ||
+    ["RUBRIC_APPROVED", "EVALUATING", "EVALUATED", "COMPLETED", "PUBLISHED", "APPROVED"].includes(exam.lifecycle_status || "")
   ), []);
 
   const availableSubjects = useMemo(() => {

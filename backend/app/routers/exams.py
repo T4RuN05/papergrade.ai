@@ -67,6 +67,7 @@ from backend.app.services.auth import (
     require_staff,
 )
 from backend.app.services.authorization import (
+    derive_effective_lifecycle,
     is_exam_published,
     verify_exam_tenancy,
     verify_staff_exam_scope,
@@ -287,7 +288,12 @@ def list_exams(
             "question_paper_path": exam.question_paper_path,
             "answer_key_path": exam.answer_key_path,
             "current_rubric_version_id": exam.current_rubric_version_id,
-            "lifecycle_status": exam.lifecycle_status,
+            "lifecycle_status": derive_effective_lifecycle(
+                raw_lifecycle=exam.lifecycle_status,
+                is_published=bool(exam.is_published == 1 or exam.status == "PUBLISHED"),
+                window_is_open=bool(window_status.get("is_active")),
+                has_closed_window=bool(window_status.get("has_window") and not window_status.get("is_active")),
+            ),
             "is_published": exam.is_published,
             "published_at": exam.published_at,
             "retention_expires_at": exam.retention_expires_at,
@@ -467,7 +473,14 @@ def get_exam(
             .where(SubmissionWindow.exam_id == exam_id)
         )
         win_dict = _window_to_dict(window) if window else None
-    exam["window_status"] = calculate_window_dict(win_dict)
+    win_status = calculate_window_dict(win_dict)
+    exam["window_status"] = win_status
+    exam["lifecycle_status"] = derive_effective_lifecycle(
+        raw_lifecycle=exam.get("lifecycle_status"),
+        is_published=bool(exam.get("is_published") == 1 or exam.get("status") == "PUBLISHED"),
+        window_is_open=bool(win_status.get("is_active")),
+        has_closed_window=bool(win_status.get("has_window") and not win_status.get("is_active")),
+    )
     exam["exam_date"] = first_opened_at or exam.get("created_at")
 
     return exam
@@ -698,7 +711,7 @@ async def upload_answer_key(
         exam.answer_key_path = storage_key
         exam.total_marks = total_marks
         exam.current_rubric_version_id = version_id
-        exam.lifecycle_status = "EVALUATION_READY"
+        # Draft rubric (is_approved=0) must never stamp EVALUATION_READY or clobber live/terminal states
         exam.updated_at = now
         db.commit()
 
@@ -810,7 +823,7 @@ def _run_rubric_generation_sync(
 
         exam.total_marks = total_marks
         exam.current_rubric_version_id = version_id
-        exam.lifecycle_status = "EVALUATION_READY"
+        # Draft rubric (is_approved=0) must never stamp EVALUATION_READY or clobber live/terminal states
         exam.updated_at = now
         db.commit()
 
@@ -985,8 +998,15 @@ def approve_rubric(
 
         exam.current_rubric_version_id = version_id
         exam.total_marks = req.rubric_data.total_exam_marks
-        exam.status = "RUBRIC_APPROVED"
-        exam.lifecycle_status = "EVALUATION_READY"
+        if (exam.lifecycle_status or "").upper() not in (
+            "SUBMISSION_OPEN",
+            "EVALUATING",
+            "EVALUATED",
+            "PUBLISHED",
+            "ARCHIVED",
+        ):
+            exam.status = "RUBRIC_APPROVED"
+            exam.lifecycle_status = "EVALUATION_READY"
         exam.updated_at = now
         exam_branch = exam.branch_id
 

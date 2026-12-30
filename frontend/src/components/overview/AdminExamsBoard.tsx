@@ -51,6 +51,30 @@ const FILTER_OPTIONS: Array<{ id: ExamBoardFilter; label: string }> = [
   { id: "DRAFT", label: "Draft" },
 ];
 
+function formatLifecycleLabel(status: string, compact = false): string {
+  const norm = (status || "DRAFT").trim().toUpperCase();
+  const labels: Record<string, [string, string]> = {
+    SUBMISSION_OPEN: ["Live Window", "Live"],
+    SUBMISSION_CLOSED: ["Submission Closed", "Closed"],
+    EVALUATION_READY: ["Ready to Grade", "Ready to Grade"],
+    APPROVED: ["Rubric Approved", "Approved"],
+    RUBRIC_APPROVED: ["Rubric Approved", "Approved"],
+    EVALUATING: ["Evaluating", "Evaluating"],
+    EVALUATED: ["Evaluated", "Evaluated"],
+    PUBLISHED: ["Published", "Published"],
+    ARCHIVED: ["Archived", "Archived"],
+    DRAFT: ["Draft", "Draft"],
+  };
+  const pair = labels[norm];
+  if (pair) return compact ? pair[1] : pair[0];
+  return norm
+    .toLowerCase()
+    .split("_")
+    .filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(" ");
+}
+
 export const AdminExamsBoard = React.memo(function AdminExamsBoard({
   exams,
   filter,
@@ -274,7 +298,7 @@ export const AdminExamsBoard = React.memo(function AdminExamsBoard({
                                 ? "Published"
                                 : ready
                                   ? "Ready to Publish"
-                                  : ex.lifecycle_status}
+                                  : formatLifecycleLabel(ex.lifecycle_status)}
                           </span>
                         </td>
                         <td className="py-3 px-4 text-right whitespace-nowrap">
@@ -364,7 +388,7 @@ export const AdminExamsBoard = React.memo(function AdminExamsBoard({
                             ? "Published"
                             : ready
                               ? "Ready"
-                              : ex.lifecycle_status}
+                              : formatLifecycleLabel(ex.lifecycle_status, true)}
                       </span>
                     </div>
                   </div>

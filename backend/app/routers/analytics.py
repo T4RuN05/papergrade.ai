@@ -8,7 +8,11 @@ from backend.app.db.models import ExperimentBenchmark
 from backend.app.schemas import QuotaSettingsUpdateRequest, BenchmarkRecordRequest
 from backend.app.services.usage_service import usage_service
 from backend.app.services.auth import require_branch_manager, require_root_admin
-from backend.app.services.authorization import verify_exam_tenancy
+from backend.app.services.authorization import (
+    derive_effective_lifecycle,
+    derive_window_is_open,
+    verify_exam_tenancy,
+)
 
 router = APIRouter(tags=["Analytics & Feasibility"])
 
@@ -1136,6 +1140,7 @@ def get_admin_command_center_endpoint(
                 sa_select(
                     SubmissionWindow.id,
                     SubmissionWindow.exam_id,
+                    SubmissionWindow.status,
                     SubmissionWindow.deadline_at,
                     SubmissionWindow.grace_deadline_at,
                 )
@@ -1146,8 +1151,7 @@ def get_admin_command_center_endpoint(
                 .order_by(SubmissionWindow.opened_at.desc())
             ).all()
             for w in win_rows:
-                grace_dt = _cc_parse_iso(w.grace_deadline_at or w.deadline_at)
-                if grace_dt is None or grace_dt <= now_utc:
+                if not derive_window_is_open(w.status, w.deadline_at, w.grace_deadline_at, now_utc):
                     continue
                 open_window_exam_ids.add(w.exam_id)
                 ex = exam_map.get(w.exam_id)
@@ -1226,7 +1230,11 @@ def get_admin_command_center_endpoint(
                 "branch_id": ex.branch_id,
                 "branch_name": br_info.get("name", "Branch"),
                 "created_at": ex.created_at,
-                "lifecycle_status": ex.lifecycle_status or "DRAFT",
+                "lifecycle_status": derive_effective_lifecycle(
+                    raw_lifecycle=ex.lifecycle_status,
+                    is_published=is_pub,
+                    window_is_open=(ex.id in open_window_exam_ids),
+                ),
                 "is_published": is_pub,
                 "total_marks": float(ex.total_marks or 0),
                 "submitted_count": es["submitted"],

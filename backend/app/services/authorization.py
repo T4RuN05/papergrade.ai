@@ -46,6 +46,66 @@ def is_exam_published(exam: Any) -> bool:
     )
 
 
+def derive_window_is_open(
+    window_status: Optional[str],
+    deadline_at: Optional[str],
+    grace_deadline_at: Optional[str] = None,
+    now_utc: Optional[datetime] = None,
+) -> bool:
+    """Return True iff a submission window is OPEN/GRACE and its grace deadline has not elapsed."""
+    if str(window_status or "").strip().upper() not in ("OPEN", "GRACE"):
+        return False
+    ref_now = now_utc or datetime.now(timezone.utc)
+    cutoff_dt = parse_iso_utc(grace_deadline_at or deadline_at)
+    if cutoff_dt is None:
+        return False
+    return cutoff_dt > ref_now
+
+
+def derive_effective_lifecycle(
+    raw_lifecycle: Optional[str],
+    is_published: bool = False,
+    window_is_open: bool = False,
+    has_closed_window: bool = False,
+) -> str:
+    """Single source of truth for effective exam lifecycle status (zero DB mutation, zero polling)."""
+    raw = str(raw_lifecycle or "DRAFT").strip().upper()
+    if raw == "ARCHIVED":
+        return "ARCHIVED"
+    if is_published or raw == "PUBLISHED":
+        return "PUBLISHED"
+    if raw in ("EVALUATING", "EVALUATED"):
+        return raw
+    if window_is_open:
+        return "SUBMISSION_OPEN"
+    if raw == "SUBMISSION_OPEN" or (has_closed_window and raw == "DRAFT"):
+        return "SUBMISSION_CLOSED"
+    return raw or "DRAFT"
+
+
+def is_exam_absent_eligible(
+    raw_lifecycle: Optional[str],
+    is_published: bool = False,
+    window_is_open: bool = False,
+    has_closed_window: bool = False,
+) -> bool:
+    """Return True when students who did not submit should be marked ABSENT."""
+    if is_published:
+        return True
+    if window_is_open:
+        return False
+    eff = derive_effective_lifecycle(
+        raw_lifecycle=raw_lifecycle,
+        is_published=is_published,
+        window_is_open=window_is_open,
+        has_closed_window=has_closed_window,
+    )
+    return bool(
+        has_closed_window
+        or eff in ("PUBLISHED", "EVALUATED", "EVALUATING", "SUBMISSION_CLOSED", "EVALUATION_READY")
+    )
+
+
 def verify_staff_exam_scope(
     current_user: Dict[str, Any],
     exam_inst_id: Optional[str],
