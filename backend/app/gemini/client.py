@@ -1209,13 +1209,25 @@ class GeminiGradingClient:
         return missing
 
     @staticmethod
-    def _build_coverage_repair_prompt(rubric_subset_json: str, missing_labels: List[str]) -> str:
+    def _build_coverage_repair_prompt(
+        rubric_subset_json: str,
+        missing_labels: List[str],
+        claimed_regions: Optional[List[str]] = None,
+    ) -> str:
         labels = ", ".join(missing_labels)
+        claimed_block = ""
+        if claimed_regions:
+            claimed_lines = "\n".join(claimed_regions)
+            claimed_block = f"""
+
+ALREADY-ASSIGNED REGIONS FROM PASS 1 (DO NOT RE-USE OR OVERLAP):
+{claimed_lines}
+CRITICAL: Every region listed above is already assigned to another question. Do NOT assign any missing question to an already-claimed region or copy its text. If a missing question is genuinely not written elsewhere on the paper, mark `x` as true (`t`: "", `b`: [], `c`: [], `m`: 0)."""
         return f"""You already graded this student answer sheet, but these approved rubric entries were omitted from your response: {labels}
 
 Return ONLY those entries, graded exactly as instructed against this subset of the approved rubric:
 
-{rubric_subset_json}
+{rubric_subset_json}{claimed_block}
 
 Emit exactly one compact answer object per rubric entry listed above, using the same compact response keys. Do not return any other question. Every object must carry all required keys: for an entry the student did not attempt, still return `t` (empty string), `b` (empty list), `c` (empty list), `m` (0) and `g` (short reason), with `x` set to true. Return only the compact JSON required by the response schema."""
 
@@ -1250,8 +1262,26 @@ Emit exactly one compact answer object per rubric entry listed above, using the 
             }
             subset = {k: v for k, v in rubric_json.items() if k != "questions"}
             subset["questions"] = missing
+            claimed_regions: List[str] = []
+            for ans in (compact.a or []):
+                if getattr(ans, "x", False) or not getattr(ans, "b", None):
+                    continue
+                ans_label = f"{ans.q}({ans.s})" if getattr(ans, "s", None) else str(ans.q)
+                for reg in ans.b:
+                    pg = getattr(reg, "p", None)
+                    if getattr(reg, "box_2d", None):
+                        coords = ",".join(str(v) for v in reg.box_2d)
+                    else:
+                        coords = (
+                            f"x1={getattr(reg, 'x1', 0)},y1={getattr(reg, 'y1', 0)},"
+                            f"x2={getattr(reg, 'x2', 0)},y2={getattr(reg, 'y2', 0)}"
+                        )
+                    claimed_regions.append(f"- Page {pg}: {ans_label} [{coords}]")
+
             prompt_text = self._build_coverage_repair_prompt(
-                json.dumps(subset, separators=(",", ":"), ensure_ascii=False), labels
+                json.dumps(subset, separators=(",", ":"), ensure_ascii=False),
+                labels,
+                claimed_regions=claimed_regions,
             )
             print(
                 f"[AiGateway] Coverage repair {attempt}/{self.MAX_COVERAGE_REPAIR_ATTEMPTS}: "

@@ -61,7 +61,7 @@ class AiGatewayClient:
         ).strip().rstrip("/")
         self.timeout_s: float = float(getattr(settings, "AI_GATEWAY_TIMEOUT_S", 600))
         self.max_pages: int = int(getattr(settings, "AI_GATEWAY_MAX_PAGES", 25))
-        self.dpi: int = int(getattr(settings, "AI_GATEWAY_DPI", 120))
+        self.dpi: int = int(getattr(settings, "AI_GATEWAY_DPI", 150))
         # Hidden reasoning is billed as completion tokens. A positive budget caps
         # it via the gateway's `reasoning.max_tokens`; 0 keeps it uncapped.
         self.reasoning_budget: int = int(
@@ -259,7 +259,11 @@ class AiGatewayClient:
             raise AiGatewayUnavailableError(f"Could not rasterize pages for {pdf_path}")
         pages = pages[: self.max_pages]
 
-        content: List[Dict[str, Any]] = [self._image_part(page) for page in pages]
+        total_pages = len(pages)
+        content: List[Dict[str, Any]] = []
+        for idx, page in enumerate(pages, start=1):
+            content.append({"type": "text", "text": f"--- PAGE {idx} OF {total_pages} ---"})
+            content.append(self._image_part(page))
         content.append({"type": "text", "text": prompt_text})
 
         payload: Dict[str, Any] = {

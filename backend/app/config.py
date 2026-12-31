@@ -64,7 +64,7 @@ class Settings:
     AI_GATEWAY_TIMEOUT_S: int = int(os.getenv("AI_GATEWAY_TIMEOUT_S", "600"))
     # Gateway providers reject PDFs, so pages are rasterized; cap at the upload limit.
     AI_GATEWAY_MAX_PAGES: int = int(os.getenv("AI_GATEWAY_MAX_PAGES", "25"))
-    AI_GATEWAY_DPI: int = int(os.getenv("AI_GATEWAY_DPI", "120"))
+    AI_GATEWAY_DPI: int = int(os.getenv("AI_GATEWAY_DPI", "150"))
     # Thinking-token budget sent as `reasoning.max_tokens`. 0 leaves reasoning
     # uncapped (pre-2026-12 behaviour); a positive value caps hidden reasoning,
     # which is billed inside completion_tokens.
