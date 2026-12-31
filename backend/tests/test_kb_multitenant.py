@@ -622,11 +622,15 @@ def test_audit_regressions_download_json_replace_grants_reembed_409_branch_delet
     with env["factory"]() as s:
         assert vector_store.search_textbook_chunks(s, _unit_vec(0), subject="Physics", institute_id=None) == []
 
-    # 2. match_kb_figures ignores INSTITUTE private textbooks even when titled like HSC books
-    assert match_kb_figures(
-        "motion diagram",
-        [{"doc_type": "TEXTBOOK", "visibility": "INSTITUTE", "title": "Physics XI", "page_number": 10, "content": "Fig 1.1 motion", "score": 0.99}],
-    ) == []
+    # 2. match_kb_figures ignores ungranted/unknown docs even when titled like HSC books
+    with env["factory"]() as s:
+        assert match_kb_figures(
+            s,
+            "motion diagram",
+            [{"document_id": "kbd_missing_priv", "doc_type": "TEXTBOOK", "visibility": "INSTITUTE", "title": "Physics XI", "page_number": 10, "content": "Fig 1.1 motion", "score": 0.99}],
+            institute_id=None,
+            role="STUDENT",
+        ) == []
 
     # 3. replace_existing on LIBRARY doc preserves ALL prior grants while adding grant_institute_id
     lib_txt = (

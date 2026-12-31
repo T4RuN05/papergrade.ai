@@ -595,6 +595,7 @@ export interface KbDocumentItem {
   page_count: number | null;
   has_source_file: boolean;
   chunk_count: number;
+  figure_count?: number;
   is_student_visible: boolean;
   enable_embeddings: boolean;
   allow_download: boolean;

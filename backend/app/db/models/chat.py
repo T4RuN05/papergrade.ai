@@ -97,6 +97,9 @@ class KbDocument(Base):
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     chunk_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    figure_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
     created_at: Mapped[str] = mapped_column(Text, nullable=False)
     updated_at: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
@@ -140,6 +143,40 @@ class KbChunk(Base):
     chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     embedding: Mapped[Optional[List[float]]] = mapped_column(Vector768(), nullable=True)
+    created_at: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class KbFigure(Base):
+    """Multi-tenant extracted PDF figure/diagram linked to a KB document."""
+
+    __tablename__ = "kb_figures"
+    __table_args__ = (
+        Index("idx_kb_figures_doc_page", "document_id", "pdf_page"),
+        Index("idx_kb_figures_doc_fignum", "document_id", "fig_num"),
+        Index("idx_kb_figures_inst", "institute_id"),
+    )
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    document_id: Mapped[str] = mapped_column(
+        ForeignKey("kb_documents.id", ondelete="CASCADE"), nullable=False
+    )
+    institute_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("institutes.id", ondelete="CASCADE"), nullable=True
+    )
+    pdf_page: Mapped[int] = mapped_column(Integer, nullable=False)
+    printed_page: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    chapter_title: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    fig_label: Mapped[str] = mapped_column(Text, nullable=False)
+    fig_num: Mapped[str] = mapped_column(Text, nullable=False)
+    caption: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    semantic_caption: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    keywords_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    r2_key: Mapped[str] = mapped_column(Text, nullable=False)
+    width: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    height: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    is_valid_diagram: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default="1"
+    )
     created_at: Mapped[str] = mapped_column(Text, nullable=False)
 
 

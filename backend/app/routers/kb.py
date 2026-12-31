@@ -23,10 +23,11 @@ from sqlalchemy.orm import Session
 
 from backend.app.chat.vector_store import embed_query, search_kb
 from backend.app.db.base import get_iso_now
-from backend.app.db.models import AuditLog, Batch, Branch, Institute, KbChunk, KbDocument, KbDocumentInstitute
+from backend.app.db.models import AuditLog, Batch, Branch, Institute, KbChunk, KbDocument, KbDocumentInstitute, KbFigure
 from backend.app.db.session import get_db
 from backend.app.services.auth import require_branch_manager, require_root_admin
 from backend.app.services.institute_settings_service import get_institute_settings
+from backend.app.services.kb_figures_extractor import build_kb_figure_prefix
 from backend.app.services.kb_ingestion_service import (
     ALLOWED_KB_DOC_TYPES,
     ALLOWED_KB_EXTENSIONS,
@@ -108,6 +109,7 @@ def _doc_dict(
         "page_count": doc.page_count,
         "has_source_file": bool(doc.storage_key),
         "chunk_count": int(doc.chunk_count or 0),
+        "figure_count": int(getattr(doc, "figure_count", 0) or 0),
         "is_student_visible": bool(getattr(doc, "is_student_visible", 0)),
         "enable_embeddings": bool(getattr(doc, "enable_embeddings", 1)),
         "allow_download": bool(getattr(doc, "allow_download", 1)),
@@ -463,9 +465,13 @@ async def upload_kb_document(
         )
 
     old_storage_key_to_delete: Optional[str] = None
+    old_fig_prefix_to_delete: Optional[str] = None
     preserved_grants: Dict[str, int] = {}
     if existing_dup and replace_existing:
         old_storage_key_to_delete = existing_dup.storage_key
+        old_fig_prefix_to_delete = build_kb_figure_prefix(
+            existing_dup.visibility, existing_dup.institute_id, existing_dup.id
+        )
         if clean_vis == "LIBRARY":
             for gid, gvis in db.execute(
                 select(
@@ -474,6 +480,7 @@ async def upload_kb_document(
                 ).where(KbDocumentInstitute.document_id == existing_dup.id)
             ).all():
                 preserved_grants[gid] = int(gvis or 0)
+        db.execute(delete(KbFigure).where(KbFigure.document_id == existing_dup.id))
         db.execute(delete(KbChunk).where(KbChunk.document_id == existing_dup.id))
         db.execute(
             delete(KbDocumentInstitute).where(
@@ -597,6 +604,13 @@ async def upload_kb_document(
             )
         except Exception:
             logger.warning("Could not delete replaced KB file %s", old_storage_key_to_delete)
+    if old_fig_prefix_to_delete:
+        try:
+            await asyncio.to_thread(
+                get_storage_service().delete_prefix, old_fig_prefix_to_delete
+            )
+        except Exception:
+            logger.warning("Could not delete replaced KB figures prefix %s", old_fig_prefix_to_delete)
 
     if enable_embeddings:
         enqueue_kb_ingestion(doc_id, storage_key, file_bytes, file_name)
@@ -975,6 +989,7 @@ def delete_kb_document(
         raise HTTPException(status_code=404, detail="KB document not found.")
 
     storage_key = doc.storage_key
+    fig_prefix = build_kb_figure_prefix(doc.visibility, doc.institute_id, doc_id)
     title = doc.title
     now = get_iso_now()
     db.add(
@@ -994,16 +1009,22 @@ def delete_kb_document(
             created_at=now,
         )
     )
+    db.execute(delete(KbFigure).where(KbFigure.document_id == doc_id))
     db.execute(delete(KbChunk).where(KbChunk.document_id == doc_id))
     db.execute(delete(KbDocumentInstitute).where(KbDocumentInstitute.document_id == doc_id))
     db.delete(doc)
     db.commit()
 
+    storage = get_storage_service()
     if storage_key:
         try:
-            get_storage_service().delete_file(storage_key)
+            storage.delete_file(storage_key)
         except Exception as exc:
             logger.warning("Failed to delete KB source file %s: %s", storage_key, exc)
+    try:
+        storage.delete_prefix(fig_prefix)
+    except Exception as exc:
+        logger.warning("Failed to delete KB figures prefix %s: %s", fig_prefix, exc)
 
     return {"status": "deleted", "id": doc_id}
 

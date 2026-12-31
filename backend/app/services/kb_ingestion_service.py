@@ -31,8 +31,12 @@ from sqlalchemy import delete, select
 from backend.app.chat.key_pool import get_ordered_chat_keys, mark_key_unhealthy
 from backend.app.config import settings
 from backend.app.db.base import get_iso_now
-from backend.app.db.models import ApiUsageEvent, KbChunk, KbDocument
+from backend.app.db.models import ApiUsageEvent, KbChunk, KbDocument, KbFigure
 from backend.app.db.session import get_session
+from backend.app.services.kb_figures_extractor import (
+    build_kb_figure_prefix,
+    extract_pdf_figures,
+)
 from backend.app.services.storage import get_storage_service
 
 logger = logging.getLogger(__name__)
@@ -242,16 +246,30 @@ def ingest_kb_document_sync(
     file_bytes: Optional[bytes] = None,
     file_name: str = "",
 ) -> None:
-    """Extract, chunk, embed, and persist KB chunks with zero DB connection held during I/O."""
+    """Extract, chunk, embed, extract PDF figures, and persist with zero DB hold during I/O."""
     started = time.perf_counter()
     try:
+        # Tiny read-only session closed immediately before any network/CPU I/O
+        doc_visibility = "INSTITUTE"
+        doc_institute_id: Optional[str] = None
+        with get_session() as db:
+            meta = db.scalar(select(KbDocument).where(KbDocument.id == doc_id))
+            if not meta:
+                logger.info("KB document %s was deleted before ingestion started; aborting.", doc_id)
+                return
+            doc_visibility = str(meta.visibility or "INSTITUTE")
+            doc_institute_id = meta.institute_id
+
         raw_bytes = file_bytes
         if raw_bytes is None:
             if not storage_key:
                 raise ValueError("Source file is missing; cannot re-embed document.")
             raw_bytes = get_storage_service().download_file(storage_key)
 
-        extracted_text, page_count = extract_text_and_pages(raw_bytes, file_name or storage_key or "")
+        effective_name = file_name or storage_key or ""
+        is_pdf = Path(effective_name).suffix.lower() == ".pdf"
+
+        extracted_text, page_count = extract_text_and_pages(raw_bytes, effective_name)
         if len((extracted_text or "").strip()) < MIN_EXTRACTABLE_CHARS:
             raise ValueError(
                 "Document contains insufficient extractable text (likely scanned/image-only). "
@@ -267,6 +285,48 @@ def ingest_kb_document_sync(
             raise RuntimeError(
                 f"Embedding vector count mismatch ({len(vectors)} vectors for {len(chunks)} chunks)."
             )
+
+        # Generic $0 PyMuPDF figure extraction (strictly outside any DB session)
+        extracted_figures = []
+        if is_pdf:
+            try:
+                extracted_figures = extract_pdf_figures(
+                    raw_bytes,
+                    visibility=doc_visibility,
+                    institute_id=doc_institute_id,
+                    doc_id=doc_id,
+                )
+            except Exception as fig_exc:
+                logger.warning(
+                    "PDF figure extraction failed for doc %s (%s); continuing with text chunks.",
+                    doc_id,
+                    fig_exc,
+                )
+                extracted_figures = []
+
+        if extracted_figures:
+            storage = get_storage_service()
+            fig_prefix = build_kb_figure_prefix(doc_visibility, doc_institute_id, doc_id)
+            try:
+                storage.delete_prefix(fig_prefix)
+            except Exception as exc:
+                logger.debug("Could not clear old figure prefix %s: %s", fig_prefix, exc)
+            uploaded_figures = []
+            for fig in extracted_figures:
+                webp_bytes = fig.pop("webp_bytes", None)
+                if not webp_bytes:
+                    continue
+                try:
+                    storage.upload_file(webp_bytes, fig["r2_key"], content_type="image/webp")
+                    uploaded_figures.append(fig)
+                except Exception as up_exc:
+                    logger.warning(
+                        "Failed uploading figure %s for doc %s: %s",
+                        fig.get("r2_key"),
+                        doc_id,
+                        up_exc,
+                    )
+            extracted_figures = uploaded_figures
 
         now = get_iso_now()
         duration_ms = int((time.perf_counter() - started) * 1000)
@@ -293,6 +353,42 @@ def ingest_kb_document_sync(
                         created_at=now,
                     )
                 )
+
+            if is_pdf:
+                existing_figs = db.scalars(
+                    select(KbFigure).where(KbFigure.document_id == doc_id)
+                ).all()
+                has_legacy_seeded = any(
+                    str(ef.r2_key or "").startswith("kb-figures/") for ef in existing_figs
+                )
+                # Preserve seeded legacy HSC figures when re-embedding yields 0 new crops
+                if extracted_figures or not has_legacy_seeded:
+                    db.execute(delete(KbFigure).where(KbFigure.document_id == doc_id))
+                    db.flush()
+                    for fig in extracted_figures:
+                        db.add(
+                            KbFigure(
+                                id=f"kbf_{uuid.uuid4().hex[:12]}",
+                                document_id=doc_id,
+                                institute_id=doc.institute_id,
+                                pdf_page=int(fig["pdf_page"]),
+                                printed_page=fig.get("printed_page"),
+                                chapter_title=fig.get("chapter_title"),
+                                fig_label=str(fig["fig_label"]),
+                                fig_num=str(fig["fig_num"]),
+                                caption=fig.get("caption"),
+                                semantic_caption=fig.get("semantic_caption"),
+                                keywords_json=None,
+                                r2_key=str(fig["r2_key"]),
+                                width=fig.get("width"),
+                                height=fig.get("height"),
+                                is_valid_diagram=1,
+                                created_at=now,
+                            )
+                        )
+                    doc.figure_count = len(extracted_figures)
+                else:
+                    doc.figure_count = len(existing_figs)
 
             doc.chunk_count = len(chunks)
             doc.page_count = page_count

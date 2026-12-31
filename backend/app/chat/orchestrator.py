@@ -180,30 +180,6 @@ def _followup_has_diagram_intent(query: str, prior_turns: List[Dict[str, str]]) 
     return False
 
 
-def _has_hsc_library_access(db: Session, institute_id: Optional[str], role: str, kb_hits: List[Dict[str, Any]]) -> bool:
-    if role == "ROOT_ADMIN":
-        return True
-    if any(str(h.get("visibility") or "").upper() == "LIBRARY" for h in (kb_hits or [])):
-        return True
-    if not institute_id:
-        return False
-    from sqlalchemy import select
-    from backend.app.db.models import KbDocument, KbDocumentInstitute
-
-    found = db.scalar(
-        select(KbDocumentInstitute.document_id)
-        .join(KbDocument, KbDocument.id == KbDocumentInstitute.document_id)
-        .where(
-            KbDocumentInstitute.institute_id == institute_id,
-            KbDocument.visibility == "LIBRARY",
-            KbDocument.doc_type == "TEXTBOOK",
-            KbDocument.status == "READY",
-        )
-        .limit(1)
-    )
-    return bool(found)
-
-
 def _dedup_kb_sources(kb_hits: List[Dict[str, Any]], *, role: str = "STUDENT") -> List[Dict[str, Any]]:
     from pathlib import Path as _Path
 
@@ -2005,9 +1981,9 @@ class ChatOrchestrator:
         # 2. Network I/O: collect the embedding started in step 0b/1b (no DB held)
         qvec = _resolve_embed(embed_future) if embed_future is not None else None
 
-        # 3. Short DB read: vector search + embed telemetry + HSC library check
+        # 3. Short DB read: vector search + embed telemetry + DB-backed figure matching
         kb_hits: List[Dict[str, Any]] = []
-        has_hsc_library = role == "ROOT_ADMIN"
+        kb_figure_cards: List[Dict[str, Any]] = []
         if qvec or want_diagrams:
             from backend.app.services.institute_settings_service import (
                 resolve_institute_id_for_user,
@@ -2048,15 +2024,16 @@ class ChatOrchestrator:
                             )
                         )
                         db.commit()
-                    has_hsc_library = _has_hsc_library_access(db, eff_inst_id, role, kb_hits)
-
-        kb_figure_cards: List[Dict[str, Any]] = match_kb_figures(
-            rag_query,
-            kb_hits,
-            max_figures=2,
-            allow_hsc_chapter_fallback=has_hsc_library,
-            explicit_diagram=want_diagrams,
-        )
+                    kb_figure_cards = match_kb_figures(
+                        db,
+                        rag_query,
+                        kb_hits,
+                        institute_id=eff_inst_id,
+                        branch_id=eff_branch_id,
+                        role=role,
+                        max_figures=2,
+                        explicit_diagram=want_diagrams,
+                    )
 
         # 4. Network I/O: LLM generation (no DB session held)
         keys = _chat_keys_for_turn()
@@ -2406,7 +2383,7 @@ class ChatOrchestrator:
         qvec = _resolve_embed(embed_future) if embed_future is not None else None
 
         kb_hits: List[Dict[str, Any]] = []
-        has_hsc_library = role == "ROOT_ADMIN"
+        kb_figure_cards: List[Dict[str, Any]] = []
         if qvec or want_diagrams:
             from backend.app.services.institute_settings_service import (
                 resolve_institute_id_for_user,
@@ -2447,15 +2424,16 @@ class ChatOrchestrator:
                             )
                         )
                         db.commit()
-                    has_hsc_library = _has_hsc_library_access(db, eff_inst_id, role, kb_hits)
-
-        kb_figure_cards: List[Dict[str, Any]] = match_kb_figures(
-            rag_query,
-            kb_hits,
-            max_figures=2,
-            allow_hsc_chapter_fallback=has_hsc_library,
-            explicit_diagram=want_diagrams,
-        )
+                    kb_figure_cards = match_kb_figures(
+                        db,
+                        rag_query,
+                        kb_hits,
+                        institute_id=eff_inst_id,
+                        branch_id=eff_branch_id,
+                        role=role,
+                        max_figures=2,
+                        explicit_diagram=want_diagrams,
+                    )
 
         keys = _chat_keys_for_turn()
         model_name = os.getenv("CHAT_MODEL", "gemini-3.5-flash-lite")

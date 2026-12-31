@@ -759,6 +759,12 @@ export function InstituteKbManager({
                     )}
                     <span>•</span>
                     <span className="tabular-nums">{doc.chunk_count} chunks</span>
+                    {(doc.figure_count ?? 0) > 0 && (
+                      <>
+                        <span>•</span>
+                        <span className="tabular-nums">{doc.figure_count} figs</span>
+                      </>
+                    )}
                     {doc.file_size_bytes > 0 && (
                       <>
                         <span>•</span>

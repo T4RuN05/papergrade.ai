@@ -75,6 +75,7 @@ from backend.app.db.models.chat import (
     KbDocument,
     KbDocumentInstitute,
     KbChunk,
+    KbFigure,
     ChatSession,
     ChatMessage,
 )
@@ -136,6 +137,7 @@ __all__ = [
     "KbDocument",
     "KbDocumentInstitute",
     "KbChunk",
+    "KbFigure",
     "ChatSession",
     "ChatMessage",
 ]
