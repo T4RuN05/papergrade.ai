@@ -104,24 +104,47 @@ def _resolve_embed(future, timeout: float = 6.0) -> Optional[List[float]]:
         return None
 
 
-def _dedup_kb_sources(kb_hits: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+_STAFF_CITATION_ROLES = frozenset({"ROOT_ADMIN", "INSTITUTE_DIRECTOR", "BRANCH_MANAGER", "TEACHER"})
+_CITATION_PAGE_TAG_RE = re.compile(r"\[Page\s+\d+\]\s*", re.IGNORECASE)
+
+
+def _dedup_kb_sources(kb_hits: List[Dict[str, Any]], *, role: str = "STUDENT") -> List[Dict[str, Any]]:
+    from pathlib import Path as _Path
+
     seen: set[tuple[str, Optional[int]]] = set()
     sources: List[Dict[str, Any]] = []
+    is_staff = role in _STAFF_CITATION_ROLES
     for h in kb_hits or []:
         title = str(h.get("title") or "").strip()
         if not title:
             continue
         page = h.get("page_number")
-        key = (title, int(page) if isinstance(page, int) else None)
+        page_int = int(page) if isinstance(page, int) else None
+        key = (title, page_int)
         if key in seen:
             continue
         seen.add(key)
+
+        raw_content = str(h.get("content") or "")
+        excerpt = re.sub(r"\s+", " ", _CITATION_PAGE_TAG_RE.sub("", raw_content)).strip()[:240]
+        file_ext = _Path(str(h.get("file_name") or "")).suffix.lower()
+        can_open_pdf = bool(
+            h.get("document_id")
+            and h.get("has_source_file")
+            and file_ext == ".pdf"
+            and page_int is not None
+            and (is_staff or h.get("is_student_visible"))
+        )
         sources.append(
             {
                 "title": title,
                 "doc_type": h.get("doc_type"),
-                "page_number": key[1],
+                "document_id": h.get("document_id"),
+                "page_number": page_int,
+                "page_count": h.get("page_count"),
                 "score": h.get("score"),
+                "citation_excerpt": excerpt,
+                "can_open_pdf": can_open_pdf,
             }
         )
     return sources
@@ -2098,7 +2121,8 @@ class ChatOrchestrator:
             else ("PARENT_CHAT" if role == "PARENT" else "STAFF_CHAT")
         )
 
-        # 5. Short DB write: persist assistant reply + chat telemetry
+        # 5. Short DB write: persist assistant reply, sources, and chat telemetry
+        sources = ([] if served_outage else _extract_paper_sources(role, ctx, reply_text)) + _dedup_kb_sources(kb_hits, role=role)
         with get_chat_session() as db:
             db.add(
                 ChatMessage(
@@ -2108,6 +2132,7 @@ class ChatOrchestrator:
                     sender="ASSISTANT",
                     content=reply_text,
                     artifacts_json=json.dumps(artifacts) if artifacts else None,
+                    sources_json=json.dumps(sources, ensure_ascii=False) if sources else None,
                     created_at=get_iso_now(),
                 )
             )
@@ -2134,7 +2159,6 @@ class ChatOrchestrator:
                 )
             db.commit()
 
-        sources = ([] if served_outage else _extract_paper_sources(role, ctx, reply_text)) + _dedup_kb_sources(kb_hits)
         return {
             "session_id": session_id,
             "role": role,
@@ -2559,6 +2583,7 @@ class ChatOrchestrator:
             if role == "ROOT_ADMIN"
             else ("STUDENT_CHAT" if role == "STUDENT" else ("PARENT_CHAT" if role == "PARENT" else "STAFF_CHAT"))
         )
+        sources = ([] if served_outage else _extract_paper_sources(role, ctx, reply_text)) + _dedup_kb_sources(kb_hits, role=role)
 
         with get_chat_session() as db:
             db.add(
@@ -2569,6 +2594,7 @@ class ChatOrchestrator:
                     sender="ASSISTANT",
                     content=reply_text,
                     artifacts_json=json.dumps(artifacts) if artifacts else None,
+                    sources_json=json.dumps(sources, ensure_ascii=False) if sources else None,
                     created_at=get_iso_now(),
                 )
             )
@@ -2603,5 +2629,4 @@ class ChatOrchestrator:
             ) or 0
             session_locked = turns_now >= get_role_limits(role)["max_turns_per_session"]
 
-        sources = ([] if served_outage else _extract_paper_sources(role, ctx, reply_text)) + _dedup_kb_sources(kb_hits)
         yield f"data: {json.dumps({'type': 'done', 'session_id': session_id, 'sources': sources, 'session_locked': session_locked, 'user_message_id': turn_user_message_id, 'assistant_message_id': turn_assistant_message_id})}\n\n"

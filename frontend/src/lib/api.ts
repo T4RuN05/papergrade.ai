@@ -2879,4 +2879,150 @@ export const api = {
     });
     return safeJson(res, "Failed to preview KB retrieval");
   },
+
+  async updateKbDocument(
+    docId: string,
+    patch: {
+      title?: string;
+      subject?: string;
+      description?: string;
+      is_student_visible?: boolean;
+      allow_download?: boolean;
+      enable_embeddings?: boolean;
+      batch_id?: string;
+    }
+  ): Promise<import("@/lib/types").KbDocumentItem> {
+    const res = await fetch(
+      `${API_BASE}/api/kb/documents/${encodeURIComponent(docId)}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", ...getAuthHeaders() },
+        body: JSON.stringify(patch),
+      }
+    );
+    return safeJson(res, "Failed to update knowledge base document");
+  },
+
+  async updateKbGrantVisibility(
+    docId: string,
+    instituteId: string,
+    isStudentVisible: boolean
+  ): Promise<{
+    status: string;
+    document_id: string;
+    institute_id: string;
+    is_student_visible: boolean;
+  }> {
+    const res = await fetch(
+      `${API_BASE}/api/kb/documents/${encodeURIComponent(docId)}/grants/${encodeURIComponent(instituteId)}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", ...getAuthHeaders() },
+        body: JSON.stringify({ is_student_visible: isStudentVisible }),
+      }
+    );
+    return safeJson(res, "Failed to update library resource visibility");
+  },
+
+  async listStudentResources(params?: {
+    subject?: string;
+    doc_type?: string;
+    q?: string;
+    institute_id?: string;
+  }): Promise<import("@/lib/types").StudentResourceItem[]> {
+    const qs = new URLSearchParams();
+    if (params?.subject && params.subject !== "ALL") qs.set("subject", params.subject);
+    if (params?.doc_type && params.doc_type !== "ALL") qs.set("doc_type", params.doc_type);
+    if (params?.q?.trim()) qs.set("q", params.q.trim());
+    if (params?.institute_id) qs.set("institute_id", params.institute_id);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    const res = await fetch(`${API_BASE}/api/resources${suffix}`, {
+      headers: { ...getAuthHeaders() },
+      cache: "no-store",
+    });
+    return safeJson(res, "Failed to load study resources");
+  },
+
+  async getResourceFileMeta(
+    docId: string,
+    download = false
+  ): Promise<{
+    url: string | null;
+    direct: boolean;
+    file_name: string;
+    allow_download: boolean;
+  }> {
+    const qs = new URLSearchParams({ format: "json" });
+    if (download) qs.set("download", "true");
+    const res = await fetch(
+      `${API_BASE}/api/resources/${encodeURIComponent(docId)}/file?${qs.toString()}`,
+      {
+        headers: { ...getAuthHeaders() },
+        cache: "no-store",
+      }
+    );
+    return safeJson(res, "Failed to resolve resource file URL");
+  },
+
+  async downloadResourceBlob(docId: string, fallbackName: string): Promise<void> {
+    const meta = await api.getResourceFileMeta(docId, true);
+    if (meta?.direct && typeof meta?.url === "string" && meta.url.startsWith("http")) {
+      const a = document.createElement("a");
+      a.href = meta.url;
+      a.rel = "noopener noreferrer";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      return;
+    }
+    const res = await fetch(
+      `${API_BASE}/api/resources/${encodeURIComponent(docId)}/file?download=true`,
+      { headers: { ...getAuthHeaders() } }
+    );
+    if (!res.ok) {
+      let msg = "Failed to download resource";
+      try {
+        const err = await res.json();
+        msg = err?.detail || msg;
+      } catch {}
+      throw new Error(msg);
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = meta?.file_name || fallbackName || `${docId}.pdf`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+
+  async fetchResourcePagePdf(
+    docId: string,
+    pageNumber: number
+  ): Promise<{ bytes: Uint8Array; totalPages: number | null }> {
+    const res = await fetch(
+      `${API_BASE}/api/resources/${encodeURIComponent(docId)}/page/${pageNumber}`,
+      {
+        headers: { ...getAuthHeaders() },
+        cache: "force-cache",
+      }
+    );
+    if (!res.ok) {
+      let msg = `Failed to load page ${pageNumber}`;
+      try {
+        const err = await res.json();
+        msg = err?.detail || msg;
+      } catch {}
+      throw new Error(msg);
+    }
+    const totalHeader = res.headers.get("X-Total-Pages");
+    const parsedTotal = totalHeader ? Number.parseInt(totalHeader, 10) : NaN;
+    const buf = await res.arrayBuffer();
+    return {
+      bytes: new Uint8Array(buf),
+      totalPages: Number.isFinite(parsedTotal) ? parsedTotal : null,
+    };
+  },
 };

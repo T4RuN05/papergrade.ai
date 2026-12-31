@@ -234,7 +234,7 @@ def list_session_messages(
             .order_by(asc(ChatMessage.created_at))
             .limit(100)
         ).all()
-        def _artifacts(raw: Optional[str]):
+        def _json_list(raw: Optional[str]):
             if not raw:
                 return []
             try:
@@ -250,7 +250,8 @@ def list_session_messages(
                     "id": r.id,
                     "sender": r.sender,
                     "text": r.content,
-                    "artifacts": _artifacts(r.artifacts_json),
+                    "artifacts": _json_list(r.artifacts_json),
+                    "sources": _json_list(getattr(r, "sources_json", None)),
                     "created_at": r.created_at,
                 }
                 for r in rows

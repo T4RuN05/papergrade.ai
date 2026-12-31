@@ -212,6 +212,10 @@ def _rerank_kb_candidates(
             "score": round(final_score, 4),
             "cos_sim": round(cos_sim, 4),
             "page_number": _extract_pdf_page(item.get("content")),
+            "has_source_file": bool(item.get("has_source_file")),
+            "file_name": item.get("file_name"),
+            "page_count": item.get("page_count"),
+            "is_student_visible": bool(item.get("is_student_visible")),
         })
     reranked.sort(key=lambda x: x["score"], reverse=True)
     return reranked[:top_k]
@@ -253,6 +257,7 @@ def search_kb(
                       SELECT d2.id
                       FROM kb_documents d2
                       WHERE d2.status = 'READY'
+                        AND d2.enable_embeddings = 1
                         AND (
                           d2.visibility = 'GLOBAL'
                           OR (
@@ -272,7 +277,16 @@ def search_kb(
                   ORDER BY (c.embedding::halfvec(768)) <=> CAST(:qvec AS halfvec(768))
                   LIMIT :cand_k
                 )
-                SELECT d.id, d.visibility, d.title, d.doc_type, d.subject, c.content, c.cos_sim
+                SELECT d.id, d.visibility, d.title, d.doc_type, d.subject, c.content, c.cos_sim,
+                       d.storage_key, d.file_name, d.page_count,
+                       CASE
+                         WHEN d.visibility = 'INSTITUTE' THEN COALESCE(d.is_student_visible, 0)
+                         WHEN d.visibility = 'LIBRARY' THEN COALESCE((
+                           SELECT g2.is_student_visible FROM kb_document_institutes g2
+                           WHERE g2.document_id = d.id AND g2.institute_id = :inst_id LIMIT 1
+                         ), 0)
+                         ELSE 0
+                       END AS eff_student_visible
                 FROM cand c
                 JOIN kb_documents d ON d.id = c.document_id
                 """
@@ -294,12 +308,15 @@ def search_kb(
                   FROM kb_chunks c
                   WHERE c.embedding IS NOT NULL
                     AND c.document_id = ANY(ARRAY(
-                      SELECT d2.id FROM kb_documents d2 WHERE d2.status = 'READY'
+                      SELECT d2.id FROM kb_documents d2
+                      WHERE d2.status = 'READY' AND d2.enable_embeddings = 1
                     ))
                   ORDER BY (c.embedding::halfvec(768)) <=> CAST(:qvec AS halfvec(768))
                   LIMIT :cand_k
                 )
-                SELECT d.id, d.visibility, d.title, d.doc_type, d.subject, c.content, c.cos_sim
+                SELECT d.id, d.visibility, d.title, d.doc_type, d.subject, c.content, c.cos_sim,
+                       d.storage_key, d.file_name, d.page_count,
+                       CASE WHEN d.storage_key IS NOT NULL THEN 1 ELSE 0 END AS eff_student_visible
                 FROM cand c
                 JOIN kb_documents d ON d.id = c.document_id
                 """
@@ -316,12 +333,13 @@ def search_kb(
                   WHERE c.embedding IS NOT NULL
                     AND c.document_id = ANY(ARRAY(
                       SELECT d2.id FROM kb_documents d2
-                      WHERE d2.status = 'READY' AND d2.visibility = 'GLOBAL'
+                      WHERE d2.status = 'READY' AND d2.enable_embeddings = 1 AND d2.visibility = 'GLOBAL'
                     ))
                   ORDER BY (c.embedding::halfvec(768)) <=> CAST(:qvec AS halfvec(768))
                   LIMIT :cand_k
                 )
-                SELECT d.id, d.visibility, d.title, d.doc_type, d.subject, c.content, c.cos_sim
+                SELECT d.id, d.visibility, d.title, d.doc_type, d.subject, c.content, c.cos_sim,
+                       d.storage_key, d.file_name, d.page_count, 0 AS eff_student_visible
                 FROM cand c
                 JOIN kb_documents d ON d.id = c.document_id
                 """
@@ -337,6 +355,10 @@ def search_kb(
                 "subject": r[4],
                 "content": r[5],
                 "cos_sim": float(r[6] or 0.0),
+                "has_source_file": bool(r[7]),
+                "file_name": r[8],
+                "page_count": r[9],
+                "is_student_visible": bool(r[10]),
             }
             for r in rows
         ]
@@ -346,7 +368,7 @@ def search_kb(
     q = (
         select(KbChunk, KbDocument)
         .join(KbDocument, KbChunk.document_id == KbDocument.id)
-        .where(KbDocument.status == "READY")
+        .where(KbDocument.status == "READY", KbDocument.enable_embeddings == 1)
     )
     if institute_id:
         inst_clause = and_(
@@ -371,11 +393,38 @@ def search_kb(
     elif not allow_all_institutes:
         q = q.where(KbDocument.visibility == "GLOBAL")
 
+    raw_sq = db.execute(q).all()
+    grant_vis_map: Dict[str, bool] = {}
+    if institute_id:
+        lib_doc_ids = {
+            doc.id for _c, doc in raw_sq if doc.visibility == "LIBRARY"
+        }
+        if lib_doc_ids:
+            for did, is_vis in db.execute(
+                select(KbDocumentInstitute.document_id, KbDocumentInstitute.is_student_visible).where(
+                    KbDocumentInstitute.institute_id == institute_id,
+                    KbDocumentInstitute.document_id.in_(list(lib_doc_ids)),
+                )
+            ).all():
+                grant_vis_map[did] = bool(is_vis)
+
     candidates_sq: List[Dict[str, Any]] = []
-    for chunk, doc in db.execute(q).all():
+    for chunk, doc in raw_sq:
         if not chunk.embedding:
             continue
         score = sum(a * b for a, b in zip(query_vec, chunk.embedding))
+        if institute_id:
+            if doc.visibility == "INSTITUTE":
+                eff_vis = bool(getattr(doc, "is_student_visible", 0))
+            elif doc.visibility == "LIBRARY":
+                eff_vis = grant_vis_map.get(doc.id, False)
+            else:
+                eff_vis = False
+        elif allow_all_institutes:
+            eff_vis = bool(doc.storage_key)
+        else:
+            eff_vis = False
+
         candidates_sq.append({
             "document_id": doc.id,
             "visibility": doc.visibility,
@@ -384,6 +433,10 @@ def search_kb(
             "subject": doc.subject,
             "content": chunk.content,
             "cos_sim": float(score),
+            "has_source_file": bool(doc.storage_key),
+            "file_name": doc.file_name,
+            "page_count": doc.page_count,
+            "is_student_visible": eff_vis,
         })
     candidates_sq.sort(key=lambda x: x["cos_sim"], reverse=True)
     return _rerank_kb_candidates(candidates_sq[:cand_k], query=query, top_k=top_k)

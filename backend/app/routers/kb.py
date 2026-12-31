@@ -14,6 +14,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 
+import fitz
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
 from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel
@@ -22,7 +23,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.chat.vector_store import embed_query, search_kb
 from backend.app.db.base import get_iso_now
-from backend.app.db.models import AuditLog, Branch, Institute, KbChunk, KbDocument, KbDocumentInstitute
+from backend.app.db.models import AuditLog, Batch, Branch, Institute, KbChunk, KbDocument, KbDocumentInstitute
 from backend.app.db.session import get_db
 from backend.app.services.auth import require_branch_manager, require_root_admin
 from backend.app.services.institute_settings_service import get_institute_settings
@@ -47,6 +48,21 @@ MAX_SHARED_LIBRARY_FILE_MB = 50
 
 class KbGrantRequest(BaseModel):
     institute_id: str
+    is_student_visible: bool = False
+
+
+class KbGrantUpdateRequest(BaseModel):
+    is_student_visible: bool
+
+
+class KbDocumentUpdateRequest(BaseModel):
+    title: Optional[str] = None
+    subject: Optional[str] = None
+    description: Optional[str] = None
+    is_student_visible: Optional[bool] = None
+    allow_download: Optional[bool] = None
+    enable_embeddings: Optional[bool] = None
+    batch_id: Optional[str] = None
 
 
 class KbSearchPreviewRequest(BaseModel):
@@ -61,6 +77,7 @@ def _doc_dict(
     can_manage: bool,
     granted_ids: Optional[List[str]] = None,
     target_institute_id: Optional[str] = None,
+    grant_student_visible: Optional[bool] = None,
 ) -> Dict[str, Any]:
     g_ids = granted_ids if granted_ids is not None else []
     is_granted = (
@@ -68,13 +85,20 @@ def _doc_dict(
         if (doc.visibility == "LIBRARY" and target_institute_id)
         else (doc.visibility in ("GLOBAL", "INSTITUTE"))
     )
+    eff_grant_vis = (
+        bool(grant_student_visible)
+        if grant_student_visible is not None
+        else bool(getattr(doc, "is_student_visible", 0))
+    )
     return {
         "id": doc.id,
         "institute_id": doc.institute_id,
         "branch_id": doc.branch_id,
+        "batch_id": getattr(doc, "batch_id", None),
         "title": doc.title,
         "doc_type": doc.doc_type,
         "subject": doc.subject,
+        "description": getattr(doc, "description", None),
         "source_key": doc.source_key,
         "visibility": doc.visibility,
         "status": doc.status,
@@ -84,6 +108,10 @@ def _doc_dict(
         "page_count": doc.page_count,
         "has_source_file": bool(doc.storage_key),
         "chunk_count": int(doc.chunk_count or 0),
+        "is_student_visible": bool(getattr(doc, "is_student_visible", 0)),
+        "enable_embeddings": bool(getattr(doc, "enable_embeddings", 1)),
+        "allow_download": bool(getattr(doc, "allow_download", 1)),
+        "grant_student_visible": eff_grant_vis,
         "created_at": doc.created_at,
         "updated_at": doc.updated_at,
         "granted_institute_ids": g_ids if can_manage else [],
@@ -163,17 +191,28 @@ def _fetch_scoped_docs(
     return list(db.scalars(stmt).all())
 
 
-def _load_grants_map(db: Session, doc_ids: List[str]) -> Dict[str, List[str]]:
+def _load_grants_and_visibility(
+    db: Session, doc_ids: List[str]
+) -> tuple[Dict[str, List[str]], Dict[str, Dict[str, bool]]]:
     if not doc_ids:
-        return {}
-    out: Dict[str, List[str]] = {}
-    for did, iid in db.execute(
-        select(KbDocumentInstitute.document_id, KbDocumentInstitute.institute_id).where(
-            KbDocumentInstitute.document_id.in_(doc_ids)
-        )
+        return {}, {}
+    out_ids: Dict[str, List[str]] = {}
+    out_vis: Dict[str, Dict[str, bool]] = {}
+    for did, iid, is_vis in db.execute(
+        select(
+            KbDocumentInstitute.document_id,
+            KbDocumentInstitute.institute_id,
+            KbDocumentInstitute.is_student_visible,
+        ).where(KbDocumentInstitute.document_id.in_(doc_ids))
     ).all():
-        out.setdefault(did, []).append(iid)
-    return out
+        out_ids.setdefault(did, []).append(iid)
+        out_vis.setdefault(did, {})[iid] = bool(is_vis)
+    return out_ids, out_vis
+
+
+def _load_grants_map(db: Session, doc_ids: List[str]) -> Dict[str, List[str]]:
+    out_ids, _ = _load_grants_and_visibility(db, doc_ids)
+    return out_ids
 
 
 @router.get("/documents")
@@ -192,13 +231,22 @@ def list_kb_documents(
         include_unassigned_library=bool(is_root and include_unassigned_library),
     )
     lib_ids = [d.id for d in docs if d.visibility == "LIBRARY"]
-    grants_map = _load_grants_map(db, lib_ids) if (is_root or inst_id) else {}
+    grants_map, grant_vis_map = (
+        _load_grants_and_visibility(db, lib_ids)
+        if (is_root or inst_id)
+        else ({}, {})
+    )
     return [
         _doc_dict(
             doc,
             can_manage=is_root,
             granted_ids=grants_map.get(doc.id, []),
             target_institute_id=inst_id,
+            grant_student_visible=(
+                grant_vis_map.get(doc.id, {}).get(inst_id, False)
+                if (doc.visibility == "LIBRARY" and inst_id)
+                else None
+            ),
         )
         for doc in docs
     ]
@@ -248,6 +296,11 @@ async def upload_kb_document(
     visibility: str = Form("INSTITUTE"),
     institute_id: Optional[str] = Form(None),
     branch_id: Optional[str] = Form(None),
+    batch_id: Optional[str] = Form(None),
+    description: Optional[str] = Form(None),
+    is_student_visible: bool = Form(False),
+    enable_embeddings: bool = Form(True),
+    allow_download: bool = Form(True),
     replace_existing: bool = Form(False),
     grant_institute_id: Optional[str] = Form(None),
     current_user: Dict[str, Any] = Depends(require_root_admin),
@@ -257,6 +310,7 @@ async def upload_kb_document(
     clean_type = (doc_type or "").strip().upper()
     clean_vis = (visibility or "INSTITUTE").strip().upper()
     clean_subject = (subject or "").strip() or None
+    clean_description = (description or "").strip()[:500] or None
     file_name = (file.filename or "document.pdf").strip()
     ext = Path(file_name).suffix.lower()
 
@@ -277,6 +331,16 @@ async def upload_kb_document(
             status_code=400,
             detail="Only PaperGrade AI POLICY documents can have GLOBAL visibility. Use LIBRARY for shared curriculum.",
         )
+    if clean_vis == "GLOBAL" and (not enable_embeddings or is_student_visible):
+        raise HTTPException(
+            status_code=400,
+            detail="GLOBAL policy documents must remain Mark AI embeddings-only.",
+        )
+    if not enable_embeddings and not is_student_visible:
+        raise HTTPException(
+            status_code=400,
+            detail="Enable either Mark AI embeddings or Student Resources visibility.",
+        )
     if ext not in ALLOWED_KB_EXTENSIONS:
         raise HTTPException(
             status_code=400,
@@ -285,6 +349,7 @@ async def upload_kb_document(
 
     eff_inst_id: Optional[str] = None
     eff_branch_id: Optional[str] = None
+    eff_batch_id: Optional[str] = None
     max_mb = MAX_SHARED_LIBRARY_FILE_MB
 
     if clean_vis == "INSTITUTE":
@@ -315,6 +380,23 @@ async def upload_kb_document(
                 raise HTTPException(
                     status_code=404, detail="Branch not found for this institute."
                 )
+        eff_batch_id = (batch_id or "").strip() or None
+        if eff_batch_id:
+            batch_row = db.execute(
+                select(Batch.id, Batch.branch_id)
+                .join(Branch, Branch.id == Batch.branch_id)
+                .where(Batch.id == eff_batch_id, Branch.institute_id == eff_inst_id)
+            ).first()
+            if not batch_row:
+                raise HTTPException(
+                    status_code=404, detail="Batch not found for this institute."
+                )
+            if eff_branch_id and batch_row[1] != eff_branch_id:
+                raise HTTPException(
+                    status_code=404, detail="Batch does not belong to the selected branch."
+                )
+            if not eff_branch_id:
+                eff_branch_id = batch_row[1]
 
     max_bytes = max_mb * 1024 * 1024
     chunks_buf = bytearray()
@@ -332,23 +414,35 @@ async def upload_kb_document(
     if not file_bytes:
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
 
-    # Fast selectable-text validation outside DB locks
-    try:
-        extracted_text, page_count = await asyncio.to_thread(
-            extract_text_and_pages, file_bytes, file_name
-        )
-    except Exception as exc:
-        raise HTTPException(
-            status_code=422, detail=f"Could not read document text: {exc}"
-        )
-    if len((extracted_text or "").strip()) < MIN_EXTRACTABLE_CHARS:
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                "Document contains insufficient selectable text (likely scanned/image-only). "
-                "Please upload a text-selectable PDF, DOCX, TXT, or MD file."
-            ),
-        )
+    # When embeddings are enabled, validate selectable text outside DB locks.
+    # For Resources-Only uploads, skip text check so scanned PDFs/handouts are allowed.
+    page_count: Optional[int] = None
+    if enable_embeddings:
+        try:
+            extracted_text, page_count = await asyncio.to_thread(
+                extract_text_and_pages, file_bytes, file_name
+            )
+        except Exception as exc:
+            raise HTTPException(
+                status_code=422, detail=f"Could not read document text: {exc}"
+            )
+        if len((extracted_text or "").strip()) < MIN_EXTRACTABLE_CHARS:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "Document contains insufficient selectable text (likely scanned/image-only). "
+                    "Switch to 'Resources Only' or upload a text-selectable PDF, DOCX, TXT, or MD file."
+                ),
+            )
+    elif ext == ".pdf":
+        def _count_pdf_pages(raw: bytes) -> Optional[int]:
+            try:
+                with fitz.open(stream=raw, filetype="pdf") as pdf_doc:
+                    return int(len(pdf_doc))
+            except Exception:
+                return None
+
+        page_count = await asyncio.to_thread(_count_pdf_pages, file_bytes)
 
     content_hash = sha256_hex(file_bytes)
 
@@ -369,17 +463,17 @@ async def upload_kb_document(
         )
 
     old_storage_key_to_delete: Optional[str] = None
-    preserved_grants: List[str] = []
+    preserved_grants: Dict[str, int] = {}
     if existing_dup and replace_existing:
         old_storage_key_to_delete = existing_dup.storage_key
         if clean_vis == "LIBRARY":
-            preserved_grants = list(
-                db.scalars(
-                    select(KbDocumentInstitute.institute_id).where(
-                        KbDocumentInstitute.document_id == existing_dup.id
-                    )
-                ).all()
-            )
+            for gid, gvis in db.execute(
+                select(
+                    KbDocumentInstitute.institute_id,
+                    KbDocumentInstitute.is_student_visible,
+                ).where(KbDocumentInstitute.document_id == existing_dup.id)
+            ).all():
+                preserved_grants[gid] = int(gvis or 0)
         db.execute(delete(KbChunk).where(KbChunk.document_id == existing_dup.id))
         db.execute(
             delete(KbDocumentInstitute).where(
@@ -421,12 +515,17 @@ async def upload_kb_document(
         id=doc_id,
         institute_id=eff_inst_id,
         branch_id=eff_branch_id,
+        batch_id=eff_batch_id,
         title=clean_title,
         doc_type=clean_type,
         subject=clean_subject,
+        description=clean_description,
         source_key=f"upload/{file_name}:{content_hash[:16]}",
         visibility=clean_vis,
-        status="PROCESSING",
+        is_student_visible=(1 if (is_student_visible and clean_vis == "INSTITUTE") else 0),
+        enable_embeddings=(1 if enable_embeddings else 0),
+        allow_download=(1 if allow_download else 0),
+        status=("PROCESSING" if enable_embeddings else "READY"),
         error_message=None,
         content_hash=content_hash,
         file_name=file_name,
@@ -442,20 +541,12 @@ async def upload_kb_document(
     db.flush()
 
     granted_ids: List[str] = []
+    target_grant_vis: Optional[bool] = None
     if clean_vis == "LIBRARY":
-        candidate_grant_ids = list(
-            dict.fromkeys(
-                [
-                    *preserved_grants,
-                    *(
-                        [grant_institute_id.strip()]
-                        if grant_institute_id and grant_institute_id.strip()
-                        else []
-                    ),
-                ]
-            )
-        )
-        for clean_grant_id in candidate_grant_ids:
+        clean_new_grant = (grant_institute_id or "").strip() or None
+        if clean_new_grant and clean_new_grant not in preserved_grants:
+            preserved_grants[clean_new_grant] = 1 if is_student_visible else 0
+        for clean_grant_id, g_vis_val in preserved_grants.items():
             target_inst = db.scalar(select(Institute).where(Institute.id == clean_grant_id))
             if target_inst and getattr(target_inst, "is_deleted", 0) != 1:
                 db.add(
@@ -463,10 +554,13 @@ async def upload_kb_document(
                         document_id=doc_id,
                         institute_id=clean_grant_id,
                         granted_by=caller_id,
+                        is_student_visible=int(g_vis_val or 0),
                         created_at=now,
                     )
                 )
                 granted_ids.append(clean_grant_id)
+                if clean_new_grant and clean_grant_id == clean_new_grant:
+                    target_grant_vis = bool(g_vis_val)
 
     db.add(
         AuditLog(
@@ -481,6 +575,10 @@ async def upload_kb_document(
                     "doc_type": clean_type,
                     "visibility": clean_vis,
                     "institute_id": eff_inst_id,
+                    "batch_id": eff_batch_id,
+                    "is_student_visible": bool(is_student_visible),
+                    "enable_embeddings": bool(enable_embeddings),
+                    "allow_download": bool(allow_download),
                     "file_name": file_name,
                     "file_size_bytes": len(file_bytes),
                     "replace_existing": bool(replace_existing),
@@ -500,12 +598,137 @@ async def upload_kb_document(
         except Exception:
             logger.warning("Could not delete replaced KB file %s", old_storage_key_to_delete)
 
-    enqueue_kb_ingestion(doc_id, storage_key, file_bytes, file_name)
+    if enable_embeddings:
+        enqueue_kb_ingestion(doc_id, storage_key, file_bytes, file_name)
     return _doc_dict(
         doc_row,
         can_manage=True,
         granted_ids=granted_ids,
         target_institute_id=eff_inst_id or grant_institute_id,
+        grant_student_visible=target_grant_vis,
+    )
+
+
+@router.patch("/documents/{doc_id}")
+def update_kb_document(
+    doc_id: str,
+    req: KbDocumentUpdateRequest,
+    current_user: Dict[str, Any] = Depends(require_root_admin),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    doc = db.scalar(select(KbDocument).where(KbDocument.id == doc_id))
+    if not doc:
+        raise HTTPException(status_code=404, detail="KB document not found.")
+
+    if req.title is not None:
+        clean_title = req.title.strip()
+        if not clean_title:
+            raise HTTPException(status_code=400, detail="Document title cannot be empty.")
+        doc.title = clean_title
+    if req.subject is not None:
+        doc.subject = req.subject.strip() or None
+    if req.description is not None:
+        doc.description = req.description.strip()[:500] or None
+    if req.allow_download is not None:
+        doc.allow_download = 1 if req.allow_download else 0
+
+    if req.batch_id is not None and doc.visibility == "INSTITUTE":
+        clean_batch = req.batch_id.strip() or None
+        if clean_batch:
+            batch_row = db.execute(
+                select(Batch.id, Batch.branch_id)
+                .join(Branch, Branch.id == Batch.branch_id)
+                .where(Batch.id == clean_batch, Branch.institute_id == doc.institute_id)
+            ).first()
+            if not batch_row:
+                raise HTTPException(
+                    status_code=404, detail="Batch not found for this institute."
+                )
+            doc.batch_id = clean_batch
+            doc.branch_id = batch_row[1]
+        else:
+            doc.batch_id = None
+
+    next_vis = (
+        req.is_student_visible
+        if req.is_student_visible is not None
+        else bool(getattr(doc, "is_student_visible", 0))
+    )
+    next_embed = (
+        req.enable_embeddings
+        if req.enable_embeddings is not None
+        else bool(getattr(doc, "enable_embeddings", 1))
+    )
+
+    if doc.visibility == "GLOBAL" and (next_vis or not next_embed):
+        raise HTTPException(
+            status_code=400,
+            detail="GLOBAL policy documents must remain Mark AI embeddings-only.",
+        )
+    if doc.visibility == "INSTITUTE" and not next_vis and not next_embed:
+        raise HTTPException(
+            status_code=400,
+            detail="At least one of Mark AI embeddings or Student Resources visibility must stay enabled.",
+        )
+    if doc.visibility == "INSTITUTE" and next_vis and not doc.storage_key:
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot expose a document without an archived source file.",
+        )
+
+    prev_embed = bool(getattr(doc, "enable_embeddings", 1))
+    should_enqueue = False
+    if req.enable_embeddings is not None and next_embed != prev_embed:
+        if next_embed:
+            if not doc.storage_key:
+                raise HTTPException(
+                    status_code=400,
+                    detail="No archived source file exists for this document. Please re-upload it.",
+                )
+            raw_bytes = get_storage_service().download_file(doc.storage_key)
+            extracted_text, _pages = extract_text_and_pages(raw_bytes, doc.file_name or doc.storage_key)
+            if len((extracted_text or "").strip()) < MIN_EXTRACTABLE_CHARS:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Document lacks selectable text and cannot be indexed for Mark AI.",
+                )
+            doc.enable_embeddings = 1
+            doc.status = "PROCESSING"
+            doc.error_message = None
+            should_enqueue = True
+        else:
+            db.execute(delete(KbChunk).where(KbChunk.document_id == doc.id))
+            doc.enable_embeddings = 0
+            doc.chunk_count = 0
+            doc.status = "READY"
+            doc.error_message = None
+
+    if req.is_student_visible is not None and doc.visibility == "INSTITUTE":
+        doc.is_student_visible = 1 if req.is_student_visible else 0
+
+    now = get_iso_now()
+    doc.updated_at = now
+    db.add(
+        AuditLog(
+            id=f"aud_{uuid.uuid4().hex[:12]}",
+            user_id=current_user.get("sub"),
+            action="UPDATE_KB_DOCUMENT",
+            resource_type="KB_DOCUMENT",
+            resource_id=doc.id,
+            details_json=json.dumps(req.model_dump(exclude_none=True)),
+            created_at=now,
+        )
+    )
+    db.commit()
+
+    if should_enqueue and doc.storage_key:
+        enqueue_kb_ingestion(doc.id, doc.storage_key, None, doc.file_name or "")
+
+    grants_map = _load_grants_map(db, [doc.id]) if doc.visibility == "LIBRARY" else {}
+    return _doc_dict(
+        doc,
+        can_manage=True,
+        granted_ids=grants_map.get(doc.id, []),
     )
 
 
@@ -522,6 +745,11 @@ def reembed_kb_document(
         raise HTTPException(
             status_code=400,
             detail="No archived source file exists for this document. Please re-upload it.",
+        )
+    if not getattr(doc, "enable_embeddings", 1):
+        raise HTTPException(
+            status_code=400,
+            detail="Enable Mark AI embeddings for this document before re-embedding.",
         )
     if doc.status == "PROCESSING":
         raise HTTPException(
@@ -628,6 +856,7 @@ def grant_library_document(
                 document_id=doc_id,
                 institute_id=req.institute_id,
                 granted_by=current_user.get("sub"),
+                is_student_visible=1 if req.is_student_visible else 0,
                 created_at=now,
             )
         )
@@ -644,6 +873,63 @@ def grant_library_document(
         )
         db.commit()
     return {"status": "granted", "document_id": doc_id, "institute_id": req.institute_id}
+
+
+@router.patch("/documents/{doc_id}/grants/{institute_id}")
+def update_library_grant_visibility(
+    doc_id: str,
+    institute_id: str,
+    req: KbGrantUpdateRequest,
+    current_user: Dict[str, Any] = Depends(require_root_admin),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    doc = db.scalar(select(KbDocument).where(KbDocument.id == doc_id))
+    if not doc:
+        raise HTTPException(status_code=404, detail="KB document not found.")
+    if doc.visibility != "LIBRARY":
+        raise HTTPException(
+            status_code=400, detail="Only LIBRARY documents support per-institute grants."
+        )
+    grant = db.scalar(
+        select(KbDocumentInstitute).where(
+            KbDocumentInstitute.document_id == doc_id,
+            KbDocumentInstitute.institute_id == institute_id,
+        )
+    )
+    if not grant:
+        raise HTTPException(status_code=404, detail="Institute grant not found.")
+    if req.is_student_visible and not doc.storage_key:
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot expose a library book without an archived PDF source file.",
+        )
+
+    grant.is_student_visible = 1 if req.is_student_visible else 0
+    now = get_iso_now()
+    db.add(
+        AuditLog(
+            id=f"aud_{uuid.uuid4().hex[:12]}",
+            user_id=current_user.get("sub"),
+            action="UPDATE_KB_GRANT_VISIBILITY",
+            resource_type="KB_DOCUMENT",
+            resource_id=doc_id,
+            details_json=json.dumps(
+                {
+                    "institute_id": institute_id,
+                    "title": doc.title,
+                    "is_student_visible": bool(grant.is_student_visible),
+                }
+            ),
+            created_at=now,
+        )
+    )
+    db.commit()
+    return {
+        "status": "updated",
+        "document_id": doc_id,
+        "institute_id": institute_id,
+        "is_student_visible": bool(grant.is_student_visible),
+    }
 
 
 @router.delete("/documents/{doc_id}/grants/{institute_id}")

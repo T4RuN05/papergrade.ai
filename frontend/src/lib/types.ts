@@ -595,6 +595,12 @@ export interface KbDocumentItem {
   page_count: number | null;
   has_source_file: boolean;
   chunk_count: number;
+  is_student_visible: boolean;
+  enable_embeddings: boolean;
+  allow_download: boolean;
+  grant_student_visible?: boolean;
+  batch_id?: string | null;
+  description?: string | null;
   created_at: string;
   updated_at: string | null;
   granted_institute_ids: string[];
@@ -625,4 +631,20 @@ export interface KbSearchPreviewHit {
   score: number;
   cos_sim: number;
   page_number: number | null;
+}
+
+export interface StudentResourceItem {
+  id: string;
+  title: string;
+  description: string | null;
+  doc_type: KbDocType | string;
+  subject: string | null;
+  visibility: KbDocVisibility | string;
+  file_name: string | null;
+  file_ext: string;
+  file_size_bytes: number;
+  page_count: number | null;
+  allow_download: boolean;
+  batch_id: string | null;
+  created_at: string;
 }

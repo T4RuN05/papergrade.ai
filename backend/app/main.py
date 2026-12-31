@@ -43,6 +43,7 @@ from backend.app.routers import (
     batch_invites,
     institute_settings,
     kb,
+    resources,
     banners,
 )
 
@@ -185,7 +186,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
-    expose_headers=["Content-Disposition", "Content-Type", "Content-Length"],
+    expose_headers=["Content-Disposition", "Content-Type", "Content-Length", "X-Total-Pages"],
 )
 
 # Compression Middleware: gzip payloads >= 1KB to reduce WAN egress bandwidth and latency
@@ -233,6 +234,7 @@ app.include_router(grading.router)
 app.include_router(analytics.router, prefix="/api/analytics")
 app.include_router(chat.router)
 app.include_router(kb.router)
+app.include_router(resources.router)
 app.include_router(exports.router)
 app.include_router(parent_invites.router)
 app.include_router(batch_invites.router)

@@ -23,7 +23,11 @@ class PdfDocumentCache {
    * Returns a cached PDFDocumentProxy or fetches and parses it from the given URL.
    * Evicts the oldest document when the cache exceeds MAX_DOCS.
    */
-  async getDocument(key: string, url: string): Promise<pdfjsLib.PDFDocumentProxy> {
+  async getDocument(
+    key: string,
+    url: string,
+    options?: { enableRange?: boolean; authHeaders?: Record<string, string> }
+  ): Promise<pdfjsLib.PDFDocumentProxy> {
     if (this.cache.has(key)) {
       const existing = this.cache.get(key)!;
       // Refresh LRU order
@@ -45,9 +49,12 @@ class PdfDocumentCache {
     const loadPromise = (async () => {
       try {
         let resolvedUrl = url;
+        let isDirectRemote = false;
+        const isResourceFile = url.includes("/api/resources/") && url.includes("/file");
         // Resolve direct signed R2 URL via JSON so PDF.js fetches R2 directly without
         // a cross-origin 307 redirect hop (which taints Origin to "null" per Fetch spec).
         if (
+          isResourceFile ||
           (url.includes("/api/submissions/") && url.includes("/pdf")) ||
           (url.includes("/api/exams/") &&
             (url.includes("/question-paper") || url.includes("/answer-key")))
@@ -55,24 +62,33 @@ class PdfDocumentCache {
           const base = typeof window !== "undefined" ? window.location.origin : "http://localhost";
           const probeUrl = new URL(url, base);
           probeUrl.searchParams.set("format", "json");
-          const resp = await fetch(probeUrl.toString(), { cache: "no-store" });
+          const resp = await fetch(probeUrl.toString(), {
+            headers: options?.authHeaders ? { ...options.authHeaders } : undefined,
+            cache: "no-store",
+          });
           if (!resp.ok) {
             throw new Error(`Failed to resolve PDF URL (${resp.status})`);
           }
           const payload = await resp.json();
           if (payload?.direct && typeof payload?.url === "string" && payload.url.startsWith("http")) {
             resolvedUrl = payload.url;
+            isDirectRemote = true;
           }
         }
 
+        const useRange = Boolean(options?.enableRange);
         const loadingTask = pdfjsLib.getDocument({
           url: resolvedUrl,
           withCredentials: false,
           cMapUrl: "/cmaps/",
           cMapPacked: true,
-          disableRange: true,
-          disableStream: true,
+          disableRange: !useRange,
+          disableStream: !useRange,
           disableAutoFetch: true,
+          ...(useRange ? { rangeChunkSize: 131072 } : {}),
+          ...(!isDirectRemote && options?.authHeaders
+            ? { httpHeaders: { ...options.authHeaders } }
+            : {}),
         });
         const doc = await loadingTask.promise;
         return doc;

@@ -1897,6 +1897,11 @@ def delete_batch(
         .where(Student.batch_id == batch_id)
         .values(invite_link_id=None)
     )
+    db.execute(
+        update(KbDocument)
+        .where(KbDocument.batch_id == batch_id)
+        .values(batch_id=None)
+    )
     db.execute(delete(BatchInviteLink).where(BatchInviteLink.batch_id == batch_id))
     db.delete(batch)
     db.commit()

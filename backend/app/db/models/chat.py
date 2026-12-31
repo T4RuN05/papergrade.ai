@@ -51,6 +51,7 @@ class KbDocument(Base):
     __table_args__ = (
         Index("idx_kb_docs_inst_vis_status", "institute_id", "visibility", "status"),
         Index("idx_kb_docs_inst_hash", "institute_id", "content_hash"),
+        Index("idx_kb_docs_student_vis", "institute_id", "is_student_visible", "status"),
     )
 
     id: Mapped[str] = mapped_column(Text, primary_key=True)
@@ -61,12 +62,25 @@ class KbDocument(Base):
     branch_id: Mapped[Optional[str]] = mapped_column(
         ForeignKey("branches.id", ondelete="SET NULL"), nullable=True
     )
+    batch_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("batches.id", ondelete="SET NULL"), nullable=True
+    )
     title: Mapped[str] = mapped_column(Text, nullable=False)
     doc_type: Mapped[str] = mapped_column(Text, nullable=False)
     subject: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     source_key: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     visibility: Mapped[str] = mapped_column(
         Text, nullable=False, default="INSTITUTE", server_default="INSTITUTE"
+    )
+    is_student_visible: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    enable_embeddings: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default="1"
+    )
+    allow_download: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default="1"
     )
     status: Mapped[str] = mapped_column(
         Text, nullable=False, default="READY", server_default="READY"
@@ -103,6 +117,9 @@ class KbDocumentInstitute(Base):
     )
     granted_by: Mapped[Optional[str]] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    is_student_visible: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
     )
     created_at: Mapped[str] = mapped_column(Text, nullable=False)
 
@@ -150,4 +167,6 @@ class ChatMessage(Base):
     content: Mapped[str] = mapped_column(Text, nullable=False)
     # Serialized Mark artifact cards for frontend reload ONLY. Never sent back to the LLM.
     artifacts_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # Serialized citation chips (document_id, page_number, excerpt, can_open_pdf) for reload ONLY.
+    sources_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[str] = mapped_column(Text, nullable=False)

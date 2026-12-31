@@ -1566,6 +1566,7 @@ def build_role_context(
             "portal_routes": {
                 "dashboard": "/student/portal",
                 "past_exams": "/student/portal?tab=exams",
+                "study_resources": "/student/resources",
                 "analytics": "/student/analytics",
                 "topic_intelligence": "/student/analytics/topics",
                 "revaluation": "/student/revaluation",

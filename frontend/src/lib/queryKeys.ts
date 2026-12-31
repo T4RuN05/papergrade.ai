@@ -193,4 +193,17 @@ export const queryKeys = {
       ["kb", "documents", instituteId || "all", includeUnassignedLibrary ? "lib" : "assigned"] as const,
     status: (instituteId?: string) => ["kb", "status", instituteId || "all"] as const,
   },
+
+  // 16. Student & Parent Study Resources Library
+  resources: {
+    all: () => ["resources"] as const,
+    list: (params?: { subject?: string; doc_type?: string; q?: string }) =>
+      [
+        "resources",
+        "list",
+        params?.subject || "all",
+        params?.doc_type || "all",
+        params?.q || "",
+      ] as const,
+  },
 } as const;

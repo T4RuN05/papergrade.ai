@@ -17,6 +17,8 @@ import {
   Library,
   FileText,
   Lock,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { queryKeys } from "@/lib/queryKeys";
@@ -40,6 +42,7 @@ interface InstituteKbManagerProps {
 }
 
 type LibraryFilter = "ALL" | "INSTITUTE" | "LIBRARY" | "GLOBAL";
+type UploadMode = "EMBEDDINGS_ONLY" | "BOTH" | "RESOURCES_ONLY";
 
 const DOC_TYPE_OPTIONS: { value: KbDocType; label: string }[] = [
   { value: "NOTES", label: "Coaching Notes" },
@@ -131,6 +134,9 @@ export function InstituteKbManager({
   const [visibility, setVisibility] = useState<KbDocVisibility>("INSTITUTE");
   const [docType, setDocType] = useState<KbDocType>("NOTES");
   const [subject, setSubject] = useState("");
+  const [description, setDescription] = useState("");
+  const [uploadMode, setUploadMode] = useState<UploadMode>("EMBEDDINGS_ONLY");
+  const [allowDownload, setAllowDownload] = useState(true);
   const [replaceExisting, setReplaceExisting] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [dragActive, setDragActive] = useState(false);
@@ -208,6 +214,7 @@ export function InstituteKbManager({
     setVisibility(next);
     if (next === "GLOBAL") {
       setDocType("POLICY");
+      setUploadMode("EMBEDDINGS_ONLY");
     } else if (next === "LIBRARY" && docType === "POLICY") {
       setDocType("TEXTBOOK");
     }
@@ -217,12 +224,20 @@ export function InstituteKbManager({
     e.preventDefault();
     if (!selectedFile || !title.trim() || uploading) return;
 
+    const effMode: UploadMode = visibility === "GLOBAL" ? "EMBEDDINGS_ONLY" : uploadMode;
+    const enableEmbeddings = effMode !== "RESOURCES_ONLY";
+    const isStudentVisible = effMode !== "EMBEDDINGS_ONLY";
+
     const fd = new FormData();
     fd.append("file", selectedFile);
     fd.append("title", title.trim());
     fd.append("visibility", visibility);
     fd.append("doc_type", visibility === "GLOBAL" ? "POLICY" : docType);
     if (subject.trim()) fd.append("subject", subject.trim());
+    if (description.trim()) fd.append("description", description.trim());
+    fd.append("enable_embeddings", String(enableEmbeddings));
+    fd.append("is_student_visible", String(isStudentVisible));
+    fd.append("allow_download", String(allowDownload));
     if (visibility === "INSTITUTE") {
       fd.append("institute_id", instituteId);
     } else if (visibility === "LIBRARY") {
@@ -234,15 +249,21 @@ export function InstituteKbManager({
     try {
       await api.uploadKbDocument(fd);
       toast.success(
-        `Queued "${title.trim()}" for chunking & embedding. Status updates automatically.`,
-        { title: "Upload Accepted" }
+        enableEmbeddings
+          ? `Queued "${title.trim()}" for chunking & embedding. Status updates automatically.`
+          : `Published "${title.trim()}" directly to Student Resources.`,
+        { title: enableEmbeddings ? "Upload Accepted" : "Resource Published" }
       );
       setSelectedFile(null);
       setTitle("");
       setSubject("");
+      setDescription("");
+      setUploadMode("EMBEDDINGS_ONLY");
+      setAllowDownload(true);
       setReplaceExisting(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
       invalidateKb();
+      queryClient.invalidateQueries({ queryKey: queryKeys.resources.all() });
       await Promise.all([refetchDocs(), refetchStatus()]);
     } catch (err: any) {
       toast.error(err?.message || "Failed to upload document.", {
@@ -250,6 +271,39 @@ export function InstituteKbManager({
       });
     } finally {
       setUploading(false);
+    }
+  };
+
+  const handleToggleStudentVisible = async (doc: KbDocumentItem) => {
+    if (busyDocId) return;
+    setBusyDocId(doc.id);
+    try {
+      const currentlyVisible =
+        doc.visibility === "LIBRARY"
+          ? Boolean(doc.grant_student_visible)
+          : Boolean(doc.is_student_visible);
+      const nextVisible = !currentlyVisible;
+
+      if (doc.visibility === "LIBRARY") {
+        await api.updateKbGrantVisibility(doc.id, instituteId, nextVisible);
+      } else {
+        await api.updateKbDocument(doc.id, { is_student_visible: nextVisible });
+      }
+      toast.success(
+        nextVisible
+          ? `"${doc.title}" is now visible in Student Resources for ${instituteName}.`
+          : `"${doc.title}" is now Mark AI-only for ${instituteName}.`,
+        { title: nextVisible ? "Shown to Students" : "Hidden from Students" }
+      );
+      invalidateKb();
+      queryClient.invalidateQueries({ queryKey: queryKeys.resources.all() });
+      await refetchDocs();
+    } catch (err: any) {
+      toast.error(err?.message || "Could not update student visibility.", {
+        title: "Update Failed",
+      });
+    } finally {
+      setBusyDocId(null);
     }
   };
 
@@ -511,15 +565,92 @@ export function InstituteKbManager({
             </div>
           </div>
 
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex flex-col sm:flex-row sm:items-center gap-3 flex-1">
-              <input
-                type="text"
-                value={subject}
-                onChange={(e) => setSubject(e.target.value)}
-                placeholder="Subject (optional, e.g. Physics)"
-                className="h-9 sm:w-56 px-3 rounded-xs border border-hairline bg-surface text-xs text-ink placeholder:text-ink-faint focus:outline-none focus:border-primary"
-              />
+          <div className="space-y-3">
+            {visibility !== "GLOBAL" && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-medium text-ink-muted mr-1">
+                  Usage Mode:
+                </span>
+                {(
+                  [
+                    { id: "EMBEDDINGS_ONLY", label: "Embeddings Only" },
+                    { id: "BOTH", label: "Mark AI + Student Resources" },
+                    { id: "RESOURCES_ONLY", label: "Resources Only (No Embed)" },
+                  ] as const
+                ).map((modeOpt) => (
+                  <button
+                    key={modeOpt.id}
+                    type="button"
+                    onClick={() => setUploadMode(modeOpt.id)}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-medium border cursor-pointer transition-colors ${
+                      uploadMode === modeOpt.id
+                        ? "bg-primary/10 border-primary/40 text-primary font-semibold"
+                        : "bg-canvas-soft border-hairline text-ink-muted hover:text-ink"
+                    }`}
+                  >
+                    {modeOpt.label}
+                  </button>
+                ))}
+                {uploadMode === "RESOURCES_ONLY" && (
+                  <span className="text-[10px] text-ink-faint">
+                    Scanned PDFs allowed · $0 embedding cost
+                  </span>
+                )}
+              </div>
+            )}
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-3 flex-1">
+                <input
+                  type="text"
+                  value={subject}
+                  onChange={(e) => setSubject(e.target.value)}
+                  placeholder="Subject (optional, e.g. Physics)"
+                  className="h-9 sm:w-48 px-3 rounded-xs border border-hairline bg-surface text-xs text-ink placeholder:text-ink-faint focus:outline-none focus:border-primary"
+                />
+                {visibility !== "GLOBAL" && uploadMode !== "EMBEDDINGS_ONLY" && (
+                  <input
+                    type="text"
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    placeholder="Short card description (optional)"
+                    className="h-9 flex-1 min-w-[160px] px-3 rounded-xs border border-hairline bg-surface text-xs text-ink placeholder:text-ink-faint focus:outline-none focus:border-primary"
+                  />
+                )}
+              </div>
+
+              <button
+                type="submit"
+                disabled={!selectedFile || !title.trim() || uploading || (visibility === "INSTITUTE" && !kbEnabled)}
+                className="notion-btn-primary text-xs justify-center disabled:opacity-50 shrink-0"
+              >
+                {uploading ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                ) : (
+                  <Upload className="h-3.5 w-3.5 shrink-0" />
+                )}
+                <span>
+                  {uploading
+                    ? "Uploading..."
+                    : uploadMode === "RESOURCES_ONLY" && visibility !== "GLOBAL"
+                    ? "Publish Resource"
+                    : "Upload & Embed"}
+                </span>
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-4">
+              {visibility !== "GLOBAL" && uploadMode !== "EMBEDDINGS_ONLY" && (
+                <label className="inline-flex items-center gap-2 text-xs text-ink-secondary cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={allowDownload}
+                    onChange={(e) => setAllowDownload(e.target.checked)}
+                    className="accent-primary"
+                  />
+                  <span>Allow students to download</span>
+                </label>
+              )}
               <label className="inline-flex items-center gap-2 text-xs text-ink-secondary cursor-pointer select-none">
                 <input
                   type="checkbox"
@@ -530,19 +661,6 @@ export function InstituteKbManager({
                 <span>Replace if identical file already exists</span>
               </label>
             </div>
-
-            <button
-              type="submit"
-              disabled={!selectedFile || !title.trim() || uploading || (visibility === "INSTITUTE" && !kbEnabled)}
-              className="notion-btn-primary text-xs justify-center disabled:opacity-50"
-            >
-              {uploading ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
-              ) : (
-                <Upload className="h-3.5 w-3.5 shrink-0" />
-              )}
-              <span>{uploading ? "Uploading..." : "Upload & Embed"}</span>
-            </button>
           </div>
         </form>
       )}
@@ -612,6 +730,18 @@ export function InstituteKbManager({
                     </span>
                     <VisibilityBadge visibility={doc.visibility} />
                     <StatusBadge doc={doc} />
+                    {!doc.enable_embeddings && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-canvas-soft border border-hairline text-ink-muted whitespace-nowrap">
+                        Resources Only
+                      </span>
+                    )}
+                    {((doc.visibility === "INSTITUTE" && doc.is_student_visible) ||
+                      (doc.visibility === "LIBRARY" && doc.is_granted_to_selected && doc.grant_student_visible)) && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-sky-500/10 border border-sky-500/25 text-sky-700 dark:text-sky-400 whitespace-nowrap">
+                        <Eye className="h-2.5 w-2.5 shrink-0" />
+                        Student Visible
+                      </span>
+                    )}
                   </div>
                   <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-ink-muted">
                     <span className="font-mono">{doc.doc_type}</span>
@@ -662,6 +792,44 @@ export function InstituteKbManager({
                       </button>
                     )}
 
+                    {doc.has_source_file &&
+                      ((doc.visibility === "INSTITUTE") ||
+                        (doc.visibility === "LIBRARY" && doc.is_granted_to_selected)) && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleToggleStudentVisible(doc)}
+                          className={`min-h-0 h-7 px-2.5 rounded-md text-[11px] font-semibold border inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50 ${
+                            (doc.visibility === "LIBRARY"
+                              ? doc.grant_student_visible
+                              : doc.is_student_visible)
+                              ? "bg-sky-500/10 border-sky-500/30 text-sky-700 dark:text-sky-400 hover:bg-sky-500/20"
+                              : "bg-canvas-soft border-hairline text-ink-muted hover:text-ink hover:border-primary/40"
+                          }`}
+                          title={
+                            (doc.visibility === "LIBRARY"
+                              ? doc.grant_student_visible
+                              : doc.is_student_visible)
+                              ? "Hide from Student Resources"
+                              : "Publish to Student Resources"
+                          }
+                        >
+                          {(doc.visibility === "LIBRARY"
+                            ? doc.grant_student_visible
+                            : doc.is_student_visible) ? (
+                            <>
+                              <Eye className="h-3 w-3 shrink-0" />
+                              <span>Visible</span>
+                            </>
+                          ) : (
+                            <>
+                              <EyeOff className="h-3 w-3 shrink-0" />
+                              <span>AI Only</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+
                     {doc.has_source_file && (
                       <>
                         <button
@@ -673,15 +841,17 @@ export function InstituteKbManager({
                         >
                           <Download className="h-3 w-3 shrink-0" />
                         </button>
-                        <button
-                          type="button"
-                          disabled={busy || doc.status === "PROCESSING"}
-                          onClick={() => handleReembed(doc)}
-                          className="notion-btn-utility min-h-0 h-7 px-2 text-xs disabled:opacity-50"
-                          title="Re-extract & re-embed from archived source"
-                        >
-                          <RefreshCw className="h-3 w-3 shrink-0" />
-                        </button>
+                        {doc.enable_embeddings && (
+                          <button
+                            type="button"
+                            disabled={busy || doc.status === "PROCESSING"}
+                            onClick={() => handleReembed(doc)}
+                            className="notion-btn-utility min-h-0 h-7 px-2 text-xs disabled:opacity-50"
+                            title="Re-extract & re-embed from archived source"
+                          >
+                            <RefreshCw className="h-3 w-3 shrink-0" />
+                          </button>
+                        )}
                       </>
                     )}
 

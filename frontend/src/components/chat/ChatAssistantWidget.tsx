@@ -16,13 +16,18 @@ import ArtifactRenderer from "@/components/chat/artifacts/ArtifactRenderer";
 import VoiceMicButton, { type VoiceMicHandle } from "@/components/chat/VoiceMicButton";
 import { RichMarkdown } from "@/components/chat/ChatMarkdown";
 import { SuggestedPromptChips, type SuggestedChip } from "@/components/chat/SuggestedPromptChips";
+import { CitationPdfSlidePane } from "@/components/chat/CitationPdfSlidePane";
 import { isArtifact, type Artifact } from "@/components/chat/artifacts/types";
 import type { MarkReportPreset } from "@/components/ReportIssueModal";
 interface ChatSource {
   title: string;
   doc_type?: string;
+  document_id?: string | null;
   page_number?: number | null;
+  page_count?: number | null;
   score?: number;
+  citation_excerpt?: string | null;
+  can_open_pdf?: boolean;
   href?: string;
   question_id?: string;
   student_name?: string;
@@ -107,9 +112,11 @@ function CopyResponseButton({ text }: { text: string }) {
 function ChatSourcesStrip({
   sources,
   onNavigate,
+  onOpenCitation,
 }: {
   sources: ChatSource[];
   onNavigate: (href: string) => void;
+  onOpenCitation?: (src: ChatSource) => void;
 }) {
   const [showAll, setShowAll] = useState(false);
   const visible = showAll ? sources : sources.slice(0, 3);
@@ -121,9 +128,33 @@ function ChatSourcesStrip({
         const isTextbook = docType === "TEXTBOOK";
         const isPaper = docType === "PAPER";
         const clickableHref = src.href && src.href.startsWith("/") ? src.href : null;
+        const canSlidePdf = Boolean(
+          onOpenCitation &&
+            src.can_open_pdf &&
+            src.document_id &&
+            src.page_number
+        );
         const labelTitle = src.page_number
           ? `${src.title} (Page ${src.page_number})`
           : src.title;
+        if (canSlidePdf) {
+          return (
+            <button
+              key={`${src.document_id || src.title}-${src.page_number ?? "none"}-${idx}`}
+              type="button"
+              onClick={() => onOpenCitation!(src)}
+              title={`Preview ${labelTitle}`}
+              className="inline-flex items-center gap-1 rounded-md border border-hairline bg-canvas-soft px-2 py-0.5 text-[10px] text-ink-secondary max-w-[260px] cursor-pointer transition-colors hover:border-primary/40 hover:bg-primary/5 hover:text-ink active:scale-[0.98]"
+            >
+              <BookOpen className="h-2.5 w-2.5 text-primary shrink-0" />
+              <span className="truncate">{src.title}</span>
+              {src.page_number ? (
+                <span className="font-mono text-ink-muted shrink-0">p.{src.page_number}</span>
+              ) : null}
+              <span className="text-primary/80 shrink-0" aria-hidden="true">→</span>
+            </button>
+          );
+        }
         if (clickableHref) {
           return (
             <button
@@ -178,12 +209,14 @@ const ChatMessageBubble = React.memo(function ChatMessageBubble({
   isStreaming,
   animateWelcome = false,
   onNavigate,
+  onOpenCitation,
   onReport,
 }: {
   msg: ChatMsg;
   isStreaming: boolean;
   animateWelcome?: boolean;
   onNavigate: (href: string) => void;
+  onOpenCitation?: (src: ChatSource) => void;
   onReport?: (msg: ChatMsg) => void;
 }) {
   const bubbleAnim =
@@ -226,7 +259,11 @@ const ChatMessageBubble = React.memo(function ChatMessageBubble({
           <ArtifactRenderer artifacts={msg.artifacts} onNavigate={onNavigate} />
         ) : null}
         {msg.sender === "ASSISTANT" && msg.sources && msg.sources.length > 0 && !isStreaming ? (
-          <ChatSourcesStrip sources={msg.sources} onNavigate={onNavigate} />
+          <ChatSourcesStrip
+            sources={msg.sources}
+            onNavigate={onNavigate}
+            onOpenCitation={onOpenCitation}
+          />
         ) : null}
         {msg.sender === "ASSISTANT" && msg.text && !isStreaming && msg.id !== "welcome" ? (
           <div className="flex items-center justify-start gap-1 px-0.5">
@@ -278,6 +315,7 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
   const [reportPreset, setReportPreset] = useState<MarkReportPreset | null>(null);
   const [streamingMsgId, setStreamingMsgId] = useState<string | null>(null);
   const [showHistory, setShowHistory] = useState(false);
+  const [activeCitation, setActiveCitation] = useState<ChatSource | null>(null);
   const queryClient = useQueryClient();
   const { data: sessions = [], isLoading: sessionsLoading } = useQuery<
     Array<{ id: string; title: string; updated_at: string }>
@@ -629,10 +667,12 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
             sender: m.sender,
             text: m.text,
             artifacts: Array.isArray(m.artifacts) ? m.artifacts.filter(isArtifact) : [],
+            sources: Array.isArray(m.sources) ? m.sources : [],
             userMessageId: m.sender === "USER" ? m.id : undefined,
             assistantMessageId: m.sender === "ASSISTANT" ? m.id : undefined,
           }))
         );
+        setActiveCitation(null);
         setShowHistory(false);
       }
     } catch {
@@ -644,6 +684,7 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
     micRef.current?.stop();
     setSessionId(undefined);
     setSessionLocked(false);
+    setActiveCitation(null);
     setMessages([
       {
         id: "welcome",
@@ -896,9 +937,13 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
                   }
                 : undefined
             }
-            className={`relative pointer-events-auto sm:w-[380px] sm:h-[520px] flex flex-col bg-surface border border-hairline shadow-2xl sm:shadow-notion-modal overflow-hidden origin-bottom-right will-change-transform [contain:layout_style_paint] transition-[transform,opacity,width,height,margin,border-radius] duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            className={`relative pointer-events-auto flex flex-col bg-surface border border-hairline shadow-2xl sm:shadow-notion-modal overflow-hidden origin-bottom-right will-change-transform [contain:layout_style_paint] transition-[transform,opacity,width,height,margin,border-radius] duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              activeCitation
+                ? "sm:w-[460px] sm:h-[600px]"
+                : "sm:w-[380px] sm:h-[520px]"
+            } ${
               peekCollapsed
-                ? "w-[calc(100%-20px)] h-[24vh] mx-2.5 mb-2.5 rounded-[28px] sm:w-[380px] sm:mx-0 sm:mb-0 sm:rounded-xl cursor-grab touch-none"
+                ? "w-[calc(100%-20px)] h-[24vh] mx-2.5 mb-2.5 rounded-[28px] sm:mx-0 sm:mb-0 sm:rounded-xl cursor-grab touch-none"
                 : "w-full h-[82dvh] rounded-t-2xl sm:rounded-xl"
             } ${
               isVisible
@@ -921,7 +966,10 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
                 <div className="flex items-center gap-1" onPointerDown={(e) => e.stopPropagation()}>
                   <button
                     type="button"
-                    onClick={() => setShowHistory((prev) => !prev)}
+                    onClick={() => {
+                      setActiveCitation(null);
+                      setShowHistory((prev) => !prev);
+                    }}
                     className="p-2 rounded-lg text-ink-muted hover:text-ink hover:bg-canvas-soft"
                     aria-label="Past chats"
                     title="Past chats"
@@ -941,6 +989,7 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
+                      setActiveCitation(null);
                       setOpen(false);
                     }}
                     className="p-2 rounded-lg text-ink-muted hover:text-ink hover:bg-canvas-soft"
@@ -1002,6 +1051,7 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
                           isStreaming={m.id === streamingMsgId}
                           animateWelcome={m.id === "welcome" && messages.length === 1}
                           onNavigate={handleNavigate}
+                          onOpenCitation={setActiveCitation}
                           onReport={canReportAnswer ? handleReportMessage : undefined}
                         />
                       );
@@ -1218,6 +1268,16 @@ export const ChatAssistantWidget = React.memo(function ChatAssistantWidget() {
                   )}
                 </div>
               </div>
+
+              <CitationPdfSlidePane
+                citation={activeCitation}
+                canOpenFullResources={storedRole === "STUDENT"}
+                onClose={() => setActiveCitation(null)}
+                onOpenFullReader={(href) => {
+                  setActiveCitation(null);
+                  handleNavigate(href);
+                }}
+              />
             </div>
           </div>
         </div>

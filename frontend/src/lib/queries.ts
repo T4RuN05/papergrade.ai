@@ -595,3 +595,15 @@ export function useKbStatus(instituteId?: string, enabled = true) {
     staleTime: 15 * 1000,
   });
 }
+
+export function useStudentResources(
+  params?: { subject?: string; doc_type?: string; q?: string },
+  enabled = true
+) {
+  return useQuery({
+    queryKey: queryKeys.resources.list(params),
+    queryFn: () => api.listStudentResources(params),
+    enabled,
+    staleTime: 60 * 1000,
+  });
+}

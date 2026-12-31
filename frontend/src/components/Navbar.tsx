@@ -15,6 +15,7 @@ import {
   ArrowRight,
   Mail,
   BookOpen,
+  Library,
   BarChart3,
   Home,
   ChevronRight,
@@ -29,6 +30,7 @@ import { getAuthToken, setStoredUser } from "@/lib/api";
 import { ThemeToggle } from "@/lib/ThemeContext";
 import { useNotifications } from "@/lib/NotificationContext";
 import { useTenant } from "@/lib/TenantContext";
+import { useEffectiveInstituteSettings } from "@/lib/queries";
 import { getRoleHomeLabel, getRoleHomePath } from "@/lib/roleHome";
 import { useSlideDrawer } from "@/hooks/useSlideDrawer";
 import { ChangePasswordModal } from "./ChangePasswordModal";
@@ -67,6 +69,14 @@ export function Navbar() {
 
   const isParent = isMounted && currentUser?.role === "PARENT";
   const portalPrefix = isParent ? "/parent" : "/student";
+  const { data: effectiveSettings } = useEffectiveInstituteSettings(
+    isMounted && currentUser?.role === "STUDENT"
+  );
+  const showStudyResources =
+    isMounted &&
+    currentUser?.role === "STUDENT" &&
+    effectiveSettings?.settings?.kb_enabled !== false;
+  const isResourcesTab = isMounted && pathname.startsWith("/student/resources");
 
   const isPastExamsTab =
     isMounted &&
@@ -490,6 +500,26 @@ export function Navbar() {
                       <span className="h-1.5 w-1.5 rounded-full bg-primary" />
                     )}
                   </Link>
+
+                  {showStudyResources && (
+                    <Link
+                      href="/student/resources"
+                      onClick={() => setMobileMenuOpen(false)}
+                      className={`flex items-center justify-between rounded-md px-3 py-2 text-xs font-medium transition-colors ${
+                        isResourcesTab
+                          ? "bg-canvas-soft text-ink font-semibold"
+                          : "text-ink-secondary hover:text-ink hover:bg-canvas-soft"
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <Library className={`h-4 w-4 ${isResourcesTab ? "text-primary" : "text-ink-muted"}`} />
+                        <span>Study Resources</span>
+                      </div>
+                      {isResourcesTab && (
+                        <span className="h-1.5 w-1.5 rounded-full bg-primary" />
+                      )}
+                    </Link>
+                  )}
 
                   <Link
                     href={`${portalPrefix}/revaluation`}
