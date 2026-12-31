@@ -185,4 +185,12 @@ export const queryKeys = {
     effective: (instituteId?: string) =>
       ["instituteSettings", "effective", instituteId || "self"] as const,
   },
+
+  // 15. Knowledge Base Library & Ingestion
+  kb: {
+    all: () => ["kb"] as const,
+    documents: (instituteId?: string, includeUnassignedLibrary?: boolean) =>
+      ["kb", "documents", instituteId || "all", includeUnassignedLibrary ? "lib" : "assigned"] as const,
+    status: (instituteId?: string) => ["kb", "status", instituteId || "all"] as const,
+  },
 } as const;

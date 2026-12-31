@@ -20,6 +20,9 @@ from backend.app.db.base import get_iso_now
 from backend.app.db.models import (
     Institute,
     InstituteSettings,
+    KbDocument,
+    KbDocumentInstitute,
+    KbChunk,
     Branch,
     Subject,
     Batch,
@@ -756,6 +759,16 @@ def delete_branch(
             except Exception:
                 pass
 
+    # 6b. Collect branch-scoped private KB documents so deleting a branch never widens them to institute-wide
+    kb_branch_docs = db.execute(
+        select(KbDocument.id, KbDocument.storage_key).where(
+            KbDocument.branch_id == branch_id,
+            KbDocument.visibility == "INSTITUTE",
+        )
+    ).all()
+    kb_branch_doc_ids = [r[0] for r in kb_branch_docs]
+    kb_branch_files_to_delete = [r[1] for r in kb_branch_docs if r[1]]
+
     # 7. Atomic bottom-up ORM deletion
     if sub_ids_list:
         ans_ids = db.scalars(select(Answer.id).where(Answer.submission_id.in_(sub_ids_list))).all()
@@ -824,6 +837,11 @@ def delete_branch(
         for uid in user_ids_list:
             invalidate_user_auth_cache(uid)
 
+    if kb_branch_doc_ids:
+        _chunked_delete_orm(db, KbChunk, KbChunk.document_id, kb_branch_doc_ids)
+        _chunked_delete_orm(db, KbDocumentInstitute, KbDocumentInstitute.document_id, kb_branch_doc_ids)
+        _chunked_delete_orm(db, KbDocument, KbDocument.id, kb_branch_doc_ids)
+
     db.execute(delete(Subject).where(Subject.branch_id == branch_id))
     db.delete(branch)
     db.commit()
@@ -862,6 +880,13 @@ def delete_branch(
             deleted_files_count += 1
         except Exception:
             pass
+
+    for kb_key in kb_branch_files_to_delete:
+        try:
+            storage.delete_file(kb_key)
+            deleted_files_count += 1
+        except Exception as e:
+            logger.warning(f"Failed to delete branch KB cloud file {kb_key}: {e}")
 
     logger.info(
         f"Branch '{branch_name}' ({branch_id}) and all cascaded entities permanently deleted by {current_user.get('email')}."
@@ -2145,6 +2170,35 @@ def purge_institute_cascade(
         db.execute(delete(Subject).where(Subject.branch_id.in_(branch_ids)))
         db.execute(delete(Branch).where(Branch.id.in_(branch_ids)))
 
+    # Collect & delete ONLY institute-private KB docs/chunks + grant rows (never GLOBAL or LIBRARY)
+    kb_storage_keys = [
+        k
+        for k in db.scalars(
+            select(KbDocument.storage_key).where(
+                KbDocument.institute_id == institute_id,
+                KbDocument.visibility == "INSTITUTE",
+                KbDocument.storage_key.isnot(None),
+            )
+        ).all()
+        if k
+    ]
+    db.execute(
+        delete(KbDocumentInstitute).where(
+            KbDocumentInstitute.institute_id == institute_id
+        )
+    )
+    private_kb_doc_ids = list(
+        db.scalars(
+            select(KbDocument.id).where(
+                KbDocument.institute_id == institute_id,
+                KbDocument.visibility == "INSTITUTE",
+            )
+        ).all()
+    )
+    if private_kb_doc_ids:
+        _chunked_delete_orm(db, KbChunk, KbChunk.document_id, private_kb_doc_ids)
+        _chunked_delete_orm(db, KbDocument, KbDocument.id, private_kb_doc_ids)
+
     db.execute(delete(InstituteSettings).where(InstituteSettings.institute_id == institute_id))
     db.delete(inst)
     db.commit()
@@ -2152,6 +2206,12 @@ def purge_institute_cascade(
     # Delete storage assets strictly after DB commit
     storage = get_storage_service()
     deleted_files_count = 0
+    for kb_key in kb_storage_keys:
+        try:
+            storage.delete_file(kb_key)
+            deleted_files_count += 1
+        except Exception as e:
+            logger.warning(f"Failed to delete KB cloud file {kb_key}: {e}")
     for sub in subs_list:
         s_id = sub["id"]
         for path_key in [sub.get("original_file_path"), sub.get("canonical_pdf_path"), sub.get("annotated_pdf_path"), f"exports/{s_id}_annotated.pdf"]:

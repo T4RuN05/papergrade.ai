@@ -346,7 +346,7 @@ def _system_prompt(role: str) -> str:
             "- Comms, Email & Campaigns: `notifications`(id,user_id,type,title,message,link_url,is_read,created_at), `push_subscriptions`(id,user_id,endpoint,created_at), `email_logs`(id,direction,email_type,to_email,to_name,subject,status,brevo_status_code,error_detail,institute_name,branch_name,created_at), `notification_campaigns`(id,title,status,created_at,sent_at), `campaign_recipients`(id,campaign_id,user_id,status,sent_at), `campaign_media`(id,campaign_id,created_at).\n"
             "- Drive BYOS: `google_storage_connections`(id,user_id,google_email,is_active,backfill_pending,last_sync_at,error_state,created_at), `published_document_archives`(id,submission_id,archive_status,drive_file_id,exported_at,created_at).\n"
             "- Telemetry, Reports & Audit: `api_usage_events`(id,exam_id,batch_id,model_name,request_purpose,input_tokens,output_tokens,estimated_cost_usd,latency_ms,status,timestamp), `user_quota_settings`, `experiment_benchmarks`, `technical_reports`(id,user_id,user_role,user_name,branch_id,category,origin,subject,status,resolved_by,created_at), `technical_report_contexts`(id,report_id), `audit_logs`(id,user_id,submission_id,answer_id,action,resource_type,resource_id,field_name,old_value,new_value,reason,created_at).\n"
-            "- Mark AI & KB: `chat_sessions`(id,user_id,role,title,created_at,updated_at), `chat_messages`(id,session_id,user_id,sender,created_at), `kb_documents`(id,title,doc_type,created_at), `kb_chunks`(id,document_id)."
+            "- Mark AI & KB: `chat_sessions`(id,user_id,role,title,created_at,updated_at), `chat_messages`(id,session_id,user_id,sender,created_at), `kb_documents`(id,institute_id,branch_id,visibility,status,title,doc_type,subject,chunk_count,storage_key,created_at), `kb_document_institutes`(document_id,institute_id), `kb_chunks`(id,document_id,institute_id)."
         )
 
     base = (
@@ -1869,25 +1869,44 @@ class ChatOrchestrator:
         # 3. Short DB read: vector search + embed telemetry
         kb_hits: List[Dict[str, Any]] = []
         if qvec:
+            from backend.app.services.institute_settings_service import (
+                resolve_institute_id_for_user,
+            )
+
+            eff_branch_id = branch_id or current_user.get("branch_id")
             with get_chat_session() as db:
-                kb_hits = search_kb(db, inst_id, qvec, top_k=4, query=query)
-                db.add(
-                    ApiUsageEvent(
-                        id=f"use_{uuid.uuid4().hex[:12]}",
-                        timestamp=get_iso_now(),
-                        exam_id=None,
-                        batch_id=None,
-                        submission_id=None,
-                        request_purpose="KB_EMBED_QUERY",
-                        model_name="gemini-embedding-001",
-                        input_tokens=max(1, len(query.strip()) // 4),
-                        output_tokens=0,
-                        duration_ms=0,
-                        success=1,
-                        pricing_version="v1",
-                    )
+                eff_inst_id = inst_id or (
+                    resolve_institute_id_for_user(db, current_user)
+                    if role != "ROOT_ADMIN"
+                    else None
                 )
-                db.commit()
+                if not eff_inst_id or get_institute_settings(eff_inst_id, db=db).kb_enabled:
+                    kb_hits = search_kb(
+                        db,
+                        eff_inst_id,
+                        qvec,
+                        top_k=4,
+                        query=query,
+                        branch_id=eff_branch_id,
+                        allow_all_institutes=(role == "ROOT_ADMIN"),
+                    )
+                    db.add(
+                        ApiUsageEvent(
+                            id=f"use_{uuid.uuid4().hex[:12]}",
+                            timestamp=get_iso_now(),
+                            exam_id=None,
+                            batch_id=None,
+                            submission_id=None,
+                            request_purpose="KB_EMBED_QUERY",
+                            model_name="gemini-embedding-001",
+                            input_tokens=max(1, len(query.strip()) // 4),
+                            output_tokens=0,
+                            duration_ms=0,
+                            success=1,
+                            pricing_version="v1",
+                        )
+                    )
+                    db.commit()
 
         kb_figure_cards: List[Dict[str, Any]] = match_kb_figures(query, kb_hits, max_figures=2) if kb_hits else []
 
@@ -2234,25 +2253,44 @@ class ChatOrchestrator:
 
         kb_hits: List[Dict[str, Any]] = []
         if qvec:
+            from backend.app.services.institute_settings_service import (
+                resolve_institute_id_for_user,
+            )
+
+            eff_branch_id = branch_id or current_user.get("branch_id")
             with get_chat_session() as db:
-                kb_hits = search_kb(db, inst_id, qvec, top_k=4, query=query)
-                db.add(
-                    ApiUsageEvent(
-                        id=f"use_{uuid.uuid4().hex[:12]}",
-                        timestamp=get_iso_now(),
-                        exam_id=None,
-                        batch_id=None,
-                        submission_id=None,
-                        request_purpose="KB_EMBED_QUERY",
-                        model_name="gemini-embedding-001",
-                        input_tokens=max(1, len(query.strip()) // 4),
-                        output_tokens=0,
-                        duration_ms=0,
-                        success=1,
-                        pricing_version="v1",
-                    )
+                eff_inst_id = inst_id or (
+                    resolve_institute_id_for_user(db, current_user)
+                    if role != "ROOT_ADMIN"
+                    else None
                 )
-                db.commit()
+                if not eff_inst_id or get_institute_settings(eff_inst_id, db=db).kb_enabled:
+                    kb_hits = search_kb(
+                        db,
+                        eff_inst_id,
+                        qvec,
+                        top_k=4,
+                        query=query,
+                        branch_id=eff_branch_id,
+                        allow_all_institutes=(role == "ROOT_ADMIN"),
+                    )
+                    db.add(
+                        ApiUsageEvent(
+                            id=f"use_{uuid.uuid4().hex[:12]}",
+                            timestamp=get_iso_now(),
+                            exam_id=None,
+                            batch_id=None,
+                            submission_id=None,
+                            request_purpose="KB_EMBED_QUERY",
+                            model_name="gemini-embedding-001",
+                            input_tokens=max(1, len(query.strip()) // 4),
+                            output_tokens=0,
+                            duration_ms=0,
+                            success=1,
+                            pricing_version="v1",
+                        )
+                    )
+                    db.commit()
 
         kb_figure_cards: List[Dict[str, Any]] = match_kb_figures(query, kb_hits, max_figures=2) if kb_hits else []
 

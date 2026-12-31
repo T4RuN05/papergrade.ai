@@ -48,24 +48,78 @@ class Vector768(TypeDecorator):
 
 class KbDocument(Base):
     __tablename__ = "kb_documents"
+    __table_args__ = (
+        Index("idx_kb_docs_inst_vis_status", "institute_id", "visibility", "status"),
+        Index("idx_kb_docs_inst_hash", "institute_id", "content_hash"),
+    )
 
     id: Mapped[str] = mapped_column(Text, primary_key=True)
-    institute_id: Mapped[str] = mapped_column(ForeignKey("institutes.id", ondelete="CASCADE"), nullable=False)
-    branch_id: Mapped[Optional[str]] = mapped_column(ForeignKey("branches.id", ondelete="SET NULL"), nullable=True)
+    # NULL for GLOBAL (platform policy) and LIBRARY (shared multi-institute curriculum) docs.
+    institute_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("institutes.id", ondelete="CASCADE"), nullable=True
+    )
+    branch_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("branches.id", ondelete="SET NULL"), nullable=True
+    )
     title: Mapped[str] = mapped_column(Text, nullable=False)
     doc_type: Mapped[str] = mapped_column(Text, nullable=False)
     subject: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     source_key: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    visibility: Mapped[str] = mapped_column(
+        Text, nullable=False, default="INSTITUTE", server_default="INSTITUTE"
+    )
+    status: Mapped[str] = mapped_column(
+        Text, nullable=False, default="READY", server_default="READY"
+    )
+    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    content_hash: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    file_name: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    file_size_bytes: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    page_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    storage_key: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    uploaded_by: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
     chunk_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+
+class KbDocumentInstitute(Base):
+    """Explicit private access grants linking shared LIBRARY KB documents to institutes."""
+
+    __tablename__ = "kb_document_institutes"
+    __table_args__ = (
+        Index("idx_kb_doc_inst_institute", "institute_id", "document_id"),
+    )
+
+    document_id: Mapped[str] = mapped_column(
+        ForeignKey("kb_documents.id", ondelete="CASCADE"), primary_key=True
+    )
+    institute_id: Mapped[str] = mapped_column(
+        ForeignKey("institutes.id", ondelete="CASCADE"), primary_key=True
+    )
+    granted_by: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
     created_at: Mapped[str] = mapped_column(Text, nullable=False)
 
 
 class KbChunk(Base):
     __tablename__ = "kb_chunks"
+    __table_args__ = (
+        Index("idx_kb_chunks_doc_id", "document_id"),
+    )
 
     id: Mapped[str] = mapped_column(Text, primary_key=True)
-    document_id: Mapped[str] = mapped_column(ForeignKey("kb_documents.id", ondelete="CASCADE"), nullable=False)
-    institute_id: Mapped[str] = mapped_column(ForeignKey("institutes.id", ondelete="CASCADE"), nullable=False)
+    document_id: Mapped[str] = mapped_column(
+        ForeignKey("kb_documents.id", ondelete="CASCADE"), nullable=False
+    )
+    institute_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("institutes.id", ondelete="CASCADE"), nullable=True
+    )
     chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     embedding: Mapped[Optional[List[float]]] = mapped_column(Vector768(), nullable=True)

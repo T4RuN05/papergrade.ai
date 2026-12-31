@@ -159,7 +159,7 @@ def get_chat_telemetry(current_user: Dict[str, Any] = Depends(get_current_user))
     from sqlalchemy import func
     from backend.app.db.models import ApiUsageEvent
 
-    chat_purposes = ("KB_EMBED_QUERY", "STUDENT_CHAT", "PARENT_CHAT", "STAFF_CHAT", "ROOT_ADMIN_CHAT")
+    chat_purposes = ("KB_EMBED_QUERY", "KB_EMBED_INGEST", "STUDENT_CHAT", "PARENT_CHAT", "STAFF_CHAT", "ROOT_ADMIN_CHAT")
     usd_to_inr = 85.0
     with get_chat_session() as db:
         rows = db.execute(

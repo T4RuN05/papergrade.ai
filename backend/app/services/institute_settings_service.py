@@ -57,6 +57,8 @@ class InstituteSettingsConfig(BaseModel):
     byos_google_drive_enabled: bool = True
     mark_ai_enabled: bool = True
     kb_enabled: bool = True
+    kb_max_documents: int = Field(25, ge=1, le=200)
+    kb_max_file_size_mb: int = Field(15, ge=1, le=50)
     parent_portal_enabled: bool = True
     transactional_emails_enabled: bool = True
 
@@ -96,6 +98,8 @@ ROOT_ONLY_SETTING_KEYS: FrozenSet[str] = frozenset(
         "byos_google_drive_enabled",
         "mark_ai_enabled",
         "kb_enabled",
+        "kb_max_documents",
+        "kb_max_file_size_mb",
         "parent_portal_enabled",
         "transactional_emails_enabled",
     }
@@ -314,6 +318,8 @@ def build_effective_capabilities(
         "mark_ai_default_detail_level": cfg.mark_ai_default_detail_level,
         "mark_ai_lock_during_exam_window": cfg.mark_ai_lock_during_exam_window,
         "kb_enabled": cfg.kb_enabled,
+        "kb_max_documents": cfg.kb_max_documents,
+        "kb_max_file_size_mb": cfg.kb_max_file_size_mb,
         "default_window_duration_minutes": cfg.default_window_duration_minutes,
         "student_replacement_grace_minutes": cfg.student_replacement_grace_minutes,
         "revaluation_enabled": cfg.revaluation_enabled,

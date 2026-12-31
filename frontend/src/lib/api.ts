@@ -2732,4 +2732,151 @@ export const api = {
     );
     return safeJson(res, "Failed to reset institute settings");
   },
+
+  async listKbDocuments(
+    instituteId?: string,
+    includeUnassignedLibrary = false
+  ): Promise<import("@/lib/types").KbDocumentItem[]> {
+    const params = new URLSearchParams();
+    if (instituteId) params.set("institute_id", instituteId);
+    if (includeUnassignedLibrary) params.set("include_unassigned_library", "true");
+    const qs = params.toString() ? `?${params.toString()}` : "";
+    const res = await fetch(`${API_BASE}/api/kb/documents${qs}`, {
+      headers: { ...getAuthHeaders() },
+      cache: "no-store",
+    });
+    return safeJson(res, "Failed to load knowledge base documents");
+  },
+
+  async getKbStatus(
+    instituteId?: string
+  ): Promise<import("@/lib/types").KbStatusResponse> {
+    const qs = instituteId ? `?institute_id=${encodeURIComponent(instituteId)}` : "";
+    const res = await fetch(`${API_BASE}/api/kb/status${qs}`, {
+      headers: { ...getAuthHeaders() },
+      cache: "no-store",
+    });
+    return safeJson(res, "Failed to load knowledge base status");
+  },
+
+  async uploadKbDocument(
+    formData: FormData
+  ): Promise<import("@/lib/types").KbDocumentItem> {
+    const res = await fetch(`${API_BASE}/api/kb/documents`, {
+      method: "POST",
+      headers: { ...getAuthHeaders() },
+      body: formData,
+    });
+    return safeJson(res, "Failed to upload knowledge base document");
+  },
+
+  async reembedKbDocument(
+    docId: string
+  ): Promise<import("@/lib/types").KbDocumentItem> {
+    const res = await fetch(
+      `${API_BASE}/api/kb/documents/${encodeURIComponent(docId)}/reembed`,
+      {
+        method: "POST",
+        headers: { ...getAuthHeaders() },
+      }
+    );
+    return safeJson(res, "Failed to re-embed knowledge base document");
+  },
+
+  async downloadKbDocumentBlob(docId: string, fallbackName: string): Promise<void> {
+    const baseUrl = `${API_BASE}/api/kb/documents/${encodeURIComponent(docId)}/download`;
+    const probeRes = await fetch(`${baseUrl}?format=json`, {
+      headers: { ...getAuthHeaders() },
+      cache: "no-store",
+    });
+    if (!probeRes.ok) {
+      let msg = "Failed to download document";
+      try {
+        const err = await probeRes.json();
+        msg = err?.detail || msg;
+      } catch {}
+      throw new Error(msg);
+    }
+    const meta = await probeRes.json();
+    if (meta?.direct && typeof meta?.url === "string" && meta.url.startsWith("http")) {
+      const a = document.createElement("a");
+      a.href = meta.url;
+      a.rel = "noopener noreferrer";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      return;
+    }
+
+    const res = await fetch(baseUrl, {
+      headers: { ...getAuthHeaders() },
+    });
+    if (!res.ok) {
+      let msg = "Failed to download document";
+      try {
+        const err = await res.json();
+        msg = err?.detail || msg;
+      } catch {}
+      throw new Error(msg);
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = meta?.file_name || fallbackName || `${docId}.pdf`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+
+  async grantKbDocument(docId: string, instituteId: string): Promise<any> {
+    const res = await fetch(
+      `${API_BASE}/api/kb/documents/${encodeURIComponent(docId)}/grants`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...getAuthHeaders() },
+        body: JSON.stringify({ institute_id: instituteId }),
+      }
+    );
+    return safeJson(res, "Failed to assign library document");
+  },
+
+  async revokeKbDocumentGrant(docId: string, instituteId: string): Promise<any> {
+    const res = await fetch(
+      `${API_BASE}/api/kb/documents/${encodeURIComponent(docId)}/grants/${encodeURIComponent(instituteId)}`,
+      {
+        method: "DELETE",
+        headers: { ...getAuthHeaders() },
+      }
+    );
+    return safeJson(res, "Failed to unassign library document");
+  },
+
+  async deleteKbDocument(docId: string): Promise<any> {
+    const res = await fetch(
+      `${API_BASE}/api/kb/documents/${encodeURIComponent(docId)}`,
+      {
+        method: "DELETE",
+        headers: { ...getAuthHeaders() },
+      }
+    );
+    return safeJson(res, "Failed to delete knowledge base document");
+  },
+
+  async previewKbSearch(payload: {
+    query: string;
+    institute_id: string;
+  }): Promise<{
+    query: string;
+    institute_id: string;
+    hits: import("@/lib/types").KbSearchPreviewHit[];
+  }> {
+    const res = await fetch(`${API_BASE}/api/kb/search-preview`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...getAuthHeaders() },
+      body: JSON.stringify(payload),
+    });
+    return safeJson(res, "Failed to preview KB retrieval");
+  },
 };

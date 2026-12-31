@@ -9,11 +9,11 @@ from typing import Any, Dict, List, Optional
 
 from google import genai
 from google.genai import types
-from sqlalchemy import or_, select, text
+from sqlalchemy import and_, exists, or_, select, text
 from sqlalchemy.orm import Session
 
 from backend.app.chat.key_pool import get_ordered_chat_keys, mark_key_unhealthy
-from backend.app.db.models import KbChunk, KbDocument
+from backend.app.db.models import KbChunk, KbDocument, KbDocumentInstitute
 
 _CLIENT_LOCK = threading.Lock()
 _GENAI_CLIENTS: Dict[str, genai.Client] = {}
@@ -203,6 +203,8 @@ def _rerank_kb_candidates(
         if not accepted:
             continue
         reranked.append({
+            "document_id": item.get("document_id"),
+            "visibility": item.get("visibility"),
             "title": item["title"],
             "doc_type": item["doc_type"],
             "subject": item["subject"],
@@ -221,8 +223,10 @@ def search_kb(
     query_vec: Optional[List[float]],
     top_k: int = 4,
     query: str = "",
+    branch_id: Optional[str] = None,
+    allow_all_institutes: bool = False,
 ) -> List[Dict[str, Any]]:
-    """Two-stage retrieval: halfvec(768) HNSW top-24 candidates + boundary-aware Python rerank."""
+    """Two-stage retrieval with strict 3-tier visibility isolation (GLOBAL / LIBRARY / INSTITUTE)."""
     if not query_vec:
         return []
 
@@ -233,27 +237,55 @@ def search_kb(
         # Single-transaction PgBouncer settings for filtered HNSW iterative scan
         db.execute(text("SET LOCAL hnsw.iterative_scan = 'relaxed_order'; SET LOCAL hnsw.ef_search = 64;"))
         if institute_id:
+            branch_clause = (
+                "AND (d2.branch_id IS NULL OR d2.branch_id = :branch_id)"
+                if branch_id
+                else ""
+            )
             sql = text(
-                """
+                f"""
                 WITH cand AS (
                   SELECT c.id, c.document_id, c.content,
                          1 - ((c.embedding::halfvec(768)) <=> CAST(:qvec AS halfvec(768))) AS cos_sim
                   FROM kb_chunks c
                   WHERE c.embedding IS NOT NULL
-                    AND (
-                      c.institute_id = :inst_id
-                      OR c.document_id = ANY(ARRAY(SELECT id FROM kb_documents WHERE doc_type IN ('TEXTBOOK', 'POLICY')))
-                    )
+                    AND c.document_id = ANY(ARRAY(
+                      SELECT d2.id
+                      FROM kb_documents d2
+                      WHERE d2.status = 'READY'
+                        AND (
+                          d2.visibility = 'GLOBAL'
+                          OR (
+                            d2.visibility = 'INSTITUTE'
+                            AND d2.institute_id = :inst_id
+                            {branch_clause}
+                          )
+                          OR (
+                            d2.visibility = 'LIBRARY'
+                            AND EXISTS (
+                              SELECT 1 FROM kb_document_institutes g
+                              WHERE g.document_id = d2.id AND g.institute_id = :inst_id
+                            )
+                          )
+                        )
+                    ))
                   ORDER BY (c.embedding::halfvec(768)) <=> CAST(:qvec AS halfvec(768))
                   LIMIT :cand_k
                 )
-                SELECT d.title, d.doc_type, d.subject, c.content, c.cos_sim
+                SELECT d.id, d.visibility, d.title, d.doc_type, d.subject, c.content, c.cos_sim
                 FROM cand c
                 JOIN kb_documents d ON d.id = c.document_id
                 """
             )
-            rows = db.execute(sql, {"qvec": vec_lit, "inst_id": institute_id, "cand_k": cand_k}).all()
-        else:
+            params: Dict[str, Any] = {
+                "qvec": vec_lit,
+                "inst_id": institute_id,
+                "cand_k": cand_k,
+            }
+            if branch_id:
+                params["branch_id"] = branch_id
+            rows = db.execute(sql, params).all()
+        elif allow_all_institutes:
             sql = text(
                 """
                 WITH cand AS (
@@ -261,10 +293,35 @@ def search_kb(
                          1 - ((c.embedding::halfvec(768)) <=> CAST(:qvec AS halfvec(768))) AS cos_sim
                   FROM kb_chunks c
                   WHERE c.embedding IS NOT NULL
+                    AND c.document_id = ANY(ARRAY(
+                      SELECT d2.id FROM kb_documents d2 WHERE d2.status = 'READY'
+                    ))
                   ORDER BY (c.embedding::halfvec(768)) <=> CAST(:qvec AS halfvec(768))
                   LIMIT :cand_k
                 )
-                SELECT d.title, d.doc_type, d.subject, c.content, c.cos_sim
+                SELECT d.id, d.visibility, d.title, d.doc_type, d.subject, c.content, c.cos_sim
+                FROM cand c
+                JOIN kb_documents d ON d.id = c.document_id
+                """
+            )
+            rows = db.execute(sql, {"qvec": vec_lit, "cand_k": cand_k}).all()
+        else:
+            # Fail-closed: unscoped non-root queries can only ever read GLOBAL policy docs.
+            sql = text(
+                """
+                WITH cand AS (
+                  SELECT c.id, c.document_id, c.content,
+                         1 - ((c.embedding::halfvec(768)) <=> CAST(:qvec AS halfvec(768))) AS cos_sim
+                  FROM kb_chunks c
+                  WHERE c.embedding IS NOT NULL
+                    AND c.document_id = ANY(ARRAY(
+                      SELECT d2.id FROM kb_documents d2
+                      WHERE d2.status = 'READY' AND d2.visibility = 'GLOBAL'
+                    ))
+                  ORDER BY (c.embedding::halfvec(768)) <=> CAST(:qvec AS halfvec(768))
+                  LIMIT :cand_k
+                )
+                SELECT d.id, d.visibility, d.title, d.doc_type, d.subject, c.content, c.cos_sim
                 FROM cand c
                 JOIN kb_documents d ON d.id = c.document_id
                 """
@@ -273,26 +330,55 @@ def search_kb(
 
         candidates = [
             {
-                "title": r[0],
-                "doc_type": r[1],
-                "subject": r[2],
-                "content": r[3],
-                "cos_sim": float(r[4] or 0.0),
+                "document_id": r[0],
+                "visibility": r[1],
+                "title": r[2],
+                "doc_type": r[3],
+                "subject": r[4],
+                "content": r[5],
+                "cos_sim": float(r[6] or 0.0),
             }
             for r in rows
         ]
         return _rerank_kb_candidates(candidates, query=query, top_k=top_k)
 
-    # SQLite fallback: pure-Python dot product over top-K candidates + identical reranker
-    q = select(KbChunk, KbDocument).join(KbDocument, KbChunk.document_id == KbDocument.id)
+    # SQLite fallback: identical 3-tier visibility rules + reranker
+    q = (
+        select(KbChunk, KbDocument)
+        .join(KbDocument, KbChunk.document_id == KbDocument.id)
+        .where(KbDocument.status == "READY")
+    )
     if institute_id:
-        q = q.where(or_(KbChunk.institute_id == institute_id, KbDocument.doc_type.in_(("TEXTBOOK", "POLICY"))))
+        inst_clause = and_(
+            KbDocument.visibility == "INSTITUTE",
+            KbDocument.institute_id == institute_id,
+        )
+        if branch_id:
+            inst_clause = and_(
+                inst_clause,
+                or_(KbDocument.branch_id.is_(None), KbDocument.branch_id == branch_id),
+            )
+        lib_clause = and_(
+            KbDocument.visibility == "LIBRARY",
+            exists(
+                select(KbDocumentInstitute.document_id).where(
+                    KbDocumentInstitute.document_id == KbDocument.id,
+                    KbDocumentInstitute.institute_id == institute_id,
+                )
+            ),
+        )
+        q = q.where(or_(KbDocument.visibility == "GLOBAL", inst_clause, lib_clause))
+    elif not allow_all_institutes:
+        q = q.where(KbDocument.visibility == "GLOBAL")
+
     candidates_sq: List[Dict[str, Any]] = []
     for chunk, doc in db.execute(q).all():
         if not chunk.embedding:
             continue
         score = sum(a * b for a, b in zip(query_vec, chunk.embedding))
         candidates_sq.append({
+            "document_id": doc.id,
+            "visibility": doc.visibility,
             "title": doc.title,
             "doc_type": doc.doc_type,
             "subject": doc.subject,
@@ -320,9 +406,10 @@ def search_textbook_chunks(
     query_vec: Optional[List[float]],
     subject: Optional[str] = None,
     top_k: int = 3,
+    institute_id: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
-    """Shared cross-institute semantic lookup strictly across doc_type='TEXTBOOK'."""
-    if not query_vec:
+    """Institute-isolated semantic lookup across doc_type='TEXTBOOK' (INSTITUTE + granted LIBRARY)."""
+    if not query_vec or not institute_id:
         return []
     norm_subj = _normalize_subject_filter(subject)
     dialect = db.bind.dialect.name if db.bind else "sqlite"
@@ -330,7 +417,16 @@ def search_textbook_chunks(
     if dialect == "postgresql":
         vec_lit = "[" + ",".join(f"{float(x):.6f}" for x in query_vec) + "]"
         db.execute(text("SET LOCAL hnsw.iterative_scan = 'relaxed_order'; SET LOCAL hnsw.ef_search = 64;"))
-        subj_filter = "AND LOWER(COALESCE(subject, '')) LIKE :subj_like" if norm_subj else ""
+        subj_filter = "AND LOWER(COALESCE(d2.subject, '')) LIKE :subj_like" if norm_subj else ""
+        scope_filter = (
+            "AND ("
+            "(d2.visibility = 'INSTITUTE' AND d2.institute_id = :inst_id) "
+            "OR (d2.visibility = 'LIBRARY' AND EXISTS ("
+            "SELECT 1 FROM kb_document_institutes g "
+            "WHERE g.document_id = d2.id AND g.institute_id = :inst_id))"
+            ")"
+        )
+
         sql = text(
             f"""
             WITH cand AS (
@@ -338,40 +434,48 @@ def search_textbook_chunks(
                      1 - ((c.embedding::halfvec(768)) <=> CAST(:qvec AS halfvec(768))) AS score
               FROM kb_chunks c
               WHERE c.embedding IS NOT NULL
-                AND c.document_id = ANY(ARRAY(SELECT id FROM kb_documents WHERE doc_type = 'TEXTBOOK' {subj_filter}))
+                AND c.document_id = ANY(ARRAY(
+                  SELECT d2.id FROM kb_documents d2
+                  WHERE d2.doc_type = 'TEXTBOOK' AND d2.status = 'READY'
+                    {scope_filter} {subj_filter}
+                ))
               ORDER BY (c.embedding::halfvec(768)) <=> CAST(:qvec AS halfvec(768))
               LIMIT :k
             )
-            SELECT d.title, d.subject, c.chunk_index, c.content, c.score
+            SELECT d.title, d.subject, c.chunk_index, c.content, c.score, d.visibility
             FROM cand c
             JOIN kb_documents d ON d.id = c.document_id
             ORDER BY c.score DESC
             """
         )
-        params: Dict[str, Any] = {"qvec": vec_lit, "k": top_k}
+        params: Dict[str, Any] = {"qvec": vec_lit, "k": top_k, "inst_id": institute_id}
         if norm_subj:
             params["subj_like"] = f"%{norm_subj}%"
         rows = db.execute(sql, params).all()
         if not rows and norm_subj:
-            # Retry without subject filter if textbook subject label differs
+            # Retry without subject filter within the exact same institute visibility scope
             sql_all = text(
-                """
+                f"""
                 WITH cand AS (
                   SELECT c.id, c.document_id, c.chunk_index, c.content,
                          1 - ((c.embedding::halfvec(768)) <=> CAST(:qvec AS halfvec(768))) AS score
                   FROM kb_chunks c
                   WHERE c.embedding IS NOT NULL
-                    AND c.document_id = ANY(ARRAY(SELECT id FROM kb_documents WHERE doc_type = 'TEXTBOOK'))
+                    AND c.document_id = ANY(ARRAY(
+                      SELECT d2.id FROM kb_documents d2
+                      WHERE d2.doc_type = 'TEXTBOOK' AND d2.status = 'READY'
+                        {scope_filter}
+                    ))
                   ORDER BY (c.embedding::halfvec(768)) <=> CAST(:qvec AS halfvec(768))
                   LIMIT :k
                 )
-                SELECT d.title, d.subject, c.chunk_index, c.content, c.score
+                SELECT d.title, d.subject, c.chunk_index, c.content, c.score, d.visibility
                 FROM cand c
                 JOIN kb_documents d ON d.id = c.document_id
                 ORDER BY c.score DESC
                 """
             )
-            rows = db.execute(sql_all, {"qvec": vec_lit, "k": top_k}).all()
+            rows = db.execute(sql_all, {"qvec": vec_lit, "k": top_k, "inst_id": institute_id}).all()
         return [
             {
                 "title": r[0],
@@ -380,6 +484,7 @@ def search_textbook_chunks(
                 "content": r[3],
                 "score": round(float(r[4] or 0.0), 4),
                 "page_number": _extract_pdf_page(r[3]),
+                "visibility": r[5],
             }
             for r in rows
         ]
@@ -387,10 +492,30 @@ def search_textbook_chunks(
     q = (
         select(KbChunk, KbDocument)
         .join(KbDocument, KbChunk.document_id == KbDocument.id)
-        .where(KbDocument.doc_type == "TEXTBOOK")
+        .where(
+            KbDocument.doc_type == "TEXTBOOK",
+            KbDocument.status == "READY",
+            or_(
+                and_(
+                    KbDocument.visibility == "INSTITUTE",
+                    KbDocument.institute_id == institute_id,
+                ),
+                and_(
+                    KbDocument.visibility == "LIBRARY",
+                    exists(
+                        select(KbDocumentInstitute.document_id).where(
+                            KbDocumentInstitute.document_id == KbDocument.id,
+                            KbDocumentInstitute.institute_id == institute_id,
+                        )
+                    ),
+                ),
+            ),
+        )
     )
+
+    all_rows = db.execute(q).all()
     scored: List[Dict[str, Any]] = []
-    for chunk, doc in db.execute(q).all():
+    for chunk, doc in all_rows:
         if not chunk.embedding:
             continue
         if norm_subj and norm_subj not in (doc.subject or "").lower():
@@ -403,6 +528,21 @@ def search_textbook_chunks(
             "content": chunk.content,
             "score": round(float(score), 4),
             "page_number": _extract_pdf_page(chunk.content),
+            "visibility": doc.visibility,
         })
+    if not scored and norm_subj:
+        for chunk, doc in all_rows:
+            if not chunk.embedding:
+                continue
+            score = sum(a * b for a, b in zip(query_vec, chunk.embedding))
+            scored.append({
+                "title": doc.title,
+                "subject": doc.subject,
+                "chunk_index": int(chunk.chunk_index or 0),
+                "content": chunk.content,
+                "score": round(float(score), 4),
+                "page_number": _extract_pdf_page(chunk.content),
+                "visibility": doc.visibility,
+            })
     scored.sort(key=lambda x: x["score"], reverse=True)
     return scored[:top_k]

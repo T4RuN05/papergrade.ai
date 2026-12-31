@@ -30,7 +30,7 @@ from sqlalchemy.orm import Session
 from backend.app.chat.key_pool import get_ordered_chat_keys, mark_key_unhealthy
 from backend.app.chat.vector_store import embed_texts_batch, search_textbook_chunks
 from backend.app.db.base import get_iso_now
-from backend.app.db.models import ApiUsageEvent, Exam, ExamQuestionTopic, RubricVersion
+from backend.app.db.models import ApiUsageEvent, Branch, Exam, ExamQuestionTopic, KbDocument, KbDocumentInstitute, RubricVersion
 
 logger = logging.getLogger(__name__)
 
@@ -168,21 +168,23 @@ def _consolidate_topics_with_llm(
     db: Session,
     exam: Exam,
     candidates: List[Dict[str, Any]],
+    use_hsc_syllabus: bool = False,
 ) -> Dict[str, Dict[str, Any]]:
     """Single-shot gemini-3.5-flash-lite call mapping all questions in an exam."""
     keys = get_ordered_chat_keys()
     if not keys or not candidates:
         return {}
 
-    syllabus = _load_syllabus_index()
-    subj_norm = (exam.subject or "").strip().lower()
     valid_chapters: List[str] = []
-    for b in syllabus.get("books") or []:
-        b_subj = (b.get("subject") or "").strip().lower()
-        if not subj_norm or b_subj in subj_norm or subj_norm in b_subj or (subj_norm.startswith("math") and b_subj == "maths"):
-            for ch in b.get("chapters") or []:
-                title = f"{ch['chapter_title']} ({b['book_title']}, pp. {ch['page_start']}-{ch['page_end']})"
-                valid_chapters.append(title)
+    if use_hsc_syllabus:
+        syllabus = _load_syllabus_index()
+        subj_norm = (exam.subject or "").strip().lower()
+        for b in syllabus.get("books") or []:
+            b_subj = (b.get("subject") or "").strip().lower()
+            if not subj_norm or b_subj in subj_norm or subj_norm in b_subj or (subj_norm.startswith("math") and b_subj == "maths"):
+                for ch in b.get("chapters") or []:
+                    title = f"{ch['chapter_title']} ({b['book_title']}, pp. {ch['page_start']}-{ch['page_end']})"
+                    valid_chapters.append(title)
 
     compact_questions = [
         {
@@ -204,17 +206,28 @@ def _consolidate_topics_with_llm(
         for c in candidates
     ]
 
-    prompt = (
-        f"You are tagging exam questions to Maharashtra HSC Class 11/12 curriculum chapters.\n"
-        f"Exam Title: {exam.title}\nSubject: {exam.subject}\n\n"
-        f"Reference HSC Chapters:\n- " + "\n- ".join(valid_chapters[:45]) + "\n\n"
-        f"Return a JSON array ONLY (one object per input question_key) with exact keys:\n"
-        f'[{{"question_key": "...", "book_title": "...", "chapter_name": "...", '
-        f'"subtopic": "specific concept in 3-6 words", "textbook_pages": "pp. X-Y", "confidence": 0.0-1.0}}]\n'
-        f"Prefer chapter_name from Reference HSC Chapters or the vector_candidates when accurate. "
-        f"If the exam is Std 12 Maths Part 1 (Logic, Matrices, Trigonometric Functions, Pair of Straight Lines, Vectors, Line and Plane, Linear Programming), use the true Std 12 Maths chapter name.\n\n"
-        f"Questions:\n{json.dumps(compact_questions, ensure_ascii=False)}"
-    )
+    if use_hsc_syllabus and valid_chapters:
+        prompt = (
+            f"You are tagging exam questions to Maharashtra HSC Class 11/12 curriculum chapters.\n"
+            f"Exam Title: {exam.title}\nSubject: {exam.subject}\n\n"
+            f"Reference HSC Chapters:\n- " + "\n- ".join(valid_chapters[:45]) + "\n\n"
+            f"Return a JSON array ONLY (one object per input question_key) with exact keys:\n"
+            f'[{{"question_key": "...", "book_title": "...", "chapter_name": "...", '
+            f'"subtopic": "specific concept in 3-6 words", "textbook_pages": "pp. X-Y", "confidence": 0.0-1.0}}]\n'
+            f"Prefer chapter_name from Reference HSC Chapters or the vector_candidates when accurate. "
+            f"If the exam is Std 12 Maths Part 1 (Logic, Matrices, Trigonometric Functions, Pair of Straight Lines, Vectors, Line and Plane, Linear Programming), use the true Std 12 Maths chapter name.\n\n"
+            f"Questions:\n{json.dumps(compact_questions, ensure_ascii=False)}"
+        )
+    else:
+        prompt = (
+            f"You are tagging exam questions to curriculum chapters and subtopics using the institute's own textbook excerpts when provided.\n"
+            f"Exam Title: {exam.title}\nSubject: {exam.subject}\n\n"
+            f"Return a JSON array ONLY (one object per input question_key) with exact keys:\n"
+            f'[{{"question_key": "...", "book_title": "...", "chapter_name": "...", '
+            f'"subtopic": "specific concept in 3-6 words", "textbook_pages": "pp. X-Y", "confidence": 0.0-1.0}}]\n'
+            f"Ground chapter_name and book_title in vector_candidates when relevant; otherwise use the standard topic/chapter name for {exam.subject}.\n\n"
+            f"Questions:\n{json.dumps(compact_questions, ensure_ascii=False)}"
+        )
 
     model_name = (os.getenv("TOPIC_TAGGING_MODEL") or _TAGGING_MODEL).strip() or _TAGGING_MODEL
     # Ensure deprecated 2.5 models are never selected even via stale env
@@ -357,13 +370,42 @@ def tag_exam_questions(
     ]
     vectors = embed_texts_batch(embed_inputs)
 
+    eff_inst_id = exam.institute_id
+    if not eff_inst_id and exam.branch_id:
+        eff_inst_id = db.scalar(
+            select(Branch.institute_id).where(Branch.id == exam.branch_id)
+        )
+
+    use_hsc_syllabus = False
+    if eff_inst_id:
+        has_library_grant = db.scalar(
+            select(KbDocumentInstitute.document_id)
+            .join(KbDocument, KbDocument.id == KbDocumentInstitute.document_id)
+            .where(
+                KbDocumentInstitute.institute_id == eff_inst_id,
+                KbDocument.visibility == "LIBRARY",
+                KbDocument.doc_type == "TEXTBOOK",
+            )
+            .limit(1)
+        )
+        use_hsc_syllabus = bool(has_library_grant)
+
     candidates: List[Dict[str, Any]] = []
     for q, vec in zip(pending, vectors):
         hits_meta: List[Dict[str, Any]] = []
-        if vec:
-            raw_hits = search_textbook_chunks(db, vec, subject=exam.subject, top_k=3)
+        if vec and eff_inst_id:
+            raw_hits = search_textbook_chunks(
+                db, vec, subject=exam.subject, top_k=3, institute_id=eff_inst_id
+            )
             for h in raw_hits:
-                resolved = resolve_hsc_chapter(h.get("title"), h.get("page_number"))
+                is_library_hit = str(h.get("visibility") or "").upper() == "LIBRARY"
+                resolved = (
+                    resolve_hsc_chapter(h.get("title"), h.get("page_number"))
+                    if is_library_hit
+                    else None
+                )
+                if is_library_hit:
+                    use_hsc_syllabus = True
                 hits_meta.append({
                     "book_title": (resolved or {}).get("book_title") or h.get("title"),
                     "chapter_title": (resolved or {}).get("chapter_title") or exam.title,
@@ -375,7 +417,9 @@ def tag_exam_questions(
         candidates.append({**q, "hits": hits_meta})
 
     # Step 1b: 1 micro-LLM consolidation call (gemini-3.5-flash-lite)
-    llm_map = _consolidate_topics_with_llm(db, exam, candidates)
+    llm_map = _consolidate_topics_with_llm(
+        db, exam, candidates, use_hsc_syllabus=use_hsc_syllabus
+    )
 
     now = get_iso_now()
     saved: List[Dict[str, Any]] = []

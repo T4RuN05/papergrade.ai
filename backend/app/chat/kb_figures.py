@@ -108,6 +108,8 @@ def match_kb_figures(
         doc_type = str(hit.get("doc_type") or "").upper()
         if doc_type and doc_type != "TEXTBOOK":
             continue
+        if str(hit.get("visibility") or "").upper() == "INSTITUTE":
+            continue
         book_raw = str(hit.get("title") or hit.get("book_title") or hit.get("source_file") or "").strip()
         book_norm = re.sub(r"\.pdf$", "", book_raw, flags=re.I).strip().lower()
         if not book_norm:

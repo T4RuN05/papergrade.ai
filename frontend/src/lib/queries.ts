@@ -566,3 +566,32 @@ export function useEffectiveInstituteSettings(enabled = true, instituteId?: stri
     staleTime: 60 * 1000,
   });
 }
+
+export function useKbDocuments(
+  instituteId?: string,
+  enabled = true,
+  includeUnassignedLibrary = false
+) {
+  return useQuery({
+    queryKey: queryKeys.kb.documents(instituteId, includeUnassignedLibrary),
+    queryFn: () => api.listKbDocuments(instituteId, includeUnassignedLibrary),
+    enabled: Boolean(instituteId) && enabled,
+    staleTime: 15 * 1000,
+    refetchInterval: (query) => {
+      const rows = query.state.data;
+      if (Array.isArray(rows) && rows.some((d) => d.status === "PROCESSING")) {
+        return 4000;
+      }
+      return false;
+    },
+  });
+}
+
+export function useKbStatus(instituteId?: string, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.kb.status(instituteId),
+    queryFn: () => api.getKbStatus(instituteId),
+    enabled: Boolean(instituteId) && enabled,
+    staleTime: 15 * 1000,
+  });
+}

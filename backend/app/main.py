@@ -139,6 +139,17 @@ async def lifespan(app: FastAPI):
     else:
         print("[VertexBatchWorker] No active batch work on startup; worker remains dormant.")
 
+    try:
+        from backend.app.services.kb_ingestion_service import (
+            fail_stale_processing_kb_documents,
+        )
+
+        failed_kb = fail_stale_processing_kb_documents(stale_only=False)
+        if failed_kb:
+            print(f"[KB] Marked {failed_kb} orphaned PROCESSING document(s) as FAILED.")
+    except Exception:
+        pass
+
     retention_daemon.start()
     campaign_worker.start()
     yield

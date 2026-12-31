@@ -25,6 +25,7 @@ import { useInstituteSettings } from "@/lib/queries";
 import { useTenant } from "@/lib/TenantContext";
 import { useToast } from "@/lib/ToastContext";
 import { AppleSelect, Skeleton, useConfirm } from "@/components/ui";
+import { InstituteKbManager } from "@/components/settings/InstituteKbManager";
 import type { InstituteSettingsValues } from "@/lib/types";
 
 type SectionId = "ai-grading" | "mark-ai" | "exams" | "revaluation" | "portals";
@@ -67,6 +68,8 @@ const SECTIONS: SectionMeta[] = [
       "mark_ai_default_detail_level",
       "mark_ai_lock_during_exam_window",
       "kb_enabled",
+      "kb_max_documents",
+      "kb_max_file_size_mb",
     ],
   },
   {
@@ -284,6 +287,20 @@ function InstituteSettingsContent() {
       draft.submission_retention_days > 730
     ) {
       return "Submission retention TTL must be between 7 and 730 days.";
+    }
+    if (
+      !Number.isFinite(draft.kb_max_documents) ||
+      draft.kb_max_documents < 1 ||
+      draft.kb_max_documents > 200
+    ) {
+      return "Max private KB documents must be between 1 and 200.";
+    }
+    if (
+      !Number.isFinite(draft.kb_max_file_size_mb) ||
+      draft.kb_max_file_size_mb < 1 ||
+      draft.kb_max_file_size_mb > 50
+    ) {
+      return "Max KB file size must be between 1 and 50 MB.";
     }
     if (
       !Number.isFinite(draft.default_window_duration_minutes) ||
@@ -688,7 +705,8 @@ function InstituteSettingsContent() {
             </nav>
 
             {/* Section Card */}
-            <section className="lg:col-span-9 notion-card overflow-hidden">
+            <div className="lg:col-span-9 space-y-5">
+            <section className="notion-card overflow-hidden">
               <div className="p-4 sm:p-5 border-b border-hairline bg-canvas-soft/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="space-y-1 min-w-0">
                   <h2 className="notion-heading-3 text-base sm:text-lg text-ink">
@@ -936,6 +954,60 @@ function InstituteSettingsContent() {
                         onChange={(v) => setField("kb_enabled", v)}
                       />
                     </SettingRow>
+
+                    <SettingRow
+                      title="Max Private KB Documents"
+                      description="Maximum number of institute-private KB files stored for this institute."
+                      hint="Range: 1–200 documents (shared library & global policy docs don't count)."
+                      isRootOnly
+                      isCustomized={isCustomized("kb_max_documents")}
+                      locked={isLocked("kb_max_documents")}
+                    >
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="number"
+                          min={1}
+                          max={200}
+                          disabled={isLocked("kb_max_documents")}
+                          value={draft.kb_max_documents}
+                          onChange={(e) =>
+                            setField(
+                              "kb_max_documents",
+                              Math.round(Number(e.target.value))
+                            )
+                          }
+                          className="w-24 px-3 py-1.5 rounded-xs border border-hairline bg-surface text-sm font-mono text-ink text-right tabular-nums focus:outline-none focus:border-primary disabled:opacity-50"
+                        />
+                        <span className="text-xs text-ink-muted">docs</span>
+                      </div>
+                    </SettingRow>
+
+                    <SettingRow
+                      title="Max KB File Size (MB)"
+                      description="Maximum upload size allowed per private KB document."
+                      hint="Range: 1–50 MB."
+                      isRootOnly
+                      isCustomized={isCustomized("kb_max_file_size_mb")}
+                      locked={isLocked("kb_max_file_size_mb")}
+                    >
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="number"
+                          min={1}
+                          max={50}
+                          disabled={isLocked("kb_max_file_size_mb")}
+                          value={draft.kb_max_file_size_mb}
+                          onChange={(e) =>
+                            setField(
+                              "kb_max_file_size_mb",
+                              Math.round(Number(e.target.value))
+                            )
+                          }
+                          className="w-24 px-3 py-1.5 rounded-xs border border-hairline bg-surface text-sm font-mono text-ink text-right tabular-nums focus:outline-none focus:border-primary disabled:opacity-50"
+                        />
+                        <span className="text-xs text-ink-muted">MB</span>
+                      </div>
+                    </SettingRow>
                   </>
                 )}
 
@@ -1176,6 +1248,19 @@ function InstituteSettingsContent() {
                 )}
               </div>
             </section>
+
+            {activeSection === "mark-ai" && activeInstituteId && (
+              <InstituteKbManager
+                key={activeInstituteId}
+                instituteId={activeInstituteId}
+                instituteName={settingsRes.institute.name}
+                isRootAdmin={isRootAdmin}
+                kbEnabled={draft.kb_enabled}
+                maxDocuments={draft.kb_max_documents}
+                maxFileSizeMb={draft.kb_max_file_size_mb}
+              />
+            )}
+            </div>
           </div>
 
           {/* Sticky Bottom Unsaved Changes Bar */}

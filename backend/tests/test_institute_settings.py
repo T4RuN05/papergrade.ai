@@ -247,9 +247,9 @@ def test_defaults_resolve_all_19_keys_without_db_row(env):
     r = env["client"].get("/api/institute-settings/inst_a")
     assert r.status_code == 200
     body = r.json()
-    assert len(body["settings"]) == 19
+    assert len(body["settings"]) == 21
     assert body["overrides"] == {}
-    assert len(body["root_only_keys"]) == 9
+    assert len(body["root_only_keys"]) == 11
     assert len(body["operational_keys"]) == 10
     assert body["settings"]["vertex_batch_enabled"] is None
     assert body["settings"]["default_evaluation_mode"] == "REALTIME"
@@ -292,6 +292,8 @@ def test_two_tier_rbac_and_audit_log_diff(env):
         ("byos_google_drive_enabled", False),
         ("mark_ai_enabled", False),
         ("kb_enabled", False),
+        ("kb_max_documents", 50),
+        ("kb_max_file_size_mb", 30),
         ("parent_portal_enabled", False),
         ("transactional_emails_enabled", False),
     ]:

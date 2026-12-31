@@ -514,6 +514,8 @@ export interface InstituteSettingsValues {
   byos_google_drive_enabled: boolean;
   mark_ai_enabled: boolean;
   kb_enabled: boolean;
+  kb_max_documents: number;
+  kb_max_file_size_mb: number;
   parent_portal_enabled: boolean;
   transactional_emails_enabled: boolean;
   mark_ai_default_detail_level: "SCORES_ONLY" | "CRITERIA" | "FULL_RUBRIC";
@@ -558,6 +560,8 @@ export interface EffectiveInstituteSettings {
     mark_ai_default_detail_level: "SCORES_ONLY" | "CRITERIA" | "FULL_RUBRIC";
     mark_ai_lock_during_exam_window: boolean;
     kb_enabled: boolean;
+    kb_max_documents: number;
+    kb_max_file_size_mb: number;
     default_window_duration_minutes: number;
     student_replacement_grace_minutes: number;
     revaluation_enabled: boolean;
@@ -569,4 +573,56 @@ export interface EffectiveInstituteSettings {
     qr_onboarding_enabled: boolean;
     transactional_emails_enabled: boolean;
   };
+}
+
+export type KbDocVisibility = "INSTITUTE" | "LIBRARY" | "GLOBAL";
+export type KbDocType = "TEXTBOOK" | "NOTES" | "SYLLABUS" | "FORMULA_SHEET" | "POLICY";
+export type KbDocStatus = "PROCESSING" | "READY" | "FAILED";
+
+export interface KbDocumentItem {
+  id: string;
+  institute_id: string | null;
+  branch_id: string | null;
+  title: string;
+  doc_type: KbDocType | string;
+  subject: string | null;
+  source_key: string | null;
+  visibility: KbDocVisibility;
+  status: KbDocStatus;
+  error_message: string | null;
+  file_name: string | null;
+  file_size_bytes: number;
+  page_count: number | null;
+  has_source_file: boolean;
+  chunk_count: number;
+  created_at: string;
+  updated_at: string | null;
+  granted_institute_ids: string[];
+  is_granted_to_selected: boolean;
+  can_manage: boolean;
+}
+
+export interface KbStatusResponse {
+  documents: number;
+  institute_documents: number;
+  granted_library_documents: number;
+  global_documents: number;
+  chunks: number;
+  processing_count: number;
+  institute_id: string | null;
+  kb_enabled: boolean;
+  kb_max_documents: number;
+  kb_max_file_size_mb: number;
+}
+
+export interface KbSearchPreviewHit {
+  document_id?: string | null;
+  visibility?: KbDocVisibility | string;
+  title: string;
+  doc_type: string;
+  subject: string | null;
+  content: string;
+  score: number;
+  cos_sim: number;
+  page_number: number | null;
 }

@@ -73,6 +73,7 @@ from backend.app.db.models.analytics import (
 )
 from backend.app.db.models.chat import (
     KbDocument,
+    KbDocumentInstitute,
     KbChunk,
     ChatSession,
     ChatMessage,
@@ -133,6 +134,7 @@ __all__ = [
     "ExamQuestionTopic",
     # Chat / RAG
     "KbDocument",
+    "KbDocumentInstitute",
     "KbChunk",
     "ChatSession",
     "ChatMessage",
