@@ -83,6 +83,39 @@ class Batch(Base, UpdatedTimestampMixin):
     # Relationships
     branch: Mapped[Optional["Branch"]] = relationship("Branch", back_populates="batches")
     students: Mapped[List["Student"]] = relationship("Student", back_populates="batch", cascade="all, delete-orphan")
+    invite_links: Mapped[List["BatchInviteLink"]] = relationship(
+        "BatchInviteLink", back_populates="batch", cascade="all, delete-orphan"
+    )
+
+
+class BatchInviteLink(Base, UpdatedTimestampMixin):
+    """Time-limited QR / invite link allowing students to self-register and claim into a batch."""
+    __tablename__ = "batch_invite_links"
+    __table_args__ = (
+        Index("uq_batch_invite_token", "token", unique=True),
+        Index("idx_batch_invite_active", "batch_id", "is_revoked", "expires_at"),
+        Index("idx_batch_invite_branch", "branch_id"),
+        Index("idx_batch_invite_inst", "institute_id"),
+    )
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True, default=lambda: f"inv_{uuid.uuid4().hex[:12]}")
+    token: Mapped[str] = mapped_column(Text, nullable=False)
+    institute_id: Mapped[str] = mapped_column(Text, ForeignKey("institutes.id", ondelete="CASCADE"), nullable=False)
+    branch_id: Mapped[str] = mapped_column(Text, ForeignKey("branches.id", ondelete="CASCADE"), nullable=False)
+    batch_id: Mapped[str] = mapped_column(Text, ForeignKey("batches.id", ondelete="CASCADE"), nullable=False)
+    created_by: Mapped[Optional[str]] = mapped_column(Text, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    label: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    expires_at: Mapped[str] = mapped_column(Text, nullable=False)
+    max_uses: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    use_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    is_revoked: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    revoked_at: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    revoked_by: Mapped[Optional[str]] = mapped_column(Text, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+
+    # Relationships
+    batch: Mapped["Batch"] = relationship("Batch", back_populates="invite_links")
+    branch: Mapped["Branch"] = relationship("Branch")
+    institute: Mapped["Institute"] = relationship("Institute")
 
 
 class Student(Base, TimestampMixin):
@@ -94,6 +127,8 @@ class Student(Base, TimestampMixin):
         Index("idx_students_user_id", "user_id"),
         Index("idx_students_roll_unique", "roll_number", unique=True),
         Index("idx_students_parent_phone", "parent_phone"),
+        Index("idx_students_invite_link", "invite_link_id"),
+        Index("uq_students_reg_idempotency", "registration_idempotency_key", unique=True),
     )
 
     id: Mapped[str] = mapped_column(Text, primary_key=True, default=lambda: f"stu_{uuid.uuid4().hex[:12]}")
@@ -108,6 +143,10 @@ class Student(Base, TimestampMixin):
     parent_phone: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     account_claimed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     claimed_at: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    invite_link_id: Mapped[Optional[str]] = mapped_column(
+        Text, ForeignKey("batch_invite_links.id", ondelete="SET NULL"), nullable=True
+    )
+    registration_idempotency_key: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     # Relationships
     batch: Mapped["Batch"] = relationship("Batch", back_populates="students")

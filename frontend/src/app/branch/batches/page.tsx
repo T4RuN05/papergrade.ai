@@ -34,13 +34,14 @@ const ParentPhoneModal = dynamic(() => import("@/components/batches/modals/Paren
 const ParentPhoneImportModal = dynamic(() => import("@/components/batches/modals/ParentPhoneImportModal").then((m) => m.ParentPhoneImportModal), { ssr: false });
 const PasswordResetRequestsModal = dynamic(() => import("@/components/batches/modals/PasswordResetRequestsModal").then((m) => m.PasswordResetRequestsModal), { ssr: false });
 const StudentPerformanceModal = dynamic(() => import("@/components/batches/modals/StudentPerformanceModal").then((m) => m.StudentPerformanceModal), { ssr: false });
+const BatchInviteQrModal = dynamic(() => import("@/components/batches/modals/BatchInviteQrModal").then((m) => m.BatchInviteQrModal), { ssr: false });
 
 function BranchBatchesPageInner() {
   const searchParams = useSearchParams();
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const { confirm } = useConfirm();
-  const { selectedBranch, currentUser } = useTenant();
+  const { selectedInstitute, selectedBranch, currentUser } = useTenant();
 
   const [selectedBatchId, setSelectedBatchId] = useState<string | null>(() => searchParams.get("batch"));
   const [performanceStudentId, setPerformanceStudentId] = useState<string | null>(() => searchParams.get("student"));
@@ -57,6 +58,7 @@ function BranchBatchesPageInner() {
   const [addStudentOpen, setAddStudentOpen] = useState(false);
   const [isSubmittingStudent, setIsSubmittingStudent] = useState(false);
   const [importRosterOpen, setImportRosterOpen] = useState(false);
+  const [inviteQrOpen, setInviteQrOpen] = useState(false);
   const [parentPhonesOpen, setParentPhonesOpen] = useState(false);
   const [parentPhoneStudent, setParentPhoneStudent] = useState<any | null>(null);
   const [resetModalOpen, setResetModalOpen] = useState(false);
@@ -218,24 +220,6 @@ function BranchBatchesPageInner() {
     } catch (err: any) {
       toast.error(err.message || "Parent phone upload failed.", { title: "Upload Failed" });
       throw err;
-    }
-  };
-
-  const handleDownloadParentInvites = () => {
-    if (!selectedBatch?.id) return;
-    window.open(api.getParentInvitesPdfUrl(selectedBatch.id), "_blank", "noopener");
-  };
-
-  const handleCopyInvitesCaption = async () => {
-    const caption =
-      "Dear Parents, your child's checked answer sheets and marks are available on the PaperGrade Parent Portal. " +
-      "Open the attached PDF, tap your child's name and enter your registered mobile number. " +
-      "If the link doesn't open, visit www.papergradeai.in/parent/login and enter the Roll Number + Mobile Number.";
-    try {
-      await navigator.clipboard.writeText(caption);
-      toast.success("WhatsApp caption copied. Paste it with the invite PDF.", { title: "Caption Copied" });
-    } catch {
-      toast.error("Could not copy the caption. Please copy it manually.", { title: "Copy Failed" });
     }
   };
 
@@ -624,6 +608,7 @@ function BranchBatchesPageInner() {
               onSearchChange={setStudentSearch}
               onAddStudentClick={() => setAddStudentOpen(true)}
               onImportRosterClick={() => setImportRosterOpen(true)}
+              onOpenInviteQrClick={selectedBatch ? () => setInviteQrOpen(true) : undefined}
               onDeleteBatchClick={() => {
                 if (selectedBatch) {
                   handleDeleteBatch(selectedBatch.id, selectedBatch.name);
@@ -635,8 +620,6 @@ function BranchBatchesPageInner() {
               onEditParentPhone={setParentPhoneStudent}
               onViewPerformance={handleOpenPerformance}
               onBulkParentPhonesClick={() => setParentPhonesOpen(true)}
-              onDownloadInvitesPdf={handleDownloadParentInvites}
-              onCopyInvitesCaption={handleCopyInvitesCaption}
             />
           </div>
         </div>
@@ -669,6 +652,23 @@ function BranchBatchesPageInner() {
           onClose={() => setImportRosterOpen(false)}
           batchName={selectedBatch?.name}
           onSubmit={handleImportRoster}
+        />
+      )}
+
+      {inviteQrOpen && selectedBatch && (
+        <BatchInviteQrModal
+          isOpen={inviteQrOpen}
+          onClose={() => {
+            setInviteQrOpen(false);
+            queryClient.invalidateQueries({ queryKey: queryKeys.batches.students(selectedBatch.id) });
+          }}
+          batchId={selectedBatch.id}
+          batchName={selectedBatch.name}
+          branchName={selectedBranch?.name}
+          instituteName={selectedInstitute?.name}
+          onStudentsJoined={() => {
+            queryClient.invalidateQueries({ queryKey: queryKeys.batches.students(selectedBatch.id) });
+          }}
         />
       )}
 

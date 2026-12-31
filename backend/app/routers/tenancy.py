@@ -1,6 +1,7 @@
 import copy
 import uuid
 import random
+import secrets
 import io
 import json
 import shutil
@@ -21,6 +22,7 @@ from backend.app.db.models import (
     Branch,
     Subject,
     Batch,
+    BatchInviteLink,
     Student,
     User,
     Exam,
@@ -126,7 +128,14 @@ def allocate_next_roll_numbers(db: Session, branch_id: str, count: int = 1) -> L
     prefix = f"{inst_code}-{branch_code}-"
 
     from sqlalchemy import update, func
-    # If last_roll_sequence is uninitialized (0), atomically seed it from existing students once
+    # If last_roll_sequence is uninitialized (0), serialize seeding under FOR UPDATE
+    # on PostgreSQL so simultaneous first registrations never race while scanning.
+    if (getattr(branch, "last_roll_sequence", 0) or 0) == 0:
+        locked_branch = db.scalar(
+            select(Branch).where(Branch.id == branch_id).with_for_update()
+        )
+        if locked_branch is not None:
+            branch = locked_branch
     if (getattr(branch, "last_roll_sequence", 0) or 0) == 0:
         existing_rolls = db.scalars(
             select(Student.roll_number).where(Student.roll_number.like(f"{prefix}%"))
@@ -163,12 +172,16 @@ def allocate_next_roll_numbers(db: Session, branch_id: str, count: int = 1) -> L
 
 
 def generate_unique_student_id_num(db: Session) -> str:
-    """Generate a 6-to-8 digit unique numeric student ID for onboarding claims."""
-    while True:
-        candidate = str(random.randint(100000, 999999))
+    """Generate a unique 6-digit (with 8-digit fallback) numeric student ID using CSPRNG."""
+    for attempt in range(32):
+        if attempt < 8:
+            candidate = str(secrets.randbelow(900000) + 100000)
+        else:
+            candidate = str(secrets.randbelow(90000000) + 10000000)
         exists = db.scalar(select(Student.id).where(Student.student_id_num == candidate))
         if not exists:
             return candidate
+    raise HTTPException(status_code=500, detail="Unable to generate a unique student ID.")
 
 
 def _format_institute_dict(inst: Institute) -> Dict[str, Any]:
@@ -778,7 +791,10 @@ def delete_branch(
         _chunked_delete_orm(db, ExamBatch, ExamBatch.batch_id, batch_ids)
         _chunked_delete_orm(db, ApiUsageEvent, ApiUsageEvent.batch_id, batch_ids)
         _chunked_delete_orm(db, Student, Student.batch_id, batch_ids)
+        _chunked_delete_orm(db, BatchInviteLink, BatchInviteLink.batch_id, batch_ids)
         _chunked_delete_orm(db, Batch, Batch.id, batch_ids)
+
+    db.execute(delete(BatchInviteLink).where(BatchInviteLink.branch_id == branch_id))
 
     if student_ids:
         _chunked_delete_orm(db, Student, Student.id, student_ids)
@@ -1850,6 +1866,12 @@ def delete_batch(
     if not _verify_batch_access(db, current_user, batch):
         raise HTTPException(status_code=403, detail="Forbidden: batch belongs to another branch/institute.")
 
+    db.execute(
+        update(Student)
+        .where(Student.batch_id == batch_id)
+        .values(invite_link_id=None)
+    )
+    db.execute(delete(BatchInviteLink).where(BatchInviteLink.batch_id == batch_id))
     db.delete(batch)
     db.commit()
     return {"status": "success", "message": "Batch deleted successfully"}
@@ -2077,11 +2099,16 @@ def purge_institute_cascade(
         _chunked_delete_orm(db, ExamBatch, ExamBatch.batch_id, batch_ids)
         _chunked_delete_orm(db, ApiUsageEvent, ApiUsageEvent.batch_id, batch_ids)
         _chunked_delete_orm(db, Student, Student.batch_id, batch_ids)
+        _chunked_delete_orm(db, BatchInviteLink, BatchInviteLink.batch_id, batch_ids)
         _chunked_delete_orm(db, Batch, Batch.id, batch_ids)
 
     if student_ids:
         _chunked_delete_orm(db, RevaluationRequest, RevaluationRequest.student_id, student_ids)
         _chunked_delete_orm(db, Student, Student.id, student_ids)
+
+    if branch_ids:
+        _chunked_delete_orm(db, BatchInviteLink, BatchInviteLink.branch_id, branch_ids)
+    db.execute(delete(BatchInviteLink).where(BatchInviteLink.institute_id == institute_id))
 
     if user_ids_list:
         from backend.app.db.models.auth import PasswordResetRequest

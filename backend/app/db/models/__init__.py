@@ -11,6 +11,7 @@ from backend.app.db.models.tenancy import (
     Branch,
     Subject,
     Batch,
+    BatchInviteLink,
     Student,
     ParentStudent,
 )
@@ -87,6 +88,7 @@ __all__ = [
     "Branch",
     "Subject",
     "Batch",
+    "BatchInviteLink",
     "Student",
     "ParentStudent",
     # Auth

@@ -40,6 +40,7 @@ from backend.app.routers import (
     parents,
     parent_auth,
     parent_invites,
+    batch_invites,
     kb,
     banners,
 )
@@ -222,6 +223,7 @@ app.include_router(chat.router)
 app.include_router(kb.router)
 app.include_router(exports.router)
 app.include_router(parent_invites.router)
+app.include_router(batch_invites.router)
 
 @app.get("/api/batches")
 def get_batches_shortcut(

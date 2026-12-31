@@ -2599,4 +2599,83 @@ export const api = {
     });
     return safeJson(res, "Failed to get assistant response");
   },
+
+  async createBatchInvite(
+    batchId: string,
+    payload: {
+      expires_in_minutes?: number;
+      max_uses?: number | null;
+      label?: string | null;
+      replace_existing?: boolean;
+    }
+  ): Promise<import("@/lib/types").BatchInvite> {
+    const res = await fetch(`${API_BASE}/api/tenancy/batches/${batchId}/invites`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...getAuthHeaders() },
+      body: JSON.stringify(payload),
+    });
+    return safeJson(res, "Failed to generate onboarding QR link");
+  },
+
+  async getActiveBatchInvite(
+    batchId: string
+  ): Promise<import("@/lib/types").ActiveBatchInviteResponse> {
+    const res = await fetch(`${API_BASE}/api/tenancy/batches/${batchId}/invites/active`, {
+      headers: { ...getAuthHeaders() },
+    });
+    return safeJson(res, "Failed to load active onboarding QR link");
+  },
+
+  async extendBatchInvite(
+    batchId: string,
+    inviteId: string,
+    payload: {
+      extend_minutes?: number;
+      max_uses?: number | null;
+      clear_max_uses?: boolean;
+    }
+  ): Promise<import("@/lib/types").BatchInvite> {
+    const res = await fetch(`${API_BASE}/api/tenancy/batches/${batchId}/invites/${inviteId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...getAuthHeaders() },
+      body: JSON.stringify(payload),
+    });
+    return safeJson(res, "Failed to update onboarding QR link");
+  },
+
+  async revokeBatchInvite(
+    batchId: string,
+    inviteId: string
+  ): Promise<import("@/lib/types").BatchInvite> {
+    const res = await fetch(
+      `${API_BASE}/api/tenancy/batches/${batchId}/invites/${inviteId}/revoke`,
+      {
+        method: "POST",
+        headers: { ...getAuthHeaders() },
+      }
+    );
+    return safeJson(res, "Failed to revoke onboarding QR link");
+  },
+
+  async getInvitePreview(
+    token: string
+  ): Promise<import("@/lib/types").PublicInvitePreview> {
+    const res = await fetch(`${API_BASE}/api/auth/invite/${encodeURIComponent(token)}`);
+    return safeJson(res, "Failed to verify invitation link");
+  },
+
+  async registerViaInvite(
+    token: string,
+    payload: import("@/lib/types").InviteRegisterPayload
+  ): Promise<{ access_token: string; token_type: string; user: any }> {
+    const res = await fetch(
+      `${API_BASE}/api/auth/invite/${encodeURIComponent(token)}/register`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      }
+    );
+    return safeJson(res, "Failed to complete student registration");
+  },
 };

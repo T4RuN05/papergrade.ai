@@ -16,6 +16,7 @@ const PRIVATE_PATHS = [
   "/results/",
   "/student/",
   "/auth/",
+  "/join/",
   "/parent/portal",
   "/parent/submissions/",
   "/api/",

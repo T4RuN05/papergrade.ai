@@ -448,3 +448,57 @@ export interface EmailLogResponse {
   };
   logs: EmailLogEntry[];
 }
+
+export interface BatchInvite {
+  id: string;
+  token: string;
+  join_url: string;
+  institute_id: string;
+  institute_name: string;
+  branch_id: string;
+  branch_name: string;
+  batch_id: string;
+  batch_name: string;
+  label?: string | null;
+  expires_at: string;
+  max_uses?: number | null;
+  use_count: number;
+  remaining_slots?: number | null;
+  is_revoked: boolean;
+  is_expired: boolean;
+  is_full: boolean;
+  is_active: boolean;
+  revoked_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BatchInviteRecentStudent {
+  id: string;
+  full_name: string;
+  roll_number: string;
+  created_at: string;
+}
+
+export interface ActiveBatchInviteResponse {
+  invite: BatchInvite | null;
+  recent_students: BatchInviteRecentStudent[];
+}
+
+export interface PublicInvitePreview {
+  valid: boolean;
+  reason?: "NOT_FOUND" | "REVOKED" | "EXPIRED" | "CAPACITY_REACHED";
+  institute_name?: string;
+  branch_name?: string;
+  batch_name?: string;
+  batch_id?: string;
+  expires_at?: string;
+  remaining_slots?: number | null;
+}
+
+export interface InviteRegisterPayload {
+  full_name: string;
+  password: string;
+  confirm_password: string;
+  idempotency_key?: string;
+}

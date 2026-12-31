@@ -10,11 +10,10 @@ import {
   ShieldCheck,
   X,
   Loader2,
-  FileDown,
-  Copy,
   Upload,
   ChevronRight,
   Pencil,
+  QrCode,
 } from "lucide-react";
 import { Skeleton } from "@/components/ui";
 import { StaffAvatar } from "@/components/tenancy/StaffAvatar";
@@ -40,6 +39,7 @@ interface BatchRosterTableProps {
   onSearchChange: (search: string) => void;
   onAddStudentClick: () => void;
   onImportRosterClick: () => void;
+  onOpenInviteQrClick?: () => void;
   onDeleteBatchClick: () => void;
   onDeleteStudent: (studentId: string, studentName: string) => void;
   deletingBatch?: boolean;
@@ -47,8 +47,6 @@ interface BatchRosterTableProps {
   onEditParentPhone?: (student: StudentItem) => void;
   onViewPerformance?: (student: StudentItem) => void;
   onBulkParentPhonesClick?: () => void;
-  onDownloadInvitesPdf?: () => void;
-  onCopyInvitesCaption?: () => void;
 }
 
 export function BatchRosterTable({
@@ -59,6 +57,7 @@ export function BatchRosterTable({
   onSearchChange,
   onAddStudentClick,
   onImportRosterClick,
+  onOpenInviteQrClick,
   onDeleteBatchClick,
   onDeleteStudent,
   deletingBatch = false,
@@ -66,8 +65,6 @@ export function BatchRosterTable({
   onEditParentPhone,
   onViewPerformance,
   onBulkParentPhonesClick,
-  onDownloadInvitesPdf,
-  onCopyInvitesCaption,
 }: BatchRosterTableProps) {
   const filteredStudents = useMemo(() => {
     if (!studentSearch.trim()) return students;
@@ -119,6 +116,18 @@ export function BatchRosterTable({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 w-full">
+          {onOpenInviteQrClick && (
+            <button
+              type="button"
+              onClick={onOpenInviteQrClick}
+              className="notion-btn-primary justify-center text-xs"
+              title="Generate a time-limited QR code for instant student self-onboarding"
+            >
+              <QrCode className="h-3.5 w-3.5 shrink-0" />
+              <span>Onboarding QR</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onAddStudentClick}
@@ -138,30 +147,6 @@ export function BatchRosterTable({
             <FileSpreadsheet className="h-3.5 w-3.5 text-ink-secondary shrink-0" />
             <span>Import Excel</span>
           </button>
-
-          {onDownloadInvitesPdf && (
-            <button
-              type="button"
-              onClick={onDownloadInvitesPdf}
-              className="notion-btn-utility justify-center text-xs"
-              title="Download parent invite PDF for WhatsApp"
-            >
-              <FileDown className="h-3.5 w-3.5 text-primary shrink-0" />
-              <span>Parent Invites PDF</span>
-            </button>
-          )}
-
-          {onCopyInvitesCaption && (
-            <button
-              type="button"
-              onClick={onCopyInvitesCaption}
-              className="notion-btn-utility justify-center text-xs"
-              title="Copy WhatsApp caption"
-            >
-              <Copy className="h-3.5 w-3.5 text-ink-secondary shrink-0" />
-              <span>Copy Caption</span>
-            </button>
-          )}
 
           <button
             type="button"
@@ -187,11 +172,13 @@ export function BatchRosterTable({
           <span>Student Onboarding &amp; Account Activation</span>
         </div>
         <p className="text-xs text-ink-muted leading-relaxed">
-          Students activate their PWA account at{" "}
+          Use{" "}
+          <span className="font-medium text-ink">Onboarding QR</span>{" "}
+          for live classroom self-registration, or pre-registered students can activate at{" "}
           <code className="font-mono font-medium text-ink bg-surface px-1.5 py-0.5 rounded-xs border border-hairline">
             /auth/claim
           </code>{" "}
-          or the student portal using their assigned Roll Number to set their password.
+          using their assigned Roll Number.
         </p>
       </div>
 

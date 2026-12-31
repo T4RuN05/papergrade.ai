@@ -296,12 +296,6 @@ export function ActiveExamSubmissionCard({
     (!realSubmission || replaceSecondsLeft === null || replaceSecondsLeft > 0)
   );
 
-  const formatReplaceTimer = (totalSec: number) => {
-    const mins = Math.floor(totalSec / 60);
-    const secs = totalSec % 60;
-    return `${mins}:${String(secs).padStart(2, "0")}`;
-  };
-
   // Multi-page Scanning & Upload state
   const [scannedPages, setScannedPages] = useState<ScannedPage[]>([]);
   const [processingCamera, setProcessingCamera] = useState(false);
@@ -1335,14 +1329,10 @@ export function ActiveExamSubmissionCard({
                       setIsReplacingUpload(true);
                       clearAllPagesSilent();
                     }}
-                    className="notion-btn-utility justify-center px-3.5 py-2 text-xs tabular-nums"
+                    className="notion-btn-utility justify-center px-3.5 py-2 text-xs"
                   >
                     <RotateCcw className="h-3.5 w-3.5 text-ink-muted" />
-                    <span>
-                      {replaceSecondsLeft !== null
-                        ? `Replace Answer Sheet (${formatReplaceTimer(replaceSecondsLeft)})`
-                        : "Replace Answer Sheet"}
-                    </span>
+                    <span>Replace Answer Sheet</span>
                   </button>
                 ) : (
                   <span
