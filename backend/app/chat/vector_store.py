@@ -212,6 +212,7 @@ def _rerank_kb_candidates(
             "score": round(final_score, 4),
             "cos_sim": round(cos_sim, 4),
             "page_number": _extract_pdf_page(item.get("content")),
+            "chunk_index": int(item.get("chunk_index") or 0),
             "has_source_file": bool(item.get("has_source_file")),
             "file_name": item.get("file_name"),
             "page_count": item.get("page_count"),
@@ -249,7 +250,7 @@ def search_kb(
             sql = text(
                 f"""
                 WITH cand AS (
-                  SELECT c.id, c.document_id, c.content,
+                  SELECT c.id, c.document_id, c.chunk_index, c.content,
                          1 - ((c.embedding::halfvec(768)) <=> CAST(:qvec AS halfvec(768))) AS cos_sim
                   FROM kb_chunks c
                   WHERE c.embedding IS NOT NULL
@@ -286,7 +287,8 @@ def search_kb(
                            WHERE g2.document_id = d.id AND g2.institute_id = :inst_id LIMIT 1
                          ), 0)
                          ELSE 0
-                       END AS eff_student_visible
+                       END AS eff_student_visible,
+                       c.chunk_index
                 FROM cand c
                 JOIN kb_documents d ON d.id = c.document_id
                 """
@@ -303,7 +305,7 @@ def search_kb(
             sql = text(
                 """
                 WITH cand AS (
-                  SELECT c.id, c.document_id, c.content,
+                  SELECT c.id, c.document_id, c.chunk_index, c.content,
                          1 - ((c.embedding::halfvec(768)) <=> CAST(:qvec AS halfvec(768))) AS cos_sim
                   FROM kb_chunks c
                   WHERE c.embedding IS NOT NULL
@@ -316,7 +318,8 @@ def search_kb(
                 )
                 SELECT d.id, d.visibility, d.title, d.doc_type, d.subject, c.content, c.cos_sim,
                        d.storage_key, d.file_name, d.page_count,
-                       CASE WHEN d.storage_key IS NOT NULL THEN 1 ELSE 0 END AS eff_student_visible
+                       CASE WHEN d.storage_key IS NOT NULL THEN 1 ELSE 0 END AS eff_student_visible,
+                       c.chunk_index
                 FROM cand c
                 JOIN kb_documents d ON d.id = c.document_id
                 """
@@ -327,7 +330,7 @@ def search_kb(
             sql = text(
                 """
                 WITH cand AS (
-                  SELECT c.id, c.document_id, c.content,
+                  SELECT c.id, c.document_id, c.chunk_index, c.content,
                          1 - ((c.embedding::halfvec(768)) <=> CAST(:qvec AS halfvec(768))) AS cos_sim
                   FROM kb_chunks c
                   WHERE c.embedding IS NOT NULL
@@ -339,7 +342,8 @@ def search_kb(
                   LIMIT :cand_k
                 )
                 SELECT d.id, d.visibility, d.title, d.doc_type, d.subject, c.content, c.cos_sim,
-                       d.storage_key, d.file_name, d.page_count, 0 AS eff_student_visible
+                       d.storage_key, d.file_name, d.page_count, 0 AS eff_student_visible,
+                       c.chunk_index
                 FROM cand c
                 JOIN kb_documents d ON d.id = c.document_id
                 """
@@ -359,10 +363,11 @@ def search_kb(
                 "file_name": r[8],
                 "page_count": r[9],
                 "is_student_visible": bool(r[10]),
+                "chunk_index": int(r[11] or 0),
             }
             for r in rows
         ]
-        return _rerank_kb_candidates(candidates, query=query, top_k=top_k)
+        return _resolve_missing_page_numbers(db, _rerank_kb_candidates(candidates, query=query, top_k=top_k))
 
     # SQLite fallback: identical 3-tier visibility rules + reranker
     q = (
@@ -437,9 +442,10 @@ def search_kb(
             "file_name": doc.file_name,
             "page_count": doc.page_count,
             "is_student_visible": eff_vis,
+            "chunk_index": int(chunk.chunk_index or 0),
         })
     candidates_sq.sort(key=lambda x: x["cos_sim"], reverse=True)
-    return _rerank_kb_candidates(candidates_sq[:cand_k], query=query, top_k=top_k)
+    return _resolve_missing_page_numbers(db, _rerank_kb_candidates(candidates_sq[:cand_k], query=query, top_k=top_k))
 
 
 def _extract_pdf_page(content: Optional[str]) -> Optional[int]:
@@ -452,6 +458,44 @@ def _extract_pdf_page(content: Optional[str]) -> Optional[int]:
         return int(m.group(1))
     except Exception:
         return None
+
+
+def _extract_last_pdf_page(content: Optional[str]) -> Optional[int]:
+    if not content:
+        return None
+    matches = _PAGE_RE.findall(content)
+    if not matches:
+        return None
+    try:
+        return int(matches[-1])
+    except Exception:
+        return None
+
+
+def _resolve_missing_page_numbers(db: Session, hits: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Recover PDF `[Page N]` for mid-page chunks by inspecting up to 8 preceding chunks."""
+    for hit in hits:
+        if hit.get("page_number") is not None:
+            continue
+        doc_id = hit.get("document_id")
+        chunk_idx = int(hit.get("chunk_index") or 0)
+        if not doc_id or chunk_idx <= 0:
+            continue
+        prev_rows = db.scalars(
+            select(KbChunk.content)
+            .where(
+                KbChunk.document_id == doc_id,
+                KbChunk.chunk_index < chunk_idx,
+                KbChunk.chunk_index >= max(0, chunk_idx - 8),
+            )
+            .order_by(KbChunk.chunk_index.desc())
+        ).all()
+        for prev_content in prev_rows:
+            recovered = _extract_last_pdf_page(prev_content)
+            if recovered is not None:
+                hit["page_number"] = recovered
+                break
+    return hits
 
 
 def search_textbook_chunks(

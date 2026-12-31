@@ -18,7 +18,7 @@ from google import genai
 from google.genai import types
 
 from backend.app.chat.artifacts import build_artifacts, narrative_hint
-from backend.app.chat.kb_figures import match_kb_figures
+from backend.app.chat.kb_figures import has_diagram_intent, match_kb_figures
 from backend.app.chat.root_admin_tools import (
     ROOT_ADMIN_FUNCTION_DECLARATIONS,
     ROOT_ADMIN_TOOL_NAMES,
@@ -106,6 +106,102 @@ def _resolve_embed(future, timeout: float = 6.0) -> Optional[List[float]]:
 
 _STAFF_CITATION_ROLES = frozenset({"ROOT_ADMIN", "INSTITUTE_DIRECTOR", "BRANCH_MANAGER", "TEACHER"})
 _CITATION_PAGE_TAG_RE = re.compile(r"\[Page\s+\d+\]\s*", re.IGNORECASE)
+
+
+_FOLLOWUP_CUE_RE = re.compile(
+    r"\b(this|that|these|those|it|them|each\s+one|all\s+of\s+them|above|chapter|topic|"
+    r"textbook|book|diagrams?|figures?|more|again|explain\s+more|show\s+me|iske|uska|ye|woh)\b",
+    re.IGNORECASE,
+)
+_RAG_STOPWORDS = frozenset({
+    "the", "and", "for", "with", "from", "that", "this", "these", "those", "what",
+    "how", "why", "who", "when", "where", "which", "are", "was", "were", "have",
+    "has", "had", "can", "could", "will", "would", "should", "show", "give", "tell",
+    "explain", "list", "please", "each", "one", "all", "them", "more", "again",
+    "about", "into", "chapter", "topic", "textbook", "book", "diagram", "diagrams",
+    "figure", "figures", "important", "key", "board", "exam", "exams", "concepts",
+    "formulas", "me", "my", "our", "your",
+})
+_BOLD_TITLE_RE = re.compile(r"\*\*([^*]{4,80})\*\*")
+
+
+def _content_tokens_for_rag(text: str) -> List[str]:
+    return [
+        t for t in re.findall(r"[a-z0-9]{2,}", (text or "").lower())
+        if t not in _RAG_STOPWORDS
+    ]
+
+
+def _build_effective_rag_query(query: str, prior_turns: List[Dict[str, str]]) -> str:
+    """Carry the active chapter/topic from prior turns into short or anaphoric follow-ups."""
+    clean_q = (query or "").strip()
+    if not clean_q or not prior_turns:
+        return clean_q
+
+    q_content = _content_tokens_for_rag(clean_q)
+    is_followup = bool(_FOLLOWUP_CUE_RE.search(clean_q)) or len(q_content) <= 4
+    if not is_followup:
+        return clean_q
+
+    anchor = ""
+    for turn in reversed(prior_turns):
+        t_role = str(turn.get("role") or "").lower()
+        t_text = str(turn.get("text") or "").strip()
+        if not t_text:
+            continue
+        if t_role == "user":
+            t_tokens = _content_tokens_for_rag(t_text)
+            if len(t_tokens) >= 2:
+                anchor = t_text
+                break
+        elif t_role in ("model", "assistant") and not anchor:
+            bolds = [
+                b.strip() for b in _BOLD_TITLE_RE.findall(t_text)
+                if len(_content_tokens_for_rag(b)) >= 1
+            ]
+            if bolds:
+                anchor = ", ".join(bolds[:2])
+
+    if not anchor:
+        return clean_q
+    combined = f"{clean_q} — {anchor[:180]}"
+    return combined[:300]
+
+
+def _followup_has_diagram_intent(query: str, prior_turns: List[Dict[str, str]]) -> bool:
+    """True if this turn asks for diagrams directly OR refers back to a previous diagram turn."""
+    if has_diagram_intent(query):
+        return True
+    if not prior_turns or not _FOLLOWUP_CUE_RE.search(query or ""):
+        return False
+    for turn in reversed(prior_turns):
+        if str(turn.get("role") or "").lower() == "user":
+            return has_diagram_intent(str(turn.get("text") or ""))
+    return False
+
+
+def _has_hsc_library_access(db: Session, institute_id: Optional[str], role: str, kb_hits: List[Dict[str, Any]]) -> bool:
+    if role == "ROOT_ADMIN":
+        return True
+    if any(str(h.get("visibility") or "").upper() == "LIBRARY" for h in (kb_hits or [])):
+        return True
+    if not institute_id:
+        return False
+    from sqlalchemy import select
+    from backend.app.db.models import KbDocument, KbDocumentInstitute
+
+    found = db.scalar(
+        select(KbDocumentInstitute.document_id)
+        .join(KbDocument, KbDocument.id == KbDocumentInstitute.document_id)
+        .where(
+            KbDocumentInstitute.institute_id == institute_id,
+            KbDocument.visibility == "LIBRARY",
+            KbDocument.doc_type == "TEXTBOOK",
+            KbDocument.status == "READY",
+        )
+        .limit(1)
+    )
+    return bool(found)
 
 
 def _dedup_kb_sources(kb_hits: List[Dict[str, Any]], *, role: str = "STUDENT") -> List[Dict[str, Any]]:
@@ -1845,11 +1941,13 @@ class ChatOrchestrator:
                 "assistant_message_id": turn_assistant_message_id,
             }
 
-        # 0b. Start the KB embedding now (unless KB is disabled for this institute).
+        # 0b. Start the KB embedding immediately on Turn 1 (when there are no prior turns).
+        # For follow-up turns in an existing session, defer embedding until `prior_turns`
+        # is loaded so anaphoric queries ("Important diagrams from this chapter") carry the topic.
         from backend.app.services.institute_settings_service import get_institute_settings
 
         kb_enabled = get_institute_settings(inst_id).kb_enabled
-        embed_future = _start_embed(query) if kb_enabled else None
+        embed_future = _start_embed(query) if (kb_enabled and not session_id) else None
 
         # 1. Short DB read: load role context + persist user message, then close session
         with get_chat_session() as db:
@@ -1899,12 +1997,18 @@ class ChatOrchestrator:
         artifacts: List[Dict[str, Any]] = []
         requested_calls: List[Dict[str, Any]] = []
 
-        # 2. Network I/O: collect the embedding started in step 0b (no DB held)
+        rag_query = _build_effective_rag_query(query, prior_turns)
+        want_diagrams = _followup_has_diagram_intent(query, prior_turns)
+        if kb_enabled and embed_future is None:
+            embed_future = _start_embed(rag_query)
+
+        # 2. Network I/O: collect the embedding started in step 0b/1b (no DB held)
         qvec = _resolve_embed(embed_future) if embed_future is not None else None
 
-        # 3. Short DB read: vector search + embed telemetry
+        # 3. Short DB read: vector search + embed telemetry + HSC library check
         kb_hits: List[Dict[str, Any]] = []
-        if qvec:
+        has_hsc_library = role == "ROOT_ADMIN"
+        if qvec or want_diagrams:
             from backend.app.services.institute_settings_service import (
                 resolve_institute_id_for_user,
             )
@@ -1917,34 +2021,42 @@ class ChatOrchestrator:
                     else None
                 )
                 if not eff_inst_id or get_institute_settings(eff_inst_id, db=db).kb_enabled:
-                    kb_hits = search_kb(
-                        db,
-                        eff_inst_id,
-                        qvec,
-                        top_k=4,
-                        query=query,
-                        branch_id=eff_branch_id,
-                        allow_all_institutes=(role == "ROOT_ADMIN"),
-                    )
-                    db.add(
-                        ApiUsageEvent(
-                            id=f"use_{uuid.uuid4().hex[:12]}",
-                            timestamp=get_iso_now(),
-                            exam_id=None,
-                            batch_id=None,
-                            submission_id=None,
-                            request_purpose="KB_EMBED_QUERY",
-                            model_name="gemini-embedding-001",
-                            input_tokens=max(1, len(query.strip()) // 4),
-                            output_tokens=0,
-                            duration_ms=0,
-                            success=1,
-                            pricing_version="v1",
+                    if qvec:
+                        kb_hits = search_kb(
+                            db,
+                            eff_inst_id,
+                            qvec,
+                            top_k=4,
+                            query=rag_query,
+                            branch_id=eff_branch_id,
+                            allow_all_institutes=(role == "ROOT_ADMIN"),
                         )
-                    )
-                    db.commit()
+                        db.add(
+                            ApiUsageEvent(
+                                id=f"use_{uuid.uuid4().hex[:12]}",
+                                timestamp=get_iso_now(),
+                                exam_id=None,
+                                batch_id=None,
+                                submission_id=None,
+                                request_purpose="KB_EMBED_QUERY",
+                                model_name="gemini-embedding-001",
+                                input_tokens=max(1, len(rag_query.strip()) // 4),
+                                output_tokens=0,
+                                duration_ms=0,
+                                success=1,
+                                pricing_version="v1",
+                            )
+                        )
+                        db.commit()
+                    has_hsc_library = _has_hsc_library_access(db, eff_inst_id, role, kb_hits)
 
-        kb_figure_cards: List[Dict[str, Any]] = match_kb_figures(query, kb_hits, max_figures=2) if kb_hits else []
+        kb_figure_cards: List[Dict[str, Any]] = match_kb_figures(
+            rag_query,
+            kb_hits,
+            max_figures=2,
+            allow_hsc_chapter_fallback=has_hsc_library,
+            explicit_diagram=want_diagrams,
+        )
 
         # 4. Network I/O: LLM generation (no DB session held)
         keys = _chat_keys_for_turn()
@@ -2238,11 +2350,11 @@ class ChatOrchestrator:
             yield f"data: {json.dumps({'type': 'done', 'session_id': session_id, 'sources': [], 'session_locked': False, 'user_message_id': turn_user_message_id, 'assistant_message_id': turn_assistant_message_id})}\n\n"
             return
 
-        # 0b. Overlap the KB embedding with the context reads below (unless KB disabled).
+        # 0b. Overlap the KB embedding on Turn 1; for follow-up turns defer until prior_turns is loaded.
         from backend.app.services.institute_settings_service import get_institute_settings
 
         kb_enabled = get_institute_settings(inst_id).kb_enabled
-        embed_future = _start_embed(query) if kb_enabled else None
+        embed_future = _start_embed(query) if (kb_enabled and not session_id) else None
 
         with get_chat_session() as db:
             allowed, err_msg, locked = check_session_and_daily_limits(db, uid, session_id, role)
@@ -2286,10 +2398,16 @@ class ChatOrchestrator:
         # and emitted AFTER streamed text so text appears first.
         artifacts: List[Dict[str, Any]] = []
 
+        rag_query = _build_effective_rag_query(query, prior_turns)
+        want_diagrams = _followup_has_diagram_intent(query, prior_turns)
+        if kb_enabled and embed_future is None:
+            embed_future = _start_embed(rag_query)
+
         qvec = _resolve_embed(embed_future) if embed_future is not None else None
 
         kb_hits: List[Dict[str, Any]] = []
-        if qvec:
+        has_hsc_library = role == "ROOT_ADMIN"
+        if qvec or want_diagrams:
             from backend.app.services.institute_settings_service import (
                 resolve_institute_id_for_user,
             )
@@ -2302,34 +2420,42 @@ class ChatOrchestrator:
                     else None
                 )
                 if not eff_inst_id or get_institute_settings(eff_inst_id, db=db).kb_enabled:
-                    kb_hits = search_kb(
-                        db,
-                        eff_inst_id,
-                        qvec,
-                        top_k=4,
-                        query=query,
-                        branch_id=eff_branch_id,
-                        allow_all_institutes=(role == "ROOT_ADMIN"),
-                    )
-                    db.add(
-                        ApiUsageEvent(
-                            id=f"use_{uuid.uuid4().hex[:12]}",
-                            timestamp=get_iso_now(),
-                            exam_id=None,
-                            batch_id=None,
-                            submission_id=None,
-                            request_purpose="KB_EMBED_QUERY",
-                            model_name="gemini-embedding-001",
-                            input_tokens=max(1, len(query.strip()) // 4),
-                            output_tokens=0,
-                            duration_ms=0,
-                            success=1,
-                            pricing_version="v1",
+                    if qvec:
+                        kb_hits = search_kb(
+                            db,
+                            eff_inst_id,
+                            qvec,
+                            top_k=4,
+                            query=rag_query,
+                            branch_id=eff_branch_id,
+                            allow_all_institutes=(role == "ROOT_ADMIN"),
                         )
-                    )
-                    db.commit()
+                        db.add(
+                            ApiUsageEvent(
+                                id=f"use_{uuid.uuid4().hex[:12]}",
+                                timestamp=get_iso_now(),
+                                exam_id=None,
+                                batch_id=None,
+                                submission_id=None,
+                                request_purpose="KB_EMBED_QUERY",
+                                model_name="gemini-embedding-001",
+                                input_tokens=max(1, len(rag_query.strip()) // 4),
+                                output_tokens=0,
+                                duration_ms=0,
+                                success=1,
+                                pricing_version="v1",
+                            )
+                        )
+                        db.commit()
+                    has_hsc_library = _has_hsc_library_access(db, eff_inst_id, role, kb_hits)
 
-        kb_figure_cards: List[Dict[str, Any]] = match_kb_figures(query, kb_hits, max_figures=2) if kb_hits else []
+        kb_figure_cards: List[Dict[str, Any]] = match_kb_figures(
+            rag_query,
+            kb_hits,
+            max_figures=2,
+            allow_hsc_chapter_fallback=has_hsc_library,
+            explicit_diagram=want_diagrams,
+        )
 
         keys = _chat_keys_for_turn()
         model_name = os.getenv("CHAT_MODEL", "gemini-3.5-flash-lite")

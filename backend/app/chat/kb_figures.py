@@ -16,11 +16,47 @@ from backend.app.services.storage import get_storage_service
 
 _INDEX_PATH = Path(__file__).resolve().parent.parent / "data" / "kb_figures_index.json"
 _FIG_MENTION_RE = re.compile(r"\bfig(?:ure)?\.?\s*(\d+(?:\.\d+)*(?:\s*\([a-z0-9]+\))?)", re.IGNORECASE)
+_DIAGRAM_INTENT_RE = re.compile(
+    r"\b(diagrams?|figures?|figs?|illustrations?|sketches?|graphs?|circuits?|drawings?|chitra|akriti)\b",
+    re.IGNORECASE,
+)
 _WORD_RE = re.compile(r"[a-z0-9]{3,}")
 _STOP = frozenset({
     "the", "and", "for", "with", "from", "that", "this", "what", "how", "why",
-    "explain", "show", "diagram", "figure", "draw", "between", "into", "about",
+    "explain", "show", "diagram", "diagrams", "figure", "figures", "draw",
+    "between", "into", "about", "each", "one", "all", "them", "these", "those",
+    "chapter", "topic", "textbook", "book", "important", "key", "board", "exam",
+    "exams", "concepts", "formulas", "physics", "chemistry", "biology", "maths",
+    "math", "mathematics", "please", "give", "list",
 })
+_SUBJECT_HINTS = {
+    "physics": "physics",
+    "phy": "physics",
+    "chemistry": "chemistry",
+    "chem": "chemistry",
+    "biology": "biology",
+    "bio": "biology",
+    "maths": "maths",
+    "math": "maths",
+    "mathematics": "maths",
+}
+
+
+def has_diagram_intent(query: str) -> bool:
+    """True when the user explicitly asks for diagrams, figures, graphs, or circuits."""
+    return bool(_DIAGRAM_INTENT_RE.search(query or ""))
+
+
+def _base_fig_num(fig_num: Optional[str]) -> str:
+    return re.sub(r"\(?[a-z]+\)?$", "", str(fig_num or "").strip().lower()).strip()
+
+
+def _detect_query_subject(query: str) -> Optional[str]:
+    words = _WORD_RE.findall((query or "").lower())
+    for w in words:
+        if w in _SUBJECT_HINTS:
+            return _SUBJECT_HINTS[w]
+    return None
 
 
 def _norm_fig(val: str) -> str:
@@ -92,19 +128,26 @@ def match_kb_figures(
     kb_hits: List[Dict[str, Any]],
     *,
     max_figures: int = 2,
+    allow_hsc_chapter_fallback: bool = False,
+    explicit_diagram: Optional[bool] = None,
 ) -> List[Dict[str, Any]]:
-    """Return `textbook_figure_card` artifacts grounded in retrieved `kb_hits`."""
-    if not kb_hits:
+    """Return `textbook_figure_card` artifacts grounded in retrieved `kb_hits` or HSC chapter intent."""
+    if not kb_hits and not allow_hsc_chapter_fallback:
         return []
     all_figs, by_book_page, _ = _load_figures_index()
     if not all_figs:
         return []
 
+    explicit_diagram = (
+        has_diagram_intent(query) if explicit_diagram is None else bool(explicit_diagram)
+    )
+    eff_max = max(max_figures, 3) if explicit_diagram else max_figures
     q_toks = _tokens(query)
+    q_subj = _detect_query_subject(query)
     scored: List[Tuple[int, Dict[str, Any]]] = []
     seen_ids: set = set()
 
-    for hit in kb_hits:
+    for hit in kb_hits or []:
         doc_type = str(hit.get("doc_type") or "").upper()
         if doc_type and doc_type != "TEXTBOOK":
             continue
@@ -146,15 +189,70 @@ def match_kb_figures(
                     scored.append((35 + rag_bonus + q_overlap * 18 + c_overlap * 2, f))
                     seen_ids.add(f["id"])
 
+    # 3. Chapter-level fallback over HSC index strictly when caller has HSC library access
+    # and user explicitly asked for diagrams/figures.
+    if allow_hsc_chapter_fallback and explicit_diagram and len(scored) < eff_max and q_toks:
+        chapter_scored: List[Tuple[int, Dict[str, Any]]] = []
+        for f in all_figs:
+            fid = f.get("id")
+            if not fid or fid in seen_ids or f.get("is_valid_diagram") is False:
+                continue
+            f_subj = str(f.get("subject") or "").strip().lower()
+            if q_subj and f_subj and q_subj not in f_subj and f_subj not in q_subj:
+                if not (q_subj == "maths" and f_subj.startswith("math")):
+                    continue
+            ch_toks = _tokens(str(f.get("chapter_title") or ""))
+            if not ch_toks:
+                continue
+            ch_overlap = len(ch_toks & q_toks)
+            ratio = ch_overlap / len(ch_toks)
+            matched = (
+                (len(ch_toks) == 1 and ch_overlap == 1)
+                or (ch_overlap >= 2 and ratio >= 0.5)
+            )
+            if not matched:
+                continue
+            cap_toks = _tokens(_fig_search_text(f))
+            cap_overlap = len(q_toks & cap_toks)
+            subj_bonus = 8 if (q_subj and f_subj and (q_subj in f_subj or f_subj in q_subj)) else 0
+            valid_bonus = 20 if f.get("is_valid_diagram") is True else 0
+            chapter_scored.append((50 + ch_overlap * 14 + cap_overlap * 10 + valid_bonus + subj_bonus, f))
+
+        chapter_scored.sort(key=lambda x: x[0], reverse=True)
+        seen_base_figs = {
+            (str(f.get("book_title") or "").strip().lower(), _base_fig_num(f.get("fig_num")))
+            for _sc, f in scored
+        }
+        overflow: List[Tuple[int, Dict[str, Any]]] = []
+        for sc, f in chapter_scored:
+            bkey = (str(f.get("book_title") or "").strip().lower(), _base_fig_num(f.get("fig_num")))
+            if bkey[1] and bkey in seen_base_figs:
+                overflow.append((sc, f))
+                continue
+            scored.append((sc, f))
+            seen_ids.add(f["id"])
+            if bkey[1]:
+                seen_base_figs.add(bkey)
+            if len(scored) >= eff_max * 2:
+                break
+        if len(scored) < eff_max and overflow:
+            for sc, f in overflow:
+                scored.append((sc, f))
+                seen_ids.add(f["id"])
+                if len(scored) >= eff_max:
+                    break
+
     if not scored:
         return []
 
     scored.sort(key=lambda x: x[0], reverse=True)
     top_score = scored[0][0]
     selected: List[Dict[str, Any]] = []
-    for idx, (sc, fig) in enumerate(scored[:max_figures]):
-        # Only attach a 2nd figure if it is genuinely relevant (within 25 pts of #1 or same book)
-        if idx > 0 and sc < max(75, top_score - 25):
+    for idx, (sc, fig) in enumerate(scored[:eff_max]):
+        if explicit_diagram:
+            if sc < 45:
+                continue
+        elif idx > 0 and sc < max(75, top_score - 25):
             continue
         selected.append(fig)
 
