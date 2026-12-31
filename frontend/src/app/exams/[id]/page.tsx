@@ -17,7 +17,7 @@ import {
   clearApiCache,
 } from "@/lib/api";
 import { queryKeys } from "@/lib/queryKeys";
-import type { EvaluationMode, RealtimeEngine } from "@/lib/types";
+import type { EvaluationMode, RealtimeEngine, VertexBatchModel } from "@/lib/types";
 import {
   useExamDetail,
   useSubmissionsList,
@@ -76,6 +76,7 @@ export default function ExamDetailPage() {
   const [isCancellingBatch, setIsCancellingBatch] = useState(false);
   const [isUpdatingEvaluationMode, setIsUpdatingEvaluationMode] = useState(false);
   const [isUpdatingRealtimeEngine, setIsUpdatingRealtimeEngine] = useState(false);
+  const [isUpdatingVertexBatchModel, setIsUpdatingVertexBatchModel] = useState(false);
   const [isOpeningWindow, setIsOpeningWindow] = useState(false);
   const [isClosingWindow, setIsClosingWindow] = useState(false);
   const [isExtendingWindow, setIsExtendingWindow] = useState(false);
@@ -134,6 +135,7 @@ export default function ExamDetailPage() {
   // TanStack Query: Lightweight evaluation poller (<5ms, auto-stops when finished)
   const { data: evalStatus } = useExamEvaluationStatus(examId, isEvalActive);
   const activeBatchStatus = (evalStatus as any)?.vertex_batch?.status as string | undefined;
+  const activeBatchModel = (evalStatus as any)?.vertex_batch?.model_name as string | undefined;
   const canCancelBatch = Boolean(
     isRootAdmin &&
       exam?.evaluation_mode === "VERTEX_BATCH" &&
@@ -288,13 +290,37 @@ export default function ExamDetailPage() {
     }
   };
 
+  const handleVertexBatchModelChange = async (model: VertexBatchModel) => {
+    const currentModel = exam?.vertex_batch_model || "gemini-3.8-flash";
+    if (!exam || model === currentModel) return;
+
+    setIsUpdatingVertexBatchModel(true);
+    try {
+      await api.updateVertexBatchModel(examId, model);
+      await queryClient.invalidateQueries({ queryKey: queryKeys.exams.detail(examId) });
+      toast.success(
+        `Future Vertex Batch evaluation for this exam will use ${model}.`,
+        { title: "Batch Model Updated" }
+      );
+      await refetchExam();
+    } catch (err: any) {
+      toast.error(err.message || "Failed to update Vertex Batch model", {
+        title: "Batch Model Not Changed",
+      });
+      await refetchExam();
+    } finally {
+      setIsUpdatingVertexBatchModel(false);
+    }
+  };
+
   const handleStartEvaluation = async () => {
     if (!exam) return;
     const isBatchMode = exam.evaluation_mode === "VERTEX_BATCH";
+    const selectedBatchModel = exam.vertex_batch_model || "gemini-3.8-flash";
     const ok = await confirm({
       title: isBatchMode ? "Queue Vertex Batch Evaluation" : "Start Automated Evaluation",
       message: isBatchMode
-        ? `Queue accepted papers from "${exam.title}" for paid, asynchronous Vertex Batch grading? This can take up to 72 hours to start and has no realtime fallback.`
+        ? `Queue accepted papers from "${exam.title}" for paid, asynchronous Vertex Batch grading using ${selectedBatchModel}? This can take up to 72 hours to start and has no realtime fallback.`
         : `Start automated evaluation for all accepted student papers in "${exam.title}"? Jobs will be processed in roll number ascending order.`,
       confirmText: isBatchMode ? "Queue Batch Evaluation" : "Start Evaluation",
       variant: "primary",
@@ -330,6 +356,7 @@ export default function ExamDetailPage() {
   const handleReevaluateConfirm = async (options: {
     evaluation_mode: "REALTIME" | "VERTEX_BATCH";
     realtime_engine: "GEMINI_POOL" | "AI_GATEWAY_QWEN";
+    vertex_batch_model?: VertexBatchModel;
     preserve_manual_overrides: boolean;
   }) => {
     if (!exam || !reevalTarget) return;
@@ -342,6 +369,7 @@ export default function ExamDetailPage() {
         submission_ids: reevalTarget.submissionIds,
         evaluation_mode: options.evaluation_mode,
         realtime_engine: options.realtime_engine,
+        vertex_batch_model: options.vertex_batch_model,
         preserve_manual_overrides: options.preserve_manual_overrides,
       });
       queryClient.invalidateQueries({ queryKey: queryKeys.exams.detail(examId) });
@@ -718,6 +746,8 @@ export default function ExamDetailPage() {
         aiGatewayModel={exam?.ai_gateway_model}
         isUpdatingRealtimeEngine={isUpdatingRealtimeEngine}
         vertexBatchAvailable={Boolean(exam?.vertex_batch_available)}
+        vertexBatchModel={exam?.vertex_batch_model || "gemini-3.8-flash"}
+        isUpdatingVertexBatchModel={isUpdatingVertexBatchModel}
         isEvaluationModeLocked={isEvalActive || isPublished}
         isUpdatingEvaluationMode={isUpdatingEvaluationMode}
         onStartEvaluation={handleStartEvaluation}
@@ -743,6 +773,7 @@ export default function ExamDetailPage() {
         }
         onChangeEvaluationMode={handleEvaluationModeChange}
         onChangeRealtimeEngine={handleRealtimeEngineChange}
+        onChangeVertexBatchModel={handleVertexBatchModelChange}
         onTogglePublish={handlePublishResults}
         onExportCsv={handleExportRankedCSV}
         onExportJpeg={handleExportRankedJPEG}
@@ -836,6 +867,7 @@ export default function ExamDetailPage() {
                 title="Vertex Batch provider state"
               >
                 Batch: {activeBatchStatus.replace(/_/g, " ")}
+                {activeBatchModel ? ` (${activeBatchModel})` : ""}
               </span>
             )}
             <span className="font-mono tabular-nums font-semibold text-ink text-xs sm:text-sm bg-canvas-soft px-3 py-1.5 rounded-md border border-hairline">
@@ -1056,6 +1088,7 @@ export default function ExamDetailPage() {
         target={reevalTarget}
         defaultEvaluationMode={(exam?.evaluation_mode as "REALTIME" | "VERTEX_BATCH") || "REALTIME"}
         defaultRealtimeEngine={(exam?.realtime_engine as "GEMINI_POOL" | "AI_GATEWAY_QWEN") || "GEMINI_POOL"}
+        defaultVertexBatchModel={(exam?.vertex_batch_model as VertexBatchModel) || "gemini-3.8-flash"}
         aiGatewayAvailable={Boolean(exam?.ai_gateway_available)}
         aiGatewayModel={exam?.ai_gateway_model}
         vertexBatchAvailable={Boolean(exam?.vertex_batch_available)}

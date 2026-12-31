@@ -43,6 +43,8 @@ class Exam(Base, UpdatedTimestampMixin):
     realtime_engine: Mapped[str] = mapped_column(
         Text, nullable=False, default="GEMINI_POOL", server_default="'GEMINI_POOL'"
     )
+    # Optional per-exam Vertex Batch model override (falls back to settings.VERTEX_BATCH_MODEL).
+    vertex_batch_model: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     chapter_tags: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     chat_detail_level: Mapped[str] = mapped_column(
         Text, nullable=False, default="CRITERIA", server_default="CRITERIA"

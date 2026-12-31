@@ -2,6 +2,9 @@ from typing import List, Optional, Dict, Any, Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 
+VertexBatchModelLiteral = Literal["gemini-3.8-flash", "gemini-3-flash-preview"]
+
+
 class EvaluationModeUpdateRequest(BaseModel):
     evaluation_mode: Literal["REALTIME", "VERTEX_BATCH"]
 
@@ -10,11 +13,16 @@ class RealtimeEngineUpdateRequest(BaseModel):
     realtime_engine: Literal["GEMINI_POOL", "AI_GATEWAY_QWEN"]
 
 
+class VertexBatchModelUpdateRequest(BaseModel):
+    vertex_batch_model: VertexBatchModelLiteral
+
+
 class ReevaluateSubmissionsRequest(BaseModel):
     scope: Literal["selected", "all", "stale_rubric"] = "selected"
     submission_ids: Optional[List[str]] = None
     evaluation_mode: Literal["REALTIME", "VERTEX_BATCH"]
     realtime_engine: Optional[Literal["GEMINI_POOL", "AI_GATEWAY_QWEN"]] = "GEMINI_POOL"
+    vertex_batch_model: Optional[VertexBatchModelLiteral] = None
     preserve_manual_overrides: bool = False
 
 

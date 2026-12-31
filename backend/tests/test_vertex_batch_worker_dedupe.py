@@ -125,7 +125,15 @@ def test_submit_next_group_deduplicates_duplicate_evaluation_queue_rows(
     received_ids = []
 
     class FakeGateway:
-        def submit(self, staged_inputs, rubric_json, *, run_id=None, compact_output=None):
+        def submit(
+            self,
+            staged_inputs,
+            rubric_json,
+            *,
+            run_id=None,
+            compact_output=None,
+            model_name=None,
+        ):
             ids = [item.submission_id for item in staged_inputs]
             received_ids.extend(ids)
             if len(set(ids)) != len(ids):
@@ -178,7 +186,15 @@ def test_preflight_value_error_marks_failed_not_submission_unknown(
             s.close()
 
     class FailingPreflightGateway:
-        def submit(self, staged_inputs, rubric_json, *, run_id=None, compact_output=None):
+        def submit(
+            self,
+            staged_inputs,
+            rubric_json,
+            *,
+            run_id=None,
+            compact_output=None,
+            model_name=None,
+        ):
             raise ValueError("Invalid local batch manifest")
 
     monkeypatch.setattr(vbw, "get_session", fake_get_session)

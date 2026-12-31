@@ -311,3 +311,47 @@ def test_usage_metrics_leave_missing_batch_tokens_and_cost_unknown(monkeypatch):
     assert metrics["summary"]["unpriced_request_count"] == 1
 
     engine.dispose()
+
+
+def test_gemini_3_flash_preview_exact_batch_and_realtime_pricing():
+    from backend.app.gemini.pricing import (
+        calculate_paid_equivalent_cost,
+        realtime_pricing_version,
+    )
+
+    common = {
+        "model_name": "gemini-3-flash-preview",
+        "input_tokens": 1_000_000,
+        "output_tokens": 1_000_000,
+        "thinking_tokens": 0,
+        "cached_tokens": 0,
+        "submitted_at": "2026-12-31T10:00:00+00:00",
+    }
+    global_cost, global_version = estimate_vertex_batch_cost(**common, location="global")
+    regional_cost, regional_version = estimate_vertex_batch_cost(
+        **common, location="us-central1"
+    )
+    assert global_cost == 1.75  # $0.25 in + $1.50 out
+    assert regional_cost == 1.925  # 1.1x regional
+    assert "global-listed" in global_version
+    assert "regional-listed" in regional_version
+
+    cached_cost, _ = estimate_vertex_batch_cost(
+        **{**common, "cached_tokens": 500_000, "output_tokens": 0},
+        location="global",
+    )
+    # 500k non-cached @ $0.25/M = $0.125 + 500k cached @ $0.025/M = $0.0125
+    assert cached_cost == 0.1375
+
+    rt_cost = calculate_paid_equivalent_cost(
+        input_tokens=1_000_000,
+        output_tokens=1_000_000,
+        cached_tokens=0,
+        thinking_tokens=0,
+        model_name="gemini-3-flash-preview",
+    )
+    assert rt_cost == 3.5  # $0.50 in + $3.00 out
+    assert realtime_pricing_version("gemini-3-flash-preview").endswith(
+        "gemini-3-flash-preview"
+    )
+

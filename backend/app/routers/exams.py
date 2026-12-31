@@ -48,6 +48,7 @@ from backend.app.db.models import (
 from backend.app.schemas import (
     EvaluationModeUpdateRequest,
     RealtimeEngineUpdateRequest,
+    VertexBatchModelUpdateRequest,
     ReevaluateSubmissionsRequest,
     RubricApproveRequest,
 )
@@ -1153,6 +1154,11 @@ def start_evaluation(
     )
 
     now_iso = get_iso_now()
+    vertex_batch_model = (
+        (exam.vertex_batch_model or settings.VERTEX_BATCH_MODEL)
+        if evaluation_mode == "VERTEX_BATCH"
+        else None
+    )
     enqueued_count = 0
     for sub in subs_to_grade:
         if sub.id not in active_q_sub_ids:
@@ -1163,6 +1169,8 @@ def start_evaluation(
                 exam_id=exam_id,
                 priority=100,
                 status="QUEUED",
+                evaluation_mode=evaluation_mode,
+                vertex_batch_model=vertex_batch_model,
                 created_at=now_iso,
                 updated_at=now_iso,
             ))
@@ -1186,6 +1194,7 @@ def start_evaluation(
         details_json=json.dumps({
             "enqueued_papers": enqueued_count,
             "evaluation_mode": evaluation_mode,
+            "vertex_batch_model": vertex_batch_model,
         }),
         created_at=now_iso,
     )
@@ -1210,6 +1219,7 @@ def start_evaluation(
         "exam_id": exam_id,
         "enqueued_papers": enqueued_count,
         "evaluation_mode": evaluation_mode,
+        "vertex_batch_model": vertex_batch_model,
     }
 
 
@@ -1232,6 +1242,11 @@ def reevaluate_submissions(
 
     evaluation_mode = req.evaluation_mode
     realtime_engine = req.realtime_engine or REALTIME_ENGINE_GEMINI_POOL
+    vertex_batch_model = (
+        (req.vertex_batch_model or exam.vertex_batch_model or settings.VERTEX_BATCH_MODEL)
+        if evaluation_mode == "VERTEX_BATCH"
+        else None
+    )
     if evaluation_mode == "VERTEX_BATCH":
         _assert_vertex_batch_allowed(db, exam)
     elif realtime_engine == REALTIME_ENGINE_AI_GATEWAY and not settings.is_ai_gateway_configured:
@@ -1298,6 +1313,7 @@ def reevaluate_submissions(
             "enqueued_papers": 0,
             "evaluation_mode": evaluation_mode,
             "realtime_engine": realtime_engine if evaluation_mode == "REALTIME" else None,
+            "vertex_batch_model": vertex_batch_model,
         }
 
     in_flight = [s for s in subs_to_grade if s.status in ("QUEUED", "PROCESSING")]
@@ -1366,6 +1382,7 @@ def reevaluate_submissions(
             q_row.last_error = None
             q_row.evaluation_mode = evaluation_mode
             q_row.realtime_engine = realtime_engine if evaluation_mode == "REALTIME" else None
+            q_row.vertex_batch_model = vertex_batch_model
             q_row.preserve_manual_overrides = preserve_int
             q_row.force_needs_review = force_review_int
             q_row.updated_at = now_iso
@@ -1378,6 +1395,7 @@ def reevaluate_submissions(
                 status="QUEUED",
                 evaluation_mode=evaluation_mode,
                 realtime_engine=realtime_engine if evaluation_mode == "REALTIME" else None,
+                vertex_batch_model=vertex_batch_model,
                 preserve_manual_overrides=preserve_int,
                 force_needs_review=force_review_int,
                 created_at=now_iso,
@@ -1398,6 +1416,8 @@ def reevaluate_submissions(
         exam.evaluation_mode = evaluation_mode
         if evaluation_mode == "REALTIME":
             exam.realtime_engine = realtime_engine
+        elif evaluation_mode == "VERTEX_BATCH" and vertex_batch_model:
+            exam.vertex_batch_model = vertex_batch_model
         exam.updated_at = now_iso
 
     db.add(AuditLog(
@@ -1411,6 +1431,7 @@ def reevaluate_submissions(
             "enqueued_papers": enqueued_count,
             "evaluation_mode": evaluation_mode,
             "realtime_engine": realtime_engine if evaluation_mode == "REALTIME" else None,
+            "vertex_batch_model": vertex_batch_model,
             "preserve_manual_overrides": req.preserve_manual_overrides,
             "had_published_papers": had_published,
         }),
@@ -1436,6 +1457,7 @@ def reevaluate_submissions(
         "enqueued_papers": enqueued_count,
         "evaluation_mode": evaluation_mode,
         "realtime_engine": realtime_engine if evaluation_mode == "REALTIME" else None,
+        "vertex_batch_model": vertex_batch_model,
         "had_published_papers": had_published,
     }
 
@@ -1607,6 +1629,103 @@ def update_realtime_engine(
     PortalStateEpochManager.bump_branch(exam.branch_id)
 
     return {"exam_id": exam_id, "realtime_engine": requested_engine}
+
+
+@router.patch("/{exam_id}/vertex-batch-model")
+def update_vertex_batch_model(
+    exam_id: str,
+    req: VertexBatchModelUpdateRequest,
+    current_user: Dict[str, Any] = Depends(require_root_admin),
+    db: Session = Depends(get_db),
+):
+    """Switch an exam's Vertex Batch model between gemini-3.8-flash and gemini-3-flash-preview."""
+    exam = db.scalar(select(Exam).where(Exam.id == exam_id))
+    if not exam:
+        raise HTTPException(status_code=404, detail="Exam not found")
+
+    requested_model = req.vertex_batch_model
+    current_model = exam.vertex_batch_model or settings.VERTEX_BATCH_MODEL
+    if requested_model == current_model:
+        return {"exam_id": exam_id, "vertex_batch_model": current_model}
+
+    if (exam.evaluation_mode or "REALTIME") != "VERTEX_BATCH":
+        raise HTTPException(
+            status_code=409,
+            detail="The Vertex Batch model only applies to exams using Vertex Batch evaluation.",
+        )
+
+    if bool(exam.is_published) or exam.status == "EVALUATING" or exam.lifecycle_status == "EVALUATING":
+        raise HTTPException(
+            status_code=409,
+            detail="The Vertex Batch model cannot be changed while evaluation is active or after results are published.",
+        )
+
+    active_states = ("QUEUED", "PROCESSING", "PAUSED_QUOTA")
+    active_submission_id = db.scalar(
+        select(Submission.id)
+        .where(
+            Submission.exam_id == exam_id,
+            Submission.status.in_(active_states),
+        )
+        .limit(1)
+    )
+    active_queue_id = db.scalar(
+        select(EvaluationQueue.id)
+        .where(
+            EvaluationQueue.exam_id == exam_id,
+            EvaluationQueue.status.in_(active_states),
+        )
+        .limit(1)
+    )
+    active_batch_run_id = db.scalar(
+        select(VertexBatchRun.id)
+        .where(
+            VertexBatchRun.exam_id == exam_id,
+            VertexBatchRun.status.in_(
+                (
+                    "STAGING",
+                    "SUBMITTING",
+                    "SUBMITTED",
+                    "JOB_STATE_QUEUED",
+                    "JOB_STATE_PENDING",
+                    "JOB_STATE_RUNNING",
+                    "JOB_STATE_PAUSED",
+                    "JOB_STATE_CANCELLING",
+                    "CANCELLING",
+                    "RECONCILING",
+                    "SUBMISSION_UNKNOWN",
+                )
+            ),
+        )
+        .limit(1)
+    )
+    if active_submission_id or active_queue_id or active_batch_run_id:
+        raise HTTPException(
+            status_code=409,
+            detail="The Vertex Batch model cannot be changed while this exam has active evaluation work.",
+        )
+
+    _assert_vertex_batch_allowed(db, exam)
+
+    now_iso = get_iso_now()
+    exam.vertex_batch_model = requested_model
+    exam.updated_at = now_iso
+    db.add(AuditLog(
+        id=f"aud_{uuid.uuid4().hex[:12]}",
+        user_id=current_user["sub"],
+        action="UPDATE_VERTEX_BATCH_MODEL",
+        resource_type="EXAM",
+        resource_id=exam_id,
+        details_json=json.dumps({
+            "previous_model": current_model,
+            "vertex_batch_model": requested_model,
+        }),
+        created_at=now_iso,
+    ))
+    db.commit()
+    PortalStateEpochManager.bump_branch(exam.branch_id)
+
+    return {"exam_id": exam_id, "vertex_batch_model": requested_model}
 
 
 @router.post("/{exam_id}/vertex-batch/release-unknown")

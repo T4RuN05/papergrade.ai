@@ -39,6 +39,8 @@ export type EvaluationMode = "REALTIME" | "VERTEX_BATCH";
 
 export type RealtimeEngine = "GEMINI_POOL" | "AI_GATEWAY_QWEN";
 
+export type VertexBatchModel = "gemini-3.8-flash" | "gemini-3-flash-preview";
+
 export interface Exam {
   id: string;
   title: string;
@@ -49,6 +51,7 @@ export interface Exam {
   status: "DRAFT" | "RUBRIC_APPROVED" | string;
   evaluation_mode?: EvaluationMode;
   vertex_batch_available?: boolean;
+  vertex_batch_model?: VertexBatchModel | string;
   realtime_engine?: RealtimeEngine;
   ai_gateway_available?: boolean;
   ai_gateway_model?: string;

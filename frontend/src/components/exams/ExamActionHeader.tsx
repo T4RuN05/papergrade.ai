@@ -18,7 +18,7 @@ import {
 import { Skeleton } from "@/components/ui";
 import { ScopedBatchesBadge } from "@/components/exams/ScopedBatchesBadge";
 import { formatExamDate } from "@/lib/dateFormat";
-import type { EvaluationMode, RealtimeEngine } from "@/lib/types";
+import type { EvaluationMode, RealtimeEngine, VertexBatchModel } from "@/lib/types";
 
 interface ExamActionHeaderProps {
   title?: string;
@@ -48,6 +48,8 @@ interface ExamActionHeaderProps {
   aiGatewayModel?: string;
   isUpdatingRealtimeEngine?: boolean;
   vertexBatchAvailable?: boolean;
+  vertexBatchModel?: string;
+  isUpdatingVertexBatchModel?: boolean;
   isEvaluationModeLocked?: boolean;
   isUpdatingEvaluationMode?: boolean;
   onStartEvaluation?: () => void;
@@ -57,6 +59,7 @@ interface ExamActionHeaderProps {
   staleRubricCount?: number;
   onChangeEvaluationMode?: (mode: EvaluationMode) => void;
   onChangeRealtimeEngine?: (engine: RealtimeEngine) => void;
+  onChangeVertexBatchModel?: (model: VertexBatchModel) => void;
   onTogglePublish?: () => void;
   onExportCsv?: () => void;
   onExportJpeg?: () => void;
@@ -91,6 +94,8 @@ export function ExamActionHeader({
   aiGatewayModel,
   isUpdatingRealtimeEngine = false,
   vertexBatchAvailable = false,
+  vertexBatchModel = "gemini-3.8-flash",
+  isUpdatingVertexBatchModel = false,
   isEvaluationModeLocked = false,
   isUpdatingEvaluationMode = false,
   onStartEvaluation,
@@ -100,6 +105,7 @@ export function ExamActionHeader({
   staleRubricCount = 0,
   onChangeEvaluationMode,
   onChangeRealtimeEngine,
+  onChangeVertexBatchModel,
   onTogglePublish,
   onExportCsv,
   onExportJpeg,
@@ -243,6 +249,56 @@ export function ExamActionHeader({
                 <span className="text-[11px] text-ink-muted">Saving...</span>
               )}
             </div>
+            {isBatchMode && onChangeVertexBatchModel && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-medium text-ink-secondary">Batch model</span>
+                <div
+                  role="radiogroup"
+                  aria-label="Vertex Batch model"
+                  className="inline-flex flex-wrap max-w-full rounded-md border border-hairline bg-canvas-soft p-0.5"
+                >
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={vertexBatchModel !== "gemini-3-flash-preview"}
+                    disabled={
+                      !vertexBatchAvailable ||
+                      isEvaluationModeLocked ||
+                      isUpdatingVertexBatchModel
+                    }
+                    onClick={() => onChangeVertexBatchModel("gemini-3.8-flash")}
+                    className={`rounded px-2.5 py-1 text-left text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                      vertexBatchModel !== "gemini-3-flash-preview"
+                        ? "bg-surface text-ink shadow-sm"
+                        : "text-ink-muted hover:text-ink"
+                    }`}
+                  >
+                    Gemini 3.8 Flash <span className="text-[10px]">/ default</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={vertexBatchModel === "gemini-3-flash-preview"}
+                    disabled={
+                      !vertexBatchAvailable ||
+                      isEvaluationModeLocked ||
+                      isUpdatingVertexBatchModel
+                    }
+                    onClick={() => onChangeVertexBatchModel("gemini-3-flash-preview")}
+                    className={`rounded px-2.5 py-1 text-left text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                      vertexBatchModel === "gemini-3-flash-preview"
+                        ? "bg-surface text-ink shadow-sm"
+                        : "text-ink-muted hover:text-ink"
+                    }`}
+                  >
+                    Gemini 3 Flash Preview <span className="text-[10px]">/ ~3.4× cheaper</span>
+                  </button>
+                </div>
+                {isUpdatingVertexBatchModel && (
+                  <span className="text-[11px] text-ink-muted">Saving...</span>
+                )}
+              </div>
+            )}
             {!isBatchMode && onChangeRealtimeEngine && (
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs font-medium text-ink-secondary">Realtime engine</span>
@@ -297,7 +353,7 @@ export function ExamActionHeader({
             )}
             <p className="max-w-2xl text-[11px] leading-relaxed text-ink-muted">
               {isBatchMode
-                ? "Paid Google Vertex AI Batch; jobs are asynchronous, may queue for up to 72 hours, and do not fall back to realtime."
+                ? `Paid Google Vertex AI Batch (${vertexBatchModel || "gemini-3.8-flash"}); jobs are asynchronous, may queue for up to 72 hours, and do not fall back to realtime.`
                 : realtimeEngine === "AI_GATEWAY_QWEN"
                 ? `Realtime grading runs on the AI Gateway model ${aiGatewayModel || "Qwen"} with one key, and does not fall back to the Gemini pool.`
                 : "Realtime Gemini grading uses the multi-key free pool and starts after the exam submission window closes."}

@@ -356,3 +356,74 @@ def test_realtime_engine_only_applies_to_realtime_exams(evaluation_client, monke
     )
 
     assert response.status_code == 409
+
+
+def test_root_admin_can_switch_vertex_batch_model(evaluation_client, monkeypatch):
+    monkeypatch.setattr(settings, "VERTEX_BATCH_ENABLED", True)
+    monkeypatch.setattr(settings, "VERTEX_BATCH_BUCKET", "test-bucket")
+    monkeypatch.setattr(settings, "VERTEX_BATCH_TEST_INSTITUTE_ONLY", True)
+    monkeypatch.setattr(settings, "VERTEX_BATCH_ALLOWED_INSTITUTE_IDS", "inst_test_institute")
+    monkeypatch.setattr(settings, "GCP_PROJECT_ID", "test-project")
+    monkeypatch.setattr(settings, "GCP_SERVICE_ACCOUNT_JSON", '{"type":"service_account"}')
+
+    client, test_sessions = evaluation_client
+    with test_sessions() as session:
+        exam = _create_exam(session)
+        exam.evaluation_mode = "VERTEX_BATCH"
+        session.commit()
+
+    response = client.patch(
+        "/api/exams/exam-test/vertex-batch-model",
+        json={"vertex_batch_model": "gemini-3-flash-preview"},
+    )
+    assert response.status_code == 200
+    assert response.json()["vertex_batch_model"] == "gemini-3-flash-preview"
+    with test_sessions() as session:
+        exam = session.get(Exam, "exam-test")
+        audit = session.scalar(
+            select(AuditLog).where(AuditLog.action == "UPDATE_VERTEX_BATCH_MODEL")
+        )
+        assert exam.vertex_batch_model == "gemini-3-flash-preview"
+        assert audit is not None
+        assert audit.user_id == "root-test"
+
+    switch_back = client.patch(
+        "/api/exams/exam-test/vertex-batch-model",
+        json={"vertex_batch_model": "gemini-3.8-flash"},
+    )
+    assert switch_back.status_code == 200
+    assert switch_back.json()["vertex_batch_model"] == "gemini-3.8-flash"
+
+
+def test_vertex_batch_model_only_applies_to_batch_exams_and_blocks_published(
+    evaluation_client, monkeypatch
+):
+    monkeypatch.setattr(settings, "VERTEX_BATCH_ENABLED", True)
+    monkeypatch.setattr(settings, "VERTEX_BATCH_BUCKET", "test-bucket")
+    monkeypatch.setattr(settings, "VERTEX_BATCH_TEST_INSTITUTE_ONLY", True)
+    monkeypatch.setattr(settings, "VERTEX_BATCH_ALLOWED_INSTITUTE_IDS", "inst_test_institute")
+    monkeypatch.setattr(settings, "GCP_PROJECT_ID", "test-project")
+    monkeypatch.setattr(settings, "GCP_SERVICE_ACCOUNT_JSON", '{"type":"service_account"}')
+
+    client, test_sessions = evaluation_client
+    with test_sessions() as session:
+        _create_exam(session)
+
+    rt_resp = client.patch(
+        "/api/exams/exam-test/vertex-batch-model",
+        json={"vertex_batch_model": "gemini-3-flash-preview"},
+    )
+    assert rt_resp.status_code == 409
+
+    with test_sessions() as session:
+        exam = session.get(Exam, "exam-test")
+        exam.evaluation_mode = "VERTEX_BATCH"
+        exam.is_published = 1
+        session.commit()
+
+    pub_resp = client.patch(
+        "/api/exams/exam-test/vertex-batch-model",
+        json={"vertex_batch_model": "gemini-3-flash-preview"},
+    )
+    assert pub_resp.status_code == 409
+

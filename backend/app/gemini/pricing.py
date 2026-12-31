@@ -22,6 +22,13 @@ MODEL_PRICING_PER_M: Dict[str, Dict[str, float]] = {
     "pro": {"input": 1.250, "output": 5.000, "cached": 0.3125},
 }
 
+# Model-specific exact pricing overrides per million tokens (USD).
+# Checked after AI Gateway models and before generic tier fallbacks so a
+# lower-priced preview/variant model is never over-billed at the generic flash rate.
+MODEL_SPECIFIC_PRICING_PER_M: Dict[str, Dict[str, float]] = {
+    "gemini-3-flash-preview": {"input": 0.50, "output": 3.00, "cached": 0.05},
+}
+
 # Vercel AI Gateway rates (USD / million tokens), read from
 # GET https://ai-gateway.vercel.sh/v1/models on 2026-12-02.
 # These are the gateway's own per-token prices, so a ledger row priced here is
@@ -59,9 +66,13 @@ def _resolve_model_tier(model_name: str) -> str:
 
 
 def _resolve_model_rates(model_name: str) -> Dict[str, float]:
-    gateway_rates = AI_GATEWAY_PRICING_PER_M.get((model_name or "").strip().lower())
+    normalized = (model_name or "").strip().lower()
+    gateway_rates = AI_GATEWAY_PRICING_PER_M.get(normalized)
     if gateway_rates is not None:
         return gateway_rates
+    specific_rates = MODEL_SPECIFIC_PRICING_PER_M.get(normalized)
+    if specific_rates is not None:
+        return specific_rates
     return MODEL_PRICING_PER_M[_resolve_model_tier(model_name)]
 
 
@@ -71,10 +82,16 @@ def realtime_pricing_version(model_name: str) -> str:
     Derived from the same table that priced the row so a ledger row always
     says which rate card produced its ``estimated_cost_usd``.
     """
+    normalized = (model_name or "").strip().lower()
     if is_ai_gateway_model(model_name):
         return (
             f"vercel-ai-gateway-{_AI_GATEWAY_PRICING_TABLE_VERSION}-"
-            f"{(model_name or '').strip().lower()}"
+            f"{normalized}"
+        )
+    if normalized in MODEL_SPECIFIC_PRICING_PER_M:
+        return (
+            f"vertex-realtime-google-{_REALTIME_PRICING_TABLE_VERSION}-"
+            f"{normalized}"
         )
     return (
         f"vertex-realtime-google-{_REALTIME_PRICING_TABLE_VERSION}-"
@@ -121,6 +138,7 @@ _VERTEX_BATCH_RATES_PER_M: Dict[str, Tuple[float, float]] = {
     "gemini-3.7-flash": (1.50, 7.50),
     "gemini-3.6-flash": (1.50, 7.50),
     "gemini-3.5-flash": (1.50, 9.00),
+    "gemini-3-flash-preview": (0.50, 3.00),
     "gemini-3.5-flash-lite": (0.30, 2.50),
     "gemini-3.1-flash-lite": (0.25, 1.50),
 }

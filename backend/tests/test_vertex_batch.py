@@ -129,6 +129,15 @@ def test_gateway_stages_pdfs_manifest_and_submits_batch(tmp_path, monkeypatch):
     assert submitted[0]["model"] == "gemini-test"
     assert submitted[0]["src"] == result.input_uri
 
+    gateway.submit(
+        [VertexBatchSubmission("sub-1", pdf, {"questions": []})],
+        {"questions": []},
+        run_id="run-2",
+        compact_output=False,
+        model_name="gemini-3-flash-preview",
+    )
+    assert submitted[1]["model"] == "gemini-3-flash-preview"
+
 
 def test_gateway_uses_separate_vertex_and_bucket_service_accounts(monkeypatch):
     import backend.app.services.vertex_batch as vertex_batch_module

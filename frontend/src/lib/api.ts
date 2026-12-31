@@ -1633,6 +1633,7 @@ export const api = {
       submission_ids?: string[];
       evaluation_mode: "REALTIME" | "VERTEX_BATCH";
       realtime_engine?: "GEMINI_POOL" | "AI_GATEWAY_QWEN";
+      vertex_batch_model?: "gemini-3.8-flash" | "gemini-3-flash-preview";
       preserve_manual_overrides?: boolean;
     }
   ): Promise<any> {
@@ -1739,6 +1740,21 @@ export const api = {
       body: JSON.stringify({ realtime_engine: realtimeEngine }),
     });
     const data = await safeJson(res, "Failed to update realtime engine");
+    clearApiCache(`exams:detail:${examId}`);
+    clearApiCache(`exams:list:`);
+    return data;
+  },
+
+  async updateVertexBatchModel(
+    examId: string,
+    vertexBatchModel: "gemini-3.8-flash" | "gemini-3-flash-preview"
+  ): Promise<{ exam_id: string; vertex_batch_model: "gemini-3.8-flash" | "gemini-3-flash-preview" }> {
+    const res = await fetch(`${API_BASE}/api/exams/${examId}/vertex-batch-model`, {
+      method: "PATCH",
+      headers: { ...getAuthHeaders(), "Content-Type": "application/json" },
+      body: JSON.stringify({ vertex_batch_model: vertexBatchModel }),
+    });
+    const data = await safeJson(res, "Failed to update Vertex Batch model");
     clearApiCache(`exams:detail:${examId}`);
     clearApiCache(`exams:list:`);
     return data;

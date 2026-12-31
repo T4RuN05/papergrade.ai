@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { RotateCcw, Sparkles, Cpu, Cloud, AlertTriangle } from "lucide-react";
 import { ModalCard } from "@/components/ui";
+import type { VertexBatchModel } from "@/lib/types";
 
 export type ReevalEngineChoice = "GEMINI_POOL" | "AI_GATEWAY_QWEN" | "VERTEX_BATCH";
 
@@ -19,6 +20,7 @@ interface ReevaluateModalProps {
   target: ReevalTarget | null;
   defaultEvaluationMode?: "REALTIME" | "VERTEX_BATCH";
   defaultRealtimeEngine?: "GEMINI_POOL" | "AI_GATEWAY_QWEN";
+  defaultVertexBatchModel?: VertexBatchModel;
   aiGatewayAvailable?: boolean;
   aiGatewayModel?: string | null;
   vertexBatchAvailable?: boolean;
@@ -26,6 +28,7 @@ interface ReevaluateModalProps {
   onConfirm: (options: {
     evaluation_mode: "REALTIME" | "VERTEX_BATCH";
     realtime_engine: "GEMINI_POOL" | "AI_GATEWAY_QWEN";
+    vertex_batch_model?: VertexBatchModel;
     preserve_manual_overrides: boolean;
   }) => void;
 }
@@ -36,6 +39,7 @@ export function ReevaluateModal({
   target,
   defaultEvaluationMode = "REALTIME",
   defaultRealtimeEngine = "GEMINI_POOL",
+  defaultVertexBatchModel = "gemini-3.8-flash",
   aiGatewayAvailable = false,
   aiGatewayModel,
   vertexBatchAvailable = false,
@@ -43,6 +47,7 @@ export function ReevaluateModal({
   onConfirm,
 }: ReevaluateModalProps) {
   const [engineChoice, setEngineChoice] = useState<ReevalEngineChoice>("GEMINI_POOL");
+  const [batchModel, setBatchModel] = useState<VertexBatchModel>("gemini-3.8-flash");
   const [preserveManualOverrides, setPreserveManualOverrides] = useState(false);
 
   useEffect(() => {
@@ -54,8 +59,20 @@ export function ReevaluateModal({
     } else {
       setEngineChoice("GEMINI_POOL");
     }
+    setBatchModel(
+      defaultVertexBatchModel === "gemini-3-flash-preview"
+        ? "gemini-3-flash-preview"
+        : "gemini-3.8-flash"
+    );
     setPreserveManualOverrides(false);
-  }, [isOpen, defaultEvaluationMode, defaultRealtimeEngine, aiGatewayAvailable, vertexBatchAvailable]);
+  }, [
+    isOpen,
+    defaultEvaluationMode,
+    defaultRealtimeEngine,
+    defaultVertexBatchModel,
+    aiGatewayAvailable,
+    vertexBatchAvailable,
+  ]);
 
   if (!target) return null;
 
@@ -67,6 +84,7 @@ export function ReevaluateModal({
       onConfirm({
         evaluation_mode: "VERTEX_BATCH",
         realtime_engine: "GEMINI_POOL",
+        vertex_batch_model: batchModel,
         preserve_manual_overrides: preserveManualOverrides,
       });
     } else {
@@ -177,6 +195,38 @@ export function ReevaluateModal({
             </button>
           </div>
         </div>
+
+        {engineChoice === "VERTEX_BATCH" && vertexBatchAvailable && (
+          <div className="space-y-1.5 rounded-md border border-hairline bg-canvas-soft/60 p-3">
+            <label className="block text-xs font-semibold text-ink">Batch Model</label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setBatchModel("gemini-3.8-flash")}
+                className={`rounded-md border px-3 py-2 text-left text-xs transition-colors cursor-pointer ${
+                  batchModel === "gemini-3.8-flash"
+                    ? "border-primary bg-primary/5 text-ink font-semibold"
+                    : "border-hairline bg-surface text-ink-secondary hover:bg-canvas-soft"
+                }`}
+              >
+                <div>Gemini 3.8 Flash</div>
+                <div className="text-[10px] font-normal text-ink-muted">Default ($0.75/$3.75 per 1M)</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setBatchModel("gemini-3-flash-preview")}
+                className={`rounded-md border px-3 py-2 text-left text-xs transition-colors cursor-pointer ${
+                  batchModel === "gemini-3-flash-preview"
+                    ? "border-primary bg-primary/5 text-ink font-semibold"
+                    : "border-hairline bg-surface text-ink-secondary hover:bg-canvas-soft"
+                }`}
+              >
+                <div>Gemini 3 Flash Preview</div>
+                <div className="text-[10px] font-normal text-ink-muted">~3.4× cheaper ($0.25/$1.50 per 1M)</div>
+              </button>
+            </div>
+          </div>
+        )}
 
         <label className="flex items-start gap-2.5 rounded-md border border-hairline bg-canvas-soft/60 p-3 cursor-pointer select-none">
           <input

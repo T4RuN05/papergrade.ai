@@ -268,6 +268,21 @@ class VertexBatchWorker:
                 return True
 
             rubric_json = json.loads(rubric_row.rubric_data)
+            queued_model = session.scalar(
+                select(EvaluationQueue.vertex_batch_model)
+                .where(
+                    EvaluationQueue.submission_id.in_([sub.id for sub in submissions]),
+                    EvaluationQueue.vertex_batch_model.isnot(None),
+                )
+                .order_by(EvaluationQueue.updated_at.desc())
+                .limit(1)
+            )
+            exam_model = session.scalar(
+                select(Exam.vertex_batch_model).where(Exam.id == exam_id)
+            )
+            resolved_model = (
+                queued_model or exam_model or settings.VERTEX_BATCH_MODEL
+            ).strip()
             run_id = f"vbr_{uuid.uuid4().hex[:16]}"
             mapping = {sub.id: sub.id for sub in submissions}
             batch_ids = sorted({sub.batch_id for sub in submissions if sub.batch_id})
@@ -275,7 +290,7 @@ class VertexBatchWorker:
                 id=run_id,
                 exam_id=exam_id,
                 status="STAGING",
-                model_name=settings.VERTEX_BATCH_MODEL,
+                model_name=resolved_model,
                 provider_location=settings.GCP_LOCATION or "global",
                 compact_output=int(settings.GEMINI_COMPACT_GRADING_OUTPUT),
                 request_keys_json=json.dumps(mapping),
@@ -398,6 +413,7 @@ class VertexBatchWorker:
                 rubric_json,
                 run_id=run_id,
                 compact_output=bool(run.compact_output),
+                model_name=resolved_model,
             )
         except (ValueError, FileNotFoundError) as error:
             logger.exception("Pre-flight error submitting Vertex Batch run %s.", run_id)

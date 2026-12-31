@@ -162,6 +162,7 @@ class EvaluationQueue(Base, UpdatedTimestampMixin):
     last_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     evaluation_mode: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     realtime_engine: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    vertex_batch_model: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     preserve_manual_overrides: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     force_needs_review: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 

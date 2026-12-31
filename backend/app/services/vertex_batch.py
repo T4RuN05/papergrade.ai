@@ -338,6 +338,7 @@ class VertexBatchGateway:
         *,
         run_id: Optional[str] = None,
         compact_output: Optional[bool] = None,
+        model_name: Optional[str] = None,
     ) -> VertexBatchSubmissionResult:
         if not submissions:
             raise ValueError("Cannot submit an empty Vertex batch.")
@@ -384,8 +385,9 @@ class VertexBatchGateway:
         )
         input_uri = f"gs://{self.bucket_name}/{input_name}"
         output_uri = f"gs://{self.bucket_name}/{output_name}"
+        resolved_model = (model_name or settings.VERTEX_BATCH_MODEL).strip()
         job = self.genai_client.batches.create(
-            model=settings.VERTEX_BATCH_MODEL,
+            model=resolved_model,
             src=input_uri,
             config=types.CreateBatchJobConfig(
                 display_name=f"papergrade-{batch_run_id}",
