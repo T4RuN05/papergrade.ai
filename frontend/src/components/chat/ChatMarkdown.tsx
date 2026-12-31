@@ -39,11 +39,39 @@ export const RichMarkdown = dynamic(
     }) {
       const normalized = normalizeChemMarkdown(text);
       return (
-        <div className="max-w-none text-ink-secondary [&_p]:my-1 [&_ul]:my-1 [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:my-1 [&_ol]:list-decimal [&_ol]:pl-4 [&_li]:my-0.5 [&_li]:pl-0.5 [&_li]:marker:text-ink-faint [&_code]:text-[11px]">
+        <div className="min-w-0 w-full max-w-full text-ink-secondary [&_p]:my-1 [&_ul]:my-1 [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:my-1 [&_ol]:list-decimal [&_ol]:pl-4 [&_li]:my-0.5 [&_li]:pl-0.5 [&_li]:marker:text-ink-faint [&_code]:text-[11px]">
           <ReactMarkdown
             remarkPlugins={[remarkGfm, remarkMath]}
             rehypePlugins={[rehypeKatex]}
             components={{
+              table: ({ children }) => (
+                <div className="my-2.5 w-full max-w-full overflow-x-auto overscroll-x-contain rounded-lg border border-hairline bg-canvas-soft/25">
+                  <table className="w-max min-w-full border-collapse text-left text-[11px] leading-snug">
+                    {children}
+                  </table>
+                </div>
+              ),
+              thead: ({ children }) => (
+                <thead className="bg-canvas-soft/75 border-b border-hairline">
+                  {children}
+                </thead>
+              ),
+              tbody: ({ children }) => (
+                <tbody className="divide-y divide-hairline/70">{children}</tbody>
+              ),
+              tr: ({ children }) => (
+                <tr className="hover:bg-canvas-soft/40 transition-colors">{children}</tr>
+              ),
+              th: ({ children }) => (
+                <th className="px-3 py-2 font-semibold text-ink-secondary whitespace-nowrap align-middle">
+                  {children}
+                </th>
+              ),
+              td: ({ children }) => (
+                <td className="px-3 py-2 text-ink-secondary align-middle max-w-[210px] whitespace-normal [&_button]:whitespace-nowrap [&_a]:whitespace-nowrap">
+                  {children}
+                </td>
+              ),
               code: ({ className, children, ...props }) => {
                 const match = /language-(smiles|chem-reaction)/.exec(className || "");
                 if (match) {
@@ -67,7 +95,7 @@ export const RichMarkdown = dynamic(
                     <button
                       type="button"
                       onClick={() => onNavigate(href)}
-                      className="inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 rounded-md bg-primary/10 text-primary hover:bg-primary/20 font-medium text-[11px] transition-colors"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 mx-0.5 rounded-md bg-primary/10 text-primary hover:bg-primary/20 font-medium text-[11px] transition-colors cursor-pointer"
                     >
                       {children}
                     </button>

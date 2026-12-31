@@ -557,3 +557,25 @@ def test_patch_live_toggles_and_chat_sources_persistence(env):
     assert r_msgs.status_code == 200
     msg0 = r_msgs.json()["messages"][0]
     assert msg0["sources"] == saved_sources
+
+
+def test_root_tool_submission_ids_preserved_and_fake_ids_rewritten(monkeypatch):
+    ctx = {}
+    monkeypatch.setattr(
+        orchestrator,
+        "execute_root_admin_tool",
+        lambda _name, _args: {"rows": [{"submission_id": "sub_real123456"}]},
+    )
+    orchestrator._append_root_tool_round(
+        [],
+        [("root_inspect_student", {"query": "test"})],
+        ctx=ctx,
+    )
+    text = (
+        "Real: [Paper A](/grading/sub_real123456) | "
+        "Fake: [Paper B](/grading/sub_fake999999)"
+    )
+    out = orchestrator._sanitize_submission_links(text, ctx, "ROOT_ADMIN")
+    assert "[Paper A](/grading/sub_real123456)" in out
+    assert "[Paper B](/marks)" in out
+    assert "sub_fake999999" not in out

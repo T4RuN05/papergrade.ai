@@ -919,10 +919,13 @@ def _append_root_tool_round(
     contents: List[types.Content],
     root_calls: List[tuple[str, Dict[str, Any]]],
     raw_model_parts: Optional[List[Any]] = None,
+    ctx: Optional[Dict[str, Any]] = None,
 ) -> List[types.Content]:
     """Execute read-only ROOT_ADMIN tool calls and append model + function_response turns.
 
-    Preserves raw model parts (including Gemini 3 thought_signature) whenever available.
+    Preserves raw model parts (including Gemini 3 thought_signature) whenever available,
+    and registers DB-returned `sub_*` IDs on `ctx` so `_sanitize_submission_links` keeps
+    real tool-verified links intact instead of rewriting them to `/marks`.
     """
     updated = list(contents)
     if raw_model_parts:
@@ -936,6 +939,13 @@ def _append_root_tool_round(
     response_parts = []
     for name, args in root_calls:
         result = execute_root_admin_tool(name, args)
+        if ctx is not None:
+            try:
+                found_subs = _SUB_ID_RE.findall(json.dumps(result, default=str))
+                if found_subs:
+                    ctx.setdefault("_tool_submission_ids", set()).update(found_subs)
+            except Exception:
+                pass
         response_parts.append(
             types.Part.from_function_response(name=name, response={"result": result})
         )
@@ -1465,6 +1475,9 @@ def _known_submission_ids(ctx: Dict[str, Any]) -> set[str]:
         for item in student.get("recent_published_submissions") or []:
             if item.get("submission_id"):
                 ids.add(str(item["submission_id"]))
+    for tool_sid in ctx.get("_tool_submission_ids") or ():
+        if tool_sid:
+            ids.add(str(tool_sid))
     return ids
 
 
@@ -1996,7 +2009,7 @@ class ChatOrchestrator:
                             elif role == "ROOT_ADMIN" and fc_name in ROOT_ADMIN_TOOL_NAMES:
                                 root_calls.append((fc_name, fc_args))
                         if root_calls and _tool_round < 5:
-                            turn_contents = _append_root_tool_round(turn_contents, root_calls, cand_parts)
+                            turn_contents = _append_root_tool_round(turn_contents, root_calls, cand_parts, ctx=ctx)
                             continue
                         if requested_calls and not text and cand_parts:
                             raw_artifact_parts = cand_parts
@@ -2425,6 +2438,7 @@ class ChatOrchestrator:
                                 turn_contents,
                                 root_calls_stream,
                                 raw_stream_parts or None,
+                                ctx=ctx,
                             )
                             continue
                         turn_contents_stream = turn_contents

@@ -238,10 +238,10 @@ const ChatMessageBubble = React.memo(function ChatMessageBubble({
       >
         {msg.text ? (
           <div
-            className={`leading-relaxed ${
+            className={`leading-relaxed min-w-0 ${
               msg.sender === "USER"
                 ? "max-w-full rounded-2xl px-3.5 py-2.5 bg-canvas-soft border border-hairline text-ink"
-                : "w-full px-0.5 py-1 text-ink-secondary"
+                : "w-full max-w-full overflow-hidden px-0.5 py-1 text-ink-secondary"
             }`}
           >
             {msg.sender === "ASSISTANT" ? (
