@@ -566,6 +566,12 @@ async def create_exam(
 
     now = get_iso_now()
     with get_session() as db:
+        from backend.app.services.institute_settings_service import get_institute_settings
+
+        inst_cfg = get_institute_settings(institute_id, db=db)
+        initial_eval_mode = inst_cfg.default_evaluation_mode
+        if initial_eval_mode == "VERTEX_BATCH" and not vertex_batch_allowed_for_institute(institute_id):
+            initial_eval_mode = "REALTIME"
         new_exam = Exam(
             id=exam_id,
             institute_id=institute_id,
@@ -578,6 +584,9 @@ async def create_exam(
             lifecycle_status="DRAFT",
             is_published=0,
             status="DRAFT",
+            evaluation_mode=initial_eval_mode,
+            vertex_batch_model=inst_cfg.default_vertex_batch_model,
+            chat_detail_level=inst_cfg.mark_ai_default_detail_level,
             created_by=current_user["sub"],
             batch_scope=clean_scope,
             batch_ids=saved_batch_ids_json,
@@ -1153,9 +1162,12 @@ def start_evaluation(
         ).all()
     )
 
+    from backend.app.services.institute_settings_service import get_institute_settings
+
     now_iso = get_iso_now()
+    inst_cfg = get_institute_settings(_effective_exam_institute_id(db, exam), db=db)
     vertex_batch_model = (
-        (exam.vertex_batch_model or settings.VERTEX_BATCH_MODEL)
+        (exam.vertex_batch_model or inst_cfg.default_vertex_batch_model or settings.VERTEX_BATCH_MODEL)
         if evaluation_mode == "VERTEX_BATCH"
         else None
     )
@@ -1240,10 +1252,18 @@ def reevaluate_submissions(
     if not exam:
         raise HTTPException(status_code=404, detail="Exam not found")
 
+    from backend.app.services.institute_settings_service import get_institute_settings
+
     evaluation_mode = req.evaluation_mode
     realtime_engine = req.realtime_engine or REALTIME_ENGINE_GEMINI_POOL
+    inst_cfg = get_institute_settings(_effective_exam_institute_id(db, exam), db=db)
     vertex_batch_model = (
-        (req.vertex_batch_model or exam.vertex_batch_model or settings.VERTEX_BATCH_MODEL)
+        (
+            req.vertex_batch_model
+            or exam.vertex_batch_model
+            or inst_cfg.default_vertex_batch_model
+            or settings.VERTEX_BATCH_MODEL
+        )
         if evaluation_mode == "VERTEX_BATCH"
         else None
     )
@@ -1643,8 +1663,15 @@ def update_vertex_batch_model(
     if not exam:
         raise HTTPException(status_code=404, detail="Exam not found")
 
+    from backend.app.services.institute_settings_service import get_institute_settings
+
     requested_model = req.vertex_batch_model
-    current_model = exam.vertex_batch_model or settings.VERTEX_BATCH_MODEL
+    inst_cfg = get_institute_settings(_effective_exam_institute_id(db, exam), db=db)
+    current_model = (
+        exam.vertex_batch_model
+        or inst_cfg.default_vertex_batch_model
+        or settings.VERTEX_BATCH_MODEL
+    )
     if requested_model == current_model:
         return {"exam_id": exam_id, "vertex_batch_model": current_model}
 
@@ -1857,7 +1884,12 @@ def publish_results(
         raise HTTPException(status_code=404, detail="Exam not found")
 
     now = get_iso_now()
-    retention_expiry = RetentionService.calculate_retention_expiry(now, settings.SUBMISSION_RETENTION_DAYS)
+    from backend.app.services.institute_settings_service import get_institute_settings
+
+    retention_days = get_institute_settings(
+        _effective_exam_institute_id(db, exam), db=db
+    ).submission_retention_days
+    retention_expiry = RetentionService.calculate_retention_expiry(now, retention_days)
 
     # D-17: Strict Pedagogical Gate — Hard block publication if any submissions require faculty review
     needs_review_count = db.scalar(
@@ -1889,7 +1921,7 @@ def publish_results(
     for s in subs:
         s.publication_status = "PUBLISHED"
         s.graded_at = s.graded_at or now
-        s.ttl_days = s.ttl_days or settings.SUBMISSION_RETENTION_DAYS
+        s.ttl_days = s.ttl_days or retention_days
         s.retention_expires_at = s.retention_expires_at or retention_expiry
         s.updated_at = now
 

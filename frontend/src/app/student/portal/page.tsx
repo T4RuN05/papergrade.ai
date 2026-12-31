@@ -25,7 +25,7 @@ import { isPageScrollLocked } from "@/lib/scrollLock";
 import { useToast } from "@/lib/ToastContext";
 import { queryKeys } from "@/lib/queryKeys";
 import { useQueryClient } from "@tanstack/react-query";
-import { useStudentPortalState } from "@/lib/queries";
+import { useStudentPortalState, useEffectiveInstituteSettings } from "@/lib/queries";
 import {
   FeatureCard,
   StudentPortalSkeleton,
@@ -79,6 +79,10 @@ export default function StudentPortalPage() {
     isFetching: isPortalFetching,
     refetch: refetchPortalState,
   } = useStudentPortalState();
+
+  const { data: effectiveSettingsRes } = useEffectiveInstituteSettings(true);
+  const byosEnabled =
+    effectiveSettingsRes?.settings?.byos_google_drive_enabled !== false;
 
   // Immediately re-validate via sub-ms ETag fast-path (304 = 0 DB egress) when returning to the app/tab
   useEffect(() => {
@@ -928,6 +932,7 @@ export default function StudentPortalPage() {
                         onOpenRankings={handleOpenRankingsModal}
                         onOpenArtifacts={handleOpenArtifacts}
                         onOpenReval={handleOpenRevalModal}
+                        byosEnabled={byosEnabled}
                       />
                     ))}
                   </div>
@@ -1044,6 +1049,7 @@ export default function StudentPortalPage() {
                       onOpenRankings={handleOpenRankingsModal}
                       onOpenArtifacts={handleOpenArtifacts}
                       onOpenReval={handleOpenRevalModal}
+                      byosEnabled={byosEnabled}
                     />
                   ))}
                 </div>

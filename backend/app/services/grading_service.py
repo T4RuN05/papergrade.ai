@@ -743,10 +743,18 @@ class GradingService:
             )
             final_status = "NEEDS_REVIEW" if (overall_needs_review or force_needs_review) else "COMPLETED"
 
-            # Calculate 15-day storage retention expiration date
-            retention_expiry = RetentionService.calculate_retention_expiry(now, settings.SUBMISSION_RETENTION_DAYS)
+            # Calculate per-institute storage retention expiration date
+            from backend.app.services.institute_settings_service import get_institute_settings
 
             sub = session.scalar(select(Submission).where(Submission.id == submission_id))
+            exam_inst_id = (
+                session.scalar(select(Exam.institute_id).where(Exam.id == sub.exam_id))
+                if sub and sub.exam_id
+                else None
+            )
+            ttl_days = get_institute_settings(exam_inst_id, db=session).submission_retention_days
+            retention_expiry = RetentionService.calculate_retention_expiry(now, ttl_days)
+
             if sub:
                 sub.total_awarded_marks = tot_award
                 sub.max_marks = tot_max
@@ -759,7 +767,7 @@ class GradingService:
                     sub.graded_rubric_version_id = rubric_version_id
                 if rubric_version_num is not None:
                     sub.graded_rubric_version_num = rubric_version_num
-                sub.ttl_days = settings.SUBMISSION_RETENTION_DAYS
+                sub.ttl_days = ttl_days
                 if not sub.retention_expires_at:
                     sub.retention_expires_at = retention_expiry
 
@@ -1063,6 +1071,7 @@ class GradingService:
                 "exam_revaluation_window_until": exam.revaluation_window_until if exam else None,
                 "exam": {
                     "id": exam.id if exam else sub.exam_id,
+                    "institute_id": exam.institute_id if exam else None,
                     "title": exam.title if exam else None,
                     "subject": exam.subject if exam else None,
                     "total_marks": exam.total_marks if exam else None,
@@ -1199,8 +1208,16 @@ class GradingService:
             a for a in answers if a.get("is_missing") or len(a.get("regions", [])) == 0
         ]
 
-        # Storage Retention & 15-day TTL Lifecycle Info (pure read; purge runs asynchronously via daemon/admin)
-        retention_info = RetentionService.get_retention_info(res)
+        # Storage Retention & TTL Lifecycle Info (pure read; purge runs asynchronously via daemon/admin)
+        from backend.app.services.institute_settings_service import get_institute_settings
+
+        exam_inst_id = (res.get("exam") or {}).get("institute_id")
+        inst_cfg = get_institute_settings(exam_inst_id)
+        retention_info = RetentionService.get_retention_info(
+            res,
+            revaluation_window_days=inst_cfg.revaluation_window_days,
+            revaluation_enabled=inst_cfg.revaluation_enabled,
+        )
         res.update(retention_info)
 
         return res

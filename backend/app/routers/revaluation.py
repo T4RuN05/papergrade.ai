@@ -138,16 +138,33 @@ def request_revaluation(
     if not is_published:
         raise HTTPException(status_code=400, detail="Cannot request revaluation before official results publication.")
 
-    # Check 7-calendar-day window (honours an operational reopen/extension).
+    # Check per-institute revaluation policy & window (honours operational reopen/extension).
     from backend.app.services.authorization import parse_iso_utc
+    from backend.app.services.institute_settings_service import get_institute_settings
     from backend.app.services.revaluation_service import revaluation_window_closes_at
+
+    inst_cfg = get_institute_settings(getattr(exam, "institute_id", None), db=db)
+    if not inst_cfg.revaluation_enabled:
+        raise HTTPException(
+            status_code=403,
+            detail="Online revaluation requests are disabled by your institute.",
+        )
+
     now_dt = datetime.now(timezone.utc)
-    window_expiry_dt = revaluation_window_closes_at(exam, sub.created_at) or now_dt
+    window_expiry_dt = (
+        revaluation_window_closes_at(
+            exam, sub.created_at, window_days=inst_cfg.revaluation_window_days
+        )
+        or now_dt
+    )
 
     if now_dt > window_expiry_dt:
         raise HTTPException(
             status_code=400,
-            detail=f"Revaluation window has expired. Requests must be submitted within {settings.REVALUATION_WINDOW_DAYS} calendar days of publication."
+            detail=(
+                "Revaluation window has expired. Requests must be submitted within "
+                f"{inst_cfg.revaluation_window_days} calendar days of publication."
+            ),
         )
 
     # Each question may only be revaluated once. Questions already finalized
@@ -171,20 +188,6 @@ def request_revaluation(
     resolved_tokens = resolved_question_tokens(
         submission_requests, decisions_by_request
     )
-    existing_challenged_tokens = set(resolved_tokens)
-    for r_existing in submission_requests:
-        if r_existing.status in ("SUBMITTED", "UNDER_REVIEW"):
-            for tok in request_question_tokens(r_existing):
-                existing_challenged_tokens.add(tok)
-    if len(existing_challenged_tokens) + len(unique_q_ids) > MAX_REVAL_QUESTIONS_PER_SUBMISSION:
-        remaining_quota = max(0, MAX_REVAL_QUESTIONS_PER_SUBMISSION - len(existing_challenged_tokens))
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                f"You can challenge at most {MAX_REVAL_QUESTIONS_PER_SUBMISSION} questions per exam "
-                f"(remaining: {remaining_quota})."
-            ),
-        )
     resolved_conflicts = overlapping_tokens(req.question_ids, resolved_tokens)
     if resolved_conflicts:
         raise HTTPException(
@@ -215,6 +218,29 @@ def request_revaluation(
                     + "."
                 ),
             )
+
+    existing_challenged_canonical = {
+        canonical_token(tok) for tok in resolved_tokens if canonical_token(tok)
+    }
+    for r_existing in open_requests:
+        for tok in request_question_tokens(r_existing):
+            key = canonical_token(tok)
+            if key:
+                existing_challenged_canonical.add(key)
+    new_unique_canonical = {
+        canonical_token(t) for t in unique_q_ids if canonical_token(t)
+    }
+    if len(existing_challenged_canonical) + len(new_unique_canonical) > MAX_REVAL_QUESTIONS_PER_SUBMISSION:
+        remaining_quota = max(
+            0, MAX_REVAL_QUESTIONS_PER_SUBMISSION - len(existing_challenged_canonical)
+        )
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"You can challenge at most {MAX_REVAL_QUESTIONS_PER_SUBMISSION} questions per exam "
+                f"(remaining: {remaining_quota})."
+            ),
+        )
 
     # Reject unknown or malformed tokens and store deduplicated normalized ones.
     # Lock checks run first so a token pointing at an already-finalized question

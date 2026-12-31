@@ -106,6 +106,14 @@ def parent_lookup(req: ParentLookupRequest, request: Request, db: Session = Depe
 
     student = db.scalar(select(Student).where(func.upper(Student.roll_number) == clean_roll).limit(1))
     _, institute_id = _resolve_branch_institute(db, student.batch_id) if student else (None, None)
+    if institute_id:
+        from backend.app.services.institute_settings_service import get_institute_settings
+
+        if not get_institute_settings(institute_id, db=db).parent_portal_enabled:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="The Parent Portal is currently disabled for your institute.",
+            )
     matched = bool(student and (student.parent_phone or "") == phone and institute_id)
 
     if not matched:
@@ -158,6 +166,14 @@ def parent_confirm(req: ParentConfirmRequest, request: Request, db: Session = De
 
     if not institute_id or not phone or not claimed_ids:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid parent confirmation token.")
+
+    from backend.app.services.institute_settings_service import get_institute_settings
+
+    if not get_institute_settings(institute_id, db=db).parent_portal_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="The Parent Portal is currently disabled for your institute.",
+        )
 
     # Re-verify server-side: never trust the token's student list blindly.
     students = db.scalars(

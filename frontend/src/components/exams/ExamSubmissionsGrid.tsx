@@ -92,6 +92,8 @@ interface ExamSubmissionsGridProps {
   isLoading?: boolean;
   isRootAdmin?: boolean;
   currentRubricVersionNum?: number;
+  passPercentage?: number;
+  distinctionPercentage?: number;
   onRefresh: () => void;
   onExportRosterCsv: () => void;
   onExportRankedCsv: () => void;
@@ -112,6 +114,8 @@ export function ExamSubmissionsGrid({
   isLoading = false,
   isRootAdmin = false,
   currentRubricVersionNum,
+  passPercentage = 40,
+  distinctionPercentage = 75,
   onRefresh,
   onExportRosterCsv,
   onExportRankedCsv,
@@ -215,11 +219,11 @@ export function ExamSubmissionsGrid({
     }
 
     if (scoreFilter === "TOP") {
-      list = list.filter((s) => (s.percentage || 0) >= 75);
+      list = list.filter((s) => (s.percentage || 0) >= distinctionPercentage);
     } else if (scoreFilter === "MID") {
-      list = list.filter((s) => (s.percentage || 0) >= 40 && (s.percentage || 0) < 75);
+      list = list.filter((s) => (s.percentage || 0) >= passPercentage && (s.percentage || 0) < distinctionPercentage);
     } else if (scoreFilter === "LOW") {
-      list = list.filter((s) => (s.percentage || 0) < 40);
+      list = list.filter((s) => (s.percentage || 0) < passPercentage);
     }
 
     if (sortBy === "roll") {
@@ -233,7 +237,7 @@ export function ExamSubmissionsGrid({
     }
 
     return list;
-  }, [submissions, searchTerm, scoreFilter, sortBy]);
+  }, [submissions, searchTerm, scoreFilter, sortBy, passPercentage, distinctionPercentage]);
 
   const renderStatusBadge = (status: string, errorDetails?: string) => {
     const s = (status || "UPLOADED").toUpperCase();
@@ -380,9 +384,9 @@ export function ExamSubmissionsGrid({
                 className="w-full sm:w-auto"
                 options={[
                   { value: "ALL", label: "All Scores" },
-                  { value: "TOP", label: "Distinction (≥75%)" },
-                  { value: "MID", label: "Passing (40% - 74%)" },
-                  { value: "LOW", label: "Needs Attention (<40%)" },
+                  { value: "TOP", label: `Distinction (≥${distinctionPercentage}%)` },
+                  { value: "MID", label: `Passing (${passPercentage}% - ${distinctionPercentage - 1}%)` },
+                  { value: "LOW", label: `Needs Attention (<${passPercentage}%)` },
                 ]}
               />
             ) : (
@@ -393,8 +397,8 @@ export function ExamSubmissionsGrid({
                 options={[
                   { value: "ALL", label: `All Ranked (${submissions.filter((s) => ["COMPLETED", "GRADED", "REVIEWED", "NEEDS_REVIEW"].includes((s.status || "").toUpperCase())).length})` },
                   { value: "TOP10", label: "Top 10" },
-                  { value: "DISTINCTION", label: "Distinction (≥75%)" },
-                  { value: "PASS", label: "Passing (40% - 74%)" },
+                  { value: "DISTINCTION", label: `Distinction (≥${distinctionPercentage}%)` },
+                  { value: "PASS", label: `Passing (${passPercentage}% - ${distinctionPercentage - 1}%)` },
                 ]}
               />
             )}
@@ -532,6 +536,8 @@ export function ExamSubmissionsGrid({
           hideToolbar={true}
           searchTerm={searchTerm}
           bracketFilter={rankedBracket}
+          passPercentage={passPercentage}
+          distinctionPercentage={distinctionPercentage}
         />
       ) : (
         <>

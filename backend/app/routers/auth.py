@@ -1023,10 +1023,17 @@ def request_password_reset(
     session_secret = f"sec_{uuid.uuid4().hex}"
     req_id = f"pr_{uuid.uuid4().hex[:12]}"
 
-    # Primary branch: Email OTP delivery via Brevo (only when API key & real email exist)
+    # Primary branch: Email OTP delivery via Brevo (only when API key, institute toggle & real email exist)
     from backend.app.config import settings as app_settings
+    from backend.app.services.institute_settings_service import (
+        get_institute_settings,
+        resolve_institute_id_for_branch,
+    )
+
+    target_inst_id = resolve_institute_id_for_branch(db, target_branch_id)
+    emails_enabled = get_institute_settings(target_inst_id, db=db).transactional_emails_enabled
     has_brevo_gateway = bool(getattr(app_settings, "BREVO_API_KEY", "").strip())
-    if has_brevo_gateway and target_email and "@" in target_email and not target_email.lower().endswith(".local"):
+    if has_brevo_gateway and emails_enabled and target_email and "@" in target_email and not target_email.lower().endswith(".local"):
         otp_code = f"{secrets.randbelow(900000) + 100000}"
         otp_hash = hashlib.sha256(f"{otp_code}:{session_secret}".encode()).hexdigest()
 

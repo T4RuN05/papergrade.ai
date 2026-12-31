@@ -481,6 +481,10 @@ async def sync_published_submission_to_google_drive(
         return None
 
     exam = db.scalar(select(Exam).where(Exam.id == submission.exam_id)) if submission.exam_id else None
+    from backend.app.services.institute_settings_service import get_institute_settings
+
+    if not get_institute_settings(getattr(exam, "institute_id", None), db=db).byos_google_drive_enabled:
+        return None
     exam_title = exam.title if exam else "General Examination"
     exam_subject = getattr(exam, "subject", None) if exam else None
 

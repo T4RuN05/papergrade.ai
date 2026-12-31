@@ -308,6 +308,11 @@ def get_parent_analytics_endpoint(
         raise HTTPException(status_code=403, detail="Parent access required")
     uid = current_user.get("sub") or current_user.get("user_id") or current_user.get("id")
     with get_session() as db:
+        from backend.app.services.institute_settings_service import (
+            assert_parent_portal_enabled,
+        )
+
+        assert_parent_portal_enabled(db, current_user)
         try:
             return analytics_service.get_parent_analytics(db, uid, student_id)
         except PermissionError as exc:
@@ -324,6 +329,11 @@ def get_parent_autopsy_endpoint(
         raise HTTPException(status_code=403, detail="Parent access required")
     uid = current_user.get("sub") or current_user.get("user_id") or current_user.get("id")
     with get_session() as db:
+        from backend.app.services.institute_settings_service import (
+            assert_parent_portal_enabled,
+        )
+
+        assert_parent_portal_enabled(db, current_user)
         from backend.app.db.models import ParentStudent
         link = db.scalar(
             sa_select(ParentStudent)
@@ -459,6 +469,11 @@ def get_ai_overview_endpoint(
                 ) or ""
             scope_id = stu.id
         elif role == "PARENT":
+            from backend.app.services.institute_settings_service import (
+                assert_parent_portal_enabled,
+            )
+
+            assert_parent_portal_enabled(db, current_user)
             from backend.app.db.models import Batch as BatchModel, Branch as BranchModel
             scope_type = "PARENT_EXAM"
             try:
@@ -659,6 +674,11 @@ def get_parent_topics_endpoint(
         raise HTTPException(status_code=403, detail="Parent access required")
     uid = current_user.get("sub") or current_user.get("user_id") or current_user.get("id")
     with get_session() as db:
+        from backend.app.services.institute_settings_service import (
+            assert_parent_portal_enabled,
+        )
+
+        assert_parent_portal_enabled(db, current_user)
         from backend.app.db.models import ParentStudent
         link = db.scalar(
             sa_select(ParentStudent)

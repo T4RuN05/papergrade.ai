@@ -11,6 +11,7 @@ import {
   useTenancyBatches,
   useBatchStudents,
   usePasswordResets,
+  useEffectiveInstituteSettings,
 } from "@/lib/queries";
 import { useTenant } from "@/lib/TenantContext";
 import { useToast } from "@/lib/ToastContext";
@@ -102,6 +103,10 @@ function BranchBatchesPageInner() {
     data: passwordResets = [],
     refetch: refetchResets,
   } = usePasswordResets(undefined, "student");
+
+  const { data: effectiveSettingsRes } = useEffectiveInstituteSettings(mounted);
+  const qrOnboardingEnabled =
+    effectiveSettingsRes?.settings?.qr_onboarding_enabled !== false;
 
   // Keep selectedBatch in sync with batchesData
   const selectedBatch = useMemo(() => {
@@ -608,7 +613,11 @@ function BranchBatchesPageInner() {
               onSearchChange={setStudentSearch}
               onAddStudentClick={() => setAddStudentOpen(true)}
               onImportRosterClick={() => setImportRosterOpen(true)}
-              onOpenInviteQrClick={selectedBatch ? () => setInviteQrOpen(true) : undefined}
+              onOpenInviteQrClick={
+                selectedBatch && qrOnboardingEnabled
+                  ? () => setInviteQrOpen(true)
+                  : undefined
+              }
               onDeleteBatchClick={() => {
                 if (selectedBatch) {
                   handleDeleteBatch(selectedBatch.id, selectedBatch.name);

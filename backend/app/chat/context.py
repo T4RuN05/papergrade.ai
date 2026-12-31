@@ -1169,6 +1169,9 @@ def _get_student_full_profile(
     sub_prefix = "/parent/submissions" if role == "PARENT" else "/student/submissions"
     wants_rank = any(w in q_lower for w in ("rank", "standing", "position", "percentile"))
     question_details: List[Dict[str, Any]] = []
+    from backend.app.services.institute_settings_service import get_institute_settings
+
+    ctx_inst_cfg = get_institute_settings(branch.institute_id if branch else None, db=db)
     for sub, exam_title, subject, pub_at, ex_ret_exp, ex_purged, chapter_tags, ex_is_pub, ex_detail_level, ex_reval_window_until in selected_subs:
         ret = RetentionService.get_retention_info(
             {
@@ -1177,7 +1180,9 @@ def _get_student_full_profile(
                 "retention_expires_at": sub.retention_expires_at or ex_ret_exp,
                 "exam_published_at": pub_at,
                 "exam_revaluation_window_until": ex_reval_window_until,
-            }
+            },
+            revaluation_window_days=ctx_inst_cfg.revaluation_window_days,
+            revaluation_enabled=ctx_inst_cfg.revaluation_enabled,
         )
         rank_info = (
             _compute_own_batch_rank(db, sub.exam_id, stu.batch_id, stu.id)

@@ -548,3 +548,21 @@ export function useExecutiveTopics(instituteId?: string, subject?: string, enabl
     staleTime: 60 * 1000,
   });
 }
+
+export function useInstituteSettings(instituteId?: string, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.instituteSettings.detail(instituteId || ""),
+    queryFn: () => api.getInstituteSettings(instituteId as string),
+    enabled: Boolean(instituteId) && enabled,
+    staleTime: 30 * 1000,
+  });
+}
+
+export function useEffectiveInstituteSettings(enabled = true, instituteId?: string) {
+  return useQuery({
+    queryKey: queryKeys.instituteSettings.effective(instituteId),
+    queryFn: () => api.getEffectiveInstituteSettings(instituteId),
+    enabled,
+    staleTime: 60 * 1000,
+  });
+}

@@ -894,7 +894,12 @@ def update_report_status(
     ).first()
 
     r, b, u_res = row
-    if new_status == "RESOLVED" and is_valid_real_email(r.user_email):
+    from backend.app.services.institute_settings_service import get_institute_settings
+
+    emails_enabled = get_institute_settings(
+        b.institute_id if b else None, db=db
+    ).transactional_emails_enabled
+    if new_status == "RESOLVED" and emails_enabled and is_valid_real_email(r.user_email):
         if background_tasks is not None:
             background_tasks.add_task(
                 send_issue_resolved_email,

@@ -2678,4 +2678,58 @@ export const api = {
     );
     return safeJson(res, "Failed to complete student registration");
   },
+
+  async getEffectiveInstituteSettings(
+    instituteId?: string
+  ): Promise<import("@/lib/types").EffectiveInstituteSettings> {
+    const qs = instituteId ? `?institute_id=${encodeURIComponent(instituteId)}` : "";
+    const res = await fetch(`${API_BASE}/api/institute-settings/effective${qs}`, {
+      headers: { ...getAuthHeaders() },
+      cache: "no-store",
+    });
+    return safeJson(res, "Failed to load effective institute settings");
+  },
+
+  async getInstituteSettings(
+    instituteId: string
+  ): Promise<import("@/lib/types").InstituteSettingsResponse> {
+    const res = await fetch(
+      `${API_BASE}/api/institute-settings/${encodeURIComponent(instituteId)}`,
+      {
+        headers: { ...getAuthHeaders() },
+        cache: "no-store",
+      }
+    );
+    return safeJson(res, "Failed to load institute settings");
+  },
+
+  async updateInstituteSettings(
+    instituteId: string,
+    settingsPatch: Partial<import("@/lib/types").InstituteSettingsValues>
+  ): Promise<import("@/lib/types").InstituteSettingsResponse> {
+    const res = await fetch(
+      `${API_BASE}/api/institute-settings/${encodeURIComponent(instituteId)}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", ...getAuthHeaders() },
+        body: JSON.stringify({ settings: settingsPatch }),
+      }
+    );
+    return safeJson(res, "Failed to save institute settings");
+  },
+
+  async resetInstituteSettings(
+    instituteId: string,
+    keys?: string[]
+  ): Promise<import("@/lib/types").InstituteSettingsResponse> {
+    const res = await fetch(
+      `${API_BASE}/api/institute-settings/${encodeURIComponent(instituteId)}/reset`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...getAuthHeaders() },
+        body: JSON.stringify({ keys: keys ?? null }),
+      }
+    );
+    return safeJson(res, "Failed to reset institute settings");
+  },
 };

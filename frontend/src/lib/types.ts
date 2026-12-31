@@ -82,6 +82,9 @@ export interface Exam {
     academic_year?: string;
   }>;
   window_status?: any;
+  default_window_duration_minutes?: number;
+  pass_percentage?: number;
+  distinction_percentage?: number;
   rubric_version?: {
     id: string;
     version_num: number;
@@ -501,4 +504,69 @@ export interface InviteRegisterPayload {
   password: string;
   confirm_password: string;
   idempotency_key?: string;
+}
+
+export interface InstituteSettingsValues {
+  vertex_batch_enabled: boolean | null;
+  default_evaluation_mode: "REALTIME" | "VERTEX_BATCH";
+  default_vertex_batch_model: "gemini-3.8-flash" | "gemini-3-flash-preview";
+  submission_retention_days: number;
+  byos_google_drive_enabled: boolean;
+  mark_ai_enabled: boolean;
+  kb_enabled: boolean;
+  parent_portal_enabled: boolean;
+  transactional_emails_enabled: boolean;
+  mark_ai_default_detail_level: "SCORES_ONLY" | "CRITERIA" | "FULL_RUBRIC";
+  mark_ai_lock_during_exam_window: boolean;
+  default_window_duration_minutes: number;
+  student_replacement_grace_minutes: number;
+  revaluation_enabled: boolean;
+  revaluation_window_days: number;
+  pass_percentage: number;
+  distinction_percentage: number;
+  student_can_edit_parent_phone: boolean;
+  qr_onboarding_enabled: boolean;
+}
+
+export interface InstituteSettingsResponse {
+  institute: {
+    id: string;
+    name: string;
+    code: string;
+  };
+  settings: InstituteSettingsValues;
+  defaults: InstituteSettingsValues;
+  overrides: Partial<InstituteSettingsValues>;
+  root_only_keys: string[];
+  operational_keys: string[];
+  effective_vertex_batch_available: boolean;
+  vertex_batch_infra_ready: boolean;
+  updated_at?: string | null;
+  updated_by?: string | null;
+  updated_by_name?: string | null;
+}
+
+export interface EffectiveInstituteSettings {
+  institute_id: string | null;
+  settings: {
+    vertex_batch_available: boolean;
+    default_evaluation_mode: "REALTIME" | "VERTEX_BATCH";
+    default_vertex_batch_model: "gemini-3.8-flash" | "gemini-3-flash-preview";
+    submission_retention_days: number;
+    byos_google_drive_enabled: boolean;
+    mark_ai_enabled: boolean;
+    mark_ai_default_detail_level: "SCORES_ONLY" | "CRITERIA" | "FULL_RUBRIC";
+    mark_ai_lock_during_exam_window: boolean;
+    kb_enabled: boolean;
+    default_window_duration_minutes: number;
+    student_replacement_grace_minutes: number;
+    revaluation_enabled: boolean;
+    revaluation_window_days: number;
+    pass_percentage: number;
+    distinction_percentage: number;
+    parent_portal_enabled: boolean;
+    student_can_edit_parent_phone: boolean;
+    qr_onboarding_enabled: boolean;
+    transactional_emails_enabled: boolean;
+  };
 }

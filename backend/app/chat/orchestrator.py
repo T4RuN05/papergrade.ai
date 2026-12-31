@@ -1809,8 +1809,11 @@ class ChatOrchestrator:
                 "assistant_message_id": turn_assistant_message_id,
             }
 
-        # 0b. Start the KB embedding now; it overlaps with the context reads below.
-        embed_future = _start_embed(query)
+        # 0b. Start the KB embedding now (unless KB is disabled for this institute).
+        from backend.app.services.institute_settings_service import get_institute_settings
+
+        kb_enabled = get_institute_settings(inst_id).kb_enabled
+        embed_future = _start_embed(query) if kb_enabled else None
 
         # 1. Short DB read: load role context + persist user message, then close session
         with get_chat_session() as db:
@@ -1861,7 +1864,7 @@ class ChatOrchestrator:
         requested_calls: List[Dict[str, Any]] = []
 
         # 2. Network I/O: collect the embedding started in step 0b (no DB held)
-        qvec = _resolve_embed(embed_future)
+        qvec = _resolve_embed(embed_future) if embed_future is not None else None
 
         # 3. Short DB read: vector search + embed telemetry
         kb_hits: List[Dict[str, Any]] = []
@@ -2179,8 +2182,11 @@ class ChatOrchestrator:
             yield f"data: {json.dumps({'type': 'done', 'session_id': session_id, 'sources': [], 'session_locked': False, 'user_message_id': turn_user_message_id, 'assistant_message_id': turn_assistant_message_id})}\n\n"
             return
 
-        # 0b. Overlap the KB embedding with the context reads below.
-        embed_future = _start_embed(query)
+        # 0b. Overlap the KB embedding with the context reads below (unless KB disabled).
+        from backend.app.services.institute_settings_service import get_institute_settings
+
+        kb_enabled = get_institute_settings(inst_id).kb_enabled
+        embed_future = _start_embed(query) if kb_enabled else None
 
         with get_chat_session() as db:
             allowed, err_msg, locked = check_session_and_daily_limits(db, uid, session_id, role)
@@ -2224,7 +2230,7 @@ class ChatOrchestrator:
         # and emitted AFTER streamed text so text appears first.
         artifacts: List[Dict[str, Any]] = []
 
-        qvec = _resolve_embed(embed_future)
+        qvec = _resolve_embed(embed_future) if embed_future is not None else None
 
         kb_hits: List[Dict[str, Any]] = []
         if qvec:

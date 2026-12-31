@@ -52,10 +52,20 @@ _TERMINAL_PROVIDER_STATES = {
 
 
 def _batch_institute_scope_filter():
-    """Restrict batch selection to explicitly allowlisted institutes."""
-    allowed_ids = settings.vertex_batch_allowed_institute_ids
+    """Restrict batch selection to explicitly allowlisted or DB-enabled institutes."""
     if settings.VERTEX_BATCH_TEST_INSTITUTE_ONLY:
         allowed_ids = {TEST_INSTITUTE_ID}
+    else:
+        allowed_ids = set(settings.vertex_batch_allowed_institute_ids)
+        try:
+            from backend.app.services.institute_settings_service import (
+                get_vertex_batch_db_overrides,
+            )
+
+            enabled_ids, disabled_ids = get_vertex_batch_db_overrides()
+            allowed_ids = (allowed_ids | enabled_ids) - disabled_ids
+        except Exception:
+            pass
     allowed = sorted(allowed_ids)
     if not allowed:
         return false()
@@ -277,11 +287,18 @@ class VertexBatchWorker:
                 .order_by(EvaluationQueue.updated_at.desc())
                 .limit(1)
             )
-            exam_model = session.scalar(
-                select(Exam.vertex_batch_model).where(Exam.id == exam_id)
-            )
+            exam_row = session.execute(
+                select(Exam.vertex_batch_model, Exam.institute_id).where(Exam.id == exam_id)
+            ).first()
+            exam_model = exam_row[0] if exam_row else None
+            exam_inst_id = exam_row[1] if exam_row else None
+            from backend.app.services.institute_settings_service import get_institute_settings
+
+            inst_default = get_institute_settings(
+                exam_inst_id, db=session
+            ).default_vertex_batch_model
             resolved_model = (
-                queued_model or exam_model or settings.VERTEX_BATCH_MODEL
+                queued_model or exam_model or inst_default or settings.VERTEX_BATCH_MODEL
             ).strip()
             run_id = f"vbr_{uuid.uuid4().hex[:16]}"
             mapping = {sub.id: sub.id for sub in submissions}

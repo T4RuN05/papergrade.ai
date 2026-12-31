@@ -59,6 +59,13 @@ def get_authorized_student(
     parent_user: Dict[str, Any],
     student_id: Optional[str] = None,
 ) -> Student:
+    from backend.app.services.institute_settings_service import get_institute_settings
+
+    if not get_institute_settings(parent_user.get("institute_id"), db=db).parent_portal_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="The Parent Portal is currently disabled for your institute.",
+        )
     students = _linked_students(db, parent_user)
     if not students:
         raise HTTPException(status_code=403, detail="Forbidden: No student is linked to this parent account.")
@@ -265,6 +272,9 @@ def _build_portal_state(db: Session, parent_user: Dict[str, Any], student_id: Op
     batch_pcts: List[float] = []
     submitted_count = 0
 
+    from backend.app.services.institute_settings_service import get_institute_settings
+
+    inst_cfg = get_institute_settings(parent_user.get("institute_id"), db=db)
     for ex in exams:
         sub = submissions.get(ex.id)
         pct = None
@@ -285,7 +295,9 @@ def _build_portal_state(db: Session, parent_user: Dict[str, Any], student_id: Op
                 "retention_expires_at": sub.retention_expires_at if sub else None,
                 "exam_published_at": ex.published_at,
                 "exam_revaluation_window_until": ex.revaluation_window_until,
-            }
+            },
+            revaluation_window_days=inst_cfg.revaluation_window_days,
+            revaluation_enabled=inst_cfg.revaluation_enabled,
         ) if sub else {}
 
         row = {
@@ -422,6 +434,9 @@ def _past_submissions_sync(
         subj_lower = (subject or "").strip().lower()
         status_upper = (status_filter or "").strip().upper()
 
+        from backend.app.services.institute_settings_service import get_institute_settings
+
+        inst_cfg = get_institute_settings(parent_user.get("institute_id"), db=db)
         items: List[Dict[str, Any]] = []
         for ex in exams:
             sub = submissions.get(ex.id)
@@ -441,7 +456,9 @@ def _past_submissions_sync(
                     "retention_expires_at": sub.retention_expires_at,
                     "exam_published_at": ex.published_at,
                     "exam_revaluation_window_until": ex.revaluation_window_until,
-                }
+                },
+                revaluation_window_days=inst_cfg.revaluation_window_days,
+                revaluation_enabled=inst_cfg.revaluation_enabled,
             )
             items.append(
                 {

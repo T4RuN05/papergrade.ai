@@ -122,6 +122,22 @@ def resolve_state_banners(db: Session, user_id: str) -> List[Dict[str, Any]]:
     if not student:
         return []
 
+    from backend.app.db.models import Batch
+    from backend.app.services.institute_settings_service import (
+        get_institute_settings,
+        resolve_institute_id_for_branch,
+    )
+
+    st_branch = (
+        db.scalar(select(Batch.branch_id).where(Batch.id == student.batch_id))
+        if student.batch_id
+        else None
+    )
+    inst_id = resolve_institute_id_for_branch(db, st_branch)
+    inst_cfg = get_institute_settings(inst_id, db=db)
+    if not inst_cfg.parent_portal_enabled or not inst_cfg.student_can_edit_parent_phone:
+        return []
+
     active_link = db.scalar(
         select(ParentStudent)
         .where(

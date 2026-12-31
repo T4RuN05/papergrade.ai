@@ -71,6 +71,15 @@ def get_student_active_exam_lock(
     if not branch_id:
         return None
 
+    from backend.app.services.institute_settings_service import (
+        get_institute_settings,
+        resolve_institute_id_for_branch,
+    )
+
+    inst_id = current_user.get("institute_id") or resolve_institute_id_for_branch(db, branch_id)
+    if not get_institute_settings(inst_id, db=db).mark_ai_lock_during_exam_window:
+        return None
+
     cache_key = (str(branch_id), str(batch_id or ""))
     now_mono = time.monotonic()
     with _cache_lock:

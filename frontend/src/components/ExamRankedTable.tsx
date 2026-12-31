@@ -301,6 +301,8 @@ interface ExamRankedTableProps {
   searchTerm?: string;
   bracketFilter?: "ALL" | "TOP10" | "DISTINCTION" | "PASS";
   isFetching?: boolean;
+  passPercentage?: number;
+  distinctionPercentage?: number;
 }
 
 export function ExamRankedTable({
@@ -318,6 +320,8 @@ export function ExamRankedTable({
   searchTerm: propSearchTerm,
   bracketFilter: propBracketFilter,
   isFetching = false,
+  passPercentage = 40,
+  distinctionPercentage = 75,
 }: ExamRankedTableProps) {
   const { toast } = useToast();
   const [internalSearchTerm, setInternalSearchTerm] = useState("");
@@ -351,8 +355,8 @@ export function ExamRankedTable({
     const mid = Math.floor(scores.length / 2);
     const median = scores.length % 2 !== 0 ? scores[mid] : (scores[mid - 1] + scores[mid]) / 2;
 
-    // Distinction count (>= 75%)
-    const distinctionCount = rankedAll.filter((r) => r.effectivePercentage >= 75).length;
+    // Distinction count (>= institute distinction threshold)
+    const distinctionCount = rankedAll.filter((r) => r.effectivePercentage >= distinctionPercentage).length;
 
     return {
       topper,
@@ -361,7 +365,7 @@ export function ExamRankedTable({
       distinctionCount,
       total: rankedAll.length,
     };
-  }, [rankedAll]);
+  }, [rankedAll, distinctionPercentage]);
 
   // Current logged in student entry (if any)
   const currentStudentEntry = useMemo(() => {
@@ -476,12 +480,12 @@ export function ExamRankedTable({
       // Bracket (Faculty only - disabled in student view)
       if (!isStudentView) {
         if (effectiveBracketFilter === "TOP10") return item.rank <= 10;
-        if (effectiveBracketFilter === "DISTINCTION") return item.effectivePercentage >= 75;
-        if (effectiveBracketFilter === "PASS") return item.effectivePercentage >= 40 && item.effectivePercentage < 75;
+        if (effectiveBracketFilter === "DISTINCTION") return item.effectivePercentage >= distinctionPercentage;
+        if (effectiveBracketFilter === "PASS") return item.effectivePercentage >= passPercentage && item.effectivePercentage < distinctionPercentage;
       }
       return true;
     });
-  }, [rankedAll, effectiveSearchTerm, effectiveBracketFilter, isStudentView]);
+  }, [rankedAll, effectiveSearchTerm, effectiveBracketFilter, isStudentView, passPercentage, distinctionPercentage]);
 
   // Dynamically check whether list overflows and user can scroll down
   const checkScroll = useCallback(() => {
@@ -751,7 +755,7 @@ export function ExamRankedTable({
           {/* Distinction Count */}
           <div className="notion-card p-3.5 sm:p-4 flex flex-col justify-between min-h-[100px] min-w-0">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-ink-muted truncate">Distinctions (≥75%)</span>
+              <span className="text-xs font-medium text-ink-muted truncate">Distinctions (≥{distinctionPercentage}%)</span>
               <span className="h-6 w-6 rounded-md bg-canvas-soft border border-hairline flex items-center justify-center text-ink-secondary shrink-0">
                 <Sparkles className="h-3.5 w-3.5" />
               </span>
@@ -875,7 +879,7 @@ export function ExamRankedTable({
                     : "bg-canvas-soft text-ink-secondary hover:text-ink border border-hairline font-medium"
                 }`}
               >
-                Distinction (≥75%)
+                Distinction (≥{distinctionPercentage}%)
               </button>
 
               {(effectiveSearchTerm || effectiveBracketFilter !== "ALL") && (

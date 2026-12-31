@@ -28,11 +28,12 @@ def is_test_institute(institute_id: Optional[str]) -> bool:
 
 
 def vertex_batch_allowed_for_institute(institute_id: Optional[str]) -> bool:
-    """Return True only for explicitly allowlisted institutes.
+    """Return True if Vertex Batch is allowed for ``institute_id``.
 
-    CATCH 25 is not hard-excluded any more, but it remains off unless an operator
-    adds ``inst_e1eeda3473c3`` to ``VERTEX_BATCH_ALLOWED_INSTITUTE_IDS`` and sets
-    ``VERTEX_BATCH_TEST_INSTITUTE_ONLY=false``.
+    Server-level infrastructure guards (``VERTEX_BATCH_ENABLED``, credentials,
+    and ``VERTEX_BATCH_TEST_INSTITUTE_ONLY``) always win. Otherwise an explicit
+    DB override in ``institute_settings.vertex_batch_enabled`` takes precedence
+    over ``.env``'s ``VERTEX_BATCH_ALLOWED_INSTITUTE_IDS`` allowlist.
     """
     if not institute_id:
         return False
@@ -40,6 +41,20 @@ def vertex_batch_allowed_for_institute(institute_id: Optional[str]) -> bool:
         return False
     if settings.VERTEX_BATCH_TEST_INSTITUTE_ONLY:
         return is_test_institute(institute_id)
+
+    try:
+        from backend.app.services.institute_settings_service import (
+            get_vertex_batch_db_overrides,
+        )
+
+        enabled_ids, disabled_ids = get_vertex_batch_db_overrides()
+        if institute_id in disabled_ids:
+            return False
+        if institute_id in enabled_ids:
+            return True
+    except Exception:
+        pass
+
     return institute_id in settings.vertex_batch_allowed_institute_ids
 
 

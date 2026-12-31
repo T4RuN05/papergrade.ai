@@ -167,7 +167,7 @@ export function RouteGuard({ children }: RouteGuardProps) {
       }
     }
 
-    if (role === "BRANCH_MANAGER" && (pathname === "/admin/reports" || pathname.startsWith("/analytics"))) {
+    if (role === "BRANCH_MANAGER" && (pathname === "/admin/reports" || pathname.startsWith("/admin/institute-settings") || pathname.startsWith("/analytics"))) {
       return "/branch/batches";
     }
 
@@ -227,7 +227,7 @@ export function RouteGuard({ children }: RouteGuardProps) {
         return;
       }
 
-      if (liveRole === "BRANCH_MANAGER" && (pathname === "/admin/reports" || pathname.startsWith("/analytics"))) {
+      if (liveRole === "BRANCH_MANAGER" && (pathname === "/admin/reports" || pathname.startsWith("/admin/institute-settings") || pathname.startsWith("/analytics"))) {
         window.location.replace("/branch/batches");
         return;
       }

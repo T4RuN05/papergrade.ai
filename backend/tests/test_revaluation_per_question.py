@@ -535,7 +535,25 @@ def test_resolved_and_legacy_finalized_questions_are_locked(
         assert token in exc.value.detail
         assert "already resolved" in exc.value.detail.lower()
 
-    # A different, neither pending nor finalized question is still allowed.
+    # With seeded rev_x (Q4, Q5) + 6 test tokens = 8 already used, challenging Q8.1 hits the 8-question cap.
+    with pytest.raises(HTTPException) as cap_exc:
+        request_revaluation(
+            "sub_x",
+            SubmitRevaluationRequest(
+                question_ids=["Q8.1"],
+                student_reason="Please review Q8.1.",
+            ),
+            current_user=student_user,
+            db=db_session,
+        )
+    assert cap_exc.value.status_code == 400
+    assert "at most 8 questions per exam" in cap_exc.value.detail
+
+    # Removing rev_x drops the total to 6, so a different, neither pending nor finalized question is allowed.
+    seeded_rev = db_session.scalar(select(RevaluationRequest).where(RevaluationRequest.id == "rev_x"))
+    db_session.delete(seeded_rev)
+    db_session.commit()
+
     allowed = request_revaluation(
         "sub_x",
         SubmitRevaluationRequest(

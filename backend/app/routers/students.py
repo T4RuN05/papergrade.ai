@@ -464,7 +464,10 @@ def _fetch_portal_state_sync(user_id: str, user_role: str) -> Dict[str, Any]:
                     Submission.submitted_at.isnot(None),
                 )
             ).all()
-            grace_minutes = max(1, int(settings.STUDENT_REPLACEMENT_GRACE_MINUTES))
+            from backend.app.services.institute_settings_service import get_institute_settings
+
+            inst_cfg = get_institute_settings(user_inst, db=session)
+            grace_minutes = max(0, int(inst_cfg.student_replacement_grace_minutes))
             now_utc = datetime.now(timezone.utc)
             for item in active_windows:
                 ex_id = item["exam"]["id"]
@@ -491,6 +494,13 @@ def _fetch_portal_state_sync(user_id: str, user_role: str) -> Dict[str, Any]:
                         earliest_dt = dt
                         earliest_iso = row_sub_at
                 if earliest_dt is not None:
+                    if grace_minutes == 0:
+                        ws["first_submitted_at"] = earliest_iso
+                        ws["replace_deadline_at"] = earliest_iso
+                        ws["replace_seconds_remaining"] = 0
+                        ws["replace_grace_minutes"] = 0
+                        ws["can_replace"] = False
+                        continue
                     replace_deadline_dt = earliest_dt + timedelta(minutes=grace_minutes)
                     if ws.get("deadline_at"):
                         try:
@@ -503,6 +513,8 @@ def _fetch_portal_state_sync(user_id: str, user_role: str) -> Dict[str, Any]:
                     ws["first_submitted_at"] = earliest_iso
                     ws["replace_deadline_at"] = replace_deadline_dt.isoformat()
                     ws["replace_seconds_remaining"] = rem_sec
+                    ws["replace_grace_minutes"] = grace_minutes
+                    ws["can_replace"] = rem_sec > 0
                     ws["replace_grace_minutes"] = grace_minutes
                     ws["can_replace"] = rem_sec > 0
 
@@ -572,7 +584,14 @@ def _fetch_portal_state_sync(user_id: str, user_role: str) -> Dict[str, Any]:
                     "is_active": False
                 }
             else:
-                sub["retention"] = RetentionService.get_retention_info(sub)
+                from backend.app.services.institute_settings_service import get_institute_settings
+
+                ex_inst_cfg = get_institute_settings(ex.institute_id or user_inst, db=session)
+                sub["retention"] = RetentionService.get_retention_info(
+                    sub,
+                    revaluation_window_days=ex_inst_cfg.revaluation_window_days,
+                    revaluation_enabled=ex_inst_cfg.revaluation_enabled,
+                )
                 sub["days_remaining"] = sub["retention"].get("days_remaining")
                 sub["student_status"] = "Results Published" if is_pub else "Under Evaluation"
                 sub["revaluation"] = reval_by_sub_id.get(s.id)
@@ -1066,7 +1085,20 @@ def _fetch_past_submissions_sync(
                 }
 
                 if user_role != "STUDENT" or is_pub:
-                    sub_dict["retention"] = RetentionService.get_retention_info(sub_dict)
+                    from backend.app.services.institute_settings_service import (
+                        get_institute_settings,
+                        resolve_institute_id_for_branch,
+                    )
+
+                    ex_inst_id = ex.institute_id or resolve_institute_id_for_branch(
+                        db, ex.branch_id
+                    )
+                    ex_inst_cfg = get_institute_settings(ex_inst_id, db=db)
+                    sub_dict["retention"] = RetentionService.get_retention_info(
+                        sub_dict,
+                        revaluation_window_days=ex_inst_cfg.revaluation_window_days,
+                        revaluation_enabled=ex_inst_cfg.revaluation_enabled,
+                    )
                     sub_dict["days_remaining"] = sub_dict["retention"].get("days_remaining")
                     sub_dict["revaluation"] = slice_reval_map.get(s.id)
                     sub_dict["answers"] = slice_answers_map.get(s.id, [])
@@ -1157,6 +1189,18 @@ def update_my_parent_phone(
         _phone_edit_log[user_id] = attempts
 
     with get_session() as session:
+        from backend.app.services.institute_settings_service import (
+            get_institute_settings,
+            resolve_institute_id_for_user,
+        )
+
+        inst_id = resolve_institute_id_for_user(session, current_user)
+        if not get_institute_settings(inst_id, db=session).student_can_edit_parent_phone:
+            raise HTTPException(
+                status_code=403,
+                detail="Updating parent mobile number is managed by your branch administrator.",
+            )
+
         student = session.scalar(
             select(Student)
             .where(Student.user_id == user_id)

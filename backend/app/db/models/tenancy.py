@@ -180,3 +180,21 @@ class ParentStudent(Base, TimestampMixin):
         Text, ForeignKey("institutes.id", ondelete="CASCADE"), nullable=False
     )
     is_active: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+
+
+class InstituteSettings(Base, UpdatedTimestampMixin):
+    """Per-institute configuration overrides (sparse JSON validated by InstituteSettingsConfig)."""
+
+    __tablename__ = "institute_settings"
+
+    institute_id: Mapped[str] = mapped_column(
+        Text, ForeignKey("institutes.id", ondelete="CASCADE"), primary_key=True
+    )
+    config_json: Mapped[str] = mapped_column(
+        Text, nullable=False, default="{}", server_default="'{}'"
+    )
+    updated_by: Mapped[Optional[str]] = mapped_column(
+        Text, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+
+    institute: Mapped["Institute"] = relationship("Institute")

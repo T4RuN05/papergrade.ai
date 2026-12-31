@@ -28,20 +28,30 @@ def parse_window_timestamp(value: Any) -> Optional[datetime]:
     return parsed.astimezone(timezone.utc)
 
 
-def revaluation_window_closes_at(exam: Any, fallback_start: Any = None) -> Optional[datetime]:
+def revaluation_window_closes_at(
+    exam: Any,
+    fallback_start: Any = None,
+    window_days: Optional[int] = None,
+) -> Optional[datetime]:
     """Effective revaluation deadline for an exam.
 
-    The default window is ``REVALUATION_WINDOW_DAYS`` days after publication.
-    ``Exam.revaluation_window_until`` is an operational override that can reopen
-    or extend the window without rewriting the historical publication timestamp.
+    The default window is ``window_days`` (or ``REVALUATION_WINDOW_DAYS``) days
+    after publication. ``Exam.revaluation_window_until`` is an operational
+    override that can reopen or extend the window without rewriting the
+    historical publication timestamp.
     """
+    eff_days = (
+        int(window_days)
+        if window_days is not None
+        else settings.REVALUATION_WINDOW_DAYS
+    )
     closes: List[datetime] = []
     published = parse_window_timestamp(getattr(exam, "published_at", None))
     if published:
-        closes.append(published + timedelta(days=settings.REVALUATION_WINDOW_DAYS))
+        closes.append(published + timedelta(days=eff_days))
     fallback = parse_window_timestamp(fallback_start)
     if fallback:
-        closes.append(fallback + timedelta(days=settings.REVALUATION_WINDOW_DAYS))
+        closes.append(fallback + timedelta(days=eff_days))
     override = parse_window_timestamp(getattr(exam, "revaluation_window_until", None))
     if override:
         closes.append(override)

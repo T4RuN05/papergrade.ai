@@ -27,7 +27,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { api, getAuthToken } from "@/lib/api";
 import { formatExamDate, resolveExamDate } from "@/lib/dateFormat";
 import { queryKeys } from "@/lib/queryKeys";
-import { useSubmissionDetail } from "@/lib/queries";
+import { useSubmissionDetail, useEffectiveInstituteSettings } from "@/lib/queries";
 import { GoogleDriveIcon } from "@/components/student/PastExamCard";
 import {
   ButtonPrimary,
@@ -88,6 +88,10 @@ export default function StudentSubmissionViewerPage() {
     error: queryError,
     refetch: refetchSubmission,
   } = useSubmissionDetail(submissionId);
+
+  const { data: effectiveSettingsRes } = useEffectiveInstituteSettings(true);
+  const byosEnabled =
+    effectiveSettingsRes?.settings?.byos_google_drive_enabled !== false;
 
   // Local state overlay for optimistic revaluations
   const [localSubmission, setLocalSubmission] = useState<any>(null);
@@ -349,7 +353,7 @@ export default function StudentSubmissionViewerPage() {
                   <span>In Drive</span>
                   <ExternalLink className="h-3 w-3 text-ink-muted shrink-0" />
                 </a>
-              ) : (
+              ) : byosEnabled ? (
                 <button
                   type="button"
                   onClick={handleManualDriveSync}
@@ -364,7 +368,7 @@ export default function StudentSubmissionViewerPage() {
                   )}
                   <span>{syncingDrive ? "Syncing..." : "Backup to Drive"}</span>
                 </button>
-              )
+              ) : null
             )}
           </div>
         }

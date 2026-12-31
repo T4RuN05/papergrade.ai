@@ -8,6 +8,7 @@ from backend.app.db.base import Base, TimestampMixin, UpdatedTimestampMixin, UUI
 # Tenancy Domain
 from backend.app.db.models.tenancy import (
     Institute,
+    InstituteSettings,
     Branch,
     Subject,
     Batch,
@@ -85,6 +86,7 @@ __all__ = [
     "get_iso_now",
     # Tenancy
     "Institute",
+    "InstituteSettings",
     "Branch",
     "Subject",
     "Batch",

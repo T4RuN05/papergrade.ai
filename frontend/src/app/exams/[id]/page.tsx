@@ -1037,6 +1037,8 @@ export default function ExamDetailPage() {
           isLoading={isSubsLoading}
           isRootAdmin={isRootAdmin}
           currentRubricVersionNum={exam?.current_rubric_version_num ?? exam?.rubric_version?.version_num}
+          passPercentage={exam?.pass_percentage ?? 40}
+          distinctionPercentage={exam?.distinction_percentage ?? 75}
           onRefresh={() => {
             queryClient.invalidateQueries({ queryKey: queryKeys.submissions.list(examId) });
             refetchSubmissions();
@@ -1117,6 +1119,7 @@ export default function ExamDetailPage() {
         onClose={() => setOpenWindowModalOpen(false)}
         examTitle={exam?.title}
         hasPriorWindow={Boolean(windowStatus?.has_window || windowStatus?.deadline_at)}
+        defaultDurationMinutes={exam?.default_window_duration_minutes ?? 30}
         onSubmit={handleOpenWindow}
         isStarting={isOpeningWindow}
       />

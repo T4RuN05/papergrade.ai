@@ -49,6 +49,12 @@ _COHORT_TOPIC_CACHE = BoundedTTLCache(maxsize=256, ttl=600.0)
 _STUDENT_TOPIC_CACHE = BoundedTTLCache(maxsize=512, ttl=600.0)
 
 
+def clear_topic_caches() -> None:
+    """Clear cohort and student topic caches when grade thresholds change."""
+    _COHORT_TOPIC_CACHE.clear()
+    _STUDENT_TOPIC_CACHE.clear()
+
+
 # Column lists for the analytics read paths. Reading whole ORM rows pulled
 # extracted_text, evidence and other large text the maths never uses, and every
 # extra column is paid for as database egress.
@@ -169,14 +175,18 @@ def _compute_stats_from_submissions(
         for s in submissions
     )
 
+    from backend.app.services.institute_settings_service import get_institute_settings
+
+    inst_cfg = get_institute_settings(getattr(exam, "institute_id", None), db=db)
+    pass_threshold = float(inst_cfg.pass_percentage)
     mean_pct = round(sum(pcts) / n, 2) if n else 0.0
     median_pct = round(statistics.median(pcts), 2) if n else 0.0
     std_dev_pct = round(statistics.pstdev(pcts), 2) if n > 1 else 0.0
-    pass_pct = round((sum(1 for p in pcts if p >= 40.0) / n) * 100.0, 2) if n else 0.0
+    pass_pct = round((sum(1 for p in pcts if p >= pass_threshold) / n) * 100.0, 2) if n else 0.0
 
     bands = {"lt40": 0, "40_60": 0, "60_80": 0, "80_plus": 0}
     for p in pcts:
-        if p < 40.0:
+        if p < pass_threshold:
             bands["lt40"] += 1
         elif p < 60.0:
             bands["40_60"] += 1
@@ -966,12 +976,15 @@ def get_parent_analytics(db: Session, parent_user_id: str, student_id: str) -> D
             item["batch_sample_n"] = int(snap.submitted_count) if snap else 0
 
     # Traffic-light pulse
+    from backend.app.services.institute_settings_service import get_institute_settings
+
+    pass_threshold = float(get_institute_settings(link.institute_id, db=db).pass_percentage)
     last3 = [t["percentage"] for t in trajectory[-3:]]
     slope = (last3[-1] - last3[0]) if len(last3) >= 2 else 0.0
     latest_pct = last3[-1] if last3 else 0.0
     if len(last3) >= 2 and slope >= 5.0:
         pulse = "IMPROVING"
-    elif (len(last3) >= 2 and slope <= -5.0) or (last3 and latest_pct < 40.0):
+    elif (len(last3) >= 2 and slope <= -5.0) or (last3 and latest_pct < pass_threshold):
         pulse = "NEEDS_ATTENTION"
     else:
         pulse = "STEADY"
@@ -1110,6 +1123,12 @@ def get_branch_analytics(
         if pct is not None:
             stu_pcts[s.student_id].append((exam_order.get(s.exam_id, ""), pct))
 
+    from backend.app.services.institute_settings_service import get_institute_settings
+
+    inst_cfg = get_institute_settings(institute_id, db=db)
+    pass_threshold = float(inst_cfg.pass_percentage)
+    distinction_threshold = float(inst_cfg.distinction_percentage)
+
     at_risk: List[Dict[str, Any]] = []
     for st in students:
         series = sorted(stu_pcts.get(st.id, []), key=lambda row: row[0])
@@ -1118,7 +1137,7 @@ def get_branch_analytics(
         plist = [pct for _, pct in series]
         avg_p = round(sum(plist) / len(plist), 1)
         delta = round(plist[-1] - plist[0], 1) if len(plist) >= 2 else 0.0
-        low_average = avg_p < 40.0
+        low_average = avg_p < pass_threshold
         dropped = len(plist) >= 2 and delta <= -10.0
         if not (low_average or dropped):
             continue
@@ -1129,7 +1148,11 @@ def get_branch_analytics(
             "average_pct": avg_p,
             "exams_count": len(plist),
             "trend_delta_pp": delta,
-            "reason": "rolling average below 40%" if low_average else "10-point drop across exams",
+            "reason": (
+                f"rolling average below {pass_threshold:g}%"
+                if low_average
+                else "10-point drop across exams"
+            ),
             "parent_registered": bool(getattr(st, "parent_phone", None)),
         })
     at_risk.sort(key=lambda row: (row["average_pct"], str(row["full_name"] or "")))
@@ -1205,7 +1228,7 @@ def get_branch_analytics(
                 "students_with_results": len(averages),
                 "mean_pct": round(sum(averages) / len(averages), 1) if averages else None,
                 "pass_pct": round(
-                    100.0 * sum(1 for value in averages if value >= 40.0) / len(averages), 1
+                    100.0 * sum(1 for value in averages if value >= pass_threshold) / len(averages), 1
                 )
                 if averages
                 else None,
@@ -1240,6 +1263,8 @@ def get_branch_analytics(
     payload = {
         "branch_id": branch_id,
         "published_exams_count": int(published_exams_count),
+        "pass_percentage": pass_threshold,
+        "distinction_percentage": distinction_threshold,
         "latest_exam": {
             "exam_id": exams[0].id,
             "title": exams[0].title,
@@ -1250,8 +1275,8 @@ def get_branch_analytics(
         if exams
         else None,
         "score_bands": [
-            {"band": "<40%", "count": bands.get("lt40", 0)},
-            {"band": "40-60%", "count": bands.get("40_60", 0)},
+            {"band": f"<{pass_threshold:g}%", "count": bands.get("lt40", 0)},
+            {"band": f"{pass_threshold:g}-60%", "count": bands.get("40_60", 0)},
             {"band": "60-80%", "count": bands.get("60_80", 0)},
             {"band": "80%+", "count": bands.get("80_plus", 0)},
         ],
@@ -2381,6 +2406,13 @@ def get_cohort_topic_attention(
         _COHORT_TOPIC_CACHE.set(cache_key, copy.deepcopy(out))
         return out
 
+    from backend.app.services.institute_settings_service import get_institute_settings
+
+    distinction_threshold = (
+        float(get_institute_settings(institute_id, db=db).distinction_percentage)
+        if institute_id
+        else 75.0
+    )
     grouped: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
     for r in rows:
         if r["max_marks"] <= 0:
@@ -2408,7 +2440,7 @@ def get_cohort_topic_attention(
         g["students_tested"] += 1
         if stu_mastery < 50.0:
             g["students_struggling"] += 1
-        if stu_mastery >= 75.0:
+        if stu_mastery >= distinction_threshold:
             g["students_mastered"] += 1
         g["mastery_sum"] += stu_mastery
         g["total_marks_lost"] += r["marks_lost"]
@@ -2426,7 +2458,7 @@ def get_cohort_topic_attention(
         mastered_pct = round((g["students_mastered"] / g["students_tested"]) * 100.0, 1)
         avg_mastery = round(g["mastery_sum"] / g["students_tested"], 1)
 
-        if avg_mastery >= 75.0 and struggling_pct < 25.0:
+        if avg_mastery >= distinction_threshold and struggling_pct < 25.0:
             mastered_topics.append({
                 "subject": g["subject"],
                 "chapter_name": g["chapter_name"],
@@ -2526,6 +2558,13 @@ def get_cohort_topic_students(
     ch_norm = chapter_name.strip().lower()
     subt_norm = (subtopic or "").strip().lower()
 
+    from backend.app.services.institute_settings_service import get_institute_settings
+
+    distinction_threshold = (
+        float(get_institute_settings(institute_id, db=db).distinction_percentage)
+        if institute_id
+        else 75.0
+    )
     matched: List[Dict[str, Any]] = []
     book_title = None
     textbook_pages = None
@@ -2560,7 +2599,7 @@ def get_cohort_topic_students(
             "max_marks": round(r["max_marks"], 1),
             "mastery_pct": mastery,
             "struggling": mastery < 50.0,
-            "mastered": mastery >= 75.0,
+            "mastered": mastery >= distinction_threshold,
             "dominant_mistake": "MASTERED" if dom == "MASTERED" else _MISTAKE_DISPLAY[dom],
             "exams": sorted(r["exam_titles"]),
             "attempts": attempts,
@@ -2614,6 +2653,13 @@ def get_executive_topic_matrix(
         _COHORT_TOPIC_CACHE.set(cache_key, copy.deepcopy(out))
         return out
 
+    from backend.app.services.institute_settings_service import get_institute_settings
+
+    distinction_threshold = (
+        float(get_institute_settings(institute_id, db=db).distinction_percentage)
+        if institute_id
+        else 75.0
+    )
     # Group by (subject, chapter_name) across branches
     by_ch: Dict[Tuple[str, str], Dict[str, Any]] = {}
     for r in rows:
@@ -2685,13 +2731,13 @@ def get_executive_topic_matrix(
             "dominant_mistake": "MASTERED" if dom == "MASTERED" else _MISTAKE_DISPLAY[dom],
             "recommended_action": (
                 "Cohort Mastered"
-                if overall_mastery >= 75.0 and overall_sp < 25.0
+                if overall_mastery >= distinction_threshold and overall_sp < 25.0
                 else _recommended_teacher_action(g["losses"], g["total_lost"])
             ),
             "scope_signal": scope_signal,
             "branch_cells": branch_cells,
         }
-        if overall_mastery >= 75.0 and overall_sp < 25.0:
+        if overall_mastery >= distinction_threshold and overall_sp < 25.0:
             mastered_topics.append(item_dict)
         elif g["total_lost"] > 0:
             topics.append(item_dict)

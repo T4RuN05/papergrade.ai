@@ -75,17 +75,52 @@ def _assert_not_exam_locked(current_user: Dict[str, Any]) -> None:
         )
 
 
+def _is_mark_ai_enabled_for_user(current_user: Dict[str, Any]) -> bool:
+    if os.getenv("CHAT_ENABLED", "1") != "1":
+        return False
+    if current_user and current_user.get("role") == "ROOT_ADMIN":
+        return True
+    from backend.app.services.institute_settings_service import (
+        get_institute_settings,
+        resolve_institute_id_for_user,
+    )
+
+    with get_chat_session() as db:
+        inst_id = resolve_institute_id_for_user(db, current_user)
+        inst_cfg = get_institute_settings(inst_id, db=db)
+        if current_user.get("role") == "PARENT" and not inst_cfg.parent_portal_enabled:
+            return False
+        return bool(inst_cfg.mark_ai_enabled)
+
+
+def _assert_mark_ai_enabled(current_user: Dict[str, Any]) -> None:
+    if os.getenv("CHAT_ENABLED", "1") != "1":
+        raise HTTPException(
+            status_code=503,
+            detail="Multi-Role RAG Assistant is staged behind CHAT_ENABLED=0.",
+        )
+    if not _is_mark_ai_enabled_for_user(current_user):
+        raise HTTPException(
+            status_code=403,
+            detail="Mark AI is currently disabled for your institute.",
+        )
+
+
 @router.get("/status")
 def get_chat_status(current_user: Dict[str, Any] = Depends(get_current_user)):
-    enabled = os.getenv("CHAT_ENABLED", "1") == "1"
+    global_enabled = os.getenv("CHAT_ENABLED", "1") == "1"
+    inst_enabled = _is_mark_ai_enabled_for_user(current_user) if global_enabled else False
     mode, rss_mb, grading_active = ModeController.get_mode()
-    lock_info = _get_exam_lock(current_user) if enabled else None
+    lock_info = _get_exam_lock(current_user) if inst_enabled else None
     return {
-        "chat_enabled": enabled and not bool(lock_info),
+        "chat_enabled": inst_enabled and not bool(lock_info),
         "role": current_user.get("role"),
         "mode": mode,
         "rss_mb": rss_mb,
         "grading_active": grading_active,
+        "disabled_reason": (
+            "INSTITUTE_DISABLED" if (global_enabled and not inst_enabled) else None
+        ),
         "locked_reason": lock_info.get("reason") if lock_info else None,
         "locked_exam_title": lock_info.get("exam_title") if lock_info else None,
         "unlocks_at": lock_info.get("unlocks_at") if lock_info else None,
@@ -100,8 +135,7 @@ def get_chat_suggestions(
     seed: int = Query(0, ge=0),
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    enabled = os.getenv("CHAT_ENABLED", "1") == "1"
-    if not enabled or _get_exam_lock(current_user):
+    if not _is_mark_ai_enabled_for_user(current_user) or _get_exam_lock(current_user):
         return {"chips": [], "pool_size": 0}
     from backend.app.chat.suggestions import get_suggested_chips
 
@@ -162,6 +196,7 @@ def get_chat_telemetry(current_user: Dict[str, Any] = Depends(get_current_user))
 
 @router.get("/sessions")
 def list_chat_sessions(current_user: Dict[str, Any] = Depends(get_current_user)):
+    _assert_mark_ai_enabled(current_user)
     uid = current_user.get("sub") or current_user.get("user_id") or current_user.get("id")
     with get_chat_session() as db:
         rows = db.scalars(
@@ -183,6 +218,7 @@ def list_session_messages(
     session_id: str,
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
+    _assert_mark_ai_enabled(current_user)
     uid = current_user.get("sub") or current_user.get("user_id") or current_user.get("id")
     with get_chat_session() as db:
         sess = db.scalar(
@@ -230,11 +266,7 @@ def stream_assistant(
     req: ChatAskRequest,
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    if os.getenv("CHAT_ENABLED", "1") != "1":
-        raise HTTPException(
-            status_code=503,
-            detail="Multi-Role RAG Assistant is staged behind CHAT_ENABLED=0.",
-        )
+    _assert_mark_ai_enabled(current_user)
 
     _assert_not_exam_locked(current_user)
 
@@ -294,11 +326,7 @@ def ask_assistant(
     req: ChatAskRequest,
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    if os.getenv("CHAT_ENABLED", "1") != "1":
-        raise HTTPException(
-            status_code=503,
-            detail="Multi-Role RAG Assistant is staged behind CHAT_ENABLED=0.",
-        )
+    _assert_mark_ai_enabled(current_user)
 
     _assert_not_exam_locked(current_user)
 
@@ -345,11 +373,7 @@ async def transcribe_voice(
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
     """Transcribe a short voice clip in memory (no disk, no retention, no transcript logs)."""
-    if os.getenv("CHAT_ENABLED", "1") != "1":
-        raise HTTPException(
-            status_code=503,
-            detail="Multi-Role RAG Assistant is staged behind CHAT_ENABLED=0.",
-        )
+    _assert_mark_ai_enabled(current_user)
 
     _assert_not_exam_locked(current_user)
 

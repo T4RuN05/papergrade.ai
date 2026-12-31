@@ -33,6 +33,7 @@ import {
   useActiveSessions,
   useGoogleConnectionStatus,
   useGoogleDriveQuota,
+  useEffectiveInstituteSettings,
 } from "@/lib/queries";
 import { useTenant } from "@/lib/TenantContext";
 import { useToast } from "@/lib/ToastContext";
@@ -184,12 +185,18 @@ function SettingsContent() {
   const isDriveConnected = Boolean(statusData?.is_connected);
   const isStudent = (meData?.role || currentUser?.role) === "STUDENT";
 
+  const { data: effectiveSettingsRes } = useEffectiveInstituteSettings(
+    queriesEnabled && isStudent
+  );
+  const showDriveSync =
+    isStudent && effectiveSettingsRes?.settings?.byos_google_drive_enabled !== false;
+
   const {
     data: quotaData,
     isLoading: quotaInitialLoading,
     isFetching: quotaFetching,
     refetch: refetchQuota,
-  } = useGoogleDriveQuota(queriesEnabled && isDriveConnected && isStudent);
+  } = useGoogleDriveQuota(queriesEnabled && isDriveConnected && showDriveSync);
 
   const [driveBarMounted, setDriveBarMounted] = useState(false);
 
@@ -246,6 +253,11 @@ function SettingsContent() {
         );
       } else if (byosError === "email_not_verified") {
         toast.error("Google account email is not verified.", { title: "Verification Required" });
+      } else if (byosError === "disabled") {
+        toast.warning("Google Drive backup is disabled by your institute.", {
+          title: "Drive Backup Disabled",
+          duration: 5000,
+        });
       } else if (byosError === "missing_refresh_token") {
         toast.warning("Google did not return offline Drive access. Please retry and approve all Drive checkboxes.", {
           title: "Permission Incomplete",
@@ -583,20 +595,20 @@ function SettingsContent() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <div className="h-9 w-9 rounded-md border border-hairline bg-canvas-soft flex items-center justify-center text-ink-secondary shrink-0">
-                {isStudent ? (
+                {showDriveSync ? (
                   <GoogleDriveIcon className="h-4 w-4" />
                 ) : (
                   <GoogleLogoIcon className="h-4 w-4" />
                 )}
               </div>
               <h3 className="notion-section-title text-[15px] sm:text-base text-ink leading-snug">
-                {isStudent ? "Google Account & Drive Sync" : "Google Account Integration"}
+                {showDriveSync ? "Google Account & Drive Sync" : "Google Account Integration"}
               </h3>
             </div>
 
             {showStatusSkeleton ? (
               <Skeleton className="h-6 w-24 rounded-full shrink-0" />
-            ) : isDriveConnected ? (
+            ) : showDriveSync && isDriveConnected ? (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-canvas-soft border border-hairline text-ink-secondary shrink-0 whitespace-nowrap">
                 <span className="w-1.5 h-1.5 rounded-full bg-accent-green shrink-0" />
                 <span>Drive Active</span>
@@ -615,7 +627,7 @@ function SettingsContent() {
           </div>
 
           <p className="text-xs text-ink-muted leading-relaxed">
-            {isStudent
+            {showDriveSync
               ? "Link your Google account for 1-click sign-in and automatic backup of evaluated exam scripts."
               : "Link your Google account for 1-click sign-in and syncing your profile photo across consoles."}
           </p>
@@ -811,7 +823,7 @@ function SettingsContent() {
 
         {/* Action Buttons for Linking / Disconnecting */}
         <div className="grid grid-cols-1 sm:flex sm:flex-wrap gap-2.5 pt-1">
-          {isStudent ? (
+          {showDriveSync ? (
             !isDriveConnected ? (
               <button
                 type="button"

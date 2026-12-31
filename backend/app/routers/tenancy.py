@@ -19,6 +19,7 @@ from backend.app.db.session import get_db, get_session
 from backend.app.db.base import get_iso_now
 from backend.app.db.models import (
     Institute,
+    InstituteSettings,
     Branch,
     Subject,
     Batch,
@@ -2144,6 +2145,7 @@ def purge_institute_cascade(
         db.execute(delete(Subject).where(Subject.branch_id.in_(branch_ids)))
         db.execute(delete(Branch).where(Branch.id.in_(branch_ids)))
 
+    db.execute(delete(InstituteSettings).where(InstituteSettings.institute_id == institute_id))
     db.delete(inst)
     db.commit()
 

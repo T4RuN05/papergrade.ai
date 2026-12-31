@@ -269,7 +269,26 @@ def _verify_student_exam_eligibility(
             except Exception:
                 first_dt = None
             if first_dt is not None:
-                grace_minutes = max(1, int(settings.STUDENT_REPLACEMENT_GRACE_MINUTES))
+                from backend.app.services.institute_settings_service import (
+                    get_institute_settings,
+                    resolve_institute_id_for_branch,
+                )
+
+                exam_inst_id = exam.institute_id or resolve_institute_id_for_branch(
+                    db, getattr(exam, "branch_id", None)
+                )
+                grace_minutes = max(
+                    0,
+                    int(get_institute_settings(exam_inst_id, db=db).student_replacement_grace_minutes),
+                )
+                if grace_minutes == 0:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail=(
+                            "Answer sheet replacement is disabled by your institute. "
+                            "Please contact your branch invigilator if you need to update your answer sheet."
+                        ),
+                    )
                 buffer_sec = (
                     max(0, int(settings.STUDENT_REPLACEMENT_CONFIRM_BUFFER_SECONDS))
                     if allow_confirm_buffer
@@ -550,6 +569,7 @@ def list_submissions(
             "exam_subject": s_exam.subject if s_exam else None,
             "exam_total_marks": s_exam.total_marks if s_exam else None,
             "exam_is_published": s_exam.is_published if s_exam else 0,
+            "exam_institute_id": s_exam.institute_id if s_exam else None,
             "exam_published_at": s_exam.published_at if s_exam else None,
             "exam_revaluation_window_until": s_exam.revaluation_window_until if s_exam else None,
             "capture_source": getattr(s_sub, "capture_source", None) if is_staff_user else None,
@@ -631,9 +651,16 @@ def list_submissions(
             s["seconds_remaining"] = None
             s["retention_expires_at"] = None
         else:
+            from backend.app.services.institute_settings_service import get_institute_settings
+
+            ex_cfg = get_institute_settings(s.get("exam_institute_id"), db=db)
             s["answers"] = answers_by_sub.get(s["id"], [])
             s["revaluation"] = reval_by_sub.get(s["id"])
-            retention_info = RetentionService.get_retention_info(s)
+            retention_info = RetentionService.get_retention_info(
+                s,
+                revaluation_window_days=ex_cfg.revaluation_window_days,
+                revaluation_enabled=ex_cfg.revaluation_enabled,
+            )
             s.update(retention_info)
             s["student_status"] = "Results Published" if is_pub else "Under Evaluation"
 
@@ -672,6 +699,11 @@ def get_submission_pdf_stream(
 
         user_role = current_user.get("role")
         if user_role == "PARENT":
+            from backend.app.services.institute_settings_service import (
+                assert_parent_portal_enabled,
+            )
+
+            assert_parent_portal_enabled(db, current_user)
             verify_parent_submission_access(db, current_user, sub.student_id, sub.roll_number, exam)
         elif user_role == "STUDENT":
             user_roll = (current_user.get("roll_number") or "").strip().upper()
@@ -1744,6 +1776,11 @@ def get_submission_details(
         is_student = user_role == "STUDENT"
 
         if user_role == "PARENT":
+            from backend.app.services.institute_settings_service import (
+                assert_parent_portal_enabled,
+            )
+
+            assert_parent_portal_enabled(db, current_user)
             row = db.execute(
                 select(Submission.student_id, Submission.roll_number, Exam)
                 .outerjoin(Exam, Submission.exam_id == Exam.id)
@@ -1803,7 +1840,15 @@ def get_submission_details(
                 select(Exam.published_at).where(Exam.id == sub["exam_id"])
             )
 
-    retention_info = RetentionService.get_retention_info(sub)
+    from backend.app.services.institute_settings_service import get_institute_settings
+
+    exam_inst_id = (sub.get("exam") or {}).get("institute_id")
+    inst_cfg = get_institute_settings(exam_inst_id)
+    retention_info = RetentionService.get_retention_info(
+        sub,
+        revaluation_window_days=inst_cfg.revaluation_window_days,
+        revaluation_enabled=inst_cfg.revaluation_enabled,
+    )
 
     if current_user.get("role") == "STUDENT":
 
@@ -1852,7 +1897,7 @@ def get_submission_details(
                 "is_document_purged": is_purged,
                 "purged_at": sub.get("purged_at"),
                 "graded_at": sub.get("graded_at"),
-                "ttl_days": sub.get("ttl_days") or settings.SUBMISSION_RETENTION_DAYS,
+                "ttl_days": sub.get("ttl_days") or inst_cfg.submission_retention_days,
                 "retention_expires_at": retention_info.get("retention_expires_at") or sub.get("retention_expires_at"),
                 "days_remaining": retention_info.get("days_remaining"),
                 "seconds_remaining": retention_info.get("seconds_remaining"),

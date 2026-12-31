@@ -83,8 +83,12 @@ def get_kb_status(
         )
         or 0
     ) if ids else 0
+    from backend.app.services.institute_settings_service import get_institute_settings
+
+    inst_id = current_user.get("institute_id")
     return {
         "documents": len(ids),
         "chunks": total_chunks,
-        "institute_id": current_user.get("institute_id"),
+        "institute_id": inst_id,
+        "kb_enabled": get_institute_settings(inst_id, db=db).kb_enabled,
     }

@@ -177,4 +177,12 @@ export const queryKeys = {
     list: (direction?: string, emailType?: string, status?: string, search?: string, page?: number) =>
       ["emailLogs", "list", direction || "ALL", emailType || "ALL", status || "ALL", search || "", page || 1] as const,
   },
+
+  // 14. Multi-Tenant Institute Settings
+  instituteSettings: {
+    all: () => ["instituteSettings"] as const,
+    detail: (instituteId: string) => ["instituteSettings", "detail", instituteId] as const,
+    effective: (instituteId?: string) =>
+      ["instituteSettings", "effective", instituteId || "self"] as const,
+  },
 } as const;

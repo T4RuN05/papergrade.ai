@@ -395,6 +395,18 @@ def authorize_google(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid session token for Google account linking.",
             )
+        if mode == "byos":
+            from backend.app.services.institute_settings_service import (
+                get_institute_settings,
+                resolve_institute_id_for_user,
+            )
+
+            inst_id = resolve_institute_id_for_user(db, payload)
+            if not get_institute_settings(inst_id, db=db).byos_google_drive_enabled:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Google Drive archival is disabled by your institute.",
+                )
 
     state = _generate_oauth_state(mode=mode, user_id=uid, role=role, origin=origin, return_to=return_to)
     auth_url = get_google_auth_url(state=state, mode=mode)
@@ -498,6 +510,21 @@ async def google_oauth_callback(
             user.updated_at = now
 
             if mode == "byos":
+                from backend.app.services.institute_settings_service import (
+                    get_institute_settings,
+                    resolve_institute_id_for_user,
+                )
+
+                cb_inst_id = resolve_institute_id_for_user(
+                    db,
+                    {
+                        "sub": user.id,
+                        "institute_id": user.institute_id,
+                        "branch_id": user.branch_id,
+                    },
+                )
+                if not get_institute_settings(cb_inst_id, db=db).byos_google_drive_enabled:
+                    return RedirectResponse(url=f"{frontend_base}{return_to}?byos_error=disabled")
                 conn = db.scalar(select(GoogleStorageConnection).where(GoogleStorageConnection.user_id == user.id))
                 if refresh_token:
                     enc_token = encrypt_token(refresh_token)
@@ -536,13 +563,20 @@ async def google_oauth_callback(
             db.commit()
             invalidate_user_auth_cache(user.id)
 
-            background_tasks.add_task(
-                send_security_link_email,
-                to_email=user.email,
-                recipient_name=user.full_name or "User",
-                linked_google_email=google_email,
-                link_mode=mode,
+            from backend.app.services.institute_settings_service import (
+                get_institute_settings,
+                resolve_institute_id_for_branch,
             )
+
+            user_inst_id = user.institute_id or resolve_institute_id_for_branch(db, user.branch_id)
+            if get_institute_settings(user_inst_id, db=db).transactional_emails_enabled:
+                background_tasks.add_task(
+                    send_security_link_email,
+                    to_email=user.email,
+                    recipient_name=user.full_name or "User",
+                    linked_google_email=google_email,
+                    link_mode=mode,
+                )
 
             query_suffix = "byos=connected" if mode == "byos" else "google_linked=1"
             return RedirectResponse(url=f"{frontend_base}{return_to}?{query_suffix}")
@@ -614,8 +648,17 @@ def get_google_connection_status(
         )
     )
 
+    from backend.app.services.institute_settings_service import (
+        get_institute_settings,
+        resolve_institute_id_for_user,
+    )
+
+    inst_id = resolve_institute_id_for_user(db, current_user)
+    byos_enabled = get_institute_settings(inst_id, db=db).byos_google_drive_enabled
+
     return {
-        "is_connected": conn is not None,
+        "is_connected": (conn is not None) and byos_enabled,
+        "byos_enabled": byos_enabled,
         "google_email": conn.google_email if conn else user.google_email,
         "google_picture": user.google_picture,
         "last_sync_at": conn.last_sync_at if conn else None,
@@ -683,17 +726,27 @@ async def get_google_storage_quota(
 
     uid = current_user.get("sub")
 
-    def _load_conn_creds() -> Tuple[Optional[str], Optional[str]]:
+    def _load_conn_creds() -> Tuple[Optional[str], Optional[str], bool]:
+        from backend.app.services.institute_settings_service import (
+            get_institute_settings,
+            resolve_institute_id_for_user,
+        )
+
         with get_session() as session:
+            inst_id = resolve_institute_id_for_user(session, current_user)
+            if not get_institute_settings(inst_id, db=session).byos_google_drive_enabled:
+                return (None, None, True)
             row = session.execute(
                 select(GoogleStorageConnection.encrypted_refresh_token, GoogleStorageConnection.google_email).where(
                     GoogleStorageConnection.user_id == uid,
                     GoogleStorageConnection.is_active == 1,
                 )
             ).first()
-            return (row[0], row[1]) if row else (None, None)
+            return (row[0], row[1], False) if row else (None, None, False)
 
-    enc_token, google_email = await asyncio.to_thread(_load_conn_creds)
+    enc_token, google_email, byos_disabled = await asyncio.to_thread(_load_conn_creds)
+    if byos_disabled:
+        return {"is_connected": False, "byos_disabled": True}
     if not enc_token:
         return {"is_connected": False}
 
@@ -732,6 +785,15 @@ async def sync_single_submission_to_google_drive(
     sub = db.scalar(select(Submission).where(Submission.id == submission_id))
     if not sub:
         raise HTTPException(status_code=404, detail="Submission not found.")
+
+    from backend.app.services.institute_settings_service import get_institute_settings
+
+    exam_inst_id = db.scalar(select(Exam.institute_id).where(Exam.id == sub.exam_id))
+    if not get_institute_settings(exam_inst_id, db=db).byos_google_drive_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Google Drive archival is disabled by your institute.",
+        )
 
     target_user_id = uid
     if role == "STUDENT":

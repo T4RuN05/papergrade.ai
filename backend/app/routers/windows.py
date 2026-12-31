@@ -200,10 +200,12 @@ def open_submission_window(
     Open the strict 30-minute submission window (+2 minute grace).
     Audited server-side timestamp lock.
     """
-    duration = req.duration_minutes or settings.WINDOW_DURATION_MINUTES
-    grace = req.grace_minutes or settings.GRACE_PERIOD_MINUTES
-
     exam = verify_exam_tenancy(exam_id, current_user, db)
+    from backend.app.services.institute_settings_service import get_institute_settings
+
+    inst_cfg = get_institute_settings(exam.institute_id, db=db)
+    duration = req.duration_minutes or inst_cfg.default_window_duration_minutes
+    grace = req.grace_minutes or settings.GRACE_PERIOD_MINUTES
 
     if exam.lifecycle_status in ["EVALUATING", "EVALUATED", "PUBLISHED"]:
         raise HTTPException(
@@ -310,10 +312,12 @@ def reopen_submission_window(
             detail="Audited reason must be at least 3 characters."
         )
 
-    duration = req.duration_minutes or settings.WINDOW_DURATION_MINUTES
-    grace = settings.GRACE_PERIOD_MINUTES
-
     exam = verify_exam_tenancy(exam_id, current_user, db)
+    from backend.app.services.institute_settings_service import get_institute_settings
+
+    inst_cfg = get_institute_settings(exam.institute_id, db=db)
+    duration = req.duration_minutes or inst_cfg.default_window_duration_minutes
+    grace = settings.GRACE_PERIOD_MINUTES
 
     # Disallow reopening only if evaluation is actively in progress or results are published
     if exam.lifecycle_status in ["EVALUATING", "EVALUATED", "PUBLISHED"]:

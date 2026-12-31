@@ -50,6 +50,9 @@ class ExamService:
                     inst_name = inst_obj.name
                     inst_code = inst_obj.code
 
+            from backend.app.services.institute_settings_service import get_institute_settings
+
+            inst_cfg = get_institute_settings(eff_inst_id, db=session)
             exam_dict = {
                 "id": exam.id,
                 "institute_id": eff_inst_id,
@@ -77,7 +80,14 @@ class ExamService:
                 "status": exam.status,
                 "evaluation_mode": exam.evaluation_mode or "REALTIME",
                 "vertex_batch_available": vertex_batch_allowed_for_institute(eff_inst_id),
-                "vertex_batch_model": exam.vertex_batch_model or settings.VERTEX_BATCH_MODEL,
+                "vertex_batch_model": (
+                    exam.vertex_batch_model
+                    or inst_cfg.default_vertex_batch_model
+                    or settings.VERTEX_BATCH_MODEL
+                ),
+                "default_window_duration_minutes": inst_cfg.default_window_duration_minutes,
+                "pass_percentage": inst_cfg.pass_percentage,
+                "distinction_percentage": inst_cfg.distinction_percentage,
                 "realtime_engine": exam.realtime_engine or "GEMINI_POOL",
                 "ai_gateway_available": settings.is_ai_gateway_configured,
                 "ai_gateway_model": settings.AI_GATEWAY_MODEL,

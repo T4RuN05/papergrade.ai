@@ -26,7 +26,7 @@ import { formatExamDate, resolveExamDate } from "@/lib/dateFormat";
 import { Exam } from "@/lib/types";
 import { useTenant } from "@/lib/TenantContext";
 import { useToast } from "@/lib/ToastContext";
-import { useExamsList } from "@/lib/queries";
+import { useExamsList, useEffectiveInstituteSettings } from "@/lib/queries";
 import { ScopedBatchesBadge } from "@/components/exams/ScopedBatchesBadge";
 import { queryKeys } from "@/lib/queryKeys";
 import { useWindowCountdown } from "@/hooks/useWindowCountdown";
@@ -100,6 +100,10 @@ export default function ExamsPage() {
     isLoading: examsLoading,
     isFetching: examsFetching,
   } = useExamsList(selectedBranch?.id);
+
+  const { data: effectiveSettingsRes } = useEffectiveInstituteSettings(true);
+  const defaultWindowMinutes =
+    effectiveSettingsRes?.settings?.default_window_duration_minutes ?? 30;
 
   const [windowsMap, setWindowsMap] = useState<Record<string, any>>({});
   const [closingExamId, setClosingExamId] = useState<string | null>(null);
@@ -908,6 +912,7 @@ export default function ExamsPage() {
           }}
           examTitle={targetExamForReopen?.title}
           hasPriorWindow={Boolean(targetExamForReopen && windowsMap[targetExamForReopen.id]?.has_window)}
+          defaultDurationMinutes={defaultWindowMinutes}
           onSubmit={handleOpenWindowSubmit}
           isStarting={isSubmittingWindow}
         />

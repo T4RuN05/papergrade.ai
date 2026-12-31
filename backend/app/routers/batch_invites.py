@@ -392,6 +392,13 @@ def create_batch_invite(
     batch, branch, inst = _load_batch_context(db, batch_id)
     if not _verify_batch_access(db, current_user, batch):
         raise HTTPException(status_code=403, detail="Forbidden: batch belongs to another branch/institute.")
+    from backend.app.services.institute_settings_service import get_institute_settings
+
+    if not get_institute_settings(inst.id, db=db).qr_onboarding_enabled:
+        raise HTTPException(
+            status_code=403,
+            detail="QR student onboarding is disabled for this institute.",
+        )
 
     now_dt = _now_utc()
     now_iso = now_dt.isoformat()
@@ -532,6 +539,13 @@ def update_batch_invite(
     batch, branch, inst = _load_batch_context(db, batch_id)
     if not _verify_batch_access(db, current_user, batch):
         raise HTTPException(status_code=403, detail="Forbidden: batch belongs to another branch/institute.")
+    from backend.app.services.institute_settings_service import get_institute_settings
+
+    if not get_institute_settings(inst.id, db=db).qr_onboarding_enabled:
+        raise HTTPException(
+            status_code=403,
+            detail="QR student onboarding is disabled for this institute.",
+        )
 
     invite = db.scalar(
         select(BatchInviteLink).where(
@@ -689,6 +703,10 @@ def get_public_invite_preview(token: str, request: Request):
             "branch_name": branch.name,
             "batch_name": batch.name,
         }
+        from backend.app.services.institute_settings_service import get_institute_settings
+
+        if not get_institute_settings(inst.id, db=db).qr_onboarding_enabled:
+            return {"valid": False, "reason": "REVOKED", **meta}
         if invite.is_revoked == 1:
             return {"valid": False, "reason": "REVOKED", **meta}
 
@@ -746,6 +764,10 @@ def _phase1_precheck(token: str, idempotency_key: Optional[str]) -> Dict[str, An
             elif existing_student:
                 return {"status": "IDEMPOTENCY_CONFLICT"}
 
+        from backend.app.services.institute_settings_service import get_institute_settings
+
+        if not get_institute_settings(inst.id, db=db).qr_onboarding_enabled:
+            return {"status": "REVOKED"}
         if invite.is_revoked == 1:
             return {"status": "REVOKED"}
         exp_dt = parse_iso_utc(invite.expires_at)

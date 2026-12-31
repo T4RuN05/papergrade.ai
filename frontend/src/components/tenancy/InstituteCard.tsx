@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useState } from "react";
-import { Plus, Trash2, BookOpen, ShieldCheck, MapPin, ChevronDown, ChevronRight } from "lucide-react";
+import Link from "next/link";
+import { Plus, Trash2, BookOpen, ShieldCheck, MapPin, ChevronDown, ChevronRight, SlidersHorizontal } from "lucide-react";
 import { BranchCard } from "./BranchCard";
 import { StaffAvatar } from "./StaffAvatar";
 
@@ -110,6 +111,15 @@ export const InstituteCard: React.FC<InstituteCardProps> = ({
 
         {/* Desktop header actions */}
         <div className="hidden sm:flex sm:items-center gap-2 shrink-0">
+          <Link
+            href={`/admin/institute-settings?institute_id=${encodeURIComponent(institute.id)}`}
+            className="notion-btn-utility justify-center"
+            title="Configure institute settings & plan capabilities"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5 text-ink-secondary shrink-0" />
+            <span className="truncate">Settings</span>
+          </Link>
+
           <button
             type="button"
             onClick={() => onAddBranch(institute.id)}
@@ -146,7 +156,15 @@ export const InstituteCard: React.FC<InstituteCardProps> = ({
             }`}
           >
             {/* Mobile action buttons */}
-            <div className="grid sm:hidden grid-cols-2 gap-2">
+            <div className="grid sm:hidden grid-cols-3 gap-2">
+              <Link
+                href={`/admin/institute-settings?institute_id=${encodeURIComponent(institute.id)}`}
+                className="notion-btn-utility justify-center"
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5 text-ink-secondary shrink-0" />
+                <span className="truncate">Settings</span>
+              </Link>
+
               <button
                 type="button"
                 onClick={() => onAddBranch(institute.id)}

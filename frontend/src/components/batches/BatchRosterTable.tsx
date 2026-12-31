@@ -172,9 +172,15 @@ export function BatchRosterTable({
           <span>Student Onboarding &amp; Account Activation</span>
         </div>
         <p className="text-xs text-ink-muted leading-relaxed">
-          Use{" "}
-          <span className="font-medium text-ink">Onboarding QR</span>{" "}
-          for live classroom self-registration, or pre-registered students can activate at{" "}
+          {onOpenInviteQrClick ? (
+            <>
+              Use{" "}
+              <span className="font-medium text-ink">Onboarding QR</span>{" "}
+              for live classroom self-registration, or pre-registered students can activate at{" "}
+            </>
+          ) : (
+            <>Pre-registered students can activate at{" "}</>
+          )}
           <code className="font-mono font-medium text-ink bg-surface px-1.5 py-0.5 rounded-xs border border-hairline">
             /auth/claim
           </code>{" "}

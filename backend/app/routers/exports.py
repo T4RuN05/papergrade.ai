@@ -62,6 +62,11 @@ def _resolve_pdf_response(
 
         is_student = bool(current_user and current_user.get("role") == "STUDENT")
         if current_user and current_user.get("role") == "PARENT":
+            from backend.app.services.institute_settings_service import (
+                assert_parent_portal_enabled,
+            )
+
+            assert_parent_portal_enabled(db, current_user)
             verify_parent_submission_access(db, current_user, sub.student_id, sub.roll_number, exam)
         elif is_student:
             # Older Google sign-in JWTs did not include roster identity claims. Resolve

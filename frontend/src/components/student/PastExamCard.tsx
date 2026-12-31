@@ -76,6 +76,7 @@ export interface PastExamCardProps {
   onOpenArtifacts: (sub: any) => void;
   onOpenReval?: (sub: any) => void;
   readOnly?: boolean;
+  byosEnabled?: boolean;
   submissionHrefPrefix?: string;
   revalHref?: string;
 }
@@ -90,6 +91,7 @@ export const PastExamCard = React.memo(function PastExamCard({
   onOpenArtifacts,
   onOpenReval,
   readOnly = false,
+  byosEnabled = true,
   submissionHrefPrefix = "/student/submissions",
   revalHref = "/student/revaluation",
 }: PastExamCardProps) {
@@ -518,7 +520,7 @@ export const PastExamCard = React.memo(function PastExamCard({
                         <span>Backed Up</span>
                       </span>
                     )
-                  ) : (
+                  ) : byosEnabled ? (
                     <button
                       type="button"
                       onClick={handleManualSync}
@@ -533,7 +535,7 @@ export const PastExamCard = React.memo(function PastExamCard({
                       )}
                       <span>{syncing ? "Syncing..." : "Backup to Drive"}</span>
                     </button>
-                  )
+                  ) : null
                 )}
 
                 {/* Parent read-only cards keep a single status link; students get one action button and see pending status inside the revaluation drawer. */}

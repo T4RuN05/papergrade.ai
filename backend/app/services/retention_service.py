@@ -79,7 +79,11 @@ class RetentionService:
         }
 
     @staticmethod
-    def get_retention_info(sub: Any) -> Dict[str, Any]:
+    def get_retention_info(
+        sub: Any,
+        revaluation_window_days: Optional[int] = None,
+        revaluation_enabled: bool = True,
+    ) -> Dict[str, Any]:
         """
         Calculates time remaining and purge state for a submission.
         Supports both dictionary records and SQLAlchemy ORM Submission models.
@@ -133,21 +137,27 @@ class RetentionService:
         reval_closes_at = None
         reval_open = False
         reval_exp = None
-        if pub_iso:
-            try:
-                pub_dt = datetime.fromisoformat(pub_iso.replace("Z", "+00:00"))
-                reval_exp = pub_dt + timedelta(days=settings.REVALUATION_WINDOW_DAYS)
-            except Exception:
-                reval_exp = None
-        if reval_override_iso:
-            try:
-                override_dt = datetime.fromisoformat(str(reval_override_iso).replace("Z", "+00:00"))
-                if override_dt.tzinfo is None:
-                    override_dt = override_dt.replace(tzinfo=timezone.utc)
-                if reval_exp is None or override_dt > reval_exp:
-                    reval_exp = override_dt
-            except Exception:
-                pass
+        if revaluation_enabled:
+            eff_reval_days = (
+                int(revaluation_window_days)
+                if revaluation_window_days is not None
+                else settings.REVALUATION_WINDOW_DAYS
+            )
+            if pub_iso:
+                try:
+                    pub_dt = datetime.fromisoformat(pub_iso.replace("Z", "+00:00"))
+                    reval_exp = pub_dt + timedelta(days=eff_reval_days)
+                except Exception:
+                    reval_exp = None
+            if reval_override_iso:
+                try:
+                    override_dt = datetime.fromisoformat(str(reval_override_iso).replace("Z", "+00:00"))
+                    if override_dt.tzinfo is None:
+                        override_dt = override_dt.replace(tzinfo=timezone.utc)
+                    if reval_exp is None or override_dt > reval_exp:
+                        reval_exp = override_dt
+                except Exception:
+                    pass
         if reval_exp is not None:
             try:
                 reval_closes_at = reval_exp.isoformat()

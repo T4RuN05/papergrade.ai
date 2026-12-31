@@ -9,19 +9,26 @@ export interface ExamSubmissionWindowModalProps {
   onClose: () => void;
   examTitle?: string;
   hasPriorWindow?: boolean;
+  defaultDurationMinutes?: number;
   onSubmit: (data: { durationMinutes: number; reason: string; scope: string }) => Promise<void>;
   isStarting: boolean;
 }
+
+const STANDARD_WINDOW_DURATIONS = [5, 10, 15, 30, 45, 60, 90, 120];
 
 export function ExamSubmissionWindowModal({
   isOpen,
   onClose,
   examTitle,
   hasPriorWindow = false,
+  defaultDurationMinutes = 30,
   onSubmit,
   isStarting,
 }: ExamSubmissionWindowModalProps) {
-  const [duration, setDuration] = useState("30");
+  const resolvedDefault = String(
+    defaultDurationMinutes && defaultDurationMinutes > 0 ? defaultDurationMinutes : 30
+  );
+  const [duration, setDuration] = useState(resolvedDefault);
   const [reason, setReason] = useState(
     hasPriorWindow ? "Reopened by administrator" : "Scheduled examination upload session"
   );
@@ -32,10 +39,16 @@ export function ExamSubmissionWindowModal({
       setReason(
         hasPriorWindow ? "Reopened by administrator" : "Scheduled examination upload session"
       );
-      setDuration("30");
+      setDuration(resolvedDefault);
       setScope("ALL_STUDENTS");
     }
-  }, [isOpen, hasPriorWindow]);
+  }, [isOpen, hasPriorWindow, resolvedDefault]);
+
+  const durationOptions = Array.from(
+    new Set(
+      [...STANDARD_WINDOW_DURATIONS, Number(resolvedDefault) || 30].sort((a, b) => a - b)
+    )
+  ).map((mins) => ({ value: String(mins), label: `${mins} Minutes` }));
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -86,16 +99,7 @@ export function ExamSubmissionWindowModal({
               value={duration}
               onChange={(val) => setDuration(val)}
               disabled={isStarting}
-              options={[
-                { value: "5", label: "5 Minutes" },
-                { value: "10", label: "10 Minutes" },
-                { value: "15", label: "15 Minutes" },
-                { value: "30", label: "30 Minutes" },
-                { value: "45", label: "45 Minutes" },
-                { value: "60", label: "60 Minutes" },
-                { value: "90", label: "90 Minutes" },
-                { value: "120", label: "120 Minutes" },
-              ]}
+              options={durationOptions}
               className="w-full"
             />
           </div>

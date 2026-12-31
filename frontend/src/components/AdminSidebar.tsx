@@ -30,6 +30,7 @@ import {
   PanelLeftOpen,
   Mail,
   Megaphone,
+  SlidersHorizontal,
 } from "lucide-react";
 import { api, getAuthToken, setStoredUser } from "@/lib/api";
 import { Skeleton } from "./ui";
@@ -111,6 +112,13 @@ export function AdminSidebar({ mobileOpen = false, onCloseMobile, collapsed: raw
           icon: Megaphone,
           badge: "Root",
           show: isRootAdmin,
+        },
+        {
+          href: "/admin/institute-settings",
+          label: "Institute Settings",
+          icon: SlidersHorizontal,
+          badge: null,
+          show: isRootAdmin || isInstituteDirector,
         },
       ],
     },
