@@ -15,7 +15,6 @@ import {
   CheckCircle2,
   Loader2,
   Camera,
-  ShieldCheck,
   UserCheck,
   Plus,
 } from "lucide-react";
@@ -227,7 +226,7 @@ export function AdminSeedPaperModal({
         sortableInstanceRef.current = null;
       }
       sortableInstanceRef.current = new Sortable(sortableRef.current, {
-        animation: 200,
+        animation: 180,
         easing: "cubic-bezier(0.2, 0, 0, 1)",
         delay: 150,
         delayOnTouchOnly: true,
@@ -235,14 +234,15 @@ export function AdminSeedPaperModal({
         filter: "button, a, input",
         preventOnFilter: false,
         draggable: ".sortable-page-card",
-        ghostClass: "sortable-page-ghost",
+        ghostClass: "sortable-grid-ghost",
         chosenClass: "sortable-page-chosen",
         dragClass: "sortable-page-drag",
         forceFallback: true,
         fallbackClass: "sortable-page-fallback",
         fallbackOnBody: true,
-        swapThreshold: 1,
-        invertSwap: false,
+        swapThreshold: 0.65,
+        invertSwap: true,
+        invertedSwapThreshold: 0.65,
         onChoose: () => {
           if (typeof window !== "undefined" && "vibrate" in navigator) {
             try {
@@ -950,7 +950,7 @@ export function AdminSeedPaperModal({
                       disabled={!canScanMore}
                       className="notion-btn-primary min-h-0 h-7 px-2.5 text-xs disabled:opacity-45"
                     >
-                      <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                      <Camera className="h-3.5 w-3.5 shrink-0" />
                       <span>Scan More</span>
                     </button>
                   )}
@@ -962,7 +962,7 @@ export function AdminSeedPaperModal({
                       className="notion-btn-utility min-h-0 h-7 px-2.5 text-xs disabled:opacity-45"
                     >
                       <Camera className="h-3.5 w-3.5 shrink-0" />
-                      <span>Normal Camera</span>
+                      <span>Device Camera</span>
                     </button>
                   )}
                   <button
@@ -1010,26 +1010,10 @@ export function AdminSeedPaperModal({
                       type="button"
                       onClick={openSafeCamera}
                       disabled={!canScanMore}
-                      className="w-full rounded-xl border border-primary/30 bg-primary/[0.06] hover:bg-primary/[0.1] p-4 sm:p-5 text-left transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                      className="w-full flex items-center justify-center gap-2 rounded-lg bg-primary text-white hover:bg-primary/90 py-3 px-4 text-sm font-medium transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                     >
-                      <div className="flex items-center gap-3.5">
-                        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary text-white shadow-xs">
-                          <ShieldCheck className="h-5 w-5" />
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="text-sm font-semibold text-ink">
-                              Scan with Safe Camera
-                            </span>
-                            <span className="rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-semibold text-primary">
-                              Recommended
-                            </span>
-                          </div>
-                          <p className="text-xs text-ink-muted mt-0.5">
-                            Multi-page scan with live review, crop &amp; rotate.
-                          </p>
-                        </div>
-                      </div>
+                      <Camera className="h-4 w-4 shrink-0" />
+                      <span>Scan Pages</span>
                     </button>
 
                     <div
@@ -1045,7 +1029,7 @@ export function AdminSeedPaperModal({
                           className="flex items-center justify-center gap-2 rounded-lg border border-hairline bg-surface hover:bg-canvas-soft py-2.5 px-3 text-xs font-medium text-ink transition-colors cursor-pointer disabled:opacity-45"
                         >
                           <Camera className="h-3.5 w-3.5 text-ink-muted shrink-0" />
-                          <span>Normal Camera</span>
+                          <span>Device Camera</span>
                         </button>
                       )}
                       <button
@@ -1107,7 +1091,7 @@ export function AdminSeedPaperModal({
                   <div
                     key={item.id}
                     data-id={item.id}
-                    className={`sortable-page-card group relative flex flex-col overflow-hidden rounded-lg border border-hairline bg-surface shadow-2xs select-none cursor-grab active:cursor-grabbing transition-all ${
+                    className={`sortable-page-card group relative flex flex-col overflow-hidden rounded-lg border border-hairline bg-surface shadow-2xs select-none cursor-grab active:cursor-grabbing transition-colors ${
                       isSubmitting ? "opacity-60 pointer-events-none" : "hover:border-primary/40"
                     }`}
                   >

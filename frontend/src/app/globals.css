@@ -1663,6 +1663,15 @@ input[type="number"] {
   pointer-events: none !important;
 }
 
+/* Visible placeholder slot for 2D grid drag-and-drop reordering */
+.sortable-grid-ghost,
+.sortable-page-card.sortable-grid-ghost {
+  opacity: 0.45 !important;
+  visibility: visible !important;
+  border: 2px dashed var(--primary) !important;
+  background-color: var(--canvas-soft) !important;
+}
+
 .sortable-page-chosen {
   border-color: var(--primary) !important;
 }
