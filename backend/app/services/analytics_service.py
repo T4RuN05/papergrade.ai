@@ -490,19 +490,22 @@ def compute_exam_topic_snapshot(
     db: Session,
     exam_id: str,
     snap: Optional[ExamAnalyticsSnapshot] = None,
+    *,
+    persist: bool = True,
 ) -> Dict[str, Any]:
-    """Compute, persist on ExamAnalyticsSnapshot.topic_snapshot_json, and cache per-exam topic rows."""
+    """Compute, optionally persist on ExamAnalyticsSnapshot.topic_snapshot_json, and cache per-exam topic rows."""
     payload = _build_exam_topic_snapshot_payload(db, exam_id)
-    target_snap = snap
-    if target_snap is None:
-        target_snap = db.scalar(
-            select(ExamAnalyticsSnapshot)
-            .where(ExamAnalyticsSnapshot.exam_id == exam_id)
-            .where(ExamAnalyticsSnapshot.scope_key == "ALL")
-        )
-    if target_snap is not None:
-        target_snap.topic_snapshot_json = json.dumps(payload, separators=(",", ":"))
-        db.flush()
+    if persist:
+        target_snap = snap
+        if target_snap is None:
+            target_snap = db.scalar(
+                select(ExamAnalyticsSnapshot)
+                .where(ExamAnalyticsSnapshot.exam_id == exam_id)
+                .where(ExamAnalyticsSnapshot.scope_key == "ALL")
+            )
+        if target_snap is not None:
+            target_snap.topic_snapshot_json = json.dumps(payload, separators=(",", ":"))
+            db.flush()
     _EXAM_TOPIC_SNAP_CACHE.set(exam_id, copy.deepcopy(payload))
     return payload
 
@@ -2139,6 +2142,7 @@ def _collect_cohort_topic_student_rows(
                 .where(ExamAnalyticsSnapshot.scope_key == "ALL")
             ).all()
             raw_by_eid = {r[0]: r[1] for r in db_snaps}
+            to_persist: List[Tuple[str, str]] = []
             for eid in missing_ram:
                 raw_json = raw_by_eid.get(eid)
                 if raw_json:
@@ -2150,23 +2154,30 @@ def _collect_cohort_topic_student_rows(
                             continue
                     except Exception:
                         pass
-                snap_payloads[eid] = compute_exam_topic_snapshot(db, eid)
-                # Persist once so future cold reads after a VPS restart don't recompute
+                # Never flush/lock exam_analytics_snapshots on outer read session `db`
+                snap_payloads[eid] = compute_exam_topic_snapshot(db, eid, persist=False)
                 if eid in raw_by_eid:
-                    try:
-                        from backend.app.db.session import get_session
-                        raw_str = json.dumps(snap_payloads[eid], separators=(",", ":"))
-                        with get_session() as wdb:
-                            from sqlalchemy import update as sa_update
+                    to_persist.append((eid, json.dumps(snap_payloads[eid], separators=(",", ":"))))
+
+            # Persist newly computed snapshots once in a separate short transaction (no self-deadlock)
+            if to_persist:
+                try:
+                    from sqlalchemy import text as sa_text, update as sa_update
+                    from backend.app.db.session import get_session
+
+                    with get_session() as wdb:
+                        if wdb.bind is not None and wdb.bind.dialect.name == "postgresql":
+                            wdb.execute(sa_text("SET LOCAL lock_timeout = '3s'"))
+                        for eid, raw_str in to_persist:
                             wdb.execute(
                                 sa_update(ExamAnalyticsSnapshot)
                                 .where(ExamAnalyticsSnapshot.exam_id == eid)
                                 .where(ExamAnalyticsSnapshot.scope_key == "ALL")
                                 .values(topic_snapshot_json=raw_str)
                             )
-                            wdb.commit()
-                    except Exception:
-                        pass
+                        wdb.commit()
+                except Exception:
+                    pass
 
         merged: Dict[Tuple[str, str, str, str], Dict[str, Any]] = {}
         for eid in target_exam_ids:
