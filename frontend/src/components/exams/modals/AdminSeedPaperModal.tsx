@@ -15,10 +15,10 @@ import {
   CheckCircle2,
   Loader2,
   Camera,
-  UserCheck,
   Plus,
 } from "lucide-react";
 import { ModalCard } from "@/components/ui";
+import { StaffAvatar } from "@/components/tenancy/StaffAvatar";
 import { InAppCameraModal, type SafeCameraCaptureMeta } from "@/components/student/InAppCameraModal";
 import { SafeCropDrawerModal, type CropRect } from "@/components/student/SafeCropDrawerModal";
 import { api } from "@/lib/api";
@@ -42,6 +42,7 @@ interface SeedCandidate {
   full_name: string;
   batch_id: string;
   batch_name: string;
+  google_picture?: string | null;
   has_submission: boolean;
   existing_submission_id?: string | null;
   existing_status?: string | null;
@@ -802,9 +803,12 @@ export function AdminSeedPaperModal({
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-3 rounded-lg border border-primary/25 bg-primary/[0.04] px-3 py-2.5">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
-                      <UserCheck className="h-4 w-4" />
-                    </div>
+                    <StaffAvatar
+                      name={selectedCandidate.full_name}
+                      pictureUrl={selectedCandidate.google_picture}
+                      fallback="S"
+                      size="md"
+                    />
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-xs font-semibold text-ink truncate">

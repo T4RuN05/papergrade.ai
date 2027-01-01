@@ -32,6 +32,7 @@ from backend.app.db.models import (
     SubmissionWindow,
     Batch,
     Student,
+    User,
     AuditLog,
 )
 from backend.app.db.models.byos import PublishedDocumentArchive
@@ -2016,6 +2017,14 @@ def get_admin_seed_candidates(
         .order_by(Student.roll_number.asc(), Student.full_name.asc())
     ).all()
 
+    user_ids = list({s.user_id for s in enrolled if s.user_id})
+    user_pictures: Dict[str, Optional[str]] = {}
+    if user_ids:
+        for uid, pic in db.execute(
+            select(User.id, User.google_picture).where(User.id.in_(user_ids))
+        ).all():
+            user_pictures[uid] = pic
+
     existing_subs = db.scalars(
         select(Submission).where(
             Submission.exam_id == exam_id,
@@ -2035,6 +2044,7 @@ def get_admin_seed_candidates(
             "full_name": stu.full_name,
             "batch_id": stu.batch_id,
             "batch_name": batches_map.get(stu.batch_id, ""),
+            "google_picture": user_pictures.get(stu.user_id) if stu.user_id else None,
             "has_submission": matched_sub is not None,
             "existing_submission_id": matched_sub.id if matched_sub else None,
             "existing_status": matched_sub.status if matched_sub else None,
