@@ -1227,9 +1227,11 @@ def update_my_parent_phone(
 
         student.parent_phone = clean
         try:
-            from backend.app.services.banner_service import invalidate_banner_cache
+            from backend.app.services.banner_service import (
+                mark_parent_phone_banners_completed,
+            )
 
-            invalidate_banner_cache(user_id)
+            mark_parent_phone_banners_completed(session, user_id)
         except Exception:
             pass
         session.add(

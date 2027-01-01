@@ -1,86 +1,59 @@
-"""App-open banner resolver.
+"""Campaign-driven app-open banner resolver & telemetry service.
 
-One ordered banner list per student, assembled from three sources:
-
-1. ``STATE``        - computed live (parent number linked but not onboarded).
-2. ``CAMPAIGN``     - campaign rows whose ``surface`` is BANNER or BOTH.
-3. ``NOTIFICATION`` - allowlisted unread notifications, surfaced as banners so
-                      important account/exam updates are not missed.
-
-Banners are intentionally separate from the notification inbox: they must
-survive notification pruning, and they must only appear once per app launch.
-Dismissal is persisted for campaign/notification banners and is client-side
-only for state banners (so a required action returns on the next open).
+Single Source of Truth architecture:
+- Transactional notifications stay strictly in Bell Inbox + WebPush (never promoted here).
+- Every app-open banner comes from a real `NotificationCampaign` + `CampaignRecipient` row.
+- Supports two dismissal policies:
+  * `PERMANENT`   - clicking Dismiss sets `banner_dismissed_at`; never returns.
+  * `PER_SESSION` - clicking "Not now" / swiping increments `dismiss_count` and sets
+                    `last_dismissed_at` in DB while leaving `banner_dismissed_at` NULL;
+                    client snoozes in `sessionStorage` so refreshes stay quiet and a new
+                    app open reminds again until `banner_ends_at` or `banner_completed_at`.
 """
 
 from __future__ import annotations
 
 import copy
-import json
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from backend.app.db.base import get_iso_now
-from backend.app.services.auth import BoundedTTLCache
 from backend.app.db.models import (
+    Batch,
     CampaignRecipient,
-    Notification,
     NotificationCampaign,
     ParentStudent,
     Student,
 )
+from backend.app.services.auth import BoundedTTLCache
+from backend.app.services.campaign_service import parse_dt as parse_campaign_dt
 
-# Notification types worth interrupting an app-open for.
-BANNER_NOTIFICATION_TYPES: Dict[str, int] = {
-    "REVALUATION_DECIDED": 60,
-    "REVALUATION_WINDOW_OPEN": 60,
-    "EXAM_PUBLISHED": 55,
-    "RESULT_PUBLISHED": 55,
-    "WINDOW_OPEN": 55,
-    "WINDOW_CLOSING": 65,
-    "PASSWORD_RESET_APPROVED": 70,
-    "ACCOUNT_APPROVED": 70,
-}
-
-NOTIFICATION_BANNER_MAX_AGE_DAYS = 7
 CAMPAIGN_STATUSES = ("SENDING", "SENT")
-STATE_PARENT_PRIORITY = 80
-STATE_PARENT_MISSING_PRIORITY = 75
-
 PARENT_MANUAL_PATH = "/help/parent/parent-sign-in-and-linking"
 
-
-def _now() -> datetime:
-    return datetime.now(timezone.utc)
+_BANNER_CACHE = BoundedTTLCache(maxsize=1024, ttl=120.0)
 
 
-def _parse_dt(value: Optional[str]) -> Optional[datetime]:
-    if not value:
-        return None
-    try:
-        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-    except (TypeError, ValueError):
-        return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return parsed
-
-
-def _iso(value: datetime) -> str:
-    return value.isoformat()
+def invalidate_banner_cache(user_id: Optional[str] = None) -> None:
+    if user_id:
+        _BANNER_CACHE.invalidate(user_id)
+    else:
+        _BANNER_CACHE.clear()
 
 
 def _banner(
     banner_id: str,
-    source: str,
     kind: str,
     priority: int,
     title: str,
     message: str,
     *,
+    dismiss_policy: str = "PERMANENT",
+    action_type: str = "LINK",
+    banner_ends_at: Optional[str] = None,
     phone: Optional[str] = None,
     link_url: Optional[str] = None,
     image_url: Optional[str] = None,
@@ -90,8 +63,11 @@ def _banner(
 ) -> Dict[str, Any]:
     return {
         "id": banner_id,
-        "source": source,
+        "source": "CAMPAIGN",
         "kind": kind,
+        "dismiss_policy": dismiss_policy,
+        "action_type": action_type,
+        "banner_ends_at": banner_ends_at,
         "priority": int(priority),
         "title": title,
         "message": message,
@@ -104,15 +80,20 @@ def _banner(
     }
 
 
-def _parent_phone_actions() -> List[Dict[str, Any]]:
+def _parent_phone_actions(guide_url: Optional[str], dismiss_policy: str) -> List[Dict[str, Any]]:
     return [
-        {"id": "guide", "label": "Guide parent", "kind": "link", "url": PARENT_MANUAL_PATH},
+        {"id": "guide", "label": "Guide parent", "kind": "link", "url": guide_url or PARENT_MANUAL_PATH},
         {"id": "edit", "label": "Edit number", "kind": "edit_parent_phone"},
-        {"id": "dismiss", "label": "Not now", "kind": "dismiss"},
+        {
+            "id": "dismiss",
+            "label": "Not now" if dismiss_policy == "PER_SESSION" else "Dismiss",
+            "kind": "dismiss",
+        },
     ]
 
 
-def resolve_state_banners(db: Session, user_id: str) -> List[Dict[str, Any]]:
+def _student_needs_parent_phone(db: Session, user_id: str) -> Optional[bool]:
+    """Return True if student still needs a parent phone and institute allows editing it."""
     student = db.scalar(
         select(Student)
         .where(Student.user_id == user_id)
@@ -120,9 +101,8 @@ def resolve_state_banners(db: Session, user_id: str) -> List[Dict[str, Any]]:
         .limit(1)
     )
     if not student:
-        return []
+        return False
 
-    from backend.app.db.models import Batch
     from backend.app.services.institute_settings_service import (
         get_institute_settings,
         resolve_institute_id_for_branch,
@@ -134,12 +114,12 @@ def resolve_state_banners(db: Session, user_id: str) -> List[Dict[str, Any]]:
         else None
     )
     inst_id = resolve_institute_id_for_branch(db, st_branch)
-    inst_cfg = get_institute_settings(inst_id, db=db)
-    if not inst_cfg.parent_portal_enabled or not inst_cfg.student_can_edit_parent_phone:
-        return []
+    cfg = get_institute_settings(inst_id, db=db)
+    if not cfg.parent_portal_enabled or not cfg.student_can_edit_parent_phone:
+        return False
 
     active_link = db.scalar(
-        select(ParentStudent)
+        select(ParentStudent.student_id)
         .where(
             ParentStudent.student_id == student.id,
             ParentStudent.is_active == 1,
@@ -147,49 +127,9 @@ def resolve_state_banners(db: Session, user_id: str) -> List[Dict[str, Any]]:
         .limit(1)
     )
     if active_link:
-        return []
+        return False
 
-    phone = (student.parent_phone or "").strip() or None
-    if phone:
-        return []
-
-    return [
-        _banner(
-            banner_id=f"state:parent_phone_missing:{student.id}",
-            source="STATE",
-            kind="PARENT_PHONE_MISSING",
-            priority=STATE_PARENT_MISSING_PRIORITY,
-            title="Add your parent's number",
-            message=(
-                "No parent mobile is on file yet. Add it so your parent can sign "
-                "in to the read-only Parent Portal."
-            ),
-            link_url=PARENT_MANUAL_PATH,
-            actions=_parent_phone_actions(),
-        )
-    ]
-
-
-def _campaign_banner(row: CampaignRecipient, campaign: NotificationCampaign) -> Dict[str, Any]:
-    actions: List[Dict[str, Any]] = []
-    if campaign.link_url:
-        actions.append(
-            {"id": "open", "label": "View", "kind": "link", "url": campaign.link_url}
-        )
-    actions.append({"id": "dismiss", "label": "Dismiss", "kind": "dismiss"})
-
-    return _banner(
-        banner_id=f"campaign:{campaign.id}",
-        source="CAMPAIGN",
-        kind="CAMPAIGN",
-        priority=getattr(campaign, "banner_priority", None) or 40,
-        title=campaign.title or campaign.name,
-        message=campaign.body,
-        link_url=campaign.link_url,
-        image_url=campaign.image_url,
-        actions=actions,
-        created_at=campaign.started_at or campaign.created_at,
-    )
+    return not bool((student.parent_phone or "").strip())
 
 
 def resolve_campaign_banners(db: Session, user_id: str) -> List[Dict[str, Any]]:
@@ -202,63 +142,82 @@ def resolve_campaign_banners(db: Session, user_id: str) -> List[Dict[str, Any]]:
         .where(
             CampaignRecipient.user_id == user_id,
             CampaignRecipient.status != "SKIPPED",
-            CampaignRecipient.banner_dismissed_at.is_(None),
-            NotificationCampaign.id != "cmp_parent_phone_missing",
+            CampaignRecipient.banner_completed_at.is_(None),
             NotificationCampaign.surface.in_(("BANNER", "BOTH")),
             NotificationCampaign.status.in_(CAMPAIGN_STATUSES),
         )
         .order_by(NotificationCampaign.created_at.desc())
-        .limit(10)
+        .limit(20)
     ).all()
 
-    now = _now()
+    now = datetime.now(timezone.utc)
+    checked_parent_phone: Optional[bool] = None
     banners: List[Dict[str, Any]] = []
+
     for recipient, campaign in rows:
-        ends_at = _parse_dt(campaign.banner_ends_at)
+        ends_at = parse_campaign_dt(campaign.banner_ends_at)
         if ends_at and ends_at <= now:
             continue
-        banners.append(_campaign_banner(recipient, campaign))
+
+        policy = (getattr(campaign, "dismiss_policy", None) or "PERMANENT").upper()
+        if policy == "PERMANENT" and recipient.banner_dismissed_at is not None:
+            continue
+
+        action_type = (getattr(campaign, "action_type", None) or "LINK").upper()
+        if action_type == "EDIT_PARENT_PHONE":
+            if checked_parent_phone is None:
+                checked_parent_phone = _student_needs_parent_phone(db, user_id)
+            if not checked_parent_phone:
+                continue
+            actions = _parent_phone_actions(campaign.link_url, policy)
+            kind = "PARENT_PHONE_MISSING"
+        else:
+            actions = []
+            if campaign.link_url:
+                actions.append(
+                    {"id": "open", "label": "View", "kind": "link", "url": campaign.link_url}
+                )
+            actions.append(
+                {
+                    "id": "dismiss",
+                    "label": "Not now" if policy == "PER_SESSION" else "Dismiss",
+                    "kind": "dismiss",
+                }
+            )
+            kind = "CAMPAIGN"
+
+        banners.append(
+            _banner(
+                banner_id=f"campaign:{campaign.id}",
+                kind=kind,
+                priority=getattr(campaign, "banner_priority", None) or 40,
+                title=campaign.title or campaign.name,
+                message=campaign.body,
+                dismiss_policy=policy,
+                action_type=action_type,
+                banner_ends_at=campaign.banner_ends_at,
+                link_url=campaign.link_url,
+                image_url=campaign.image_url,
+                actions=actions,
+                created_at=campaign.started_at or campaign.created_at,
+            )
+        )
     return banners
 
 
-def resolve_notification_banners(db: Session, user_id: str) -> List[Dict[str, Any]]:
-    """Notifications stay in the inbox/bell only and never auto-promote to app-open banners."""
-    return []
-
-
-_BANNER_CACHE = BoundedTTLCache(maxsize=1024, ttl=120.0)
-
-
-def invalidate_banner_cache(user_id: Optional[str] = None) -> None:
-    if user_id:
-        _BANNER_CACHE.invalidate(user_id)
-    else:
-        _BANNER_CACHE.clear()
-
-
 def list_banners(db: Session, user_id: str, limit: int = 5) -> List[Dict[str, Any]]:
-    """Return the merged, ordered banner queue for one user (2-min VPS RAM cache)."""
+    """Return the ordered campaign banner queue for one user (2-min VPS RAM cache)."""
     cached = _BANNER_CACHE.get(user_id)
     if cached is not None:
         return copy.deepcopy(cached[:limit])
 
-    merged = (
-        resolve_state_banners(db, user_id)
-        + resolve_campaign_banners(db, user_id)
-    )
-
+    merged = resolve_campaign_banners(db, user_id)
     seen_ids: set = set()
-    seen_links: set = set()
     unique: List[Dict[str, Any]] = []
     for banner in merged:
         if banner["id"] in seen_ids:
             continue
-        link = banner.get("link_url")
-        if link and link in seen_links:
-            continue
         seen_ids.add(banner["id"])
-        if link:
-            seen_links.add(link)
         unique.append(banner)
 
     unique.sort(
@@ -269,178 +228,126 @@ def list_banners(db: Session, user_id: str, limit: int = 5) -> List[Dict[str, An
     return unique[:limit]
 
 
-def dismiss_banner(db: Session, user_id: str, banner_id: str) -> Dict[str, Any]:
-    """Persist dismissal for campaign/notification banners.
-
-    State banners are intentionally a no-op: their dismissal is scoped to the
-    current app launch so a required action comes back on the next open.
-    """
+def record_banner_seen(db: Session, user_id: str, banner_id: str) -> Dict[str, Any]:
+    """Atomically record the first impression timestamp for a campaign banner."""
+    if not banner_id.startswith("campaign:"):
+        return {"status": "ignored", "id": banner_id}
+    campaign_id = banner_id.split(":", 1)[1]
     now = get_iso_now()
-    if banner_id.startswith("campaign:"):
-        campaign_id = banner_id.split(":", 1)[1]
-        recipient = db.scalar(
-            select(CampaignRecipient).where(
-                CampaignRecipient.campaign_id == campaign_id,
-                CampaignRecipient.user_id == user_id,
-            )
+    res = db.execute(
+        update(CampaignRecipient)
+        .where(
+            CampaignRecipient.campaign_id == campaign_id,
+            CampaignRecipient.user_id == user_id,
         )
-        if recipient:
-            recipient.banner_dismissed_at = now
-            db.commit()
-            invalidate_banner_cache(user_id)
-            return {"status": "dismissed", "id": banner_id}
-
-    if banner_id.startswith("notification:"):
-        notif_id = banner_id.split(":", 1)[1]
-        notif = db.scalar(
-            select(Notification).where(
-                Notification.id == notif_id,
-                Notification.user_id == user_id,
-            )
+        .values(
+            banner_seen_at=func.coalesce(CampaignRecipient.banner_seen_at, now),
         )
-        if notif:
-            notif.is_read = 1
-            db.commit()
-            try:
-                from backend.app.services.notification_service import (
-                    invalidate_notification_cache,
-                )
+    )
+    db.commit()
+    return {"status": "recorded" if res.rowcount else "ignored", "id": banner_id}
 
-                invalidate_notification_cache(user_id)
-            except Exception:  # pragma: no cover - cache invalidation is best-effort
-                pass
-            invalidate_banner_cache(user_id)
-            return {"status": "dismissed", "id": banner_id}
 
-    if banner_id.startswith("state:parent_phone_missing:"):
-        recipient = db.scalar(
-            select(CampaignRecipient).where(
-                CampaignRecipient.campaign_id == "cmp_parent_phone_missing",
-                CampaignRecipient.user_id == user_id,
-                CampaignRecipient.banner_dismissed_at.is_(None),
-            )
+def record_banner_click(db: Session, user_id: str, banner_id: str) -> Dict[str, Any]:
+    """Atomically record the first CTA click timestamp for a campaign banner."""
+    if not banner_id.startswith("campaign:"):
+        return {"status": "ignored", "id": banner_id}
+    campaign_id = banner_id.split(":", 1)[1]
+    now = get_iso_now()
+    res = db.execute(
+        update(CampaignRecipient)
+        .where(
+            CampaignRecipient.campaign_id == campaign_id,
+            CampaignRecipient.user_id == user_id,
         )
-        if recipient:
-            recipient.banner_dismissed_at = now
-            db.commit()
+        .values(
+            banner_clicked_at=func.coalesce(CampaignRecipient.banner_clicked_at, now),
+            banner_seen_at=func.coalesce(CampaignRecipient.banner_seen_at, now),
+        )
+    )
+    db.commit()
+    return {"status": "recorded" if res.rowcount else "ignored", "id": banner_id}
+
+
+def dismiss_banner(db: Session, user_id: str, banner_id: str) -> Dict[str, Any]:
+    """Atomically persist dismissal/snooze according to the campaign's `dismiss_policy`."""
+    if not banner_id.startswith("campaign:"):
         invalidate_banner_cache(user_id)
         return {"status": "ignored", "id": banner_id}
 
-    invalidate_banner_cache(user_id)
-    return {"status": "ignored", "id": banner_id}
-
-
-def list_live_student_banners_audit(
-    db: Session,
-    *,
-    branch_id: Optional[str] = None,
-    source: Optional[str] = None,
-    status_filter: Optional[str] = None,
-    limit: int = 300,
-    offset: int = 0,
-) -> Dict[str, Any]:
-    """Root-admin audit view of auto-surfaced (non-campaign) student banners across all branches."""
-    from backend.app.db.models import Batch, Branch, Institute
-
-    stu_stmt = (
-        select(Student, Batch, Branch, Institute)
-        .join(Batch, Batch.id == Student.batch_id)
-        .join(Branch, Branch.id == Batch.branch_id)
-        .join(Institute, Institute.id == Branch.institute_id)
-        .where(Student.user_id.is_not(None))
+    campaign_id = banner_id.split(":", 1)[1]
+    policy = db.scalar(
+        select(NotificationCampaign.dismiss_policy).where(
+            NotificationCampaign.id == campaign_id
+        )
     )
-    if branch_id:
-        stu_stmt = stu_stmt.where(Branch.id == branch_id)
-    stu_rows = db.execute(stu_stmt).all()
+    if not policy:
+        return {"status": "ignored", "id": banner_id}
 
-    stu_ids = [s.id for s, _, _, _ in stu_rows]
-    linked_stu_ids = set(
+    now = get_iso_now()
+    eff_policy = str(policy).upper()
+    if eff_policy == "PER_SESSION":
+        db.execute(
+            update(CampaignRecipient)
+            .where(
+                CampaignRecipient.campaign_id == campaign_id,
+                CampaignRecipient.user_id == user_id,
+            )
+            .values(
+                dismiss_count=func.coalesce(CampaignRecipient.dismiss_count, 0) + 1,
+                last_dismissed_at=now,
+                banner_seen_at=func.coalesce(CampaignRecipient.banner_seen_at, now),
+            )
+        )
+        mode = "session"
+    else:
+        db.execute(
+            update(CampaignRecipient)
+            .where(
+                CampaignRecipient.campaign_id == campaign_id,
+                CampaignRecipient.user_id == user_id,
+            )
+            .values(
+                banner_dismissed_at=func.coalesce(CampaignRecipient.banner_dismissed_at, now),
+                last_dismissed_at=now,
+                dismiss_count=func.coalesce(CampaignRecipient.dismiss_count, 0) + 1,
+                banner_seen_at=func.coalesce(CampaignRecipient.banner_seen_at, now),
+            )
+        )
+        mode = "permanent"
+
+    db.commit()
+    invalidate_banner_cache(user_id)
+    return {"status": "dismissed", "mode": mode, "id": banner_id}
+
+
+def mark_parent_phone_banners_completed(db: Session, user_id: str) -> int:
+    """Stamp `banner_completed_at` on active EDIT_PARENT_PHONE campaign rows for this user."""
+    campaign_ids = list(
         db.scalars(
-            select(ParentStudent.student_id).where(
-                ParentStudent.student_id.in_(stu_ids),
-                ParentStudent.is_active == 1,
+            select(NotificationCampaign.id).where(
+                NotificationCampaign.action_type == "EDIT_PARENT_PHONE",
+                NotificationCampaign.surface.in_(("BANNER", "BOTH")),
+                NotificationCampaign.status.in_(CAMPAIGN_STATUSES),
             )
         ).all()
-    ) if stu_ids else set()
+    )
+    if not campaign_ids:
+        invalidate_banner_cache(user_id)
+        return 0
 
-    stu_by_uid: Dict[str, Any] = {}
-    branch_summary: Dict[str, Dict[str, Any]] = {}
-    all_items: List[Dict[str, Any]] = []
-
-    def _ensure_branch(br: Branch, inst: Institute) -> Dict[str, Any]:
-        if br.id not in branch_summary:
-            branch_summary[br.id] = {
-                "branch_id": br.id,
-                "branch_name": br.name,
-                "institute_id": inst.id,
-                "institute_name": inst.name,
-                "state_active": 0,
-                "notification_active": 0,
-                "notification_dismissed": 0,
-                "total_active": 0,
-            }
-        return branch_summary[br.id]
-
-    for st, ba, br, inst in stu_rows:
-        stu_by_uid[st.user_id] = (st, ba, br, inst)
-        b_stat = _ensure_branch(br, inst)
-        phone = (st.parent_phone or "").strip() or None
-        parent_linked = st.id in linked_stu_ids
-        if not parent_linked and not phone:
-            b_stat["state_active"] += 1
-            b_stat["total_active"] += 1
-            all_items.append(
-                {
-                    "banner_id": f"state:parent_phone_missing:{st.id}",
-                    "source": "STATE",
-                    "kind": "PARENT_PHONE_MISSING",
-                    "priority": STATE_PARENT_MISSING_PRIORITY,
-                    "title": "Add your parent's number",
-                    "message": "No parent mobile is on file yet. Add it so your parent can sign in to the read-only Parent Portal.",
-                    "student_id": st.id,
-                    "student_name": st.full_name,
-                    "roll_number": st.roll_number,
-                    "user_id": st.user_id,
-                    "institute_id": inst.id,
-                    "institute_name": inst.name,
-                    "branch_id": br.id,
-                    "branch_name": br.name,
-                    "batch_id": ba.id,
-                    "batch_name": ba.name,
-                    "parent_phone": None,
-                    "parent_linked": False,
-                    "dismissed": False,
-                    "dismiss_scope": "CLIENT_24H",
-                    "dismissible": True,
-                    "link_url": PARENT_MANUAL_PATH,
-                    "created_at": st.claimed_at or st.created_at,
-                }
-            )
-
-    filtered = all_items
-    if source and source.upper() in ("STATE", "NOTIFICATION"):
-        filtered = [x for x in filtered if x["source"] == source.upper()]
-    if status_filter and status_filter.upper() == "ACTIVE":
-        filtered = [x for x in filtered if not x["dismissed"]]
-    elif status_filter and status_filter.upper() == "DISMISSED":
-        filtered = [x for x in filtered if x["dismissed"]]
-
-    filtered.sort(key=lambda x: (not x["dismissed"], x["priority"], x.get("created_at") or ""), reverse=True)
-    by_branch = sorted(branch_summary.values(), key=lambda b: (b["institute_name"], b["branch_name"]))
-
-    safe_offset = max(0, int(offset or 0))
-    safe_limit = max(1, int(limit or 25))
-    return {
-        "total": len(filtered),
-        "active_count": sum(1 for x in filtered if not x["dismissed"]),
-        "dismissed_count": sum(1 for x in filtered if x["dismissed"]),
-        "limit": safe_limit,
-        "offset": safe_offset,
-        "by_branch": by_branch,
-        "banners": filtered[safe_offset : safe_offset + safe_limit],
-    }
-
-
-def parse_actions(banner: Dict[str, Any]) -> str:
-    """Serialize actions for debugging/telemetry (kept intentionally tiny)."""
-    return json.dumps(banner.get("actions") or [], separators=(",", ":"))
+    now = get_iso_now()
+    res = db.execute(
+        update(CampaignRecipient)
+        .where(
+            CampaignRecipient.campaign_id.in_(campaign_ids),
+            CampaignRecipient.user_id == user_id,
+            CampaignRecipient.banner_completed_at.is_(None),
+        )
+        .values(
+            banner_completed_at=now,
+            banner_seen_at=func.coalesce(CampaignRecipient.banner_seen_at, now),
+        )
+    )
+    invalidate_banner_cache(user_id)
+    return int(res.rowcount or 0)

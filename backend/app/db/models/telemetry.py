@@ -267,6 +267,12 @@ class NotificationCampaign(Base, UpdatedTimestampMixin):
     channels_json: Mapped[str] = mapped_column(Text, nullable=False, default='["inapp", "push"]')
     # Delivery surface: STANDARD (in-app + push), BANNER (banner only), BOTH.
     surface: Mapped[str] = mapped_column(Text, nullable=False, default="STANDARD")
+    dismiss_policy: Mapped[str] = mapped_column(
+        Text, nullable=False, default="PERMANENT", server_default="PERMANENT"
+    )
+    action_type: Mapped[str] = mapped_column(
+        Text, nullable=False, default="LINK", server_default="LINK"
+    )
     banner_priority: Mapped[int] = mapped_column(Integer, nullable=False, default=40)
     banner_ends_at: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     title: Mapped[str] = mapped_column(Text, nullable=False, default="")
@@ -312,6 +318,13 @@ class CampaignRecipient(Base, TimestampMixin):
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     last_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     sent_at: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    banner_seen_at: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    banner_clicked_at: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    banner_completed_at: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    last_dismissed_at: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    dismiss_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
     banner_dismissed_at: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
 

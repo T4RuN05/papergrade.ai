@@ -149,6 +149,16 @@ class CampaignWorker:
                 campaign.locked_until = to_iso(now + timedelta(seconds=LEASE_SECONDS))
 
             db.commit()
+            if (
+                (getattr(campaign, "surface", None) or "STANDARD").upper() in ("BANNER", "BOTH")
+                and result.get("delivered", 0) > 0
+            ):
+                try:
+                    from backend.app.services.banner_service import invalidate_banner_cache
+
+                    invalidate_banner_cache()
+                except Exception:
+                    pass
             print(
                 f"[CampaignWorker] {campaign.id} chunk: delivered={result['delivered']} "
                 f"pushed={result['pushed']} skipped={result['skipped']} remaining={remaining}"

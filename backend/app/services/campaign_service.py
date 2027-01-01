@@ -29,6 +29,7 @@ from backend.app.db.models import (
     ExamBatch,
     Notification,
     NotificationCampaign,
+    ParentStudent,
     PushSubscription,
     Student,
     User,
@@ -50,6 +51,7 @@ IST = timezone(timedelta(hours=5, minutes=30))
 
 ROLE_VALUES = {"STUDENT", "TEACHER", "EVALUATOR", "BRANCH_MANAGER", "INSTITUTE_DIRECTOR", "ROOT_ADMIN"}
 STAFF_ROLES = {"TEACHER", "EVALUATOR", "BRANCH_MANAGER", "INSTITUTE_DIRECTOR", "ROOT_ADMIN"}
+AUDIENCE_CONDITIONS = {"ALL", "MISSING_PARENT_PHONE", "PARENT_NOT_LINKED"}
 
 DELIVERED_STATUSES = ("INAPP_WRITTEN", "PUSH_SENT")
 
@@ -107,11 +109,15 @@ def next_quiet_end(now_utc: Optional[datetime] = None) -> str:
 def normalize_spec(raw: Any) -> Dict[str, Any]:
     spec = raw if isinstance(raw, dict) else {}
     roles = [str(r).upper() for r in (spec.get("roles") or ["STUDENT"]) if str(r).upper() in ROLE_VALUES]
+    condition = str(spec.get("condition") or "ALL").upper()
+    if condition not in AUDIENCE_CONDITIONS:
+        condition = "ALL"
     return {
         "roles": roles or ["STUDENT"],
         "branch_ids": [str(x) for x in (spec.get("branch_ids") or []) if str(x).strip()],
         "batch_ids": [str(x) for x in (spec.get("batch_ids") or []) if str(x).strip()],
         "exam_ids": [str(x) for x in (spec.get("exam_ids") or []) if str(x).strip()],
+        "condition": condition,
     }
 
 
@@ -143,6 +149,7 @@ def resolve_audience(
     roles = spec["roles"]
     branch_ids = spec["branch_ids"]
     batch_ids = spec["batch_ids"]
+    condition = spec["condition"]
     exam_batch_ids = _batch_ids_for_exams(db, spec["exam_ids"])
 
     if exam_batch_ids:
@@ -152,7 +159,16 @@ def resolve_audience(
 
     if "STUDENT" in roles:
         stmt = (
-            select(Student.user_id, Student.full_name, Student.roll_number, Batch.branch_id, User.role)
+            select(
+                Student.id,
+                Student.user_id,
+                Student.full_name,
+                Student.roll_number,
+                Student.parent_phone,
+                Batch.branch_id,
+                Branch.institute_id,
+                User.role,
+            )
             .join(User, User.id == Student.user_id)
             .join(Batch, Batch.id == Student.batch_id)
             .join(Branch, Branch.id == Batch.branch_id)
@@ -164,7 +180,45 @@ def resolve_audience(
             stmt = stmt.where(Batch.branch_id.in_(branch_ids))
         if batch_ids:
             stmt = stmt.where(Student.batch_id.in_(batch_ids))
-        for user_id, full_name, roll, branch_id, role in db.execute(stmt).all():
+        student_rows = db.execute(stmt).all()
+
+        linked_stu_ids = set()
+        inst_cfg_cache: Dict[str, Any] = {}
+        if condition != "ALL" and student_rows:
+            from backend.app.services.institute_settings_service import get_institute_settings
+
+            stu_ids = [r[0] for r in student_rows]
+            for i in range(0, len(stu_ids), 1000):
+                chunk = stu_ids[i : i + 1000]
+                if chunk:
+                    linked_stu_ids.update(
+                        db.scalars(
+                            select(ParentStudent.student_id).where(
+                                ParentStudent.student_id.in_(chunk),
+                                ParentStudent.is_active == 1,
+                            )
+                        ).all()
+                    )
+            for _sid, _uid, _fn, _rn, _ph, _bid, br_inst_id, _role in student_rows:
+                key = br_inst_id or ""
+                if key not in inst_cfg_cache:
+                    inst_cfg_cache[key] = get_institute_settings(br_inst_id, db=db)
+
+        for stu_id, user_id, full_name, roll, parent_phone, branch_id, br_inst_id, role in student_rows:
+            if condition != "ALL":
+                cfg = inst_cfg_cache.get(br_inst_id or "")
+                phone_clean = (parent_phone or "").strip()
+                is_linked = stu_id in linked_stu_ids
+                if condition == "MISSING_PARENT_PHONE":
+                    if is_linked or phone_clean:
+                        continue
+                    if cfg and (not cfg.parent_portal_enabled or not cfg.student_can_edit_parent_phone):
+                        continue
+                elif condition == "PARENT_NOT_LINKED":
+                    if is_linked or not phone_clean:
+                        continue
+                    if cfg and not cfg.parent_portal_enabled:
+                        continue
             rows.append(
                 {
                     "user_id": str(user_id),
@@ -493,13 +547,17 @@ def campaign_funnel(db: Session, campaign_id: str) -> Dict[str, Any]:
         select(func.count(Notification.id)).where(Notification.campaign_id == campaign_id)
     ) or 0
 
-    # Banner surface: how many students got the card in their queue, and how
-    # many have closed it. Only meaningful for BANNER and BOTH campaigns.
+    # Banner surface: real DB-backed funnel for BANNER and BOTH campaigns.
     surface = db.scalar(
         select(NotificationCampaign.surface).where(NotificationCampaign.id == campaign_id)
     )
     banner_delivered = 0
+    banner_seen = 0
+    banner_clicked = 0
     banner_dismissed = 0
+    banner_snoozed = 0
+    banner_completed = 0
+    total_dismiss_events = 0
     if (surface or "STANDARD").upper() in ("BANNER", "BOTH"):
         banner_delivered = db.scalar(
             select(func.count(CampaignRecipient.id)).where(
@@ -507,10 +565,41 @@ def campaign_funnel(db: Session, campaign_id: str) -> Dict[str, Any]:
                 CampaignRecipient.status.in_(("BANNER_READY", "INAPP_WRITTEN", "PUSH_SENT")),
             )
         ) or 0
+        banner_seen = db.scalar(
+            select(func.count(CampaignRecipient.id)).where(
+                CampaignRecipient.campaign_id == campaign_id,
+                CampaignRecipient.banner_seen_at.isnot(None),
+            )
+        ) or 0
+        banner_clicked = db.scalar(
+            select(func.count(CampaignRecipient.id)).where(
+                CampaignRecipient.campaign_id == campaign_id,
+                CampaignRecipient.banner_clicked_at.isnot(None),
+            )
+        ) or 0
         banner_dismissed = db.scalar(
             select(func.count(CampaignRecipient.id)).where(
                 CampaignRecipient.campaign_id == campaign_id,
                 CampaignRecipient.banner_dismissed_at.isnot(None),
+            )
+        ) or 0
+        banner_snoozed = db.scalar(
+            select(func.count(CampaignRecipient.id)).where(
+                CampaignRecipient.campaign_id == campaign_id,
+                CampaignRecipient.dismiss_count > 0,
+                CampaignRecipient.banner_dismissed_at.is_(None),
+                CampaignRecipient.banner_completed_at.is_(None),
+            )
+        ) or 0
+        banner_completed = db.scalar(
+            select(func.count(CampaignRecipient.id)).where(
+                CampaignRecipient.campaign_id == campaign_id,
+                CampaignRecipient.banner_completed_at.isnot(None),
+            )
+        ) or 0
+        total_dismiss_events = db.scalar(
+            select(func.coalesce(func.sum(CampaignRecipient.dismiss_count), 0)).where(
+                CampaignRecipient.campaign_id == campaign_id,
             )
         ) or 0
 
@@ -520,8 +609,200 @@ def campaign_funnel(db: Session, campaign_id: str) -> Dict[str, Any]:
         "inbox_rows": total_notifications,
         "read": read_count,
         "read_rate": round(read_count / total_notifications, 3) if total_notifications else 0,
-        "banner_delivered": banner_delivered,
-        "banner_dismissed": banner_dismissed,
+        "banner_delivered": int(banner_delivered),
+        "banner_seen": int(banner_seen),
+        "banner_clicked": int(banner_clicked),
+        "banner_dismissed": int(banner_dismissed),
+        "banner_snoozed": int(banner_snoozed),
+        "banner_completed": int(banner_completed),
+        "total_dismiss_events": int(total_dismiss_events),
+    }
+
+
+def list_active_banner_campaigns_summary(
+    db: Session,
+    *,
+    branch_id: Optional[str] = None,
+    status_filter: Optional[str] = None,
+    limit: int = 25,
+    offset: int = 0,
+) -> Dict[str, Any]:
+    """Return real DB-backed metrics for active BANNER/BOTH campaigns by branch & recipient."""
+    from backend.app.db.models import Institute
+
+    now = datetime.now(timezone.utc)
+    campaigns = db.scalars(
+        select(NotificationCampaign)
+        .where(
+            NotificationCampaign.surface.in_(("BANNER", "BOTH")),
+            NotificationCampaign.status.in_(("SENDING", "SENT")),
+        )
+        .order_by(NotificationCampaign.created_at.desc())
+    ).all()
+
+    active_campaigns: Dict[str, NotificationCampaign] = {}
+    for c in campaigns:
+        ends_at = parse_dt(c.banner_ends_at)
+        if ends_at and ends_at <= now:
+            continue
+        active_campaigns[c.id] = c
+
+    if not active_campaigns:
+        return {
+            "total": 0,
+            "active_campaigns": 0,
+            "targeted_count": 0,
+            "seen_count": 0,
+            "snoozed_count": 0,
+            "dismissed_count": 0,
+            "completed_count": 0,
+            "pending_count": 0,
+            "limit": max(1, int(limit or 25)),
+            "offset": max(0, int(offset or 0)),
+            "by_branch": [],
+            "banners": [],
+        }
+
+    stmt = (
+        select(CampaignRecipient, Student, Batch, Branch, Institute)
+        .join(Student, Student.user_id == CampaignRecipient.user_id)
+        .join(Batch, Batch.id == Student.batch_id)
+        .join(Branch, Branch.id == Batch.branch_id)
+        .join(Institute, Institute.id == Branch.institute_id)
+        .where(
+            CampaignRecipient.campaign_id.in_(list(active_campaigns.keys())),
+            CampaignRecipient.status != "SKIPPED",
+        )
+    )
+    if branch_id:
+        stmt = stmt.where(Branch.id == branch_id)
+    rows = db.execute(stmt).all()
+
+    branch_summary: Dict[str, Dict[str, Any]] = {}
+    all_items: List[Dict[str, Any]] = []
+    totals = {
+        "targeted": 0,
+        "seen": 0,
+        "snoozed": 0,
+        "dismissed": 0,
+        "completed": 0,
+        "pending": 0,
+    }
+
+    for rec, st, ba, br, inst in rows:
+        cmp = active_campaigns[rec.campaign_id]
+        policy = (getattr(cmp, "dismiss_policy", None) or "PERMANENT").upper()
+        action_type = (getattr(cmp, "action_type", None) or "LINK").upper()
+        is_completed = rec.banner_completed_at is not None
+        is_dismissed = rec.banner_dismissed_at is not None
+        is_snoozed = (rec.dismiss_count or 0) > 0 and not is_dismissed and not is_completed
+        is_seen = rec.banner_seen_at is not None
+
+        if is_completed:
+            row_state = "COMPLETED"
+        elif is_dismissed:
+            row_state = "DISMISSED"
+        elif is_snoozed:
+            row_state = "SNOOZED"
+        elif is_seen:
+            row_state = "SEEN"
+        else:
+            row_state = "PENDING"
+
+        b = branch_summary.setdefault(
+            br.id,
+            {
+                "branch_id": br.id,
+                "branch_name": br.name,
+                "institute_id": inst.id,
+                "institute_name": inst.name,
+                "targeted": 0,
+                "seen": 0,
+                "snoozed": 0,
+                "dismissed": 0,
+                "completed": 0,
+                "pending": 0,
+            },
+        )
+        b["targeted"] += 1
+        totals["targeted"] += 1
+        if is_seen:
+            b["seen"] += 1
+            totals["seen"] += 1
+        if is_completed:
+            b["completed"] += 1
+            totals["completed"] += 1
+        elif is_dismissed:
+            b["dismissed"] += 1
+            totals["dismissed"] += 1
+        elif is_snoozed:
+            b["snoozed"] += 1
+            totals["snoozed"] += 1
+        else:
+            b["pending"] += 1
+            totals["pending"] += 1
+
+        all_items.append(
+            {
+                "banner_id": f"campaign:{cmp.id}",
+                "campaign_id": cmp.id,
+                "campaign_name": cmp.name,
+                "dismiss_policy": policy,
+                "action_type": action_type,
+                "banner_ends_at": cmp.banner_ends_at,
+                "priority": int(cmp.banner_priority or 40),
+                "title": cmp.title or cmp.name,
+                "message": cmp.body,
+                "link_url": cmp.link_url,
+                "student_id": st.id,
+                "student_name": st.full_name,
+                "roll_number": st.roll_number,
+                "user_id": rec.user_id,
+                "institute_id": inst.id,
+                "institute_name": inst.name,
+                "branch_id": br.id,
+                "branch_name": br.name,
+                "batch_id": ba.id,
+                "batch_name": ba.name,
+                "status": row_state,
+                "seen_at": rec.banner_seen_at,
+                "clicked_at": rec.banner_clicked_at,
+                "completed_at": rec.banner_completed_at,
+                "last_dismissed_at": rec.last_dismissed_at,
+                "dismiss_count": int(rec.dismiss_count or 0),
+                "dismissed": is_dismissed,
+                "created_at": rec.sent_at or rec.created_at,
+            }
+        )
+
+    sf = (status_filter or "").upper()
+    if sf in ("PENDING", "SEEN", "SNOOZED", "DISMISSED", "COMPLETED"):
+        filtered = [x for x in all_items if x["status"] == sf]
+    else:
+        filtered = all_items
+
+    state_rank = {"PENDING": 5, "SEEN": 4, "SNOOZED": 3, "DISMISSED": 2, "COMPLETED": 1}
+    filtered.sort(
+        key=lambda x: (state_rank.get(x["status"], 0), x["priority"], x.get("created_at") or ""),
+        reverse=True,
+    )
+    by_branch = sorted(branch_summary.values(), key=lambda b: (b["institute_name"], b["branch_name"]))
+
+    safe_offset = max(0, int(offset or 0))
+    safe_limit = max(1, int(limit or 25))
+    return {
+        "total": len(filtered),
+        "active_campaigns": len(active_campaigns),
+        "targeted_count": totals["targeted"],
+        "seen_count": totals["seen"],
+        "snoozed_count": totals["snoozed"],
+        "dismissed_count": totals["dismissed"],
+        "completed_count": totals["completed"],
+        "pending_count": totals["pending"],
+        "limit": safe_limit,
+        "offset": safe_offset,
+        "by_branch": by_branch,
+        "banners": filtered[safe_offset : safe_offset + safe_limit],
     }
 
 

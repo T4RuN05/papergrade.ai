@@ -27,10 +27,12 @@ from backend.app.db.models import (
 )
 from backend.app.db.session import get_db
 from backend.app.services.auth import require_root_admin
+from backend.app.services.banner_service import invalidate_banner_cache
 from backend.app.services.campaign_service import (
     campaign_funnel,
     freeze_audience,
     is_quiet_hours,
+    list_active_banner_campaigns_summary,
     next_quiet_end,
     next_sendable_instant,
     normalize_spec,
@@ -50,6 +52,8 @@ CATEGORIES = {
     "ANNOUNCEMENT",
 }
 SURFACES = {"STANDARD", "BANNER", "BOTH"}
+DISMISS_POLICIES = {"PERMANENT", "PER_SESSION"}
+ACTION_TYPES = {"LINK", "EDIT_PARENT_PHONE"}
 EDITABLE_STATUSES = {"DRAFT"}
 CANCELLABLE_STATUSES = {"DRAFT", "SCHEDULED", "PAUSED", "SENDING"}
 
@@ -64,6 +68,8 @@ class CampaignPayload(BaseModel):
     audience: Dict[str, Any] = Field(default_factory=dict)
     schedule_at: Optional[str] = None
     surface: str = Field("STANDARD", max_length=20)
+    dismiss_policy: str = Field("PERMANENT", max_length=20)
+    action_type: str = Field("LINK", max_length=30)
     banner_priority: int = Field(40, ge=0, le=100)
     banner_ends_at: Optional[str] = None
 
@@ -78,6 +84,8 @@ class CampaignUpdatePayload(BaseModel):
     audience: Optional[Dict[str, Any]] = None
     schedule_at: Optional[str] = None
     surface: Optional[str] = Field(None, max_length=20)
+    dismiss_policy: Optional[str] = Field(None, max_length=20)
+    action_type: Optional[str] = Field(None, max_length=30)
     banner_priority: Optional[int] = Field(None, ge=0, le=100)
     banner_ends_at: Optional[str] = None
 
@@ -99,6 +107,8 @@ def _campaign_dict(c: NotificationCampaign) -> Dict[str, Any]:
         "category": c.category,
         "tier": c.tier,
         "surface": getattr(c, "surface", None) or "STANDARD",
+        "dismiss_policy": getattr(c, "dismiss_policy", None) or "PERMANENT",
+        "action_type": getattr(c, "action_type", None) or "LINK",
         "banner_priority": getattr(c, "banner_priority", None) or 40,
         "banner_ends_at": getattr(c, "banner_ends_at", None),
         "status": c.status,
@@ -187,12 +197,9 @@ def get_live_student_banners(
     current_user: Dict[str, Any] = Depends(require_root_admin),
     db: Session = Depends(get_db),
 ):
-    from backend.app.services.banner_service import list_live_student_banners_audit
-
-    return list_live_student_banners_audit(
+    return list_active_banner_campaigns_summary(
         db,
         branch_id=branch_id,
-        source=source,
         status_filter=status_filter,
         limit=limit,
         offset=offset,
@@ -210,6 +217,12 @@ def create_campaign(
     surface = (payload.surface or "STANDARD").upper()
     if surface not in SURFACES:
         raise HTTPException(status_code=400, detail="Unknown campaign surface.")
+    dismiss_policy = (payload.dismiss_policy or "PERMANENT").upper()
+    if dismiss_policy not in DISMISS_POLICIES:
+        raise HTTPException(status_code=400, detail="Unknown dismiss policy.")
+    action_type = (payload.action_type or "LINK").upper()
+    if action_type not in ACTION_TYPES:
+        raise HTTPException(status_code=400, detail="Unknown action type.")
 
     now = get_iso_now()
     campaign = NotificationCampaign(
@@ -221,6 +234,8 @@ def create_campaign(
         tier="BROADCAST",
         channels_json=json.dumps(["banner"] if surface == "BANNER" else ["inapp", "push"]),
         surface=surface,
+        dismiss_policy=dismiss_policy,
+        action_type=action_type,
         banner_priority=payload.banner_priority,
         banner_ends_at=(payload.banner_ends_at or "").strip() or None,
         title=payload.title.strip(),
@@ -282,6 +297,16 @@ def update_campaign(
         campaign.channels_json = json.dumps(
             ["banner"] if surface == "BANNER" else ["inapp", "push"]
         )
+    if payload.dismiss_policy is not None:
+        dp = payload.dismiss_policy.upper()
+        if dp not in DISMISS_POLICIES:
+            raise HTTPException(status_code=400, detail="Unknown dismiss policy.")
+        campaign.dismiss_policy = dp
+    if payload.action_type is not None:
+        at = payload.action_type.upper()
+        if at not in ACTION_TYPES:
+            raise HTTPException(status_code=400, detail="Unknown action type.")
+        campaign.action_type = at
     if payload.banner_priority is not None:
         campaign.banner_priority = payload.banner_priority
     if payload.banner_ends_at is not None:
@@ -374,6 +399,12 @@ def _freeze_and_schedule(
         raise HTTPException(status_code=400, detail="The audience is empty. Adjust the segment and preview again.")
 
     surface = (getattr(campaign, "surface", None) or "STANDARD").upper()
+    dismiss_policy = (getattr(campaign, "dismiss_policy", None) or "PERMANENT").upper()
+    if surface in ("BANNER", "BOTH") and dismiss_policy == "PER_SESSION" and not (campaign.banner_ends_at or "").strip():
+        raise HTTPException(
+            status_code=400,
+            detail="Per-session banners require an expiry date so they cannot run indefinitely.",
+        )
     if requested_at:
         schedule_at = requested_at if surface != "STANDARD" else next_sendable_instant(requested_at)
     else:
@@ -391,6 +422,8 @@ def _freeze_and_schedule(
     campaign.locked_by = None
     campaign.locked_until = None
     db.commit()
+    if surface in ("BANNER", "BOTH"):
+        invalidate_banner_cache()
     campaign_worker.wake_up()
     return campaign
 
@@ -434,6 +467,8 @@ def pause_campaign(
     campaign.locked_until = None
     campaign.updated_at = get_iso_now()
     db.commit()
+    if (getattr(campaign, "surface", None) or "STANDARD").upper() in ("BANNER", "BOTH"):
+        invalidate_banner_cache()
     return _campaign_dict(campaign)
 
 
@@ -461,12 +496,19 @@ def cancel_campaign(
     db: Session = Depends(get_db),
 ):
     campaign = _get_campaign(db, campaign_id)
-    if campaign.status not in CANCELLABLE_STATUSES:
+    surface = (getattr(campaign, "surface", None) or "STANDARD").upper()
+    allow_early_end = campaign.status == "SENT" and surface in ("BANNER", "BOTH")
+    if campaign.status not in CANCELLABLE_STATUSES and not allow_early_end:
         raise HTTPException(status_code=409, detail="This campaign can no longer be cancelled.")
+    now = get_iso_now()
+    if allow_early_end:
+        campaign.banner_ends_at = now
     campaign.status = "CANCELLED"
     campaign.locked_until = None
-    campaign.updated_at = get_iso_now()
+    campaign.updated_at = now
     db.commit()
+    if surface in ("BANNER", "BOTH"):
+        invalidate_banner_cache()
     return _campaign_dict(campaign)
 
 
@@ -508,6 +550,12 @@ def list_recipients(
                 "skip_reason": r.skip_reason,
                 "sent_at": r.sent_at,
                 "notification_id": r.notification_id,
+                "banner_seen_at": r.banner_seen_at,
+                "banner_clicked_at": r.banner_clicked_at,
+                "banner_completed_at": r.banner_completed_at,
+                "banner_dismissed_at": r.banner_dismissed_at,
+                "last_dismissed_at": r.last_dismissed_at,
+                "dismiss_count": int(r.dismiss_count or 0),
             }
             for r in rows
         ],

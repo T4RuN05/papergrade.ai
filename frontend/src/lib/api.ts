@@ -1901,6 +1901,26 @@ export const api = {
     return data?.banners || [];
   },
 
+  async markBannerSeen(bannerId: string): Promise<void> {
+    await fetch(
+      `${API_BASE}/api/banners/${encodeURIComponent(bannerId)}/seen`,
+      {
+        method: "POST",
+        headers: { ...getAuthHeaders() },
+      }
+    ).catch(() => {});
+  },
+
+  async markBannerClick(bannerId: string): Promise<void> {
+    await fetch(
+      `${API_BASE}/api/banners/${encodeURIComponent(bannerId)}/click`,
+      {
+        method: "POST",
+        headers: { ...getAuthHeaders() },
+      }
+    ).catch(() => {});
+  },
+
   async dismissBanner(bannerId: string): Promise<any> {
     const res = await fetch(
       `${API_BASE}/api/banners/${encodeURIComponent(bannerId)}/dismiss`,

@@ -16,7 +16,7 @@ import { api, parseErrorDetail } from "@/lib/api";
 
 export function UpdateBannerHost() {
   const { currentUser } = useTenant();
-  const { banners, current, dismiss, refresh } = useBanners();
+  const { banners, current, dismiss, recordClick, refresh } = useBanners();
   const { toast } = useToast();
   const router = useRouter();
 
@@ -83,15 +83,19 @@ export function UpdateBannerHost() {
     dragRef.current = { active: false, startX: 0, startY: 0, dx: 0, horizontal: false };
     setDragging(false);
     setDragX(0);
-    if (current?.kind === "PARENT_PHONE_PENDING" || current?.kind === "PARENT_PHONE_MISSING") {
+    if (
+      current?.action_type === "EDIT_PARENT_PHONE" ||
+      current?.kind === "PARENT_PHONE_PENDING" ||
+      current?.kind === "PARENT_PHONE_MISSING"
+    ) {
       setPhoneDraft(current.phone || "");
     }
-  }, [current?.id, current?.kind, current?.phone]);
+  }, [current?.id, current?.action_type, current?.kind, current?.phone]);
 
   if (currentUser?.role !== "STUDENT" || !current) return null;
 
   const sourceIcon =
-    current.source === "STATE" ? (
+    current.action_type === "EDIT_PARENT_PHONE" ? (
       <ShieldCheck className="h-4 w-4" />
     ) : current.source === "CAMPAIGN" ? (
       <Megaphone className="h-4 w-4" />
@@ -104,6 +108,7 @@ export function UpdateBannerHost() {
       dismiss(current);
       return;
     }
+    recordClick(current);
     if (action.kind === "edit_parent_phone") {
       setEditOpen(true);
       return;
@@ -241,7 +246,7 @@ export function UpdateBannerHost() {
                         className="hidden sm:inline-flex px-1 text-[11px] font-medium text-ink-muted hover:text-ink"
                         onClick={() => dismiss(current)}
                       >
-                        Not now
+                        {current.dismiss_policy === "PER_SESSION" ? "Not now" : "Dismiss"}
                       </button>
                       <span className="inline sm:hidden text-[11px] text-ink-muted">
                         Swipe to dismiss

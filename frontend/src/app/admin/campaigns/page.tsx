@@ -43,6 +43,7 @@ type Audience = {
   roles: string[];
   branch_ids: string[];
   batch_ids: string[];
+  condition?: string;
 };
 
 type Campaign = {
@@ -51,6 +52,8 @@ type Campaign = {
   category: string;
   tier: string;
   surface?: string;
+  dismiss_policy?: string;
+  action_type?: string;
   banner_priority?: number;
   banner_ends_at?: string | null;
   status: string;
@@ -92,7 +95,12 @@ type Funnel = {
   read: number;
   read_rate: number;
   banner_delivered?: number;
+  banner_seen?: number;
+  banner_clicked?: number;
   banner_dismissed?: number;
+  banner_snoozed?: number;
+  banner_completed?: number;
+  total_dismiss_events?: number;
 };
 
 type BranchRow = { id: string; name: string; code?: string };
@@ -114,6 +122,8 @@ type Draft = {
   name: string;
   category: string;
   surface: string;
+  dismiss_policy: string;
+  action_type: string;
   banner_priority: number;
   banner_ends_at: string;
   title: string;
@@ -177,15 +187,23 @@ function emptyDraft(): Draft {
     name: "",
     category: "ANNOUNCEMENT",
     surface: "STANDARD",
+    dismiss_policy: "PERMANENT",
+    action_type: "LINK",
     banner_priority: 40,
     banner_ends_at: "",
     title: "",
     body: "",
     image_url: "",
     link_url: "",
-    audience: { roles: ["STUDENT"], branch_ids: [], batch_ids: [] },
+    audience: { roles: ["STUDENT"], branch_ids: [], batch_ids: [], condition: "ALL" },
     schedule_at: "",
   };
+}
+
+function localDatetimePlusDays(days: number): string {
+  const d = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 function fmtDate(value: string | null | undefined): string {
@@ -752,6 +770,26 @@ function AudiencePicker({
           </div>
         )}
       </div>
+
+      {audience.roles.includes("STUDENT") && (
+        <div>
+          <FieldLabel hint="Dynamic student eligibility filter">Student condition</FieldLabel>
+          <select
+            className={inputCls}
+            value={audience.condition || "ALL"}
+            onChange={(e) =>
+              setAudience({
+                ...audience,
+                condition: e.target.value,
+              })
+            }
+          >
+            <option value="ALL">All claimed students</option>
+            <option value="MISSING_PARENT_PHONE">Missing parent phone (portal &amp; edit enabled)</option>
+            <option value="PARENT_NOT_LINKED">Parent phone saved, parent not linked yet</option>
+          </select>
+        </div>
+      )}
     </div>
   );
 }
@@ -862,6 +900,8 @@ export default function CampaignsPage() {
       name: campaign.name,
       category: campaign.category,
       surface: campaign.surface || "STANDARD",
+      dismiss_policy: campaign.dismiss_policy || "PERMANENT",
+      action_type: campaign.action_type || "LINK",
       banner_priority: campaign.banner_priority ?? 40,
       banner_ends_at: campaign.banner_ends_at
         ? new Date(campaign.banner_ends_at).toISOString().slice(0, 16)
@@ -874,6 +914,7 @@ export default function CampaignsPage() {
         roles: campaign.audience?.roles?.length ? campaign.audience.roles : ["STUDENT"],
         branch_ids: campaign.audience?.branch_ids || [],
         batch_ids: campaign.audience?.batch_ids || [],
+        condition: campaign.audience?.condition || "ALL",
       },
       schedule_at: campaign.schedule_at
         ? new Date(campaign.schedule_at).toISOString().slice(0, 16)
@@ -889,6 +930,8 @@ export default function CampaignsPage() {
     name: draft.name.trim() || "Untitled campaign",
     category: draft.category,
     surface: draft.surface,
+    dismiss_policy: draft.dismiss_policy,
+    action_type: draft.action_type,
     banner_priority: draft.banner_priority,
     banner_ends_at: draft.banner_ends_at
       ? new Date(draft.banner_ends_at).toISOString()
@@ -1208,8 +1251,11 @@ export default function CampaignsPage() {
 
 type LiveBannerAuditRow = {
   banner_id: string;
-  source: "STATE" | "NOTIFICATION" | string;
-  kind: string;
+  campaign_id: string;
+  campaign_name: string;
+  dismiss_policy: string;
+  action_type: string;
+  banner_ends_at: string | null;
   priority: number;
   title: string;
   message: string;
@@ -1223,11 +1269,13 @@ type LiveBannerAuditRow = {
   branch_name: string;
   batch_id: string;
   batch_name: string;
-  parent_phone: string | null;
-  parent_linked: boolean;
+  status: "PENDING" | "SEEN" | "SNOOZED" | "DISMISSED" | "COMPLETED" | string;
+  seen_at: string | null;
+  clicked_at: string | null;
+  completed_at: string | null;
+  last_dismissed_at: string | null;
+  dismiss_count: number;
   dismissed: boolean;
-  dismiss_scope: string;
-  dismissible: boolean;
   link_url: string | null;
   created_at: string | null;
 };
@@ -1236,32 +1284,37 @@ type LiveBannerBranchSummary = {
   branch_id: string;
   branch_name: string;
   institute_name: string;
-  state_active: number;
-  notification_active: number;
-  notification_dismissed: number;
-  total_active: number;
+  targeted: number;
+  seen: number;
+  snoozed: number;
+  dismissed: number;
+  completed: number;
+  pending: number;
 };
 
 function LiveStudentBannersSection({ branches }: { branches: BranchRow[] }) {
   const sectionRef = useRef<HTMLElement | null>(null);
   const [branchFilter, setBranchFilter] = useState("");
-  const [sourceFilter, setSourceFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
 
   const { data, isLoading, isFetching, refetch } = useQuery<{
     total: number;
-    active_count: number;
+    active_campaigns: number;
+    targeted_count: number;
+    seen_count: number;
+    snoozed_count: number;
     dismissed_count: number;
+    completed_count: number;
+    pending_count: number;
     by_branch: LiveBannerBranchSummary[];
     banners: LiveBannerAuditRow[];
   }>({
-    queryKey: ["live-student-banners", branchFilter, sourceFilter, statusFilter, page, pageSize],
+    queryKey: ["live-student-banners", branchFilter, statusFilter, page, pageSize],
     queryFn: async () => {
       const qs = new URLSearchParams();
       if (branchFilter) qs.set("branch_id", branchFilter);
-      if (sourceFilter) qs.set("source", sourceFilter);
       if (statusFilter) qs.set("status", statusFilter);
       qs.set("limit", String(pageSize));
       qs.set("offset", String((page - 1) * pageSize));
@@ -1275,8 +1328,13 @@ function LiveStudentBannersSection({ branches }: { branches: BranchRow[] }) {
   const byBranch = data?.by_branch || [];
   const counts = {
     total: data?.total || 0,
-    active_count: data?.active_count || 0,
+    active_campaigns: data?.active_campaigns || 0,
+    targeted_count: data?.targeted_count || 0,
+    seen_count: data?.seen_count || 0,
+    snoozed_count: data?.snoozed_count || 0,
     dismissed_count: data?.dismissed_count || 0,
+    completed_count: data?.completed_count || 0,
+    pending_count: data?.pending_count || 0,
   };
   const loading = isLoading;
 
@@ -1294,10 +1352,10 @@ function LiveStudentBannersSection({ branches }: { branches: BranchRow[] }) {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-sm font-semibold text-ink">
-            Auto-Surfaced Student Banners (State Reminders)
+            Active Banner Campaigns Telemetry ({counts.active_campaigns})
           </h2>
           <p className="text-xs text-ink-muted mt-0.5">
-            Live app-open parent-phone reminders generated automatically outside manual campaigns.
+            Live impression, snooze, dismissal, and completion metrics for active app-open banner campaigns.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -1317,17 +1375,6 @@ function LiveStudentBannersSection({ branches }: { branches: BranchRow[] }) {
             ))}
           </select>
           <select
-            value={sourceFilter}
-            onChange={(e) => {
-              setSourceFilter(e.target.value);
-              setPage(1);
-            }}
-            className="h-8 rounded-md border border-hairline bg-surface px-2.5 text-xs text-ink"
-          >
-            <option value="">All Sources</option>
-            <option value="STATE">STATE</option>
-          </select>
-          <select
             value={statusFilter}
             onChange={(e) => {
               setStatusFilter(e.target.value);
@@ -1335,9 +1382,12 @@ function LiveStudentBannersSection({ branches }: { branches: BranchRow[] }) {
             }}
             className="h-8 rounded-md border border-hairline bg-surface px-2.5 text-xs text-ink"
           >
-            <option value="">All Statuses</option>
-            <option value="ACTIVE">Active ({counts.active_count})</option>
+            <option value="">All Statuses ({counts.targeted_count})</option>
+            <option value="PENDING">Pending ({counts.pending_count})</option>
+            <option value="SEEN">Seen ({counts.seen_count})</option>
+            <option value="SNOOZED">Snoozed ({counts.snoozed_count})</option>
             <option value="DISMISSED">Dismissed ({counts.dismissed_count})</option>
+            <option value="COMPLETED">Completed ({counts.completed_count})</option>
           </select>
           <button
             type="button"
@@ -1357,10 +1407,12 @@ function LiveStudentBannersSection({ branches }: { branches: BranchRow[] }) {
               <div className="font-semibold text-ink truncate">
                 {b.institute_name} · {b.branch_name}
               </div>
-              <div className="flex flex-wrap gap-2 text-[11px] text-ink-muted tabular-nums">
-                <span>State Active: <strong className="text-ink">{b.state_active}</strong></span>
-                <span>Notif Active: <strong className="text-ink">{b.notification_active}</strong></span>
-                <span>Notif Dismissed: <strong className="text-ink">{b.notification_dismissed}</strong></span>
+              <div className="flex flex-wrap gap-x-2.5 gap-y-1 text-[11px] text-ink-muted tabular-nums">
+                <span>Targeted: <strong className="text-ink">{b.targeted}</strong></span>
+                <span>Seen: <strong className="text-ink">{b.seen}</strong></span>
+                <span>Snoozed: <strong className="text-ink">{b.snoozed}</strong></span>
+                <span>Dismissed: <strong className="text-ink">{b.dismissed}</strong></span>
+                <span>Completed: <strong className="text-emerald-600 dark:text-emerald-400">{b.completed}</strong></span>
               </div>
             </div>
           ))}
@@ -1375,7 +1427,7 @@ function LiveStudentBannersSection({ branches }: { branches: BranchRow[] }) {
         </div>
       ) : rows.length === 0 ? (
         <div className="text-xs text-ink-muted py-6 text-center">
-          No auto-surfaced student banners match the selected filters.
+          No active banner campaign recipients match the selected filters.
         </div>
       ) : (
         <div className="overflow-x-auto rounded-lg border border-hairline">
@@ -1384,11 +1436,11 @@ function LiveStudentBannersSection({ branches }: { branches: BranchRow[] }) {
               <tr>
                 <th className="py-2 px-3 font-medium">Student</th>
                 <th className="py-2 px-3 font-medium">Branch / Batch</th>
-                <th className="py-2 px-3 font-medium">Source &amp; Kind</th>
+                <th className="py-2 px-3 font-medium">Campaign &amp; Policy</th>
                 <th className="py-2 px-3 font-medium">Banner</th>
-                <th className="py-2 px-3 font-medium">Parent</th>
-                <th className="py-2 px-3 font-medium">Dismissed</th>
-                <th className="py-2 px-3 font-medium">Priority / Created</th>
+                <th className="py-2 px-3 font-medium">Status</th>
+                <th className="py-2 px-3 font-medium">Seen / Dismissed</th>
+                <th className="py-2 px-3 font-medium">Expires</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-hairline">
@@ -1403,39 +1455,43 @@ function LiveStudentBannersSection({ branches }: { branches: BranchRow[] }) {
                     <div className="text-[11px] text-ink-muted">{r.batch_name} · {r.institute_name}</div>
                   </td>
                   <td className="py-2.5 px-3 whitespace-nowrap">
-                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border border-hairline bg-canvas-soft text-ink">
-                      {r.source}
-                    </span>
-                    <div className="text-[11px] font-mono text-ink-muted mt-1">{r.kind}</div>
+                    <div className="font-medium text-ink truncate max-w-[160px]">{r.campaign_name}</div>
+                    <div className="text-[10px] font-mono text-ink-muted mt-0.5">
+                      {r.dismiss_policy} · {r.action_type}
+                    </div>
                   </td>
                   <td className="py-2.5 px-3 max-w-xs">
                     <div className="font-medium text-ink">{r.title}</div>
                     <div className="text-[11px] text-ink-muted line-clamp-2">{r.message}</div>
-                    {r.link_url && (
-                      <div className="text-[10px] font-mono text-primary truncate mt-0.5">{r.link_url}</div>
-                    )}
-                  </td>
-                  <td className="py-2.5 px-3 whitespace-nowrap">
-                    <div className="font-mono text-[11px] text-ink">{r.parent_phone || "—"}</div>
-                    <div className="text-[10px] text-ink-muted">{r.parent_linked ? "Linked" : "Not linked"}</div>
                   </td>
                   <td className="py-2.5 px-3 whitespace-nowrap">
                     <span
                       className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium border ${
-                        r.dismissed
+                        r.status === "COMPLETED"
                           ? "bg-emerald-500/10 text-emerald-600 border-emerald-500/25"
-                          : "bg-amber-500/10 text-amber-600 border-amber-500/25"
+                          : r.status === "DISMISSED"
+                          ? "bg-canvas-soft text-ink-muted border-hairline"
+                          : r.status === "SNOOZED"
+                          ? "bg-amber-500/10 text-amber-600 border-amber-500/25"
+                          : r.status === "SEEN"
+                          ? "bg-blue-500/10 text-blue-600 border-blue-500/25"
+                          : "bg-canvas-soft text-ink border-hairline"
                       }`}
                     >
-                      {r.dismissed ? "Dismissed" : "Active"}
+                      {r.status}
                     </span>
-                    <div className="text-[10px] text-ink-muted mt-1">{r.dismiss_scope}</div>
+                    {r.dismiss_count > 0 && (
+                      <div className="text-[10px] text-ink-muted mt-1 tabular-nums">
+                        {r.dismiss_count}× dismissed
+                      </div>
+                    )}
                   </td>
-                  <td className="py-2.5 px-3 whitespace-nowrap tabular-nums">
-                    <div className="text-ink">P{r.priority}</div>
-                    <div className="text-[10px] text-ink-muted">
-                      {r.created_at ? new Date(r.created_at).toLocaleString("en-IN", { dateStyle: "short", timeStyle: "short" }) : "—"}
-                    </div>
+                  <td className="py-2.5 px-3 whitespace-nowrap text-[11px] text-ink-muted tabular-nums">
+                    <div>Seen: {r.seen_at ? fmtDate(r.seen_at) : "—"}</div>
+                    <div>Last off: {r.last_dismissed_at ? fmtDate(r.last_dismissed_at) : "—"}</div>
+                  </td>
+                  <td className="py-2.5 px-3 whitespace-nowrap text-[11px] text-ink-muted tabular-nums">
+                    {r.banner_ends_at ? fmtDate(r.banner_ends_at) : "No expiry"}
                   </td>
                 </tr>
               ))}
@@ -1744,6 +1800,35 @@ function Composer({
 
           {step === 1 && (
             <>
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-hairline bg-canvas-soft/40 p-2.5 text-xs">
+                <span className="text-ink-muted">Quick preset:</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDraft((d) => ({
+                      ...d,
+                      name: d.name || "Parent Phone Reminder (7-Day)",
+                      category: "ONBOARDING",
+                      surface: "BANNER",
+                      dismiss_policy: "PER_SESSION",
+                      action_type: "EDIT_PARENT_PHONE",
+                      banner_priority: 75,
+                      banner_ends_at: localDatetimePlusDays(7),
+                      title: "Add your parent's number",
+                      body: "No parent mobile is on file yet. Add it so your parent can sign in to the read-only Parent Portal.",
+                      link_url: "/help/parent/parent-sign-in-and-linking",
+                      audience: {
+                        ...d.audience,
+                        roles: ["STUDENT"],
+                        condition: "MISSING_PARENT_PHONE",
+                      },
+                    }))
+                  }
+                  className="notion-btn-utility h-7 px-2.5 text-xs"
+                >
+                  Parent Phone Reminder (7-Day)
+                </button>
+              </div>
               <div className="grid sm:grid-cols-2 gap-3">
                 <div>
                   <FieldLabel hint="Internal only">Campaign name</FieldLabel>
@@ -1792,33 +1877,71 @@ function Composer({
               </div>
 
               {draft.surface !== "STANDARD" && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <FieldLabel hint="0-100, higher shows first">Banner priority</FieldLabel>
-                    <input
-                      type="number"
-                      min={0}
-                      max={100}
-                      className={inputCls}
-                      value={draft.banner_priority}
-                      onChange={(e) =>
-                        setDraft((d) => ({
-                          ...d,
-                          banner_priority: Number(e.target.value) || 0,
-                        }))
-                      }
-                    />
+                <div className="space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <FieldLabel hint="How dismissal behaves">Dismissal policy</FieldLabel>
+                      <select
+                        className={inputCls}
+                        value={draft.dismiss_policy}
+                        onChange={(e) =>
+                          setDraft((d) => ({ ...d, dismiss_policy: e.target.value }))
+                        }
+                      >
+                        <option value="PERMANENT">Dismiss permanently</option>
+                        <option value="PER_SESSION">Remind each new session (requires expiry)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <FieldLabel hint="Interactive CTA mode">Banner action</FieldLabel>
+                      <select
+                        className={inputCls}
+                        value={draft.action_type}
+                        onChange={(e) =>
+                          setDraft((d) => ({ ...d, action_type: e.target.value }))
+                        }
+                      >
+                        <option value="LINK">Standard link button</option>
+                        <option value="EDIT_PARENT_PHONE">In-app parent phone editor</option>
+                      </select>
+                    </div>
                   </div>
-                  <div>
-                    <FieldLabel hint="Optional">Stop showing after</FieldLabel>
-                    <input
-                      type="datetime-local"
-                      className={inputCls}
-                      value={draft.banner_ends_at}
-                      onChange={(e) =>
-                        setDraft((d) => ({ ...d, banner_ends_at: e.target.value }))
-                      }
-                    />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <FieldLabel hint="0-100, higher shows first">Banner priority</FieldLabel>
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        className={inputCls}
+                        value={draft.banner_priority}
+                        onChange={(e) =>
+                          setDraft((d) => ({
+                            ...d,
+                            banner_priority: Number(e.target.value) || 0,
+                          }))
+                        }
+                      />
+                    </div>
+                    <div>
+                      <FieldLabel
+                        hint={
+                          draft.dismiss_policy === "PER_SESSION"
+                            ? "Required for per-session"
+                            : "Optional"
+                        }
+                      >
+                        Stop showing after
+                      </FieldLabel>
+                      <input
+                        type="datetime-local"
+                        className={inputCls}
+                        value={draft.banner_ends_at}
+                        onChange={(e) =>
+                          setDraft((d) => ({ ...d, banner_ends_at: e.target.value }))
+                        }
+                      />
+                    </div>
                   </div>
                 </div>
               )}
@@ -2143,12 +2266,16 @@ function CampaignDetail({
         </div>
 
         {funnel ? (
-          <div className={`grid grid-cols-2 gap-2 ${bannerMode ? "sm:grid-cols-3" : "sm:grid-cols-4"}`}>
+          <div className={`grid grid-cols-2 gap-2 ${bannerMode ? "sm:grid-cols-3 lg:grid-cols-6" : "sm:grid-cols-4"}`}>
             {[
               ...(bannerMode
                 ? [
                     { label: "Banner delivered", value: funnel.banner_delivered || 0 },
+                    { label: "Seen", value: funnel.banner_seen || 0 },
+                    { label: "Clicked", value: funnel.banner_clicked || 0 },
+                    { label: "Snoozed", value: funnel.banner_snoozed || 0 },
                     { label: "Dismissed", value: funnel.banner_dismissed || 0 },
+                    { label: "Completed", value: funnel.banner_completed || 0 },
                   ]
                 : []),
               { label: "Inbox rows", value: funnel.inbox_rows },

@@ -535,13 +535,12 @@ def test_parent_portal_and_phone_edit_and_banners(env):
         stu.parent_phone = "9876543210"
         s.commit()
 
-    # Baseline: missing parent phone banner shows when parent_phone is cleared
+    # Baseline: missing parent phone eligibility is True when parent_phone is cleared
     with env["factory"]() as s:
         stu = s.scalar(select(Student).where(Student.id == "stu_a1"))
         stu.parent_phone = None
         s.commit()
-        banners = banner_service.resolve_state_banners(s, "usr_stu_a")
-        assert any(b["kind"] == "PARENT_PHONE_MISSING" for b in banners)
+        assert banner_service._student_needs_parent_phone(s, "usr_stu_a") is True
 
     # Disable student_can_edit_parent_phone -> 403 PATCH & banner suppressed
     env["client"].patch(
@@ -549,7 +548,7 @@ def test_parent_portal_and_phone_edit_and_banners(env):
         json={"settings": {"student_can_edit_parent_phone": False}},
     )
     with env["factory"]() as s:
-        assert banner_service.resolve_state_banners(s, "usr_stu_a") == []
+        assert banner_service._student_needs_parent_phone(s, "usr_stu_a") is False
 
     _set_actor(env, sub="usr_stu_a", role="STUDENT", institute_id="inst_a", branch_id="br_a1")
     r_phone = env["client"].patch(
@@ -569,7 +568,7 @@ def test_parent_portal_and_phone_edit_and_banners(env):
     )
     assert r_lookup.status_code == 403
     with env["factory"]() as s:
-        assert banner_service.resolve_state_banners(s, "usr_stu_a") == []
+        assert banner_service._student_needs_parent_phone(s, "usr_stu_a") is False
 
 
 def test_qr_onboarding_disabled_blocks_create_and_register(env):

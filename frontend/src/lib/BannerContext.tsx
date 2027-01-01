@@ -20,8 +20,11 @@ export interface BannerAction {
 
 export interface AppBanner {
   id: string;
-  source: "STATE" | "CAMPAIGN" | "NOTIFICATION" | string;
+  source: "CAMPAIGN" | string;
   kind: string;
+  dismiss_policy?: "PERMANENT" | "PER_SESSION" | string;
+  action_type?: "LINK" | "EDIT_PARENT_PHONE" | string;
+  banner_ends_at?: string | null;
   priority: number;
   title: string;
   message: string;
@@ -38,58 +41,43 @@ interface BannerContextValue {
   current: AppBanner | null;
   loading: boolean;
   dismiss: (banner: AppBanner) => Promise<void>;
+  recordClick: (banner: AppBanner) => void;
   refresh: (force?: boolean) => Promise<void>;
 }
 
 const BannerContext = createContext<BannerContextValue | undefined>(undefined);
 
-// Module-scoped on purpose: this survives Next.js client-side navigation but
-// resets on a real document load (open, refresh, new tab). State banner
-// dismissals are additionally persisted in localStorage with a 24h cooldown
-// so swiping or clicking "Not now" survives page refreshes.
-let launchState: { userId: string | null; loaded: boolean } = {
-  userId: null,
-  loaded: false,
-};
+const SESSION_SNOOZED_KEY = "pg_banner_session_snoozed_v2";
+const SESSION_SEEN_KEY = "pg_banner_session_seen_v2";
 
-const STATE_DISMISS_KEY = "pg_dismissed_state_banners_v1";
-const STATE_DISMISS_TTL_MS = 24 * 60 * 60 * 1000;
-
-function readDismissedStateBanners(userId: string): Record<string, number> {
-  if (typeof window === "undefined") return {};
+function readSessionSet(prefix: string, userId: string): Set<string> {
+  if (typeof window === "undefined") return new Set();
   try {
-    const raw = localStorage.getItem(`${STATE_DISMISS_KEY}:${userId}`);
-    if (!raw) return {};
+    const raw = sessionStorage.getItem(`${prefix}:${userId}`);
+    if (!raw) return new Set();
     const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object") return {};
-    const now = Date.now();
-    const fresh: Record<string, number> = {};
-    for (const [k, exp] of Object.entries(parsed)) {
-      if (typeof exp === "number" && exp > now) {
-        fresh[k] = exp;
-      }
-    }
-    return fresh;
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(parsed.map((x) => String(x)));
   } catch {
-    return {};
+    return new Set();
   }
 }
 
-function persistDismissedStateBanner(userId: string, bannerId: string): void {
+function addToSessionSet(prefix: string, userId: string, bannerId: string): void {
   if (typeof window === "undefined") return;
   try {
-    const existing = readDismissedStateBanners(userId);
-    existing[bannerId] = Date.now() + STATE_DISMISS_TTL_MS;
-    localStorage.setItem(`${STATE_DISMISS_KEY}:${userId}`, JSON.stringify(existing));
+    const set = readSessionSet(prefix, userId);
+    set.add(bannerId);
+    sessionStorage.setItem(`${prefix}:${userId}`, JSON.stringify(Array.from(set)));
   } catch {
     /* ignore storage quota errors */
   }
 }
 
-function clearDismissedStateBanners(userId: string): void {
+function clearSessionSet(prefix: string, userId: string): void {
   if (typeof window === "undefined") return;
   try {
-    localStorage.removeItem(`${STATE_DISMISS_KEY}:${userId}`);
+    sessionStorage.removeItem(`${prefix}:${userId}`);
   } catch {
     /* ignore */
   }
@@ -103,6 +91,8 @@ export function BannerProvider({ children }: { children: React.ReactNode }) {
   const [banners, setBanners] = useState<AppBanner[]>([]);
   const [loading, setLoading] = useState(false);
   const mountedRef = useRef(true);
+  const requestEpochRef = useRef(0);
+  const loadedUserRef = useRef<string | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -114,25 +104,36 @@ export function BannerProvider({ children }: { children: React.ReactNode }) {
   const refresh = useCallback(
     async (force = false) => {
       if (!userId || role !== "STUDENT") {
+        loadedUserRef.current = null;
         setBanners([]);
         return;
       }
-      if (!force) {
-        if (launchState.userId === userId && launchState.loaded) return;
-        launchState = { userId, loaded: true };
+      if (!force && loadedUserRef.current === userId) {
+        return;
       }
+      loadedUserRef.current = userId;
+      const myEpoch = ++requestEpochRef.current;
       setLoading(true);
       try {
         const data = await api.getBanners();
-        const dismissedState = readDismissedStateBanners(userId);
+        if (!mountedRef.current || requestEpochRef.current !== myEpoch) {
+          // A newer refresh() or dismiss() happened while this fetch was in flight.
+          return;
+        }
+        const snoozed = readSessionSet(SESSION_SNOOZED_KEY, userId);
         const filtered = (Array.isArray(data) ? data : []).filter(
-          (b) => !(b.source === "STATE" && dismissedState[b.id])
+          (b: AppBanner) =>
+            !((b.dismiss_policy || "PERMANENT").toUpperCase() === "PER_SESSION" && snoozed.has(b.id))
         );
-        if (mountedRef.current) setBanners(filtered);
+        setBanners(filtered);
       } catch {
-        if (mountedRef.current) setBanners([]);
+        if (mountedRef.current && requestEpochRef.current === myEpoch) {
+          setBanners([]);
+        }
       } finally {
-        if (mountedRef.current) setLoading(false);
+        if (mountedRef.current && requestEpochRef.current === myEpoch) {
+          setLoading(false);
+        }
       }
     },
     [userId, role]
@@ -140,47 +141,69 @@ export function BannerProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!userId) {
-      launchState = { userId: null, loaded: false };
+      loadedUserRef.current = null;
+      requestEpochRef.current += 1;
       setBanners([]);
       return;
     }
-    if (launchState.userId !== userId) {
-      launchState = { userId, loaded: false };
+    if (loadedUserRef.current !== userId) {
+      refresh(true);
     }
-    refresh();
   }, [userId, refresh]);
 
-  // A corrected parent number should immediately replace the state banner.
+  // Saving a parent number immediately clears any active EDIT_PARENT_PHONE banner.
   useEffect(() => {
     const handler = () => {
-      if (userId) clearDismissedStateBanners(userId);
+      if (userId) {
+        clearSessionSet(SESSION_SNOOZED_KEY, userId);
+        clearSessionSet(SESSION_SEEN_KEY, userId);
+      }
       refresh(true);
     };
     window.addEventListener("pg:parent-phone-updated", handler);
     return () => window.removeEventListener("pg:parent-phone-updated", handler);
   }, [refresh, userId]);
 
+  const current = banners.length > 0 ? banners[0] : null;
+
+  // Record at most one impression ping per banner per browser/app session.
+  useEffect(() => {
+    if (!userId || !current) return;
+    const seen = readSessionSet(SESSION_SEEN_KEY, userId);
+    if (seen.has(current.id)) return;
+    addToSessionSet(SESSION_SEEN_KEY, userId, current.id);
+    api.markBannerSeen(current.id);
+  }, [userId, current?.id]);
+
+  const recordClick = useCallback((banner: AppBanner) => {
+    if (!banner?.id) return;
+    api.markBannerClick(banner.id);
+  }, []);
+
   const dismiss = useCallback(
     async (banner: AppBanner) => {
+      // Bump epoch so any in-flight GET /api/banners cannot resurrect this banner.
+      requestEpochRef.current += 1;
       setBanners((prev) => prev.filter((b) => b.id !== banner.id));
-      if (banner.source === "STATE" || banner.id.startsWith("state:")) {
-        if (userId) persistDismissedStateBanner(userId, banner.id);
-        return;
+      const isPerSession =
+        (banner.dismiss_policy || "PERMANENT").toUpperCase() === "PER_SESSION";
+      if (userId && isPerSession) {
+        addToSessionSet(SESSION_SNOOZED_KEY, userId, banner.id);
       }
       try {
         await api.dismissBanner(banner.id);
       } catch {
-        // Fallback: hide locally for 24h if backend dismiss fails transiently.
-        if (userId) persistDismissedStateBanner(userId, banner.id);
+        // Fallback: keep hidden for this session if network dismiss fails transiently.
+        if (userId) addToSessionSet(SESSION_SNOOZED_KEY, userId, banner.id);
       }
     },
     [userId]
   );
 
-  const current = banners.length > 0 ? banners[0] : null;
-
   return (
-    <BannerContext.Provider value={{ banners, current, loading, dismiss, refresh }}>
+    <BannerContext.Provider
+      value={{ banners, current, loading, dismiss, recordClick, refresh }}
+    >
       {children}
     </BannerContext.Provider>
   );
