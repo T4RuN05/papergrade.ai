@@ -141,7 +141,7 @@ def resolve_campaign_banners(db: Session, user_id: str) -> List[Dict[str, Any]]:
         )
         .where(
             CampaignRecipient.user_id == user_id,
-            CampaignRecipient.status != "SKIPPED",
+            CampaignRecipient.status.in_(("BANNER_READY", "INAPP_WRITTEN", "PUSH_SENT")),
             CampaignRecipient.banner_completed_at.is_(None),
             NotificationCampaign.surface.in_(("BANNER", "BOTH")),
             NotificationCampaign.status.in_(CAMPAIGN_STATUSES),

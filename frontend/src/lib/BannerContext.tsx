@@ -165,15 +165,16 @@ export function BannerProvider({ children }: { children: React.ReactNode }) {
   }, [refresh, userId]);
 
   const current = banners.length > 0 ? banners[0] : null;
+  const currentBannerId = current?.id ?? null;
 
   // Record at most one impression ping per banner per browser/app session.
   useEffect(() => {
-    if (!userId || !current) return;
+    if (!userId || !currentBannerId) return;
     const seen = readSessionSet(SESSION_SEEN_KEY, userId);
-    if (seen.has(current.id)) return;
-    addToSessionSet(SESSION_SEEN_KEY, userId, current.id);
-    api.markBannerSeen(current.id);
-  }, [userId, current?.id]);
+    if (seen.has(currentBannerId)) return;
+    addToSessionSet(SESSION_SEEN_KEY, userId, currentBannerId);
+    api.markBannerSeen(currentBannerId);
+  }, [userId, currentBannerId]);
 
   const recordClick = useCallback((banner: AppBanner) => {
     if (!banner?.id) return;

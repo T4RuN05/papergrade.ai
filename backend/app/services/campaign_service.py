@@ -671,7 +671,7 @@ def list_active_banner_campaigns_summary(
         .join(Institute, Institute.id == Branch.institute_id)
         .where(
             CampaignRecipient.campaign_id.in_(list(active_campaigns.keys())),
-            CampaignRecipient.status != "SKIPPED",
+            CampaignRecipient.status.in_(("BANNER_READY", "INAPP_WRITTEN", "PUSH_SENT")),
         )
     )
     if branch_id:

@@ -206,6 +206,14 @@ function localDatetimePlusDays(days: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+function toLocalDatetimeInput(value: string | null | undefined): string {
+  if (!value) return "";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 function fmtDate(value: string | null | undefined): string {
   if (!value) return "—";
   const d = new Date(value);
@@ -903,9 +911,7 @@ export default function CampaignsPage() {
       dismiss_policy: campaign.dismiss_policy || "PERMANENT",
       action_type: campaign.action_type || "LINK",
       banner_priority: campaign.banner_priority ?? 40,
-      banner_ends_at: campaign.banner_ends_at
-        ? new Date(campaign.banner_ends_at).toISOString().slice(0, 16)
-        : "",
+      banner_ends_at: toLocalDatetimeInput(campaign.banner_ends_at),
       title: campaign.title,
       body: campaign.body,
       image_url: campaign.image_url || "",
@@ -916,9 +922,7 @@ export default function CampaignsPage() {
         batch_ids: campaign.audience?.batch_ids || [],
         condition: campaign.audience?.condition || "ALL",
       },
-      schedule_at: campaign.schedule_at
-        ? new Date(campaign.schedule_at).toISOString().slice(0, 16)
-        : "",
+      schedule_at: toLocalDatetimeInput(campaign.schedule_at),
     });
     setPreview(null);
     setStep(0);
@@ -2197,9 +2201,13 @@ function CampaignDetail({
   onAction: (action: string) => void;
   onDelete: () => void;
 }) {
-  const statusFilters = ["", "PENDING", "INAPP_WRITTEN", "PUSH_SENT", "SKIPPED", "FAILED"];
+  const statusFilters = ["", "PENDING", "BANNER_READY", "INAPP_WRITTEN", "PUSH_SENT", "SKIPPED", "FAILED"];
   const editable = campaign.status === "DRAFT";
   const bannerMode = (campaign.surface || "STANDARD") !== "STANDARD";
+  const canEndBannerEarly =
+    campaign.status === "SENT" &&
+    bannerMode &&
+    (!campaign.banner_ends_at || new Date(campaign.banner_ends_at).getTime() > Date.now());
 
   return (
     <div className="space-y-4">
@@ -2240,6 +2248,11 @@ function CampaignDetail({
             {["DRAFT", "SCHEDULED", "PAUSED", "SENDING"].includes(campaign.status) ? (
               <button type="button" onClick={() => onAction("cancel")} disabled={actionBusy === "cancel"} className="notion-btn-utility">
                 <Ban className="h-3.5 w-3.5" /> Cancel
+              </button>
+            ) : null}
+            {canEndBannerEarly ? (
+              <button type="button" onClick={() => onAction("cancel")} disabled={actionBusy === "cancel"} className="notion-btn-utility">
+                <Ban className="h-3.5 w-3.5" /> End banner
               </button>
             ) : null}
             {["DRAFT", "CANCELLED"].includes(campaign.status) ? (

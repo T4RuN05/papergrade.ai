@@ -331,8 +331,11 @@ def delete_campaign(
     campaign = _get_campaign(db, campaign_id)
     if campaign.status not in ("DRAFT", "CANCELLED"):
         raise HTTPException(status_code=409, detail="Only draft or cancelled campaigns can be deleted.")
+    surface = (getattr(campaign, "surface", None) or "STANDARD").upper()
     db.delete(campaign)
     db.commit()
+    if surface in ("BANNER", "BOTH"):
+        invalidate_banner_cache()
     return {"status": "deleted", "id": campaign_id}
 
 
@@ -481,8 +484,11 @@ def resume_campaign(
     campaign = _get_campaign(db, campaign_id)
     if campaign.status != "PAUSED":
         raise HTTPException(status_code=409, detail="Only paused campaigns can be resumed.")
+    surface = (getattr(campaign, "surface", None) or "STANDARD").upper()
     campaign.status = "SCHEDULED"
-    campaign.schedule_at = next_sendable_instant(get_iso_now())
+    campaign.schedule_at = (
+        get_iso_now() if surface != "STANDARD" else next_sendable_instant(get_iso_now())
+    )
     campaign.updated_at = get_iso_now()
     db.commit()
     campaign_worker.wake_up()
