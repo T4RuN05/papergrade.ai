@@ -61,6 +61,7 @@ export default function ExamDetailPage() {
   const { confirm } = useConfirm();
   const examId = params.id as string;
   const { allBranches, isRootAdmin, isBranchManager, isInstituteDirector } = useTenant();
+  const canUploadForStudent = isRootAdmin || isInstituteDirector || isBranchManager;
 
   // Modal states
   const [uploadQpOpen, setUploadQpOpen] = useState(false);
@@ -752,7 +753,7 @@ export default function ExamDetailPage() {
         isUpdatingEvaluationMode={isUpdatingEvaluationMode}
         onStartEvaluation={handleStartEvaluation}
         staleRubricCount={Number(exam?.stale_rubric_count || 0)}
-        onSeedPaper={isRootAdmin ? () => setSeedModalOpen(true) : undefined}
+        onSeedPaper={canUploadForStudent ? () => setSeedModalOpen(true) : undefined}
         onReevaluateAll={() =>
           setReevalTarget({
             scope: "all",
@@ -1098,7 +1099,7 @@ export default function ExamDetailPage() {
         onConfirm={handleReevaluateConfirm}
       />
 
-      {isRootAdmin && (
+      {canUploadForStudent && (
         <AdminSeedPaperModal
           isOpen={seedModalOpen}
           onClose={() => setSeedModalOpen(false)}

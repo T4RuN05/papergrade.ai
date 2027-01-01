@@ -474,7 +474,7 @@ export function ExamActionHeader({
                     </button>
                   )}
 
-                  {isRootAdmin && onSeedPaper && (
+                  {onSeedPaper && (
                     <button
                       type="button"
                       onClick={() => {
@@ -484,7 +484,7 @@ export function ExamActionHeader({
                       className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-canvas-soft transition-colors cursor-pointer"
                     >
                       <Upload className="h-3.5 w-3.5 text-primary shrink-0" />
-                      <span>Seed Paper Manually...</span>
+                      <span>Upload Student Paper</span>
                     </button>
                   )}
 

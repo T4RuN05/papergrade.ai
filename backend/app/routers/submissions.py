@@ -1945,8 +1945,15 @@ def purge_expired_documents(current_user: Dict[str, Any] = Depends(require_root_
 
 
 # ====================================================================
-# Root Admin Manual Paper Seeding (Strict ROOT_ADMIN-only)
+# Staff Answer Sheet Upload (ROOT_ADMIN, INSTITUTE_DIRECTOR, BRANCH_MANAGER)
 # ====================================================================
+
+_STAFF_CAPTURE_SOURCES = {
+    "ROOT_ADMIN": "ROOT_ADMIN_SEED",
+    "INSTITUTE_DIRECTOR": "DIRECTOR_UPLOAD",
+    "BRANCH_MANAGER": "BRANCH_MANAGER_UPLOAD",
+}
+
 
 class AdminSeedRequestUploadBody(BaseModel):
     student_id: str
@@ -1989,13 +1996,11 @@ def _resolve_exam_scoped_batch_ids(db: Session, exam: Exam) -> set[str]:
 @router.get("/{exam_id}/admin-seed/candidates")
 def get_admin_seed_candidates(
     exam_id: str,
-    current_user: Dict[str, Any] = Depends(require_root_admin),
+    current_user: Dict[str, Any] = Depends(require_branch_manager),
     db: Session = Depends(get_db),
 ):
-    """Root Admin only: lists enrolled students for manual paper seeding (unsubmitted first)."""
-    exam = db.scalar(select(Exam).where(Exam.id == exam_id))
-    if not exam:
-        raise HTTPException(status_code=404, detail="Exam not found")
+    """Staff (Root Admin / Director / Branch Manager): lists enrolled students for paper upload (unsubmitted first)."""
+    exam = verify_exam_tenancy(exam_id, current_user, db)
 
     batch_ids = _resolve_exam_scoped_batch_ids(db, exam)
     if not batch_ids:
@@ -2043,18 +2048,22 @@ def get_admin_seed_candidates(
 def request_admin_seed_upload(
     exam_id: str,
     req: AdminSeedRequestUploadBody,
-    current_user: Dict[str, Any] = Depends(require_root_admin),
+    current_user: Dict[str, Any] = Depends(require_branch_manager),
     db: Session = Depends(get_db),
 ):
-    """Root Admin only: issues HMAC-signed direct-to-R2 PUT URL bypassing student window checks."""
-    exam = db.scalar(select(Exam).where(Exam.id == exam_id))
-    if not exam:
-        raise HTTPException(status_code=404, detail="Exam not found")
+    """Staff (Root Admin / Director / Branch Manager): issues HMAC-signed direct-to-R2 PUT URL bypassing student window checks."""
+    exam = verify_exam_tenancy(exam_id, current_user, db)
 
     clean_roll = req.roll_number.strip().upper()
     stu = db.scalar(select(Student).where(Student.id == req.student_id))
     if not stu:
         raise HTTPException(status_code=404, detail="Selected student not found")
+    scoped_batches = _resolve_exam_scoped_batch_ids(db, exam)
+    if stu.batch_id not in scoped_batches:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Selected student is not enrolled in this exam's batches.",
+        )
 
     existing = db.scalar(
         select(Submission).where(
@@ -2098,9 +2107,9 @@ def confirm_admin_seed_upload(
     exam_id: str,
     req: AdminSeedConfirmUploadBody,
     background_tasks: BackgroundTasks,
-    current_user: Dict[str, Any] = Depends(require_root_admin),
+    current_user: Dict[str, Any] = Depends(require_branch_manager),
 ):
-    """Root Admin only: verifies uploaded PDF in R2 and persists Submission silently (no notifications)."""
+    """Staff (Root Admin / Director / Branch Manager): verifies uploaded PDF in storage and persists Submission silently."""
     clean_roll = req.roll_number.strip().upper()
     in_flight_key = f"{exam_id}:{clean_roll}"
     with _submission_lock:
@@ -2171,15 +2180,19 @@ def _do_confirm_admin_seed_upload(
     exam_branch = None
 
     with get_session() as db:
-        exam = db.scalar(select(Exam).where(Exam.id == exam_id))
-        if not exam:
-            raise HTTPException(status_code=404, detail="Exam not found")
+        exam = verify_exam_tenancy(exam_id, current_user, db)
         exam_total = exam.total_marks or 0.0
         exam_branch = exam.branch_id
 
         stu = db.scalar(select(Student).where(Student.id == req.student_id))
         if not stu:
             raise HTTPException(status_code=404, detail="Selected student not found")
+        scoped_batches = _resolve_exam_scoped_batch_ids(db, exam)
+        if stu.batch_id not in scoped_batches:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Selected student is not enrolled in this exam's batches.",
+            )
 
         existing = db.scalar(
             select(Submission).where(
@@ -2221,6 +2234,9 @@ def _do_confirm_admin_seed_upload(
             page_hashes=clean_page_hashes,
         )
 
+        actor_role = str(current_user.get("role") or "ROOT_ADMIN").upper()
+        capture_source = _STAFF_CAPTURE_SOURCES.get(actor_role, "ROOT_ADMIN_SEED")
+
         new_sub = Submission(
             id=sub_id,
             batch_id=req.batch_id or stu.batch_id,
@@ -2234,7 +2250,7 @@ def _do_confirm_admin_seed_upload(
             file_size_bytes=file_size,
             sha256_hash=req.sha256_hash,
             upload_session_id=req.upload_session_id,
-            capture_source="ROOT_ADMIN_SEED",
+            capture_source=capture_source,
             page_hashes_json=json.dumps(clean_page_hashes) if clean_page_hashes else None,
             integrity_flags_json=json.dumps(integrity_flags) if integrity_flags else None,
             submission_status="SUBMITTED",
@@ -2259,7 +2275,8 @@ def _do_confirm_admin_seed_upload(
                 "roll_number": clean_roll,
                 "page_count": page_count,
                 "is_replacement": bool(replaced_count > 0),
-                "capture_source": "ROOT_ADMIN_SEED",
+                "capture_source": capture_source,
+                "uploaded_by_role": actor_role,
             }),
             created_at=now,
         ))

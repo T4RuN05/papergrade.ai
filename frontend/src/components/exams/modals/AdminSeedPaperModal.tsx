@@ -5,8 +5,8 @@ import {
   Upload,
   FileText,
   Image as ImageIcon,
-  ArrowUp,
-  ArrowDown,
+  ChevronLeft,
+  ChevronRight,
   Trash2,
   GripVertical,
   Search,
@@ -16,6 +16,8 @@ import {
   Loader2,
   Camera,
   ShieldCheck,
+  UserCheck,
+  Plus,
 } from "lucide-react";
 import { ModalCard } from "@/components/ui";
 import { InAppCameraModal, type SafeCameraCaptureMeta } from "@/components/student/InAppCameraModal";
@@ -32,6 +34,8 @@ import { clearRegisteredPdfCaches } from "@/lib/pdfCacheRegistry";
 import { useToast } from "@/lib/ToastContext";
 
 const MAX_SEED_PAGES = 25;
+
+type StudentTab = "missing" | "submitted" | "all";
 
 interface SeedCandidate {
   student_id: string;
@@ -98,10 +102,10 @@ function putFileWithProgress(
     };
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300) resolve();
-      else reject(new Error(`Direct storage upload failed (${xhr.status})`));
+      else reject(new Error(`Upload failed (${xhr.status}). Please try again.`));
     };
-    xhr.onerror = () => reject(new Error("Network error uploading to R2 storage."));
-    xhr.ontimeout = () => reject(new Error("Upload timed out."));
+    xhr.onerror = () => reject(new Error("Network error during upload. Please try again."));
+    xhr.ontimeout = () => reject(new Error("Upload timed out. Please try again."));
     xhr.send(file);
   });
 }
@@ -117,6 +121,7 @@ export function AdminSeedPaperModal({
   const [candidates, setCandidates] = useState<SeedCandidate[]>([]);
   const [loadingCandidates, setLoadingCandidates] = useState(false);
   const [studentQuery, setStudentQuery] = useState("");
+  const [studentTab, setStudentTab] = useState<StudentTab>("missing");
   const [selectedStudentId, setSelectedStudentId] = useState<string>("");
   const [replaceConfirmed, setReplaceConfirmed] = useState(false);
 
@@ -125,7 +130,7 @@ export function AdminSeedPaperModal({
   const [stageText, setStageText] = useState<string>("");
   const [progressPct, setProgressPct] = useState<number>(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [seededCount, setSeededCount] = useState(0);
+  const [uploadedCount, setUploadedCount] = useState(0);
   const [isDragOver, setIsDragOver] = useState(false);
   const [safeCameraOpen, setSafeCameraOpen] = useState(false);
   const [safeCameraStartSlots, setSafeCameraStartSlots] = useState(MAX_SEED_PAGES);
@@ -160,11 +165,12 @@ export function AdminSeedPaperModal({
     if (!isOpen) return;
     setLoadingCandidates(true);
     setStudentQuery("");
+    setStudentTab("missing");
     setSelectedStudentId("");
     setReplaceConfirmed(false);
     setStageText("");
     setProgressPct(0);
-    setSeededCount(0);
+    setUploadedCount(0);
     setIsDragOver(false);
     dragDepthRef.current = 0;
 
@@ -193,6 +199,7 @@ export function AdminSeedPaperModal({
       });
     };
   }, []);
+
   useEffect(() => {
     if (isOpen) return;
     sessionGenRef.current += 1;
@@ -209,7 +216,7 @@ export function AdminSeedPaperModal({
     });
   }, [isOpen]);
 
-  // SortableJS drag-and-drop
+  // SortableJS drag-and-drop for visual page grid
   useEffect(() => {
     if (!sortableRef.current || items.length <= 1) return;
     let cancelled = false;
@@ -281,16 +288,29 @@ export function AdminSeedPaperModal({
     };
   }, [items.length]);
 
+  const tabCounts = useMemo(() => {
+    let missing = 0;
+    let submitted = 0;
+    for (const c of candidates) {
+      if (c.has_submission) submitted += 1;
+      else missing += 1;
+    }
+    return { missing, submitted, all: candidates.length };
+  }, [candidates]);
+
   const filteredCandidates = useMemo(() => {
     const q = studentQuery.trim().toLowerCase();
-    if (!q) return candidates;
-    return candidates.filter(
-      (c) =>
+    return candidates.filter((c) => {
+      if (studentTab === "missing" && c.has_submission) return false;
+      if (studentTab === "submitted" && !c.has_submission) return false;
+      if (!q) return true;
+      return (
         c.full_name.toLowerCase().includes(q) ||
         c.roll_number.toLowerCase().includes(q) ||
         (c.batch_name || "").toLowerCase().includes(q)
-    );
-  }, [candidates, studentQuery]);
+      );
+    });
+  }, [candidates, studentQuery, studentTab]);
 
   const selectedCandidate = useMemo(
     () => candidates.find((c) => c.student_id === selectedStudentId) || null,
@@ -360,7 +380,7 @@ export function AdminSeedPaperModal({
           return;
         }
         added.push({
-          id: `seed_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+          id: `page_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
           file: preparedFile,
           dhash,
           kind: isPdf ? "pdf" : "image",
@@ -502,7 +522,7 @@ export function AdminSeedPaperModal({
     [items]
   );
 
-  // Serialized FIFO queue for Safe Camera captures (prevents out-of-order pages & OOM bursts)
+  // Serialized FIFO queue for Safe Camera captures (prevents out-of-order pages & memory spikes)
   const drainSafeCameraQueue = useCallback(async () => {
     if (safeQueueRunningRef.current) return;
     safeQueueRunningRef.current = true;
@@ -537,7 +557,7 @@ export function AdminSeedPaperModal({
 
           const previewUrl = thumbnailBlob ? URL.createObjectURL(thumbnailBlob) : undefined;
           const newItem: SeedFileItem = {
-            id: `seed_cam_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+            id: `cam_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
             file: preparedFile,
             originalFile: meta?.originalFile || preparedFile,
             cropRotation: meta?.cropRotation,
@@ -599,7 +619,7 @@ export function AdminSeedPaperModal({
     [handleFilesSelected]
   );
 
-  const handleSeedSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedCandidate) {
       toast.error("Select a student first.");
@@ -610,7 +630,7 @@ export function AdminSeedPaperModal({
       return;
     }
     if (items.length === 0) {
-      toast.error("Import at least one image or PDF.");
+      toast.error("Scan or add at least one page.");
       return;
     }
     if (totalEstimatedPages > MAX_SEED_PAGES) {
@@ -620,32 +640,29 @@ export function AdminSeedPaperModal({
 
     setIsSubmitting(true);
     try {
-      // Release cached question-paper / answer-key PDFs before allocating memory for seeding.
       clearRegisteredPdfCaches();
 
-      setStageText("Assembling canonical PDF...");
+      setStageText("Preparing pages...");
       setProgressPct(10);
       const assembled = await assembleMixedItemsToPdf(
         items.map((it) => it.file),
         {
-          outputFilename: `${selectedCandidate.roll_number}_seeded.pdf`,
+          outputFilename: `${selectedCandidate.roll_number}_answer_sheet.pdf`,
           maxPageDimension: 1800,
           jpegQuality: 0.8,
           alreadyOptimized: true,
           precomputedHashes: items.map((it) => it.dhash),
           onProgress: (p: AssemblyProgress) => {
-            setStageText(p.statusMessage);
+            setStageText("Preparing pages...");
             setProgressPct(Math.round(p.percent * 0.45));
           },
         }
       );
 
-      setStageText("Computing integrity checksum...");
+      setStageText("Securing upload...");
       setProgressPct(50);
       const sha256 = await computeSha256Hex(assembled.file);
 
-      setStageText("Requesting HMAC R2 upload signature...");
-      setProgressPct(55);
       const authRes = await api.requestAdminSeedUpload(examId, {
         student_id: selectedCandidate.student_id,
         roll_number: selectedCandidate.roll_number,
@@ -653,7 +670,7 @@ export function AdminSeedPaperModal({
         replace_existing: selectedCandidate.has_submission && replaceConfirmed,
       });
 
-      setStageText("Uploading PDF directly to R2...");
+      setStageText("Uploading answer sheet...");
       await putFileWithProgress(
         authRes.upload_url,
         authRes.method || "PUT",
@@ -662,7 +679,7 @@ export function AdminSeedPaperModal({
         (pct) => setProgressPct(55 + Math.round(pct * 0.35))
       );
 
-      setStageText("Confirming submission...");
+      setStageText("Saving submission...");
       setProgressPct(95);
       await api.confirmAdminSeedUpload(examId, {
         student_id: selectedCandidate.student_id,
@@ -679,17 +696,18 @@ export function AdminSeedPaperModal({
       });
 
       setProgressPct(100);
-      const seededStudentId = selectedCandidate.student_id;
+      const uploadedStudentId = selectedCandidate.student_id;
+      const pageWord = assembled.pageCount === 1 ? "page" : "pages";
       toast.success(
-        `Seeded ${assembled.pageCount} page(s) for ${selectedCandidate.full_name} (${selectedCandidate.roll_number}).`,
-        { title: "Paper Seeded" }
+        `Uploaded ${assembled.pageCount} ${pageWord} for ${selectedCandidate.full_name} (${selectedCandidate.roll_number}).`,
+        { title: "Answer Sheet Uploaded" }
       );
       onSuccess();
 
-      // Keep modal open until manually closed; reset per-student draft for fast sequential seeding
+      // Keep modal open for fast sequential stack scanning
       setCandidates((prev) =>
         prev.map((c) =>
-          c.student_id === seededStudentId ? { ...c, has_submission: true } : c
+          c.student_id === uploadedStudentId ? { ...c, has_submission: true } : c
         )
       );
       api
@@ -708,174 +726,257 @@ export function AdminSeedPaperModal({
         return [];
       });
       setSelectedStudentId("");
+      setStudentTab("missing");
       setReplaceConfirmed(false);
       setStageText("");
       setProgressPct(0);
-      setSeededCount((c) => c + 1);
+      setUploadedCount((c) => c + 1);
       if (fileInputRef.current) fileInputRef.current.value = "";
       if (nativeCameraInputRef.current) nativeCameraInputRef.current.value = "";
     } catch (err: any) {
-      toast.error(err.message || "Failed to seed answer sheet.", {
-        title: "Seeding Failed",
+      toast.error(err.message || "Could not upload answer sheet.", {
+        title: "Upload Failed",
       });
     } finally {
       setIsSubmitting(false);
     }
   };
 
+  const isReplacing = Boolean(selectedCandidate?.has_submission);
+  const canScanMore =
+    !isSubmitting &&
+    !safeCameraOpen &&
+    !processingCamera &&
+    !editingItemId &&
+    totalEstimatedPages < MAX_SEED_PAGES;
+
   return (
     <>
       <ModalCard
         isOpen={isOpen}
         onClose={onClose}
-        title="Manual Paper Seeding (Root Admin)"
+        title="Upload Answer Sheet"
         disableClose={isSubmitting || safeCameraOpen || processingCamera}
         preventBackdropClose={isSubmitting || safeCameraOpen || processingCamera}
         maxWidth="max-w-2xl"
       >
-        <form onSubmit={handleSeedSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} className="space-y-5">
           <p className="text-xs text-ink-muted -mt-1">
-            Assemble images or PDFs client-side and upload directly to R2 for{" "}
-            <span className="font-medium text-ink">{examTitle}</span>. No notifications are sent.
+            Scan or attach answer sheet pages for{" "}
+            <span className="font-medium text-ink">{examTitle}</span>.
           </p>
 
-          {/* 1. Student Selector */}
-          <div className="space-y-2">
-            <label className="block text-xs font-semibold text-ink">1. Select Enrolled Student</label>
-            <div className="relative">
-              <Search className="h-3.5 w-3.5 text-ink-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={studentQuery}
-                onChange={(e) => setStudentQuery(e.target.value)}
-                placeholder="Search by roll number, name, or batch..."
-                className="pl-8 pr-3 h-9 w-full text-xs rounded-md border border-hairline bg-surface text-ink focus:outline-none focus:border-primary"
-              />
-            </div>
-
-            <div className="max-h-40 overflow-y-auto rounded-md border border-hairline divide-y divide-hairline bg-canvas-soft/40">
-              {loadingCandidates ? (
-                <div className="p-4 text-center text-xs text-ink-muted flex items-center justify-center gap-2">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  <span>Loading enrolled students...</span>
-                </div>
-              ) : filteredCandidates.length === 0 ? (
-                <div className="p-4 text-center text-xs text-ink-muted">No matching students found.</div>
-              ) : (
-                filteredCandidates.map((c) => {
-                  const isSelected = c.student_id === selectedStudentId;
-                  return (
+          {/* Step 1: Smart Collapsible Student Picker */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-xs font-semibold text-ink">
+                1. Student
+              </label>
+              {!selectedCandidate && (
+                <div className="inline-flex rounded-md border border-hairline bg-canvas-soft p-0.5 text-[11px]">
+                  {(
+                    [
+                      { key: "missing", label: `Missing (${tabCounts.missing})` },
+                      { key: "submitted", label: `Submitted (${tabCounts.submitted})` },
+                      { key: "all", label: `All (${tabCounts.all})` },
+                    ] as { key: StudentTab; label: string }[]
+                  ).map((t) => (
                     <button
-                      key={c.student_id}
+                      key={t.key}
                       type="button"
-                      onClick={() => {
-                        setSelectedStudentId(c.student_id);
-                        setReplaceConfirmed(false);
-                      }}
-                      className={`w-full px-3 py-2 text-left flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer ${
-                        isSelected ? "bg-primary/10" : "hover:bg-surface"
+                      onClick={() => setStudentTab(t.key)}
+                      className={`px-2 py-0.5 rounded font-medium transition-colors cursor-pointer ${
+                        studentTab === t.key
+                          ? "bg-surface text-ink shadow-2xs"
+                          : "text-ink-muted hover:text-ink"
                       }`}
                     >
-                      <div className="min-w-0">
-                        <span className="font-mono font-semibold text-ink">{c.roll_number}</span>
-                        <span className="mx-1.5 text-ink-muted">•</span>
-                        <span className="font-medium text-ink">{c.full_name}</span>
-                        {c.batch_name && (
-                          <span className="ml-2 text-[10px] text-ink-muted">({c.batch_name})</span>
-                        )}
-                      </div>
-                      <span
-                        className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-medium border ${
-                          c.has_submission
-                            ? "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/60"
-                            : "bg-surface text-ink-secondary border-hairline"
-                        }`}
-                      >
-                        {c.has_submission ? "Submitted (Replace)" : "Missing"}
-                      </span>
+                      {t.label}
                     </button>
-                  );
-                })
+                  ))}
+                </div>
               )}
             </div>
 
-            {selectedCandidate?.has_submission && (
-              <label className="flex items-start gap-2 rounded-md border border-amber-300/80 dark:border-amber-800/70 bg-amber-50/60 dark:bg-amber-950/30 p-2.5 text-xs text-amber-900 dark:text-amber-200 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={replaceConfirmed}
-                  onChange={(e) => setReplaceConfirmed(e.target.checked)}
-                  className="mt-0.5 h-3.5 w-3.5 accent-primary"
-                />
-                <span>
-                  <AlertTriangle className="h-3.5 w-3.5 inline mr-1 -mt-0.5" />
-                  <strong>{selectedCandidate.full_name}</strong> already has a submission. Check to replace it permanently.
-                </span>
-              </label>
+            {selectedCandidate ? (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-3 rounded-lg border border-primary/25 bg-primary/[0.04] px-3 py-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+                      <UserCheck className="h-4 w-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs font-semibold text-ink truncate">
+                          {selectedCandidate.full_name}
+                        </span>
+                        <span
+                          className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-medium border ${
+                            selectedCandidate.has_submission
+                              ? "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/60"
+                              : "bg-surface text-ink-secondary border-hairline"
+                          }`}
+                        >
+                          {selectedCandidate.has_submission ? "Submitted" : "Missing"}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-ink-muted font-mono truncate">
+                        {selectedCandidate.roll_number}
+                        {selectedCandidate.batch_name ? ` · ${selectedCandidate.batch_name}` : ""}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedStudentId("");
+                      setReplaceConfirmed(false);
+                    }}
+                    disabled={isSubmitting}
+                    className="notion-btn-utility min-h-0 h-7 px-2.5 text-xs shrink-0 disabled:opacity-45"
+                  >
+                    Change
+                  </button>
+                </div>
+
+                {selectedCandidate.has_submission && (
+                  <label className="flex items-start gap-2 rounded-lg border border-amber-300/80 dark:border-amber-800/70 bg-amber-50/60 dark:bg-amber-950/30 p-2.5 text-xs text-amber-900 dark:text-amber-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={replaceConfirmed}
+                      onChange={(e) => setReplaceConfirmed(e.target.checked)}
+                      className="mt-0.5 h-3.5 w-3.5 accent-primary"
+                    />
+                    <span>
+                      <AlertTriangle className="h-3.5 w-3.5 inline mr-1 -mt-0.5" />
+                      <strong>{selectedCandidate.full_name}</strong> already has a submission. Confirm to replace it.
+                    </span>
+                  </label>
+                )}
+              </div>
+            ) : (
+              <>
+                <div className="relative">
+                  <Search className="h-3.5 w-3.5 text-ink-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={studentQuery}
+                    onChange={(e) => setStudentQuery(e.target.value)}
+                    placeholder="Search by roll number, name, or batch..."
+                    className="pl-8 pr-3 h-9 w-full text-xs rounded-md border border-hairline bg-surface text-ink focus:outline-none focus:border-primary"
+                  />
+                </div>
+
+                <div className="max-h-44 overflow-y-auto rounded-lg border border-hairline divide-y divide-hairline bg-canvas-soft/40">
+                  {loadingCandidates ? (
+                    <div className="p-5 text-center text-xs text-ink-muted flex items-center justify-center gap-2">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <span>Loading students...</span>
+                    </div>
+                  ) : filteredCandidates.length === 0 ? (
+                    <div className="p-5 text-center text-xs text-ink-muted">
+                      {studentTab === "missing" && tabCounts.missing === 0
+                        ? "All students have submitted! Switch to Submitted or All to replace a sheet."
+                        : "No matching students found."}
+                    </div>
+                  ) : (
+                    filteredCandidates.map((c) => (
+                      <button
+                        key={c.student_id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedStudentId(c.student_id);
+                          setReplaceConfirmed(false);
+                        }}
+                        className="w-full px-3 py-2.5 text-left flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer hover:bg-surface"
+                      >
+                        <div className="min-w-0">
+                          <span className="font-mono font-semibold text-ink">{c.roll_number}</span>
+                          <span className="mx-1.5 text-ink-muted">·</span>
+                          <span className="font-medium text-ink">{c.full_name}</span>
+                          {c.batch_name && (
+                            <span className="ml-2 text-[10px] text-ink-muted">({c.batch_name})</span>
+                          )}
+                        </div>
+                        <span
+                          className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-medium border ${
+                            c.has_submission
+                              ? "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/60"
+                              : "bg-surface text-ink-secondary border-hairline"
+                          }`}
+                        >
+                          {c.has_submission ? "Submitted" : "Missing"}
+                        </span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              </>
             )}
           </div>
 
-          {/* 2. Import Images & PDFs */}
+          {/* Step 2: Capture & Visual Page Grid */}
           <div
             onDragEnter={handleDropzoneDragEnter}
             onDragOver={handleDropzoneDragOver}
             onDragLeave={handleDropzoneDragLeave}
             onDrop={handleDropzoneDrop}
-            className={`space-y-2 rounded-lg transition-all ${
+            className={`space-y-2.5 rounded-lg transition-all ${
               isDragOver ? "ring-2 ring-primary/30 bg-primary/5 p-2 -m-2" : ""
             }`}
           >
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-              <label className="text-xs font-semibold text-ink">
-                2. Import &amp; Order Pages ({items.length} file{items.length === 1 ? "" : "s"} ·{" "}
-                {totalEstimatedPages} page{totalEstimatedPages === 1 ? "" : "s"})
-              </label>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {canUseSafeCamera && (
-                  <button
-                    type="button"
-                    onClick={openSafeCamera}
-                    disabled={
-                      isSubmitting ||
-                      safeCameraOpen ||
-                      processingCamera ||
-                      Boolean(editingItemId) ||
-                      totalEstimatedPages >= MAX_SEED_PAGES
-                    }
-                    className="notion-btn-utility min-h-0 h-7 px-2.5 text-xs disabled:opacity-45"
-                    title="Scan multiple pages inside the Safe Camera drawer with review & crop"
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <label className="text-xs font-semibold text-ink">2. Answer Sheet Pages</label>
+                {items.length > 0 && (
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-mono font-medium border ${
+                      totalEstimatedPages > MAX_SEED_PAGES
+                        ? "bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800/60"
+                        : "bg-canvas-soft text-ink-muted border-hairline"
+                    }`}
                   >
-                    <ShieldCheck className="h-3 w-3 text-primary shrink-0" />
-                    <span>Safe Camera</span>
-                  </button>
+                    {totalEstimatedPages} / {MAX_SEED_PAGES} pages
+                  </span>
                 )}
-                {isTouchDevice && (
-                  <button
-                    type="button"
-                    onClick={() => nativeCameraInputRef.current?.click()}
-                    disabled={
-                      isSubmitting ||
-                      safeCameraOpen ||
-                      processingCamera ||
-                      totalEstimatedPages >= MAX_SEED_PAGES
-                    }
-                    className="notion-btn-utility min-h-0 h-7 px-2.5 text-xs disabled:opacity-45"
-                    title="Take a photo using the native device camera"
-                  >
-                    <Camera className="h-3 w-3 shrink-0" />
-                    <span>Camera</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  disabled={isSubmitting || safeCameraOpen || processingCamera}
-                  className="notion-btn-utility min-h-0 h-7 px-2.5 text-xs disabled:opacity-45"
-                >
-                  <Upload className="h-3 w-3 shrink-0" />
-                  <span>Add Images / PDFs</span>
-                </button>
               </div>
+
+              {items.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {canUseSafeCamera && (
+                    <button
+                      type="button"
+                      onClick={openSafeCamera}
+                      disabled={!canScanMore}
+                      className="notion-btn-primary min-h-0 h-7 px-2.5 text-xs disabled:opacity-45"
+                    >
+                      <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                      <span>Scan More</span>
+                    </button>
+                  )}
+                  {isTouchDevice && (
+                    <button
+                      type="button"
+                      onClick={() => nativeCameraInputRef.current?.click()}
+                      disabled={!canScanMore}
+                      className="notion-btn-utility min-h-0 h-7 px-2.5 text-xs disabled:opacity-45"
+                    >
+                      <Camera className="h-3.5 w-3.5 shrink-0" />
+                      <span>Normal Camera</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={isSubmitting || safeCameraOpen || processingCamera}
+                    className="notion-btn-utility min-h-0 h-7 px-2.5 text-xs disabled:opacity-45"
+                  >
+                    <Plus className="h-3.5 w-3.5 shrink-0" />
+                    <span>Add Files</span>
+                  </button>
+                </div>
+              )}
+
               <input
                 ref={nativeCameraInputRef}
                 type="file"
@@ -895,122 +996,191 @@ export function AdminSeedPaperModal({
             </div>
 
             {processingCamera && (
-              <div className="flex items-center gap-2 rounded-md border border-hairline bg-canvas-soft px-3 py-2 text-xs text-ink-secondary">
+              <div className="flex items-center gap-2 rounded-lg border border-hairline bg-canvas-soft px-3 py-2 text-xs text-ink-secondary">
                 <Loader2 className="h-3.5 w-3.5 animate-spin text-primary shrink-0" />
                 <span>Processing captured pages...</span>
               </div>
             )}
 
             {items.length === 0 ? (
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                disabled={isSubmitting || safeCameraOpen || processingCamera}
-                className={`w-full rounded-lg border border-dashed p-6 text-center transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
-                  isDragOver
-                    ? "border-primary bg-primary/10"
-                    : "border-hairline bg-canvas-soft/40 hover:bg-canvas-soft/80"
-                }`}
-              >
-                <Upload
-                  className={`h-5 w-5 mx-auto mb-1.5 ${
-                    isDragOver ? "text-primary" : "text-ink-muted"
-                  }`}
-                />
-                <p className="text-xs font-medium text-ink">
-                  {isDragOver
-                    ? "Drop images or PDFs to add them"
-                    : "Click, drag & drop, or paste (Ctrl+V) images or PDFs"}
-                </p>
-                <p className="text-[11px] text-ink-muted mt-0.5">
-                  Drag rows to reorder, crop/rotate images, and merge everything into one PDF.
-                </p>
-              </button>
+              <div className="space-y-2.5">
+                {canUseSafeCamera ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={openSafeCamera}
+                      disabled={!canScanMore}
+                      className="w-full rounded-xl border border-primary/30 bg-primary/[0.06] hover:bg-primary/[0.1] p-4 sm:p-5 text-left transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                    >
+                      <div className="flex items-center gap-3.5">
+                        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary text-white shadow-xs">
+                          <ShieldCheck className="h-5 w-5" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-sm font-semibold text-ink">
+                              Scan with Safe Camera
+                            </span>
+                            <span className="rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-semibold text-primary">
+                              Recommended
+                            </span>
+                          </div>
+                          <p className="text-xs text-ink-muted mt-0.5">
+                            Multi-page scan with live review, crop &amp; rotate.
+                          </p>
+                        </div>
+                      </div>
+                    </button>
+
+                    <div
+                      className={`grid gap-2 ${
+                        isTouchDevice ? "grid-cols-2" : "grid-cols-1"
+                      }`}
+                    >
+                      {isTouchDevice && (
+                        <button
+                          type="button"
+                          onClick={() => nativeCameraInputRef.current?.click()}
+                          disabled={!canScanMore}
+                          className="flex items-center justify-center gap-2 rounded-lg border border-hairline bg-surface hover:bg-canvas-soft py-2.5 px-3 text-xs font-medium text-ink transition-colors cursor-pointer disabled:opacity-45"
+                        >
+                          <Camera className="h-3.5 w-3.5 text-ink-muted shrink-0" />
+                          <span>Normal Camera</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        disabled={isSubmitting || safeCameraOpen || processingCamera}
+                        className={`flex items-center justify-center gap-2 rounded-lg border border-dashed py-2.5 px-3 text-xs font-medium text-ink transition-colors cursor-pointer disabled:opacity-45 ${
+                          isDragOver
+                            ? "border-primary bg-primary/10"
+                            : "border-hairline bg-surface hover:bg-canvas-soft"
+                        }`}
+                      >
+                        <Upload className="h-3.5 w-3.5 text-ink-muted shrink-0" />
+                        <span>
+                          {isDragOver
+                            ? "Drop files here"
+                            : isTouchDevice
+                            ? "Upload Files / PDF"
+                            : "Upload Files / PDF (or drag, drop & paste)"}
+                        </span>
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={isSubmitting || safeCameraOpen || processingCamera}
+                    className={`w-full rounded-xl border border-dashed p-7 text-center transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                      isDragOver
+                        ? "border-primary bg-primary/10"
+                        : "border-hairline bg-canvas-soft/40 hover:bg-canvas-soft/80"
+                    }`}
+                  >
+                    <Upload
+                      className={`h-6 w-6 mx-auto mb-2 ${
+                        isDragOver ? "text-primary" : "text-ink-muted"
+                      }`}
+                    />
+                    <p className="text-sm font-semibold text-ink">
+                      {isDragOver
+                        ? "Drop images or PDFs here"
+                        : "Upload Files / PDF"}
+                    </p>
+                    <p className="text-xs text-ink-muted mt-1">
+                      Click to browse, drag &amp; drop, or paste (Ctrl+V) screenshots and PDFs.
+                    </p>
+                  </button>
+                )}
+              </div>
             ) : (
               <div
                 ref={sortableRef}
-                className={`max-h-56 overflow-y-auto rounded-md border divide-y divide-hairline bg-surface transition-colors ${
-                  isDragOver ? "border-primary" : "border-hairline"
+                className={`grid grid-cols-2 sm:grid-cols-3 gap-2.5 max-h-80 overflow-y-auto p-1 -m-1 ${
+                  isDragOver ? "ring-2 ring-primary/40 rounded-lg" : ""
                 }`}
               >
                 {items.map((item, idx) => (
                   <div
                     key={item.id}
                     data-id={item.id}
-                    className={`sortable-page-card flex items-center justify-between gap-2 p-2 text-xs select-none cursor-grab active:cursor-grabbing transition-colors duration-150 ${
-                      isSubmitting ? "opacity-60 pointer-events-none" : "hover:bg-canvas-soft/60"
+                    className={`sortable-page-card group relative flex flex-col overflow-hidden rounded-lg border border-hairline bg-surface shadow-2xs select-none cursor-grab active:cursor-grabbing transition-all ${
+                      isSubmitting ? "opacity-60 pointer-events-none" : "hover:border-primary/40"
                     }`}
                   >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="flex sm:hidden items-center justify-center text-ink-muted/50 touch-none py-1 -ml-0.5 shrink-0">
-                        <GripVertical className="h-4 w-4" />
-                      </span>
+                    <div className="relative aspect-[3/4] w-full bg-canvas-soft overflow-hidden">
                       {item.kind === "image" && item.previewUrl ? (
                         <img
                           src={item.previewUrl}
-                          alt={item.file.name}
-                          className="h-9 w-9 rounded object-cover border border-hairline shrink-0 pointer-events-none"
+                          alt={`Page ${idx + 1}`}
+                          className="h-full w-full object-cover pointer-events-none"
                         />
                       ) : (
-                        <div className="h-9 w-9 rounded bg-canvas-soft border border-hairline flex items-center justify-center shrink-0 pointer-events-none">
+                        <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 px-2 text-center pointer-events-none">
                           {item.kind === "pdf" ? (
-                            <FileText className="h-4 w-4 text-primary" />
+                            <FileText className="h-8 w-8 text-primary" />
                           ) : (
-                            <ImageIcon className="h-4 w-4 text-ink-muted" />
+                            <ImageIcon className="h-8 w-8 text-ink-muted" />
                           )}
+                          <span className="text-[11px] font-medium text-ink line-clamp-2">
+                            {item.file.name}
+                          </span>
+                          <span className="rounded-full bg-surface border border-hairline px-2 py-0.5 text-[10px] font-mono text-ink-muted">
+                            {item.pageCount || 1} {(item.pageCount || 1) === 1 ? "pg" : "pgs"}
+                          </span>
                         </div>
                       )}
-                      <div className="min-w-0 pointer-events-none">
-                        <p className="font-medium text-ink truncate">
-                          #{idx + 1} · {item.file.name}
-                        </p>
-                        <p className="text-[10px] text-ink-muted font-mono">
-                          {item.kind.toUpperCase()} · {item.pageCount || 1}{" "}
-                          {(item.pageCount || 1) === 1 ? "pg" : "pgs"} ·{" "}
-                          {(item.file.size / 1024).toFixed(0)} KB
-                        </p>
-                      </div>
+
+                      <span className="absolute left-1.5 top-1.5 inline-flex items-center gap-1 rounded-md bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold text-white backdrop-blur-xs pointer-events-none">
+                        <GripVertical className="h-2.5 w-2.5 opacity-80 sm:hidden" />
+                        Page {idx + 1}
+                      </span>
                     </div>
 
-                    <div className="flex items-center gap-1 shrink-0">
-                      {item.kind === "image" && (
+                    <div className="flex items-center justify-between gap-1 border-t border-hairline bg-surface px-1.5 py-1">
+                      <div className="flex items-center gap-0.5">
+                        {item.kind === "image" && (
+                          <button
+                            type="button"
+                            onClick={() => setEditingItemId(item.id)}
+                            disabled={isSubmitting}
+                            className="inline-flex h-7 items-center gap-1 rounded px-1.5 text-[11px] font-medium text-ink-secondary hover:bg-canvas-soft hover:text-ink transition-colors cursor-pointer"
+                            title="Crop & Rotate"
+                          >
+                            <Crop className="h-3 w-3" />
+                            <span>Crop</span>
+                          </button>
+                        )}
                         <button
                           type="button"
-                          onClick={() => setEditingItemId(item.id)}
-                          disabled={isSubmitting}
-                          className="notion-btn-utility min-h-0 h-7 px-2"
-                          title="Crop & Rotate image"
+                          onClick={() => moveItem(idx, -1)}
+                          disabled={isSubmitting || idx === 0}
+                          className="hidden sm:inline-flex h-7 w-6 items-center justify-center rounded text-ink-muted hover:bg-canvas-soft hover:text-ink disabled:opacity-30 cursor-pointer"
+                          title="Move earlier"
                         >
-                          <Crop className="h-3 w-3" />
+                          <ChevronLeft className="h-3.5 w-3.5" />
                         </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => moveItem(idx, -1)}
-                        disabled={isSubmitting || idx === 0}
-                        className="hidden sm:inline-flex notion-btn-utility min-h-0 h-7 px-1.5 disabled:opacity-40"
-                        title="Move up"
-                      >
-                        <ArrowUp className="h-3 w-3" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => moveItem(idx, 1)}
-                        disabled={isSubmitting || idx === items.length - 1}
-                        className="hidden sm:inline-flex notion-btn-utility min-h-0 h-7 px-1.5 disabled:opacity-40"
-                        title="Move down"
-                      >
-                        <ArrowDown className="h-3 w-3" />
-                      </button>
-                      <span className="h-4 w-px bg-hairline mx-0.5" aria-hidden="true" />
+                        <button
+                          type="button"
+                          onClick={() => moveItem(idx, 1)}
+                          disabled={isSubmitting || idx === items.length - 1}
+                          className="hidden sm:inline-flex h-7 w-6 items-center justify-center rounded text-ink-muted hover:bg-canvas-soft hover:text-ink disabled:opacity-30 cursor-pointer"
+                          title="Move later"
+                        >
+                          <ChevronRight className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                       <button
                         type="button"
                         onClick={() => removeItem(item.id)}
                         disabled={isSubmitting}
-                        className="notion-btn-utility min-h-0 h-7 px-1.5 text-rose-600"
-                        title="Remove"
+                        className="inline-flex h-7 w-7 items-center justify-center rounded text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer"
+                        title="Remove page"
                       >
-                        <Trash2 className="h-3 w-3" />
+                        <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </div>
                   </div>
@@ -1020,10 +1190,10 @@ export function AdminSeedPaperModal({
           </div>
 
           {isSubmitting && (
-            <div className="space-y-1.5 rounded-md border border-hairline bg-canvas-soft p-3">
+            <div className="space-y-1.5 rounded-lg border border-hairline bg-canvas-soft p-3">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-medium text-ink">{stageText}</span>
-                <span className="font-mono text-ink-muted">{progressPct}%</span>
+                <span className="font-mono text-ink-muted tabular-nums">{progressPct}%</span>
               </div>
               <div className="h-1.5 w-full rounded-full bg-surface overflow-hidden">
                 <div
@@ -1034,11 +1204,12 @@ export function AdminSeedPaperModal({
             </div>
           )}
 
-          <div className="flex items-center justify-between gap-2 pt-2 border-t border-hairline">
-            <div className="text-[11px] text-ink-muted">
-              {seededCount > 0 ? (
-                <span className="text-emerald-600 dark:text-emerald-400 font-medium">
-                  Seeded {seededCount} paper{seededCount === 1 ? "" : "s"} this session
+          <div className="flex items-center justify-between gap-2 pt-3 border-t border-hairline">
+            <div className="text-xs">
+              {uploadedCount > 0 ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                  <CheckCircle2 className="h-3 w-3" />
+                  {uploadedCount} uploaded this session
                 </span>
               ) : null}
             </div>
@@ -1049,7 +1220,7 @@ export function AdminSeedPaperModal({
                 disabled={isSubmitting || safeCameraOpen || processingCamera}
                 className="notion-btn-utility disabled:opacity-45"
               >
-                {seededCount > 0 ? "Done" : "Close"}
+                {uploadedCount > 0 ? "Done" : "Cancel"}
               </button>
               <button
                 type="submit"
@@ -1064,8 +1235,18 @@ export function AdminSeedPaperModal({
                 }
                 className="notion-btn-primary disabled:opacity-50"
               >
-                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                <span>{isSubmitting ? "Seeding..." : "Assemble & Seed to R2"}</span>
+                {isSubmitting ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                ) : (
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                )}
+                <span>
+                  {isSubmitting
+                    ? "Uploading..."
+                    : isReplacing
+                    ? "Replace Answer Sheet"
+                    : "Upload Answer Sheet"}
+                </span>
               </button>
             </div>
           </div>
