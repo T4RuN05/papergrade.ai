@@ -33,7 +33,7 @@ import {
 import { useBreadcrumbs } from "@/lib/BreadcrumbContext";
 import { useToast } from "@/lib/ToastContext";
 import { API_BASE, getAuthHeaders, safeJson, parseErrorDetail } from "@/lib/api";
-import { Skeleton } from "@/components/ui";
+import { AppleSelect, Skeleton } from "@/components/ui";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -782,20 +782,27 @@ function AudiencePicker({
       {audience.roles.includes("STUDENT") && (
         <div>
           <FieldLabel hint="Dynamic student eligibility filter">Student condition</FieldLabel>
-          <select
-            className={inputCls}
+          <AppleSelect
+            className="w-full"
             value={audience.condition || "ALL"}
-            onChange={(e) =>
+            onChange={(val) =>
               setAudience({
                 ...audience,
-                condition: e.target.value,
+                condition: val,
               })
             }
-          >
-            <option value="ALL">All claimed students</option>
-            <option value="MISSING_PARENT_PHONE">Missing parent phone (portal &amp; edit enabled)</option>
-            <option value="PARENT_NOT_LINKED">Parent phone saved, parent not linked yet</option>
-          </select>
+            options={[
+              { value: "ALL", label: "All claimed students" },
+              {
+                value: "MISSING_PARENT_PHONE",
+                label: "Missing parent phone (portal & edit enabled)",
+              },
+              {
+                value: "PARENT_NOT_LINKED",
+                label: "Parent phone saved, parent not linked yet",
+              },
+            ]}
+          />
         </div>
       )}
     </div>
@@ -1363,36 +1370,36 @@ function LiveStudentBannersSection({ branches }: { branches: BranchRow[] }) {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <select
+          <AppleSelect
+            size="sm"
             value={branchFilter}
-            onChange={(e) => {
-              setBranchFilter(e.target.value);
+            onChange={(val) => {
+              setBranchFilter(val);
               setPage(1);
             }}
-            className="h-8 rounded-md border border-hairline bg-surface px-2.5 text-xs text-ink"
-          >
-            <option value="">All Branches</option>
-            {branches.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name}
-              </option>
-            ))}
-          </select>
-          <select
+            aria-label="Filter by branch"
+            options={[
+              { value: "", label: "All Branches" },
+              ...branches.map((b) => ({ value: b.id, label: b.name })),
+            ]}
+          />
+          <AppleSelect
+            size="sm"
             value={statusFilter}
-            onChange={(e) => {
-              setStatusFilter(e.target.value);
+            onChange={(val) => {
+              setStatusFilter(val);
               setPage(1);
             }}
-            className="h-8 rounded-md border border-hairline bg-surface px-2.5 text-xs text-ink"
-          >
-            <option value="">All Statuses ({counts.targeted_count})</option>
-            <option value="PENDING">Pending ({counts.pending_count})</option>
-            <option value="SEEN">Seen ({counts.seen_count})</option>
-            <option value="SNOOZED">Snoozed ({counts.snoozed_count})</option>
-            <option value="DISMISSED">Dismissed ({counts.dismissed_count})</option>
-            <option value="COMPLETED">Completed ({counts.completed_count})</option>
-          </select>
+            aria-label="Filter by status"
+            options={[
+              { value: "", label: `All Statuses (${counts.targeted_count})` },
+              { value: "PENDING", label: `Pending (${counts.pending_count})` },
+              { value: "SEEN", label: `Seen (${counts.seen_count})` },
+              { value: "SNOOZED", label: `Snoozed (${counts.snoozed_count})` },
+              { value: "DISMISSED", label: `Dismissed (${counts.dismissed_count})` },
+              { value: "COMPLETED", label: `Completed (${counts.completed_count})` },
+            ]}
+          />
           <button
             type="button"
             onClick={() => refetch()}
@@ -1511,20 +1518,21 @@ function LiveStudentBannersSection({ branches }: { branches: BranchRow[] }) {
               Showing <strong className="text-ink">{startIdx}–{endIdx}</strong> of{" "}
               <strong className="text-ink">{counts.total}</strong>
             </span>
-            <select
-              value={pageSize}
-              onChange={(e) => {
-                setPageSize(Number(e.target.value));
+            <AppleSelect
+              size="sm"
+              value={String(pageSize)}
+              onChange={(val) => {
+                setPageSize(Number(val));
                 setPage(1);
               }}
               aria-label="Rows per page"
-              className="h-7 rounded-md border border-hairline bg-surface px-2 text-xs text-ink"
-            >
-              <option value={10}>10 / page</option>
-              <option value={25}>25 / page</option>
-              <option value={50}>50 / page</option>
-              <option value={100}>100 / page</option>
-            </select>
+              options={[
+                { value: "10", label: "10 / page" },
+                { value: "25", label: "25 / page" },
+                { value: "50", label: "50 / page" },
+                { value: "100", label: "100 / page" },
+              ]}
+            />
           </div>
           <div className="flex items-center gap-1.5 tabular-nums">
             <button
@@ -1846,35 +1854,32 @@ function Composer({
                 </div>
                 <div>
                   <FieldLabel>Category</FieldLabel>
-                  <select
-                    className={inputCls}
+                  <AppleSelect
+                    className="w-full"
                     value={draft.category}
-                    onChange={(e) => setDraft((d) => ({ ...d, category: e.target.value }))}
-                  >
-                    {CATEGORIES.map((c) => (
-                      <option key={c.value} value={c.value}>
-                        {c.label}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => setDraft((d) => ({ ...d, category: val }))}
+                    options={CATEGORIES.map((c) => ({
+                      value: c.value,
+                      label: c.label,
+                    }))}
+                  />
                 </div>
               </div>
 
               <div>
                 <FieldLabel hint="Where it appears">Delivery surface</FieldLabel>
-                <select
-                  className={inputCls}
+                <AppleSelect
+                  className="w-full"
                   value={draft.surface}
-                  onChange={(e) =>
-                    setDraft((d) => ({ ...d, surface: e.target.value }))
+                  onChange={(val) =>
+                    setDraft((d) => ({ ...d, surface: val }))
                   }
-                >
-                  {SURFACES.map((s) => (
-                    <option key={s.value} value={s.value}>
-                      {s.label}
-                    </option>
-                  ))}
-                </select>
+                  options={SURFACES.map((s) => ({
+                    value: s.value,
+                    label: s.label,
+                    sublabel: s.hint,
+                  }))}
+                />
                 <p className="mt-1 text-[11px] text-ink-muted">
                   {SURFACES.find((s) => s.value === draft.surface)?.hint}
                 </p>
@@ -1885,29 +1890,37 @@ function Composer({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <FieldLabel hint="How dismissal behaves">Dismissal policy</FieldLabel>
-                      <select
-                        className={inputCls}
+                      <AppleSelect
+                        className="w-full"
                         value={draft.dismiss_policy}
-                        onChange={(e) =>
-                          setDraft((d) => ({ ...d, dismiss_policy: e.target.value }))
+                        onChange={(val) =>
+                          setDraft((d) => ({ ...d, dismiss_policy: val }))
                         }
-                      >
-                        <option value="PERMANENT">Dismiss permanently</option>
-                        <option value="PER_SESSION">Remind each new session (requires expiry)</option>
-                      </select>
+                        options={[
+                          { value: "PERMANENT", label: "Dismiss permanently" },
+                          {
+                            value: "PER_SESSION",
+                            label: "Remind each new session (requires expiry)",
+                          },
+                        ]}
+                      />
                     </div>
                     <div>
                       <FieldLabel hint="Interactive CTA mode">Banner action</FieldLabel>
-                      <select
-                        className={inputCls}
+                      <AppleSelect
+                        className="w-full"
                         value={draft.action_type}
-                        onChange={(e) =>
-                          setDraft((d) => ({ ...d, action_type: e.target.value }))
+                        onChange={(val) =>
+                          setDraft((d) => ({ ...d, action_type: val }))
                         }
-                      >
-                        <option value="LINK">Standard link button</option>
-                        <option value="EDIT_PARENT_PHONE">In-app parent phone editor</option>
-                      </select>
+                        options={[
+                          { value: "LINK", label: "Standard link button" },
+                          {
+                            value: "EDIT_PARENT_PHONE",
+                            label: "In-app parent phone editor",
+                          },
+                        ]}
+                      />
                     </div>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
