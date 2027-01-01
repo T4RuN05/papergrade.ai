@@ -5,8 +5,8 @@ import {
   Upload,
   FileText,
   Image as ImageIcon,
-  ChevronLeft,
-  ChevronRight,
+  ArrowUp,
+  ArrowDown,
   Trash2,
   GripVertical,
   Search,
@@ -227,7 +227,8 @@ export function AdminSeedPaperModal({
         sortableInstanceRef.current = null;
       }
       sortableInstanceRef.current = new Sortable(sortableRef.current, {
-        animation: 180,
+        animation: 200,
+        direction: "vertical",
         easing: "cubic-bezier(0.2, 0, 0, 1)",
         delay: 150,
         delayOnTouchOnly: true,
@@ -235,15 +236,14 @@ export function AdminSeedPaperModal({
         filter: "button, a, input",
         preventOnFilter: false,
         draggable: ".sortable-page-card",
-        ghostClass: "sortable-grid-ghost",
+        ghostClass: "sortable-page-ghost",
         chosenClass: "sortable-page-chosen",
         dragClass: "sortable-page-drag",
         forceFallback: true,
         fallbackClass: "sortable-page-fallback",
         fallbackOnBody: true,
-        swapThreshold: 0.65,
-        invertSwap: true,
-        invertedSwapThreshold: 0.65,
+        swapThreshold: 1,
+        invertSwap: false,
         onChoose: () => {
           if (typeof window !== "undefined" && "vibrate" in navigator) {
             try {
@@ -1087,88 +1087,88 @@ export function AdminSeedPaperModal({
             ) : (
               <div
                 ref={sortableRef}
-                className={`grid grid-cols-2 sm:grid-cols-3 gap-2.5 max-h-80 overflow-y-auto p-1 -m-1 ${
-                  isDragOver ? "ring-2 ring-primary/40 rounded-lg" : ""
+                className={`max-h-60 overflow-y-auto rounded-lg border divide-y divide-hairline bg-surface transition-colors ${
+                  isDragOver ? "border-primary" : "border-hairline"
                 }`}
               >
                 {items.map((item, idx) => (
                   <div
                     key={item.id}
                     data-id={item.id}
-                    className={`sortable-page-card group relative flex flex-col overflow-hidden rounded-lg border border-hairline bg-surface shadow-2xs select-none cursor-grab active:cursor-grabbing transition-colors ${
-                      isSubmitting ? "opacity-60 pointer-events-none" : "hover:border-primary/40"
+                    className={`sortable-page-card flex items-center justify-between gap-2 p-2.5 text-xs select-none cursor-grab active:cursor-grabbing transition-colors duration-150 ${
+                      isSubmitting ? "opacity-60 pointer-events-none" : "hover:bg-canvas-soft/60"
                     }`}
                   >
-                    <div className="relative aspect-[3/4] w-full bg-canvas-soft overflow-hidden">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="flex sm:hidden items-center justify-center text-ink-muted/50 touch-none py-1 -ml-0.5 shrink-0">
+                        <GripVertical className="h-4 w-4" />
+                      </span>
                       {item.kind === "image" && item.previewUrl ? (
                         <img
                           src={item.previewUrl}
                           alt={`Page ${idx + 1}`}
-                          className="h-full w-full object-cover pointer-events-none"
+                          className="h-10 w-10 rounded object-cover border border-hairline shrink-0 pointer-events-none"
                         />
                       ) : (
-                        <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 px-2 text-center pointer-events-none">
+                        <div className="h-10 w-10 rounded bg-canvas-soft border border-hairline flex items-center justify-center shrink-0 pointer-events-none">
                           {item.kind === "pdf" ? (
-                            <FileText className="h-8 w-8 text-primary" />
+                            <FileText className="h-4 w-4 text-primary" />
                           ) : (
-                            <ImageIcon className="h-8 w-8 text-ink-muted" />
+                            <ImageIcon className="h-4 w-4 text-ink-muted" />
                           )}
-                          <span className="text-[11px] font-medium text-ink line-clamp-2">
-                            {item.file.name}
-                          </span>
-                          <span className="rounded-full bg-surface border border-hairline px-2 py-0.5 text-[10px] font-mono text-ink-muted">
-                            {item.pageCount || 1} {(item.pageCount || 1) === 1 ? "pg" : "pgs"}
-                          </span>
                         </div>
                       )}
-
-                      <span className="absolute left-1.5 top-1.5 inline-flex items-center gap-1 rounded-md bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold text-white backdrop-blur-xs pointer-events-none">
-                        <GripVertical className="h-2.5 w-2.5 opacity-80 sm:hidden" />
-                        Page {idx + 1}
-                      </span>
+                      <div className="min-w-0 pointer-events-none">
+                        <p className="font-medium text-ink truncate">
+                          Page {idx + 1} · {item.file.name}
+                        </p>
+                        <p className="text-[10px] text-ink-muted font-mono">
+                          {item.kind.toUpperCase()} · {item.pageCount || 1}{" "}
+                          {(item.pageCount || 1) === 1 ? "pg" : "pgs"} ·{" "}
+                          {(item.file.size / 1024).toFixed(0)} KB
+                        </p>
+                      </div>
                     </div>
 
-                    <div className="flex items-center justify-between gap-1 border-t border-hairline bg-surface px-1.5 py-1">
-                      <div className="flex items-center gap-0.5">
-                        {item.kind === "image" && (
-                          <button
-                            type="button"
-                            onClick={() => setEditingItemId(item.id)}
-                            disabled={isSubmitting}
-                            className="inline-flex h-7 items-center gap-1 rounded px-1.5 text-[11px] font-medium text-ink-secondary hover:bg-canvas-soft hover:text-ink transition-colors cursor-pointer"
-                            title="Crop & Rotate"
-                          >
-                            <Crop className="h-3 w-3" />
-                            <span>Crop</span>
-                          </button>
-                        )}
+                    <div className="flex items-center gap-1 shrink-0">
+                      {item.kind === "image" && (
                         <button
                           type="button"
-                          onClick={() => moveItem(idx, -1)}
-                          disabled={isSubmitting || idx === 0}
-                          className="hidden sm:inline-flex h-7 w-6 items-center justify-center rounded text-ink-muted hover:bg-canvas-soft hover:text-ink disabled:opacity-30 cursor-pointer"
-                          title="Move earlier"
+                          onClick={() => setEditingItemId(item.id)}
+                          disabled={isSubmitting}
+                          className="notion-btn-utility min-h-0 h-7 px-2"
+                          title="Crop & Rotate"
                         >
-                          <ChevronLeft className="h-3.5 w-3.5" />
+                          <Crop className="h-3 w-3" />
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => moveItem(idx, 1)}
-                          disabled={isSubmitting || idx === items.length - 1}
-                          className="hidden sm:inline-flex h-7 w-6 items-center justify-center rounded text-ink-muted hover:bg-canvas-soft hover:text-ink disabled:opacity-30 cursor-pointer"
-                          title="Move later"
-                        >
-                          <ChevronRight className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => moveItem(idx, -1)}
+                        disabled={isSubmitting || idx === 0}
+                        className="hidden sm:inline-flex notion-btn-utility min-h-0 h-7 px-1.5 disabled:opacity-40"
+                        title="Move up"
+                      >
+                        <ArrowUp className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => moveItem(idx, 1)}
+                        disabled={isSubmitting || idx === items.length - 1}
+                        className="hidden sm:inline-flex notion-btn-utility min-h-0 h-7 px-1.5 disabled:opacity-40"
+                        title="Move down"
+                      >
+                        <ArrowDown className="h-3 w-3" />
+                      </button>
+                      <span className="h-4 w-px bg-hairline mx-0.5" aria-hidden="true" />
                       <button
                         type="button"
                         onClick={() => removeItem(item.id)}
                         disabled={isSubmitting}
-                        className="inline-flex h-7 w-7 items-center justify-center rounded text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer"
+                        className="notion-btn-utility min-h-0 h-7 px-1.5 text-rose-600"
                         title="Remove page"
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        <Trash2 className="h-3 w-3" />
                       </button>
                     </div>
                   </div>
